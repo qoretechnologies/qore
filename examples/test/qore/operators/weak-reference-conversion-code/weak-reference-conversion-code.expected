@@ -61,4 +61,5 @@ type error: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 
   a store without a weak reference: RUNTIME-TYPE-ERROR: key 'k' expects type 'hash<Info>', but got type 'integer' instead (while folding values into type 'list<hash<Info>>')
 type error: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>'): {} runs: 5
   a store without a weak reference: HASHDECL-INIT-ERROR: hashdecl 'Info' hash initializer value contains unknown key 'x' (while folding values into type 'list<hash<Info>>')
++= with a member refused at once: RUNTIME-TYPE-ERROR: key 'l' expects type 'list<hash<Info>>', but got type 'integer' instead: {k: [{a: 1, n: 1}], m: [{a: 2, n: 2}]} runs: 2
 += with a refused member: RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead (while initializing hashdecl 'Info') (while folding values into type 'list<hash<Info>>'): {} runs: 2

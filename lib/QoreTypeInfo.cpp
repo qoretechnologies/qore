@@ -6880,6 +6880,11 @@ static const QoreTypeInfo* get_value_type_intern(const QoreTypeInfo* typeInfo) {
         return qore_get_complex_code_type(cti->getReturnType(), cti->getParamTypes(), cti->hasVarArgs());
     }
 
+    // *enum<E>; a union, which can also have an enum as its first type, is handled above
+    if (const QoreEnumDecl* ed = QoreTypeInfo::getReturnEnum(typeInfo)) {
+        return ed->getTypeInfo();
+    }
+
     // issue #2791: when performing type folding, do not set to type "any" but rather use "auto"
     return autoTypeInfo;
 }
@@ -6891,13 +6896,6 @@ const QoreTypeInfo* get_value_type(const QoreTypeInfo* typeInfo) {
 const QoreTypeInfo* get_or_nothing_base_type(const QoreTypeInfo* typeInfo) {
     if (!QoreTypeInfo::hasType(typeInfo) || !type_accepts_nothing_for_conversion(typeInfo)) {
         return typeInfo;
-    }
-    // get_value_type_intern() does not resolve enum types
-    {
-        const QoreEnumDecl* ed = QoreTypeInfo::getReturnEnum(typeInfo);
-        if (ed && ed->getTypeInfo(true) == typeInfo) {
-            return ed->getTypeInfo();
-        }
     }
     const QoreTypeInfo* vti = get_value_type_intern(typeInfo);
     // the type is *T only if T is a type without NOTHING whose or-nothing type is the type given; types such as
@@ -7004,6 +7002,10 @@ const QoreTypeInfo* get_or_nothing_type(const QoreTypeInfo* typeInfo) {
 
     if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(typeInfo)) {
         return qore_get_complex_code_or_nothing_type(cti->getReturnType(), cti->getParamTypes(), cti->hasVarArgs());
+    }
+
+    if (const QoreEnumDecl* ed = QoreTypeInfo::getUniqueReturnEnum(typeInfo)) {
+        return ed->getTypeInfo(true);
     }
 
     // issue #2791: when performing type folding, do not set to type "any" but rather use "auto"
@@ -8579,8 +8581,8 @@ public:
 
     //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
     //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
-    /** For qore_type_for_each_declaration(), which must not take a walk that was cut short, or that does not follow
-        the targets of references, for one that finds every declaration; the caller holds the type lock
+    /** For qore_type_for_each_declaration(), which must not take a walk that was cut short for one that finds every
+        declaration; the caller holds the type lock
     */
     DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth, int targets) {
@@ -8633,8 +8635,7 @@ public:
     //! References the mortal declarations that \a ti and the types in it name, also through the target of a reference
     //! type; the caller holds the type lock (qore#7540)
     /** A mortal declaration is one that the declaration lifetime system decides (QoreTypeOwner::isTypeOwnerSystem() is
-        false): the builtin declarations of a static namespace or of a module are not referenced.  The marks of
-        QoreTypeInfo::namesNoDeclarations() are not used, as they do not cover the targets of reference types.
+        false): the builtin declarations of a static namespace or of a module are not referenced.
     */
     DLLLOCAL static void addMortal(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth) {
@@ -8808,6 +8809,8 @@ private:
                 found |= walk<Probe>(p, wti->getBound(), depth + 1);
             } else if (const QoreTypeInfo* elem = spec.getElementType()) {
                 found |= walk<Probe>(p, elem, depth + 1);
+            } else if (const QoreTypeInfo* target = spec.getComplexReference()) {
+                found |= walk<Probe>(p, target, depth + 1);
             }
         }
         if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
@@ -9092,8 +9095,8 @@ int qore_type_for_each_declaration(const QoreTypeInfo* ti,
     }
     // the declarations are referenced under the type lock, as for QoreExternalTypeDeclRefs, and \a f is called with
     // the references held and without the lock (qore#6948); a type nested more deeply than the walk goes is refused,
-    // as the walk would miss the declarations below its limit, and the targets of references are walked too (the
-    // mark of a type that names no declarations does not cover them)
+    // as the walk would miss the declarations below its limit; each target of a reference is walked with a limit of
+    // its own
     std::unique_ptr<qore_type_decl_refs_private> p;
     {
         AutoLocker al(ctl);

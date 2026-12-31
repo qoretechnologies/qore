@@ -175,9 +175,26 @@ reference taken under its lock, `ClosureVarValue::evalWeakBorrowed()`), released
 ends.  Native code stores a weak reference to the object in the cleanup slot of the load
 (`qore_rt_weak_load_cleanup_value()`), which the slot's release at the last use, at the end of the statement or on an
 exception releases; it reads the value of a closure-bound variable as an operand with a reference of its own
-(`qore_rt_load_local()`).  A load that is the receiver of a
-call keeps the object itself instead (qore#6590).  Only the memory is kept, so the object is destroyed when its last
-strong reference is released, during the right operand, in every mode.
+(`qore_rt_load_local()`).  A list, a hash, a string or another value with a reference that the variable holds itself at
+the time of the load, not through a weak reference, is read with a reference of its own
+(`qore_rt_load_local_weak_owned()`), except by the load of a container that a store changes in place, which borrows it.
+That reference is released after the last use, also when an invoke in a `try` block makes it
+(`QoreIRToLLVM::releaseWeakLoadsAtInvoke()`). A value that a `??`, `?*` or `?:` gives as an argument of a call, its
+only use, is released when the call returns (`QoreIRToLLVM::findMergedWeakLoads()`), and at the end of the statement
+for another use, or if the variable is bound by a closure and its load has no slot of its own. An exception that the
+release raises is raised there, before the next instruction. A change in place that finds the container shared copies
+it, and another weak reference to it is then left with the old one. A load that is the receiver of a call keeps the
+object until the call returns instead (qore#6590), and, if the call has an argument, also a value that the variable
+holds itself (`qore_rt_load_local_weak_receiver_args()`), as an argument can assign the variable; without an argument
+the value is borrowed, so that the code called can change it in place, as in the AST interpreter. Only the memory of
+the object of a weak reference is kept for any other operand, so the object is destroyed when its last strong
+reference is released, during the right operand, in every mode.
+
+An implicit argument (`$1`) is the element as it is, so a call can have a weak reference itself as its receiver, also
+through a selection or a cast of the element.  No load keeps the object then: the call keeps it until it returns, as
+`qore_object_private::startCall()` does in the AST interpreter (`qore_rt_dot_eval_method_direct_impl()` in native code
+and `tryExecuteInterpreterInlineIRWeakReceiver()` in the IR interpreter).  Native code never enters a method directly
+with such a receiver.
 
 ## Values read from variables
 

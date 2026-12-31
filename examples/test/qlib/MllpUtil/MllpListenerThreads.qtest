@@ -124,6 +124,7 @@ public class MllpListenerThreadsTest inherits QUnit::Test {
         addTestCase("the listener waits for its accepting thread, which has failed", \testWaitFailedThread());
         addTestCase("the listener waits for the thread of a client that has gone", \testWaitClientThread());
         addTestCase("the thread of a client cannot be started", \testCancelledStart());
+        addTestCase("failed listener thread start rolls back state and socket", \testFailedListenerStart());
         # the thread keeps the listener from its start on, also if it has not run yet when the listener is released
         for (int i = 1; i <= 10; ++i) {
             addTestCase(sprintf("the listener ends in its own thread, run %d", i), \testEndInThread());
@@ -285,6 +286,24 @@ public class MllpListenerThreadsTest inherits QUnit::Test {
         assertEq(0, listener.countClients());
         # the thread could not be started
         assertEq("THREAD-CREATION-FAILURE", errors.get(30s));
+    }
+
+    testFailedListenerStart() {
+        MllpListener listener("127.0.0.1:0");
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            assertThrows("THREAD-CREATION-FAILURE", \listener.start(), (*string sub (string msg) { return msg; },));
+        }
+        assertFalse(listener.isRunning(), "listener must not remain marked running after failed thread start");
+        assertEq(0, listener.getPort(), "listener port must be cleared after failed thread start");
+
+        # starting again must succeed now that the failed bind/state was rolled back
+        listener.start(*string sub (string msg) { return msg; });
+        on_exit listener.stop(10s);
+        assertTrue(listener.isRunning());
+        assertGt(0, listener.getPort());
     }
 
     testEndInThread() {

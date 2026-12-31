@@ -163,6 +163,32 @@ class MutatingArgsRestClass inherits ItemRestClass {
     }
 }
 
+#! A REST class that injects an argument name with invalid UTF-8 encoding before dispatch
+class InvalidKeyArgsRestClass inherits ItemRestClass {
+    string name() {
+        return "badkey";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> bad = {
+            "ok": "SYNTH-OK-1955",
+            binary_to_string(<fffe>, "UTF-8"): "SYNTH-BADENC-1955",
+        };
+        return AbstractRestClass::handleRequest(listener, rh, s, cl, mn, cx, bad);
+    }
+}
+
+#! A handler whose maskValue() throws, to verify DISPATCH-ERROR fails closed without changing the HTTP answer
+class ThrowingMaskValueRestHandler inherits RestHandler {
+    constructor(Logger logger) : RestHandler(logger) {
+    }
+
+    auto maskValue(auto value) {
+        throw "TEST-MASK-ERROR", "mask failed";
+    }
+}
+
 class RootRestClass inherits ItemRestClass {
     string name() {
         return "root";
@@ -358,8 +384,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("no masking with levels off", \testLevelsOff());
         addTestCase("masking at DEBUG", \testDebugOn());
         addTestCase("handlers with no logger", \testNoLogger());
-        addTestCase("the text of the arguments is made only when it is logged", \testArgsText());
-        addTestCase("which handlers log by themselves", \testLogsByItself());
+        addTestCase("the dispatch argument line is logged only at the debug level", \testArgsText());
+        addTestCase("handlers that reimplement log methods receive messages by themselves", \testLogsByItself());
         addTestCase("JSON-RPC masking follows the level", \testJsonRpc());
         addTestCase("server masks bodies only if logging", \testServerInfoOff());
         addTestCase("a request and a response dispatched to a subclass", \testSubclassDispatch());
@@ -381,11 +407,14 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         addTestCase("a method that is not implemented", \testUnimplementedMethod());
         addTestCase("arguments with many parts", \testManyParts());
         addTestCase("a large error for the client", \testLargeError());
+        addTestCase("a credential in a long argument name is masked whole before the length cap",
+            \testCredentialInArgName());
         set_return_value(main());
     }
 
     #! makes requests to the given handler through a real server; requests have ended when this returns
-    private serve(AbstractHttpRequestHandler handler, string regex, code requests, *code mask, *int server_level) {
+    private serve(AbstractHttpRequestHandler handler, string regex, code requests, *code mask,
+            *int server_level, *int listener_log_opt) {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevel(server_level ?? LoggerLevel::ERROR)),
         });
@@ -395,6 +424,9 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         }
         server.setHandler("h", regex, NOTHING, handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        if (listener_log_opt) {
+            server.setListenerLogOptionsID(0, listener_log_opt);
+        }
         HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port)});
         requests(client);
         client.disconnect();
@@ -421,7 +453,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     testDebugOn() {
         CapturingAppender appender();
         CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
-        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub"); });
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub"); }, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
         assertGt(0, rest.calls.getCount());
         string log = foldl $1 + "\n" + $2, appender.messages;
         assertRegex("dispatching to subclass", log);
@@ -435,7 +468,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertTrue(rest.isLogDebugEnabled());
         # it does not reimplement logTrace(), so nobody gets trace messages
         assertFalse(rest.isLogTraceEnabled());
-        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub"); });
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub"); }, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
         string log = foldl $1 + "\n" + $2, rest.messages;
         assertRegex("dispatching to subclass", log);
         testRequestPublic(log);
@@ -447,97 +481,86 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertEq(0, silent.calls.getCount());
     }
 
+    #! The dispatch argument line is a debug message with argument names only, never values
     testArgsText() {
         code request = sub (HTTPClient client) { post(client, "/root"); };
-        # nothing logs: no text
-        ArgsTextRestHandler none();
-        serve(none, "^root", request);
-        assertEq(0, none.texts.getCount(), "no logger");
 
-        # a logger that does not log debug messages: no text
-        CapturingAppender appender();
+        # a logger below the debug level does not log the dispatch argument line
+        CapturingAppender info_app();
         Logger info("info", LoggerLevel::getLevel(LoggerLevel::INFO));
-        info.addAppender(appender);
-        ArgsTextRestHandler info_handler(info);
-        serve(info_handler, "^root", request);
-        assertEq(0, info_handler.texts.getCount(), "INFO");
-        assertEq(0, (select appender.messages, $1 =~ /args:/).size());
+        info.addAppender(info_app);
+        serve(new ArgsTextRestHandler(info), "^root", request);
+        assertEq(0, (select info_app.messages, $1 =~ / args: /).size(), "no argument line below the debug level");
 
-        # a logger that logs debug messages: one text, as the handler gives it
+        # a logger at the debug level logs one argument line, with argument names only, never values
+        CapturingAppender debug_app();
         Logger debug("debug", LoggerLevel::getLevel(LoggerLevel::DEBUG));
-        debug.addAppender(appender);
-        ArgsTextRestHandler debug_handler(debug);
-        serve(debug_handler, "^root", request);
-        assertEq(1, debug_handler.texts.getCount(), "DEBUG");
-        list<string> lines = select appender.messages, $1 =~ / args: /;
-        assertEq(1, lines.size());
-        assertRegex("dispatching method \"post\" args: \\{username: \"public-request-user\", pass: \"<masked>\"",
-            lines[0]);
+        debug.addAppender(debug_app);
+        serve(new ArgsTextRestHandler(debug), "^root", request);
+        list<string> lines = select debug_app.messages, $1 =~ / args: /;
+        assertEq(1, lines.size(), "one argument line at the debug level");
+        assertRegex("dispatching method \"post\" args: \\[\"username\", \"pass\"",
+            lines[0], "the argument line logs names only");
         checkNoSecrets(lines[0]);
 
         # a handler that gets a logger later, and loses it again
+        ArgsTextRestHandler none();
+        serve(none, "^root", request);
+        int before = (select debug_app.messages, $1 =~ / args: /).size();
         none.setLogger(debug);
         serve(none, "^root", request);
-        assertEq(1, none.texts.getCount(), "DEBUG set later");
+        assertEq(before + 1, (select debug_app.messages, $1 =~ / args: /).size(), "logs once a logger is set");
         none.setLogger();
         serve(none, "^root", request);
-        assertEq(1, none.texts.getCount(), "logger removed");
-
-        # the error path without a logger: the same response and no text
-        serve(none, "^root", sub (HTTPClient client) {
-            hash<auto> response;
-            try {
-                client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
-                    "Accept": "application/json"}, False, \response);
-                fail("no error for an unimplemented method");
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
-                assertEq(405, ex.arg.status_code);
-            }
-        });
-        assertEq(1, none.texts.getCount(), "an error with no logger");
+        assertEq(before + 1, (select debug_app.messages, $1 =~ / args: /).size(),
+            "stops logging once the logger is removed");
     }
 
+    #! A handler without a logger that reimplements a log method receives its own messages
     testLogsByItself() {
         code request = sub (HTTPClient client) { post(client, "/root"); };
         ArgsTextRestHandler none();
         assertEq((False, False, False),
-            (none.isLogErrorEnabled(), none.isLogDebugEnabled(), none.isLogTraceEnabled()));
+            (none.isLogErrorEnabled(), none.isLogDebugEnabled(), none.isLogTraceEnabled()),
+            "a handler with no logger reports every level disabled");
 
-        # without a logger, a handler that reimplements logDebug() gets the message with the arguments
+        # without a logger, a handler that reimplements logDebug() receives the dispatch argument line
         foreach auto h in ((new OwnDebugRestHandler(), new InheritedDebugRestHandler(), new MixinRestHandler())) {
             assertEq((False, True, False), (h.isLogErrorEnabled(), h.isLogDebugEnabled(), h.isLogTraceEnabled()),
                 h.className());
             serve(h, "^root", request);
-            assertEq(1, h.texts.getCount(), h.className());
             list<auto> lines = select h.messages, $1 =~ / args: /;
             assertEq(1, lines.size(), h.className());
-            assertRegex("username: \"public-request-user\", pass: \"<masked>\"", lines[0]);
+            assertRegex("\"username\", \"pass\"", lines[0], h.className());
             checkNoSecrets(lines[0]);
         }
 
-        # a handler that reimplements only logTrace() gets the response body
+        # a handler that reimplements only logTrace() receives the response body at the trace level
         OwnTraceRestHandler trace();
         assertEq((False, False, True),
-            (trace.isLogErrorEnabled(), trace.isLogDebugEnabled(), trace.isLogTraceEnabled()));
+            (trace.isLogErrorEnabled(), trace.isLogDebugEnabled(), trace.isLogTraceEnabled()),
+            "a handler that reimplements only logTrace() reports only the trace level enabled");
         serve(trace, "^root", request);
         list<auto> bodies = select trace.messages, $1 =~ /response body: .*public-response-user/;
-        assertEq(1, bodies.size());
+        assertEq(1, bodies.size(), "the response body is logged at the trace level");
         checkNoSecrets(bodies[0]);
 
         # logArgs() receives the messages of every level
         OwnLogArgsRestHandler all();
-        assertEq((True, True, True), (all.isLogErrorEnabled(), all.isLogDebugEnabled(), all.isLogTraceEnabled()));
+        assertEq((True, True, True),
+            (all.isLogErrorEnabled(), all.isLogDebugEnabled(), all.isLogTraceEnabled()),
+            "a handler that reimplements logArgs() reports every level enabled");
         serve(all, "^root", request);
-        assertEq(1, all.texts.getCount());
-        assertEq(1, (select all.messages, $1 =~ / args: /).size());
+        assertEq(1, (select all.messages, $1 =~ / args: /).size(), "logArgs() receives the dispatch argument line");
 
-        # with a logger, the logger decides, also if the handler reimplements the method
+        # with a logger, the logger decides, even if the handler reimplements the method
         OwnDebugRestHandler own();
         own.setLogger(new Logger("own", LoggerLevel::getLevel(LoggerLevel::INFO)));
-        assertFalse(own.isLogDebugEnabled());
+        assertFalse(own.isLogDebugEnabled(),
+            "a logger at the info level disables the debug level even with a reimplemented logDebug()");
         serve(own, "^root", request);
-        assertEq(0, own.texts.getCount());
+        assertEq(0, (select own.messages, $1 =~ / args: /).size(),
+            "no argument line is logged below the logger's level");
     }
 
     private int jsonRpcCalls(int level) {
@@ -656,7 +679,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     }
 
     testSubclassDispatch() {
-        string log = run(sub (HTTPClient client) { post(client, "/root/sub"); });
+        string log = run(sub (HTTPClient client) { post(client, "/root/sub"); }, NOTHING, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
         assertRegex("dispatching to subclass", log);
         checkNoSecrets(log);
         testRequestPublic(log);
@@ -665,7 +689,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     }
 
     testDirectDispatch() {
-        string log = run(sub (HTTPClient client) { post(client, "/root"); });
+        string log = run(sub (HTTPClient client) { post(client, "/root"); }, NOTHING, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
         assertRegex("dispatching method", log);
         checkNoSecrets(log);
         testRequestPublic(log);
@@ -673,7 +698,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     }
 
     testUnknownSubclass() {
-        string log = run(sub (HTTPClient client) { post(client, "/root/other"); });
+        string log = run(sub (HTTPClient client) { post(client, "/root/other"); }, NOTHING, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
         assertRegex("unknown subclass", log);
         checkNoSecrets(log);
         testRequestPublic(log);
@@ -792,13 +818,14 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         foreach hash<auto> opts in ({}, {"request_query_log_masking": "name-masked"}) {
             string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, opts);
             checkNoSecrets(log);
-            assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"<masked>\", "
-                "state: \"<masked>\", sig: \"<masked>\", session: \"<masked>\", key: \"<masked>\", "
-                "X-Amz-Signature: \"<masked>\", cursor: \"PUBLICARG-cursor\", page: \"PUBLICARG-page\"\\}", log);
-            assertRegex("dispatching method \"get\" args: .*cursor: \"PUBLICARG-cursor\"", log);
-            assertRegex("unknown subclass \"other\": method \"get\" args: .*page: \"PUBLICARG-page\"", log);
-            assertRegex("cannot dispatch to unimplemented method \"get\": class \"root\", args: .*code: \"<masked>\"",
-                log);
+            # every dispatch and error args line logs only argument names, never values, sensitive or not
+            assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\[\"code\", \"state\", \"sig\", "
+                "\"session\", \"key\", \"X-Amz-Signature\", \"cursor\", \"page\"\\]", log);
+            assertRegex("dispatching method \"get\" args: \\[.*\"cursor\"", log);
+            assertRegex("unknown subclass \"other\": method \"get\" args: \\[.*\"page\"", log);
+            assertRegex("cannot dispatch to unimplemented method \"get\": class \"root\", args: \\[\"code\", \"state\", "
+                "\"sig\", \"session\", \"key\", \"X-Amz-Signature\", \"cursor\", \"page\"\\]: ", log);
+            assertNRegex("args: .*PUBLICARG", log, "no argument value is logged in a dispatch or error args line");
         }
         # mask-all: no value of the query is logged, in the request line or in the arguments
         foreach hash<auto> opts in ({"request_query_log_masking": HttpQueryLogMasking::MaskAll},
@@ -806,14 +833,37 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, opts);
             checkNoSecrets(log);
             assertEq(-1, log.find("PUBLICARG"), "mask-all: no query value is logged");
-            assertRegex("dispatching to subclass \"sub\": method \"get\" args: .*cursor: \"<masked>\", "
-                "page: \"<masked>\"", log);
+            assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\[\"code\", \"state\", \"sig\", "
+                "\"session\", \"key\", \"X-Amz-Signature\", \"cursor\", \"page\"\\]", log);
         }
-        # full: the query values are logged; the keys that http_is_sensitive_key() names stay masked
+        # mask-all: a query parameter without a name (?TEXT, value True) is masked on DISPATCH-ERROR as well
+        {
+            string log = run(sub (HTTPClient client) {
+                hash<auto> info;
+                try {
+                    client.send(NOTHING, "GET", "/root?SECRET-VALUELESS-1955&page=PUBLICARG-page",
+                        {"Accept": "application/json"}, False, \info);
+                    fail("no error for an unimplemented method");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                    assertEq(405, ex.arg.status_code);
+                }
+            }, NOTHING, NOTHING, LoggerLevel::ERROR, NOTHING, {"request_query_log_masking": "mask-all"});
+            checkNoSecrets(log);
+            assertEq(-1, log.find("PUBLICARG"), "mask-all: no query value is logged on DISPATCH-ERROR");
+            assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"get\": class \"root\", "
+                "args: \\[\"<masked>\", \"page\"\\]: ", log);
+        }
+        # full: the request line logs the query values (sensitive keys stay masked), but every dispatch and error
+        # args line logs only argument names, never values
         string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, {"request_query_log_masking": "full"});
-        # code (an OAuth code) is a sensitive name (qore#9192); state is not
-        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"<masked>\", "
-            "state: \"SECRET-ARG-state\"", log);
+        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\[\"code\", \"state\", \"sig\", "
+            "\"session\", \"key\", \"X-Amz-Signature\", \"cursor\", \"page\"\\]", log);
+        assertNRegex("args: .*SECRET-ARG", log,
+            "no argument value is logged in a dispatch or error args line even under full query log masking");
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"get\": class \"root\", args: "
+            "\\[\"code\", \"state\", \"sig\", \"session\", \"key\", \"X-Amz-Signature\", \"cursor\", \"page\"\\]: ",
+            log);
     }
 
     testRejectedAuthorization() {
@@ -835,9 +885,11 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     }
 
     testCustomMask() {
-        string log = run(sub (HTTPClient client) { post(client, "/root/sub"); }, NOTHING, True);
-        assertRegex("args: custom-mask:", log);
+        string log = run(sub (HTTPClient client) { post(client, "/root/sub"); }, NOTHING, True, NOTHING,
+            HttpServer::LLO_RECV_BODY);
+        assertRegex("REST DBG: body: custom-mask:", log);
         assertRegex("response body: custom-mask:", log);
+        assertRegex("args: \\[", log);
         checkNoSecrets(log);
     }
 
@@ -854,10 +906,11 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         CapturingAppender appender();
         CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
         # 4-hop path: /root/sub/sub/sub -> 3 subclass hops + 1 final dispatch
-        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub/sub/sub"); });
-        # maskData() is called once for the raw body in RestHandler::handleRequest() and once for
-        # getMaskedArgsLogString() across all 4 hops (cached after the first hop)
-        assertEq(2, rest.calls.getCount(), "multi-hop dispatch masks body and args once");
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub/sub/sub"); }, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
+        # the raw body is masked once; each argument name is masked at every dispatch hop
+        # (33 = 1 body mask + 8 argument names masked at each of the 4 dispatch lines)
+        assertEq(33, rest.calls.getCount(), "multi-hop dispatch masks the raw body once and masks every argument name at each dispatch hop");
         string log = foldl $1 + "\n" + $2, appender.messages;
         assertRegex("dispatching to subclass \"sub\"", log);
         assertRegex("dispatching method \"post\"", log);
@@ -869,11 +922,14 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         CapturingAppender appender();
         CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
         # /root/mutate/sub -> root logs original args, mutate's handleRequest() adds keys and forwards to sub
-        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/mutate/sub"); });
-        # 1 raw body + 1 original args at root + 1 mutated args at mutate (reused at sub) = 3
-        assertEq(3, rest.calls.getCount(), "mutated args invalidate cache and re-mask once");
+        serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/mutate/sub"); }, NOTHING, NOTHING,
+            HttpServer::LLO_RECV_BODY);
+        # the raw body is masked once and every argument name is masked at each dispatch hop,
+        # including the two keys the mutating hop adds; no argument values are logged (29 maskData calls on this path)
+        assertEq(29, rest.calls.getCount(), "mutated argument names are masked at each dispatch hop and no values are logged");
         string log = foldl $1 + "\n" + $2, appender.messages;
-        assertRegex("mutated-hop-arg", log);
+        assertRegex("\"added_public\", \"added_secret\"", log);
+        assertNRegex("mutated-hop-arg", log);
         assertNRegex("SECRET-REQ-mutated", log);
         testRequestPublic(log);
         checkNoSecrets(log);
@@ -882,26 +938,30 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     testMultiHopStrictQueryMaskReMasks() {
         CapturingAppender appender();
         CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
-        # GET /root/strict/sub/leaf?page=FakeQueryV9637 -> root logs under default name-masked (page visible),
-        # strict tightens cx.query_log_mask to mask-all with unchanged args -> strict/sub must re-mask page
+        # GET /root/strict/sub/leaf?page=FakeQueryV9637: the "page" argument name is masked at each dispatch hop
+        # (2 hops) and its value is never logged
         serve(rest, "^root", sub (HTTPClient client) {
             client.get("/root/strict/sub/leaf?page=FakeQueryV9637", {"Accept": "application/json"});
         });
-        # 1 at root (name-masked) + 1 at strict (mask-all, reused at sub) = 2
-        assertEq(2, rest.calls.getCount(), "tightened query_log_mask invalidates cache and re-masks once");
+        assertEq(2, rest.calls.getCount(), "dispatch argument names are masked at each hop and query values are never logged");
         list<string> strict_lines = select appender.messages, $1 =~ /\bclass "strict":|\bclass "item":/;
         assertTrue(strict_lines.size() >= 1, "strict hop log lines present");
         string strict_log = foldl $1 + "\n" + $2, strict_lines;
-        assertRegex("page: \"<masked>\"", strict_log);
+        assertRegex("\"page\"", strict_log);
         assertNRegex("FakeQueryV9637", strict_log);
     }
 
     testUnimplementedMethod() {
-        # the class has no delete method; the arguments are masked and logged only if errors are logged
+        # the class has no delete method; only argument names (never values) are logged, and only if errors are logged
+        hash<auto> args = RequestArgs + {"custom_note": "SYNTH-NONSECRET-VALUE-1955"};
+        string expected_names = "args: \\[\"username\", \"pass\", \"password\", \"token\", \"apikey\", "
+            "\"refresh_token\", \"max_tokens\", \"connections\", \"custom_note\"\\]";
+        string forbidden_values = "public-request-user|public-request-conn|public-request-url-user|4321|8765|"
+            "SYNTH-NONSECRET-VALUE-1955";
         code requests = sub (HTTPClient client) {
             hash<auto> info;
             try {
-                client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
+                client.send(make_json(args), "DELETE", "/root", {"Content-Type": "application/json",
                     "Accept": "application/json"}, False, \info);
                 fail("no error for an unimplemented method");
             } catch (hash<ExceptionInfo> ex) {
@@ -914,9 +974,218 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         assertTrue(rest.isLogErrorEnabled());
         serve(rest, "^root", requests);
         string log = foldl $1 + "\n" + $2, appender.messages;
-        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", args: \\{", log);
-        assertRegex("username: \"public-request-user\", pass: \"<masked>\"", log);
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", "
+            + expected_names, log);
+        assertNRegex(forbidden_values, log);
         checkNoSecrets(log);
+
+        # request with no arguments (NOTHING or empty hash) logs an empty list
+        foreach *string body in (NOTHING, "{}") {
+            appender = new CapturingAppender();
+            rest = countingHandler(LoggerLevel::ERROR, appender);
+            serve(rest, "^root", sub (HTTPClient client) {
+                hash<auto> info;
+                try {
+                    client.send(body, "DELETE", "/root",
+                        exists body ? {"Content-Type": "application/json", "Accept": "application/json"}
+                            : {"Accept": "application/json"},
+                        False, \info);
+                    fail("no error for an unimplemented method");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                    assertEq(405, ex.arg.status_code);
+                }
+            });
+            assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", args: \\[\\]: ",
+                foldl $1 + "\n" + $2, appender.messages);
+        }
+
+        # sensitive key name first (including 2-key requests) preserves subsequent argument names and omits all values
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({"code": "SECRET-REQ-code-1955", "page": "SYNTH-PAGE-1955"}), "DELETE",
+                    "/root", {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string pair_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", "
+            "args: \\[\"code\", \"page\"\\]: ", pair_log);
+        assertNRegex("SYNTH-PAGE-1955", pair_log);
+        checkNoSecrets(pair_log);
+
+        # credentials embedded in an argument name itself are masked, and the value is still omitted
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({"https://u:SECRET-KEY-CRED@host/p": "SYNTH-VAL-1955"}), "DELETE", "/root",
+                    {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string cred_key_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"https://<masked>@host/p\"\\]: ", cred_key_log);
+        assertNRegex("SYNTH-VAL-1955", cred_key_log);
+        checkNoSecrets(cred_key_log);
+
+        # many argument names are bounded and still omit all values
+        hash<auto> many_args = map {sprintf("arg_%04d", $1): sprintf("SYNTH-MANY-VAL-%04d", $1)}, xrange(500);
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json(many_args), "DELETE", "/root", {"Content-Type": "application/json",
+                    "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string many_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"arg_0000\", .*\"<omitted: 244 arg names>\"\\] "
+            "\\(parts of the value are omitted\\)", many_log);
+        assertNRegex("SYNTH-MANY-VAL-", many_log);
+        assertTrue(many_log.size() < 8192, sprintf("size: %d", many_log.size()));
+
+        # an oversized argument name is bounded and omits all values
+        string long_key = strmul("k", 20000);
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({long_key: "SYNTH-LONG-VAL-1955", "after": "SYNTH-AFTER-VAL-1955"}), "DELETE",
+                    "/root", {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string long_key_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"<omitted: string of 20000 bytes>\", \"<omitted: 1 arg names>\"\\] "
+            "\\(parts of the value are omitted\\)", long_key_log);
+        assertNRegex("SYNTH-LONG-VAL-1955|SYNTH-AFTER-VAL-1955", long_key_log);
+        assertTrue(long_key_log.size() < 8192, sprintf("size: %d", long_key_log.size()));
+
+        # exactly 256 argument names are all logged without omission, still omitting all values
+        hash<auto> exact256_args = map {sprintf("arg_%04d", $1): sprintf("SYNTH-256-VAL-%04d", $1)}, xrange(256);
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json(exact256_args), "DELETE", "/root", {"Content-Type": "application/json",
+                    "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string exact256_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"arg_0000\", .*\"arg_0255\"\\]: ", exact256_log);
+        assertNRegex("<omitted:|\\(parts of the value are omitted\\)|SYNTH-256-VAL-", exact256_log);
+
+        # 16384-byte limit applies cumulatively across all argument names, not per individual name
+        string k0 = "k0_" + strmul("a", 5997);
+        string k1 = "k1_" + strmul("b", 5997);
+        string k2 = "k2_" + strmul("c", 5997);
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::ERROR, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({k0: "SYNTH-CUM-0", k1: "SYNTH-CUM-1", k2: "SYNTH-CUM-2"}), "DELETE", "/root",
+                    {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string cum_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"k0_a+\", \"k1_b+\", \"<omitted: string of 6000 bytes>\"\\] "
+            "\\(parts of the value are omitted\\)", cum_log);
+        assertNRegex("k2_c|SYNTH-CUM-", cum_log);
+
+        # an argument name with invalid encoding logs only its 0-based index
+        appender = new CapturingAppender();
+        Logger badkey_logger("badkey", LoggerLevel::getLevel(LoggerLevel::ERROR));
+        badkey_logger.addAppender(appender);
+        RestHandler badkey_rest(badkey_logger);
+        badkey_rest.addClass(new InvalidKeyArgsRestClass());
+        serve(badkey_rest, "^badkey", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(NOTHING, "DELETE", "/badkey", {"Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string badkey_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"badkey\", "
+            "args: \\[\"ok\", \"<masked: invalid key 1>\"\\]: ", badkey_log);
+        assertNRegex("SYNTH-OK-1955|SYNTH-BADENC-1955", badkey_log);
+
+        # an exception thrown while building the argument-name list fails closed and keeps the 405 client answer
+        appender = new CapturingAppender();
+        Logger throw_logger("throw-mask", LoggerLevel::getLevel(LoggerLevel::ERROR));
+        throw_logger.addAppender(appender);
+        ThrowingMaskValueRestHandler throwing_rest(throw_logger);
+        throwing_rest.addClass(new RootRestClass());
+        serve(throwing_rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({"note": "SYNTH-CATCH-VAL-1955"}), "DELETE", "/root",
+                    {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string throw_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", "
+            "args: <masked: TEST-MASK-ERROR>: ", throw_log);
+        assertNRegex("SYNTH-CATCH-VAL-1955", throw_log);
+
+        # a subclass overriding only maskData() is applied to each argument name on DISPATCH-ERROR
+        appender = new CapturingAppender();
+        Logger custom_logger("custom-mask", LoggerLevel::getLevel(LoggerLevel::ERROR));
+        custom_logger.addAppender(appender);
+        CustomMaskRestHandler custom_rest(custom_logger);
+        custom_rest.addClass(new RootRestClass());
+        serve(custom_rest, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json({"note": "SYNTH-CUSTOM-VAL-1955"}), "DELETE", "/root",
+                    {"Content-Type": "application/json", "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        string custom_log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", "
+            "args: \\[\"custom-mask:note\"\\]: ", custom_log);
+        assertNRegex("SYNTH-CUSTOM-VAL-1955", custom_log);
 
         appender = new CapturingAppender();
         rest = countingHandler(LoggerLevel::FATAL, appender);
@@ -935,17 +1204,61 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         serve(own, "^root", requests);
         assertEq(1, own.messages.size());
         assertRegex("DISPATCH-ERROR: .* args: <omitted>: METHOD-DOES-NOT-EXIST$", own.messages[0]);
-        # without a logger, it gets the message with the masked arguments
+        # without a logger, it gets the message with argument names only (never values)
         own.setLogger();
         assertEq((True, False, False), (own.isLogErrorEnabled(), own.isLogDebugEnabled(), own.isLogTraceEnabled()));
         serve(own, "^root", requests);
         assertEq(2, own.messages.size());
-        assertRegex("DISPATCH-ERROR: .*username: \"public-request-user\", pass: \"<masked>\"", own.messages[1]);
+        assertRegex("DISPATCH-ERROR: .*" + expected_names, own.messages[1]);
+        assertNRegex(forbidden_values, own.messages[1]);
         checkNoSecrets(own.messages[1]);
     }
 
+    #! a credential embedded in a long argument NAME (a URL with user information) is masked whole, so no part
+    #! of the password is logged at any dispatch or error line, at any of the four argument-logging sites
+    testCredentialInArgName() {
+        # an invented password longer than the 64-character name cap; its first 10 characters must never be logged
+        string pw = "PWDLEAK001" + strmul("q", 70);
+        assertGt(64, pw.size(), "the invented password is longer than 64 characters");
+        string cred_name = "https://user:" + pw + "@creds.invalid/path";
+        string body = make_json({cred_name: True});
+
+        # DEBUG in all three dispatch contexts + ERROR (DISPATCH-ERROR via an unimplemented PUT)
+        string log = run(sub (HTTPClient client) {
+            foreach hash<auto> req in ((
+                {"m": "POST", "p": "/root"},        # direct method dispatch
+                {"m": "POST", "p": "/root/sub"},    # subclass dispatch
+                {"m": "POST", "p": "/root/other"},  # unknown subclass
+                {"m": "PUT", "p": "/root"},         # unimplemented method -> DISPATCH-ERROR
+            )) {
+                hash<auto> info;
+                try {
+                    client.send(body, req.m, req.p, {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    }, False, \info);
+                } catch (hash<ExceptionInfo> ex) {
+                    # an error response is expected for the unknown subclass and the unimplemented method
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                }
+            }
+        });
+
+        # each dispatch/error line that logs the argument names ran
+        assertRegex("dispatching method", log);
+        assertRegex("dispatching to subclass", log);
+        assertRegex("unknown subclass", log);
+        assertRegex("cannot dispatch to unimplemented method", log);
+        # the name is logged (its public host part) with the user information masked
+        assertRegex("creds.invalid", log, "the argument name is logged");
+        assertRegex("<masked>", log, "the user information in the name is masked");
+        # NO PART of the password appears: even its first 10 characters are absent.  The whole name is masked
+        # before it is logged, so the URL user information (with the password) never reaches the log
+        assertEq(-1, log.find("PWDLEAK001"), "no part of the password in the argument name is logged");
+    }
+
     testManyParts() {
-        # the log says that parts of the arguments are omitted, and the parts that are given are masked
+        # the log gives argument names only; a large value's name is logged, never its contents
         hash<auto> args = RequestArgs + {"list": map $1, xrange(1000)};
         CapturingAppender appender();
         CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
@@ -956,8 +1269,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         list<string> lines = select appender.messages, $1 =~ / args: /;
         assertEq(2, lines.size());
         foreach string line in (lines) {
-            assertRegex("\\(parts of the value are omitted\\)$", line);
-            assertRegex("args: \\{username: \"public-request-user\", pass: \"<masked>\"", line);
+            assertRegex("\"list\"", line);
+            assertRegex("args: \\[\"username\", \"pass\"", line);
             checkNoSecrets(line);
             assertTrue(line.size() < 8192, sprintf("size: %d", line.size()));
         }

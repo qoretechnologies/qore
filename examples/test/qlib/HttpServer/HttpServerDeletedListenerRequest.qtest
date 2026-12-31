@@ -547,6 +547,9 @@ class DeletingSessionHandler inherits DeletingHandler {
     }
 }
 
+#! the event that is queued before the source of the stream deletes the listener
+const string QueuedEvent = "data: queued\n\n";
+
 #! records its start and its stop, and does not end its stream
 class RecordingEventSource inherits AbstractSseEventSource {
     private {
@@ -560,6 +563,7 @@ class RecordingEventSource inherits AbstractSseEventSource {
     start(AbstractSseConnection conn) {
         handler.events.push("start");
         if (handler.step == "source start") {
+            conn.queueRawString(QueuedEvent);
             delete handler.listener;
         }
     }
@@ -844,9 +848,11 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
     }
 
     #! returns the status of the response, or "closed" if the connection was closed without one
-    private string request(HttpClientConnectionManager mgr, string url, string path = "/x") {
+    private string request(HttpClientConnectionManager mgr, string url, string path = "/x", *reference<string> body) {
         try {
-            return string(mgr.request(url, "GET", path).status_code);
+            hash<auto> resp = mgr.request(url, "GET", path);
+            body = resp.body ?? "";
+            return string(resp.status_code);
         } catch (hash<ExceptionInfo> ex) {
             return ex.err =~ /CLOSE/ ? "closed" : ex.err;
         }
@@ -1164,7 +1170,19 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
         } else {
             HttpClientConnectionManager mgr = getClient(proto);
             on_exit mgr.closeAll();
-            assertEq("closed", request(mgr, url, "/handoff"), "the connection is closed");
+            string body;
+            string status = request(mgr, url, "/handoff", \body);
+            if (step == "source start" && proto == "h2") {
+                # the stream is open, with its header sent, when its source deletes the listener: the drain that this
+                # starts ends the stream (qore#9937), before the connection is closed, as this request does not wait
+                # for its own connection; the client gets the end of the stream or of the connection first
+                assertRegex("^(200|closed)$", status, "the stream has ended");
+                if (status == "200") {
+                    assertEq(QueuedEvent, body, "a stream that ends normally has the event queued before");
+                }
+            } else {
+                assertEq("closed", status, "the connection is closed");
+            }
         }
         list<string> expected = {
             "101": ("after_send: not sent", "abandoned: HTTP-LISTENER-DELETED"),

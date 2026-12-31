@@ -241,7 +241,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             "seconds", "milliseconds", "microseconds", "get_year", "get_month", "get_day", "get_hour", "get_minute",
             "get_second", "isNull", "isNotNull", "exists", "coalesce", "nullif", "abs", "round", "floor", "ceil", "mod",
             "trim", "ltrim", "rtrim", "split", "concat", "wildcard_item", "take", "drop", "value", "template", "index",
-            "slice", "key",
+            "slice", "key", "sort_by",
             # SqlUtil
             "as", "prepend", "append", "upper", "lower", "minus", "plus", "divide", "multiply", "seq", "seq_currval",
             "over", "dense_rank", "first_value", "last_value", "ntile", "percent_rank", "rank", "row_number", "cast",

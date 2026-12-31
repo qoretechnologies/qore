@@ -30,8 +30,10 @@ public namespace TallyDataProvider {
     a time shortly before the newest one that is known, on as many pages as there are, and compares them with those
     that were seen:
     - submissions from before the start, which is the time of the first poll, are not reported.  If the first polls
-      fail, the first one that succeeds reports the submissions since the start.  This compares the clock of this host
-      with Tally's; if the provider is started again before a poll succeeded, the time of the first start is lost
+      fail, the first one that succeeds reports the submissions since the start.  The start is the time of the
+      service, if its answers give it; it is only known to the second, so it is set back by the time that the request
+      took and the full second of the \c Date header.  If the provider is started again before a poll succeeded, the
+      time of the first start is lost
     - submissions that arrive while the provider is stopped are all reported when it is started again with its
       checkpoint
     - a partial submission is reported when it is completed; with \c include_partial, it is also reported when it is
@@ -97,6 +99,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         #! How long a partial submission is looked for until it is completed; also how far the first poll looks back
         const PartialSubmissionWindow = 7D;
 
+        #! How much the first poll asks for before that, as the clock of the service can be behind the local one
+        const MaxClockDifference = 1D;
+
         #! The most submissions that are remembered; if there are more, the oldest ones are not read any more
         const MaxSeenSubmissions = 10000;
 
@@ -113,6 +118,9 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
 
         #! The time of the first poll, also if it failed; not set when all submissions from before it were read
         *date first_attempt;
+
+        #! @ref True if @ref first_attempt is the local time and not yet that of the service
+        bool attempt_is_local = False;
 
         #! Submissions up to this time are not read any more; not set before the first poll that succeeds
         *date since;
@@ -259,9 +267,20 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         date now = now_us();
         if (!exists since && !exists first_attempt) {
             first_attempt = now;
+            attempt_is_local = True;
         }
         date start = since ?? (first_attempt - PartialSubmissionWindow);
-        list<hash<auto>> submissions = fetchSubmissions(start);
+        # the look keeps the client that makes the request, whose answer gives the time
+        getServiceClockOffset();
+        list<hash<auto>> submissions = fetchSubmissions(attempt_is_local ? start - MaxClockDifference : start);
+        # the time of the service is known now
+        date offset = getServiceClockOffset();
+        now += offset;
+        if (attempt_is_local) {
+            first_attempt += offset;
+            attempt_is_local = False;
+            start = first_attempt - PartialSubmissionWindow;
+        }
 
         hash<string, date> new_completed = completed;
         hash<string, date> new_partial = partial;

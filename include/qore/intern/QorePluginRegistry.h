@@ -156,6 +156,9 @@ DLLLOCAL int qore_plugin_get_type_info(const char* module_name, uint16_t local_t
 DLLLOCAL int qore_plugin_get_llvm_codegen_info(uint32_t global_operation_id,
     QorePluginLLVMCodegenInfo& info, ExceptionSink* xsink);
 DLLLOCAL bool qore_plugin_has_registered_operations();
+//! Returns true if a module that \a pgm uses (any module if \a pgm is null) registers an operation or a lowering
+//! callback
+DLLLOCAL bool qore_plugin_program_has_operations(QoreProgram* pgm);
 
 //! Returns true if a plugin operation of a module that the Program uses can apply to operands of the given types
 //! only for some of their values (an or-nothing or a union type that includes the plugin's type; qore#5911)

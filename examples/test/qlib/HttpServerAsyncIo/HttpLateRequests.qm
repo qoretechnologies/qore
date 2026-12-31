@@ -1,0 +1,113 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of HttpServerLateRelease.qtest: sends requests to a server after the threads of the program have ended and
+# before the modules are released: the end of the program waits for the requests that run before
+
+%modern
+%allow-weak-references
+
+%requires HttpServerUtil
+
+module HttpLateRequests {
+    version = "1.0";
+    desc = "sends requests to a server when the modules are released";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    # called before that of HttpServer: those of modules that do not depend on each other are called in the order of
+    # their names
+    del = sub () {
+        LateRequestHandler::sendRequests();
+    };
+}
+
+#! Holds each request until serverMessage() gets the message of the stop of the server's controller
+public class LateRequestHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! reaches zero when the first request runs
+        Counter running(1);
+    }
+
+    private:internal {
+        Counter stopping(1);
+        Mutex lck();
+        bool released = False;
+        int requests = 0;
+
+        #! the server of the requests, by a weak reference, and its handler and clients
+        static *object server;
+        static *LateRequestHandler handler;
+        static int port;
+        static list<Socket> clients = ();
+
+        #! a hang guard only
+        const HangGuard = 60s;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int n;
+        {
+            AutoLock al(lck);
+            n = ++requests;
+        }
+        if (n == 1) {
+            running.dec();
+        }
+        if (stopping.waitForZero(HangGuard)) {
+            print("error: the server did not stop\n");
+        }
+        print(sprintf("request %d handled\n", n));
+        return makeResponse(200, "ok");
+    }
+
+    #! Called with each message that the server logs
+    serverMessage(string msg) {
+        if (msg !~ /^Async HTTP controller stopping/) {
+            return;
+        }
+        AutoLock al(lck);
+        if (!released) {
+            released = True;
+            stopping.dec();
+        }
+    }
+
+    #! Has two requests sent to a server that has one handler thread when the modules are released
+    static set(object server, int port, LateRequestHandler handler) {
+        LateRequestHandler::server := server;
+        LateRequestHandler::port = port;
+        LateRequestHandler::handler = handler;
+    }
+
+    #! Sends two requests; returns when the first one runs and the second one waits for its thread
+    static sendRequests() {
+        if (!handler) {
+            return;
+        }
+        push clients, sendRequest();
+        if (handler.running.waitForZero(HangGuard)) {
+            print("error: the first request does not run\n");
+            return;
+        }
+        push clients, sendRequest();
+        # nothing tells that a request waits; the limit is a hang guard only
+        date end = now_us() + HangGuard;
+        while (server.getHttpAsyncIo().getWaitingRequestInfo().waiting != 1) {
+            if (now_us() > end) {
+                print("error: the second request does not wait\n");
+                return;
+            }
+            usleep(5ms);
+        }
+        print("one request runs, one waits\n");
+    }
+
+    private:internal static Socket sendRequest() {
+        Socket client();
+        client.connect("127.0.0.1:" + port, HangGuard);
+        client.send("GET / HTTP/1.1\r\nHost: test\r\n\r\n");
+        return client;
+    }
+}

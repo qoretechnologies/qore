@@ -92,6 +92,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("provider hierarchy", \testProviderHierarchy());
         addTestCase("provider options", \testProviderOptions());
         addTestCase("stream error type fields", \testStreamErrorTypeFields());
+        addTestCase("failed stream observer thread start resets started state", \testFailedStreamObserverStart());
+        addTestCase("failed datagram observer thread start resets started state", \testFailedDatagramObserverStart());
         addTestCase("unary RPC via provider", \testUnaryRpc());
         addTestCase("connection data provider", \testConnectionDataProvider());
         addTestCase("connection from a configuration", \testConnectionFromConfig());
@@ -498,5 +500,35 @@ l50Xb2GWQesIt9k5jF5IOw==
         # the event type refuses an event without a description, as the provider gave it before
         assertThrows("MISSING-VALUE-ERROR", \ConnectDataProvider::ConnectStreamErrorDataType.acceptsValue(),
             {"err": Connect::CONNECT_ERROR_INTERNAL});
+    }
+
+    testFailedStreamObserverStart() {
+        ConnectStreamEventDataProvider prov("Greeter", "SayHello", Connect::CONNECT_RPC_SERVER_STREAM,
+            <ConnectDataProviderOptions>{"url": url, "codec": "invalid-test-codec", "accept_all_certs": True});
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            assertThrows("THREAD-CREATION-FAILURE", \prov.observersReady());
+        }
+        # started must have been rolled back so a retry does not raise CONNECT-OBSERVABLE-ERROR
+        prov.observersReady();
+        assertTrue(prov.waitForInactive(10s));
+        assertFalse(prov.isActive());
+    }
+
+    testFailedDatagramObserverStart() {
+        ConnectDatagramEventDataProvider prov("Greeter", "SayHello",
+            <ConnectDataProviderOptions>{"url": url, "codec": "invalid-test-codec", "accept_all_certs": True});
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            assertThrows("THREAD-CREATION-FAILURE", \prov.observersReady());
+        }
+        # started must have been rolled back so a retry does not raise CONNECT-OBSERVABLE-ERROR
+        prov.observersReady();
+        assertTrue(prov.waitForInactive(10s));
+        assertFalse(prov.isActive());
     }
 }

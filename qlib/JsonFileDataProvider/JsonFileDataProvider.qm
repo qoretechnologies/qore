@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.10
+%requires(reexport) FileLocationHandler >= 3.28
 %requires json
 %requires Util
 
@@ -34,7 +34,7 @@
 module JsonFileDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing standard JSON file read/write support and data provider integration";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -96,6 +96,10 @@ module JsonFileDataProvider {
     @ref JsonFileDataProvider::JsonFileWriteDataProvider "JsonFileWriteDataProvider".
 
     @section jsonfiledataprovider_relnotes Release Notes
+
+    @subsection jsonfiledataprovider_v1_7 JsonFileDataProvider v1.7
+    - the write provider uses @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for its output; this
+      changes nothing for its callers (<a href="https://github.com/qoretechnologies/qore/issues/10273">issue 10273</a>)
 
     @subsection jsonfiledataprovider_v1_6 JsonFileDataProvider v1.6
     - declared mutual \c exclusive_with between \c path, \c data, and \c stream on

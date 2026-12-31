@@ -79,10 +79,10 @@ public:
 };
 
 //! An interface for private data that relies on the destructor of its class
-/** The destructor of a class is not run for an object whose constructor failed (the constructor of a class derived from
-    it, for example), nor for one that could not be deserialized, and the call of a destructor can be refused.  The
-    private data of such an object is released with the object like any other, but nothing tells it that the object is
-    gone.  Private data that needs to know, because the destructor releases what it holds, or takes over references
+/** The destructor of a class is not run for an object whose constructor or \c copy() failed (that of a class derived
+    from it, for example), nor for one that could not be deserialized, and the call of a destructor can be refused.
+    The private data of such an object is released with the object like any other, but nothing tells it that the object
+    is gone.  Private data that needs to know, because the destructor releases what it holds, or takes over references
     that the members of the object hold, inherits this class beside AbstractPrivateData.
 
     The class keeps the layout of AbstractPrivateData, which has no virtual function for this, so that modules built

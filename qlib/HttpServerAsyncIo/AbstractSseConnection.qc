@@ -137,6 +137,17 @@ public class AbstractSseConnection {
         bool send_rate_ended = False;
     }
 
+    #! Raises an exception: a stream cannot be copied
+    /** A copy would have the timers and the callbacks of the original
+
+        @throw COPY-ERROR always
+
+        @since HttpServerAsyncIo 1.27
+    */
+    copy() {
+        throw "COPY-ERROR", "this object cannot be copied";
+    }
+
     #! Reports the end of the stream if it has not been reported (see @ref setEndCallback())
     /** A stream object that is destroyed can no longer be used, so its destruction is its end; this covers a stream
         whose last reference is released before its end was reported, such as while it is being closed.  The

@@ -291,12 +291,16 @@ show("private inheritance", pi.readPrivate());
     SmBase c();
     Counter done(4);
     hash<string, int> bad;
+    list<string> ran = ("", "", "", "");
     Mutex m();
     for (int t = 0; t < 4; ++t) {
+        # a closure sees the last value of a loop variable (qore#6636)
+        int tid = t;
         background sub () {
             on_exit done.dec();
+            int count = 0;
             for (int i = 0; i < 500; ++i) {
-                if (t % 2) {
+                if (tid % 2) {
                     c.setHash(i % 2 ? {"k": "a"} : {"k": "b"});
                 } else {
                     *hash<auto> h = c.exactHash();
@@ -306,11 +310,16 @@ show("private inheritance", pi.readPrivate());
                         bad{h.k ?? "NOTHING"}++;
                     }
                 }
+                ++count;
             }
+            m.lock();
+            on_exit m.unlock();
+            ran[tid] = (tid % 2 ? "w" : "r") + count;
         }();
     }
     done.waitForZero();
     show("concurrent bad reads", bad);
+    show("concurrent threads", ran);
 }
 
 show("deleted", (new SmBase()).readDeleted());

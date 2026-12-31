@@ -170,19 +170,12 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     }
 
     private:internal {
-        #! Opens the location of the \c path option with the access of the code that created the provider
-        /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
-            the code that writes opens the location then, with @ref creator_url_mode as a floor
+        #! Manages the output destination
+        /** When a provider is deserialized, @ref opts is restored before this member is initialized, so a deferred
+            helper is created capturing the deserializer's URL parse mode as its floor
         */
-        transient *code<OutputStreamWrapper()> opener;
-
-        #! The path that @ref opener opens
-        transient *string prepared_path;
-
-        #! The URL parse mode of the code that created or deserialized the provider
-        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
-        */
-        transient UrlParseMode creator_url_mode = get_url_parse_mode();
+        transient WriteProviderOutput output = WriteProviderOutput::forDeferred(boolean(opts.path.val()),
+            opts.stream);
     }
 
     #! Creates the provider from typed options
@@ -197,9 +190,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "provide one or the other, not both";
         }
         opts = options;
-        if (opts.path) {
-            prepareOutput();
-        }
+        output = new WriteProviderOutput(opts.path.val() ? opts.path : NOTHING, opts.stream, True);
     }
 
     #! Creates the provider from untyped options
@@ -214,9 +205,12 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
             throw "YAML-WRITE-OPTION-ERROR", "options `path` and `stream` are mutually exclusive; "
                 "provide one or the other, not both";
         }
-        if (opts.path) {
-            prepareOutput();
-        }
+        output = new WriteProviderOutput(opts.path.val() ? opts.path : NOTHING, opts.stream, True);
+    }
+
+    #! Copies the provider
+    copy(YamlDocumentWriteDataProvider old) {
+        output = output.copy();
     }
 
     #! Returns the provider name
@@ -286,30 +280,10 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     commit() {
         binary data = getData();
         if (opts.path) {
-            ProviderOutputStream::writeAll(prepared_path == opts.path ? opener() : openChangedPath(opts.path), data);
+            output.writeData(data, opts.path);
         } else if (opts.stream) {
-            opts.stream.write(data);
+            output.writeStream(opts.stream, data, False);
         }
-    }
-
-    #! Checks the location of the \c path option and binds the access of the code that creates the provider
-    /** The file-system policy in force is applied to a local file already now.  The parse options of the code that
-        opens the output are not checked again then: those of the creator count
-    */
-    private:internal prepareOutput() {
-        # it must have a value, or the policy is not checked
-        bool local = False;
-        opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path, \local);
-        prepared_path = opts.path;
-    }
-
-    #! Opens a path that has no prepared opener: that of a deserialized provider or a path that a derived class set
-    /** The location is read in at least the URL parse mode of the code that created or deserialized the provider
-    */
-    private:internal OutputStreamWrapper openChangedPath(string location) {
-        return call_with_url_parse_mode_floor(creator_url_mode, OutputStreamWrapper sub () {
-            return FileLocationHandler::getOutputStreamForLocation(location);
-        });
     }
 
     #! Returns the YAML content as binary data

@@ -1748,7 +1748,8 @@ void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, Exception
 /** See QoreIROpcode::IteratorCreateSource.
 
     @param kind the QoreIRIteratorSourceKind
-    @param flags the QoreIRListSelectorFlag flags of a list of indices
+    @param flags the QoreIRListSelectorFlag flags of a list of indices, or the QoreIRIteratorValueFlag flags of a
+    value
     @return the opaque iterator pointer, or nullptr if there is nothing to iterate or an exception was raised
 */
 void* qore_rt_iterator_create_source(uint64_t operand_bits, int64_t kind, int64_t flags, uint64_t first_bits,
@@ -2077,6 +2078,13 @@ double qore_rt_list_get_float_unchecked(uint64_t list_val, int64_t index);
 
 //! Get the immutable entry array when the compiler has proven list type and loop stability.
 const uint64_t* qore_rt_list_get_data_unchecked(uint64_t list_val);
+
+//! Returns the list that a loop reads through the address of its values: \a list_val, or, for a list that a weak
+//! reference designates, which another thread can change in place, a copy of it, made with the lock of the changes
+//! through weak references held and kept in \a slot (which releases the copy of an earlier run of the loop); raises
+//! MEMORY-ALLOCATION-ERROR and returns NOTHING (a list of size 0, so that the loop reads no entry) if the copy cannot
+//! be allocated
+uint64_t qore_rt_list_loop_source(uint64_t list_val, uint64_t* slot, ExceptionSink* xsink);
 
 //! Raise the type error of the assignment to the variable of a typed foreach loop if the element has another type.
 /** @param value_kind the type of the loop: 0 int, 1 float, 2 bool, 3 string
@@ -2496,6 +2504,12 @@ uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* owned_out, ExceptionSink
 */
 uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
 
+//! Loads a weak-assigned local that is the receiver of a call with arguments
+/** As qore_rt_load_local_weak_receiver(); \a owned_out is also set to 2 for a list, hash, string or other value that
+    the local holds itself, which an argument could release by an assignment of the local
+*/
+uint64_t qore_rt_load_local_weak_receiver_args(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
+
 //! Loads a weak-assigned local for a use that owns the value read
 /** \a owned_out is set to 1 when the value is returned with a reference of its own, which the caller releases: a
     value that the local holds itself or through a reference; the object of a weak reference is borrowed as
@@ -2513,6 +2527,12 @@ uint64_t qore_rt_load_local_weak_owned_aot(QoreAOTContext* ctx, int32_t idx, int
 /** @see qore_rt_load_local_weak_receiver()
 */
 uint64_t qore_rt_load_local_weak_receiver_aot(QoreAOTContext* ctx, int32_t idx, int8_t* owned_out,
+        ExceptionSink* xsink);
+
+//! Loads a weak-assigned local that is the receiver of a call with arguments through an AOT context slot
+/** @see qore_rt_load_local_weak_receiver_args()
+*/
+uint64_t qore_rt_load_local_weak_receiver_args_aot(QoreAOTContext* ctx, int32_t idx, int8_t* owned_out,
         ExceptionSink* xsink);
 
 //! Releases the receiver kept by qore_rt_load_local_weak_receiver() when its call returns
@@ -3400,6 +3420,15 @@ uint64_t qore_rt_cast_by_type_path_aot_throwing(QoreAOTContext* ctx, uint64_t in
 uint64_t qore_rt_cast_by_generic_type_path_aot(QoreAOTContext* ctx, uint64_t inner_bits, const char* type_path,
     int64_t or_nothing, ExceptionSink* xsink);
 uint64_t qore_rt_cast_by_generic_type_path_aot_throwing(QoreAOTContext* ctx, uint64_t inner_bits,
+    const char* type_path, int64_t or_nothing, ExceptionSink* xsink);
+
+//! AOT variant for the type path of a class with type arguments, also with type parameters
+/** The type is resolved once and then read from the caches of the context, except for a path with a type parameter of a
+    function or method, which is resolved for each cast
+*/
+uint64_t qore_rt_cast_by_class_type_path_aot(QoreAOTContext* ctx, uint64_t inner_bits, const char* type_path,
+    int64_t or_nothing, ExceptionSink* xsink);
+uint64_t qore_rt_cast_by_class_type_path_aot_throwing(QoreAOTContext* ctx, uint64_t inner_bits,
     const char* type_path, int64_t or_nothing, ExceptionSink* xsink);
 
 //! Switch case match: calls CaseNode::matches() which unwraps TAG_ENUM before isEqualHard()

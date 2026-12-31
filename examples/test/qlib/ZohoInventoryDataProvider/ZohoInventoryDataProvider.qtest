@@ -885,12 +885,14 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
             list<string> errors = ();
             Mutex err_lck();
             for (int i = 0; i < 10; ++i) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                int own_i = i;
                 cnt.inc();
                 background sub () {
                     on_exit cnt.dec();
                     try {
-                        string org = i % 2 ? "orgA" : "orgB";
-                        string id = sprintf("%s-%d", org, i);
+                        string org = own_i % 2 ? "orgA" : "orgB";
+                        string id = sprintf("%s-%d", org, own_i);
                         hash<auto> rec = get_item.doRequest({"organization_id": org, "item_id": id});
                         if (rec.item_id != id) {
                             err_lck.lock();
@@ -908,11 +910,15 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
             assertEq((), errors);
         }
         assertEq(10, handler.requests.size());
+        list<string> ids = ();
         foreach hash<auto> req in (handler.requests) {
-            *list<*string> m = (req.path =~ x/items\/(org[AB])-[0-9]+\?organization_id=(org[AB])$/);
-            assertEq(2, m.size(), req.path);
-            assertEq(m[0], m[1], req.path);
+            *list<*string> m = (req.path =~ x/items\/((org[AB])-[0-9]+)\?organization_id=(org[AB])$/);
+            assertEq(3, m.size(), req.path);
+            assertEq(m[1], m[2], req.path);
+            ids += m[0];
         }
+        assertEq(sort(map sprintf("%s-%d", $1 % 2 ? "orgA" : "orgB", $1), xrange(10)), sort(ids),
+            "every thread sent its own organization and item ID");
         assertEq("org0", rest.getOrganizationId());
 
         # the rate limit headers of the async response are used to wait for the rate limit reset; a provider that

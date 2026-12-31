@@ -1,0 +1,170 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file AaLateRenewal.qm test module: work of the module cleanup renews a shared login
+
+/*  AaLateRenewal.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    The module cleanup deletes the data of the user modules in the order of their names, so that of this module before
+    that of the library modules that it uses.  See SharedLoginRefusedRenewal.qtest.
+*/
+
+%modern
+
+%requires RestClient
+%requires RestClientIo
+
+module AaLateRenewal {
+    version = "1.0";
+    desc = "test module: renews a shared login at the end of the process";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! A request that has ended when it is returned: a request can be sent, and answered, while it is made
+class EndedRequestOperation inherits AbstractPollOperation<auto> {
+    private {
+        AbstractPollOperation op;
+    }
+
+    constructor(AbstractPollOperation op) {
+        self.op = op;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    string getGoal() {
+        return op.getGoal();
+    }
+
+    string getState() {
+        return op.getState();
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+        return op.getOutput();
+    }
+}
+
+public namespace AaLateRenewal {
+    #! A client whose token requests have ended when they are returned
+    public class EagerClient inherits RestClient::RestClient {
+        constructor(hash<auto> opts) : RestClient(opts, True) {
+        }
+
+        AbstractPollOperation startPollSendRecv(string method, *string path, *data body, *hash<auto> hdr,
+                *softbool stream) {
+            return new EndedRequestOperation(RestClient::RestClient::startPollSendRecv(method, path, body, hdr));
+        }
+
+        private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+            return new EagerClient(opts);
+        }
+    }
+
+    #! Renews the login of the client with an operation; returns the error, if any
+    public string sub renew(object client) {
+        try {
+            auto h = client.startOAuth2PollRefreshToken();
+            # RestClientIo returns a hash
+            AbstractPollOperation op = h.typeCode() == NT_HASH ? h.poll : h;
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 30s);
+            }
+            return "renewed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Returns a client that shares its login with a copy
+    public list<object> sub get_clients(string cls, hash<auto> opts) {
+        object client = cls == "RestClientIo"
+            ? new RestClientIo::RestClientIo(opts)
+            : new EagerClient(opts);
+        return (client, client.copyWithUrl(opts.url));
+    }
+
+    #! An operation that does not end by itself: it is canceled in the module cleanup, and its end renews the login
+    class WaitingOperation inherits AbstractPollOperation {
+        private {
+            EventNotifier notifier();
+            list<object> clients;
+        }
+
+        constructor(list<object> clients) {
+            self.clients = clients;
+        }
+
+        string getGoal() {
+            return "wait";
+        }
+
+        string getState() {
+            return "waiting";
+        }
+
+        bool goalReached() {
+            return False;
+        }
+
+        hash<SocketPollInfo> getInfo() {
+            return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+        }
+
+        *hash<SocketPollInfo> continuePoll() {
+            return getInfo();
+        }
+
+        nothing onComplete(hash<SocketPollResultInfo> result) {
+            printf("canceled: %y\nrenewal: %s\n", result.canceled.toBool(), renew(clients[0]));
+            # the refused renewal has left the login as it was
+            printf("refresh token: %s\n", clients[1].getOAuth2Options().oauth2_refresh_token ?? "none");
+            flush();
+        }
+    }
+
+    #! Submits the operation and cancels it when the module cleanup deletes it
+    class LateSubmitter {
+        private {
+            list<object> clients;
+        }
+
+        constructor(list<object> clients) {
+            self.clients = clients;
+        }
+
+        destructor() {
+            WaitingOperation op(clients);
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": op.getInfo().socket,
+                "spop": op,
+                "poll_info": op.getInfo(),
+                "to": -1,
+                "owner": "late-renewal",
+            });
+            # the work of an operation that is canceled before the cleanup's deadline can still use synchronous I/O, but
+            # it can start no new operation
+            AsyncIoController::cancelByOwner("late-renewal");
+        }
+    }
+
+    #! The data of this module
+    class LateData {
+        public {
+            static *LateSubmitter submitter;
+        }
+    }
+
+    #! Renews the login of the first client at the end of the process
+    public sub renew_at_end(list<object> clients) {
+        LateData::submitter = new LateSubmitter(clients);
+    }
+}

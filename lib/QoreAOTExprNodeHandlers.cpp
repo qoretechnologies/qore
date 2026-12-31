@@ -1913,8 +1913,10 @@ static QoreValue read_node_EN_SELF_METH_REF(AOTExprNodeReadCtx& ctx) {
 static QoreValue read_node_EN_FUNC_REF(AOTExprNodeReadCtx& ctx) {
     std::string name = readStr(ctx.ptr, ctx.end);
     readU16(ctx.ptr, ctx.end);  // 0 children
-    // a call reference (\func()), not a function call (func())
-    if (LocalFunctionCallReferenceNode* fcr = qore_aot_make_function_ref(ctx.pgm, name.c_str())) {
+    // a call reference (\func()), not a function call (func()); an explicit type argument can be a type parameter of
+    // the function that is read
+    if (LocalFunctionCallReferenceNode* fcr = qore_aot_make_function_ref(ctx.pgm, name.c_str(),
+            qore_aot_get_type_param_owner())) {
         return QoreValue(fcr);
     }
     printd(0, "AOT EXPR_TREE: cannot resolve function ref '%s'\n", name.c_str());

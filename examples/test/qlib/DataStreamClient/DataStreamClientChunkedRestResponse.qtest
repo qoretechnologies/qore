@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# A chunked response to a REST request of DataStreamClient that is no DataStream is one value, as from RestClient
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires Mime
+%requires QUnit
+%requires ../../RawAnswerServer.qm
+
+%exec-class DataStreamClientChunkedRestResponseTest
+
+#! A client with a low maximum for decompressed data
+class LimitedClient inherits DataStreamClient {
+    private {
+        int max_size;
+    }
+
+    constructor(hash<auto> opts, int max_size) : DataStreamClient(opts, True) {
+        self.max_size = max_size;
+    }
+
+    private int getMaxDecodedSize() {
+        return max_size;
+    }
+}
+
+class DataStreamClientChunkedRestResponseTest inherits QUnit::Test {
+    private {
+        #! A character with two bytes in UTF-8
+        const Character = <c599>;
+
+        const Text = (binary("p") + Character + binary("ijato")).toString("UTF-8");
+
+        const Bodies = {
+            MimeTypeJson: "{\"n\": 1, \"text\": \"" + Text + "\"}",
+            MimeTypeYaml: "n: 1\ntext: " + Text + "\n",
+        };
+
+        const Value = {"n": 1, "text": Text};
+
+        #! All encodings that ds_get_content_encode() knows
+        const Encodings = ("gzip", "deflate", "bzip2", "br", "zstd");
+
+        #! A body that is decompressed in many parts, each far below the limits of the test
+        const Large = "{\"text\": \"" + strmul("abcdefg ", 5000) + "\"}";
+        const LargeSize = Large.size();
+
+        #! What the server got from each request
+        const OneRequest = ("POST /orders",);
+    }
+
+    constructor() : Test("DataStreamClientChunkedRestResponse", "1.0", \ARGV) {
+        foreach hash<auto> i in (Bodies.pairIterator()) {
+            addTestCase(i.key + ": one chunk", \valueTest(), (i.key, i.value, NOTHING, 1));
+            addTestCase(i.key + ": several chunks", \valueTest(), (i.key, i.value, NOTHING, 3));
+            foreach string encoding in (Encodings) {
+                addTestCase(sprintf("%s: %s, one chunk", i.key, encoding), \valueTest(),
+                    (i.key, i.value, encoding, 1));
+                addTestCase(sprintf("%s: %s, several chunks", i.key, encoding), \valueTest(),
+                    (i.key, i.value, encoding, 3));
+            }
+            addTestCase(i.key + ": encoding_passthru, one chunk", \valueTest(),
+                (i.key, i.value, "gzip", 1, {"encoding_passthru": True}));
+        }
+        addTestCase("an error of the server", \errorTest());
+        addTestCase("an error of the server, gzip", \errorTest(), "gzip");
+        # the limits of the client and of the request, and the error, if any
+        foreach *string encoding in (("gzip", NOTHING)) {
+            string name = encoding ?? "not compressed";
+            *string decoded_error = encoding ? "DECOMPRESSION-LIMIT-EXCEEDED" : NOTHING;
+            foreach list<auto> i in ((
+                    ("the limit of the client", LargeSize, NOTHING, NOTHING),
+                    ("one byte above the limit of the client", LargeSize - 1, NOTHING, decoded_error),
+                    ("no limit", 0, NOTHING, NOTHING),
+                    ("the lower limit of the request", LargeSize + 1, LargeSize, NOTHING),
+                    ("one byte above the lower limit of the request", LargeSize, LargeSize - 1,
+                        "REST-RESPONSE-BODY-TOO-LARGE"),
+                    ("one byte above the limit of the client, a higher one of the request", LargeSize - 1, LargeSize,
+                        decoded_error),
+                    ("one byte above the limit of both", LargeSize - 1, LargeSize - 1,
+                        "REST-RESPONSE-BODY-TOO-LARGE"),
+                )) {
+                addTestCase(name + ": " + i[0], \limitTest(), (encoding, i[1], i[2], i[3]));
+            }
+        }
+        foreach *string encoding in (("gzip", NOTHING)) {
+            string name = (encoding ?? "not compressed") + ": ";
+            addTestCase(name + "max_response_body_size", \bodySizeTest(), (encoding, 0));
+            addTestCase(name + "one byte above max_response_body_size", \bodySizeTest(), (encoding, 1));
+        }
+        addTestCase("messages together above both limits of the client", \messagesLimitTest());
+        foreach string field in (("Content-Encoding", DataStreamContentEncoding)) {
+            string name = field + ", compressed chunks: ";
+            addTestCase(name + "the limit of the client", \chunksLimitTest(), (field, 0));
+            addTestCase(name + "one byte above the limit of the client", \chunksLimitTest(), (field, 1));
+        }
+        # HTTPClient decompresses a body in one piece, and gives the parts of the last one without a mark as chunks
+        addTestCase("Content-Encoding, not chunked, encoding_passthru: the limit of the client", \wholeLimitTest(), 0);
+        addTestCase("Content-Encoding, not chunked, encoding_passthru: one byte above the limit of the client",
+            \wholeLimitTest(), 1);
+        addTestCase("another transfer coding, compressed chunks: one byte above the limit of the client",
+            \chunksLimitTest(), ("Content-Encoding", 1, {"Transfer-Encoding": "x-test, chunked"}));
+        set_return_value(main());
+    }
+
+    #! The chunks end anywhere, also within a character
+    valueTest(string type, string text, *string encoding, int count, *hash<auto> opts) {
+        hash<auto> rv = request(200, type, encoding, split(text, encoding, count), opts);
+        assertNothing(rv.error, rv.error.err + ": " + rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+        assertEq((200, Value), (rv.response.status_code, rv.response.body));
+    }
+
+    #! The error of the server is raised, and not one about its form
+    errorTest(*string encoding) {
+        string text = "{\"err\": \"ORDER-REFUSED\", \"desc\": \"the order " + Text + " is closed\"}";
+        hash<auto> rv = request(409, MimeTypeJson, encoding, split(text, encoding, 3));
+        assertEq("ORDER-REFUSED", rv.error.err, rv.error.desc);
+        assertRegex("the order .+ is closed", rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+    }
+
+    #! The limits are for the whole body, and the request is made once
+    limitTest(*string encoding, int max_size, *int request_limit, *string err) {
+        checkLimit(request(200, MimeTypeJson, encoding, split(Large, encoding, 3), NOTHING, max_size, request_limit),
+            err);
+    }
+
+    bodySizeTest(*string encoding, int above) {
+        checkLimit(request(200, MimeTypeJson, encoding, split(Large, encoding, 3),
+            {"max_response_body_size": LargeSize - above}), above ? "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE" : NOTHING);
+    }
+
+    #! The limits are not for the messages of a stream together
+    messagesLimitTest() {
+        list<auto> values = ({"n": 1}, {"n": 2}, {"n": 3});
+        list<string> texts = map make_json($1), values;
+        hash<auto> rv = request(200, MimeTypeOctetStream, NOTHING, (map gzip($1), texts), {
+            "max_response_body_size": texts[0].size(),
+        }, texts[0].size(), NOTHING, {DataStreamContentType: MimeTypeJson, DataStreamContentEncoding: "gzip"});
+        assertNothing(rv.error, rv.error.err + ": " + rv.error.desc);
+        assertEq(OneRequest, rv.requests);
+        assertEq((200, values), (rv.response.status_code, rv.response.body));
+    }
+
+    #! The client decompresses each chunk, and not HTTPClient
+    chunksLimitTest(string field, int above, *hash<auto> fields) {
+        list<data> chunks = map gzip($1), (Large.substr(0, 15000), Large.substr(15000, 15000), Large.substr(30000));
+        *hash<auto> opts = field == "Content-Encoding" ? {"encoding_passthru": True} : NOTHING;
+        checkLimit(request(200, MimeTypeJson, NOTHING, chunks, opts, LargeSize - above, NOTHING,
+            {field: "gzip"} + fields),
+            above ? "DECOMPRESSION-LIMIT-EXCEEDED" : NOTHING);
+    }
+
+    wholeLimitTest(int above) {
+        checkLimit(request(200, MimeTypeJson, "gzip", gzip(Large), {"encoding_passthru": True}, LargeSize - above),
+            above ? "DECOMPRESSION-LIMIT-EXCEEDED" : NOTHING);
+    }
+
+    private checkLimit(hash<auto> rv, *string err) {
+        assertEq(err, rv.error.err, rv.error.desc);
+        assertEq(OneRequest, rv.requests);
+        if (!err) {
+            assertEq((200, parse_json(Large)), (rv.response.status_code, rv.response.body));
+        }
+    }
+
+    private static list<data> split(string text, *string encoding, int count) {
+        *code encode = ds_get_content_encode(encoding);
+        binary body = encode ? encode(text) : binary(text);
+        if (count == 1) {
+            return (body,);
+        }
+        # the second chunk of a body that is not compressed starts within the character
+        int pos = encoding ? 7 : max(body.find(Character) + 1, 7);
+        return (body.substr(0, pos), body.substr(pos, 3), body.substr(pos + 3));
+    }
+
+    #! Makes a request to a server that answers with the given chunks, or with a body that is not chunked
+    private static hash<auto> request(int status, string type, *string encoding, auto body,
+            *hash<auto> opts, *int max_size, *int request_limit, *hash<auto> fields) {
+        hash<auto> hdr = {"Content-Type": type} + fields;
+        if (encoding) {
+            hdr."Content-Encoding" = encoding;
+        }
+        RawAnswerServer::Server server((body.typeCode() == NT_LIST
+            ? RawAnswerServer::Server::chunkedAnswer(status, hdr, body)
+            : RawAnswerServer::Server::answer(status, hdr, body),));
+        hash<auto> client_opts = {
+            "url": server.getUrl(),
+            "timeout": 20000,
+            "protocol": "datastream",
+        } + opts;
+        DataStreamClient client = exists max_size
+            ? new LimitedClient(client_opts, max_size)
+            : new DataStreamClient(client_opts, True);
+        *hash<auto> response;
+        *hash<ExceptionInfo> error;
+        {
+            on_exit client.disconnect();
+            try {
+                response = exists request_limit
+                    ? client.doRequestWithResponseLimit("POST", "orders", {"id": 1}, request_limit)
+                    : client.restDoRequest("POST", "orders", {"id": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }
+        return {
+            "error": error,
+            "response": response,
+            "requests": server.getRequests(),
+        };
+    }
+}

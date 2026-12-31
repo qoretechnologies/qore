@@ -802,6 +802,16 @@ and `foldr` (`"string fold join"`, `QoreFoldlOperatorNode`), the streaming opera
 range selectors with negative offsets (`"negative offset range selector"`) and the evaluation of a runtime hash
 value whose members need evaluation (`"hash expression evaluation"`).
 
+A call of builtin code checks before the call, every 100 lists and hashes, while it searches its arguments for ones
+that weak references designate (`"weak reference search"`, `qore_weak_read_args()`), whether it finds one or not.  The
+search is made only once a weak reference to a list or a hash was made in the process, and it goes only into containers
+that need a scan, so arguments of plain data, in which no weak reference designates or designated a container, are
+never searched.  All arguments of a call are counted together.  If one is found, a new count starts: the search is
+repeated with the lock held, and shares this count with the search for weak references inside the arguments that hold
+one, which goes into all their containers, and with the copy (`"weak reference detach"`).  `qore_weak_read_value()`
+makes the same search for a single value outside of such calls: a store that converts its operand, the hash of a
+`context` statement, and the result of `continuePoll()`.
+
 **The AST interpreter is the reference** for every other execution mode: IR, native (JIT and tiered) and AOT code must
 check exactly where it does, with its labels, and nowhere else (issue #5641).  Their runtime helpers for expressions
 (list construction, literals, string pipelines, slice removal) therefore have no cancellation checks, and an expression
@@ -942,9 +952,10 @@ the pattern.
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
 with a cancellation point between the steps, but not before the first one.
 
-`examples/test/qore/security/sandbox-long-operations.qtest` calls every function, pseudo-method and operator that a
-sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes it
-fail, and so does a new class that has neither a row nor a decision that it needs none.
+`examples/test/qore/security/SandboxLongOperations-<part>.qtest` call every function, pseudo-method and operator that
+a sandbox allows, with shared values, long texts and nested lists.  A new function that goes on past the limit makes
+them fail, and so does a new class that has neither a row nor a decision that it needs none.  The cases and rows are in
+`SandboxLongOperations.qc` beside them.
 
 #### Loop statements in the IR and in native code
 

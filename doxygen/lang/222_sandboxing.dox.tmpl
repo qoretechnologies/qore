@@ -3739,8 +3739,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       client with the closure that the code that opened the stream took, else if the calling code may close it, and
       otherwise leaves it open to be closed when it is released
       (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>).  Only the object that took a
-      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing; the same holds
-      for \c ServerSentEventClient, \c HttpClientResponseStream, \c ServerSentEventClientWaitForMessageDataProvider and
+      closure uses it: the destructor of a copy closes nothing; the same holds for \c ServerSentEventClient,
+      \c HttpClientResponseStream, \c ServerSentEventClientWaitForMessageDataProvider and
       \c WebSocketClientWaitForMessageDataProvider, whose destructors also act on state that a copy shares.  Code
       that a sandbox restricts cannot copy these objects, and neither can the host copy one that such code created
       (\c COPY-ERROR, see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy
@@ -6524,8 +6524,10 @@ sm.setAsyncQueueLimits(max_tasks: 100, max_timers: 1000);
       @ref Qore::Program "Program" was deleted counts until it is due
     - the first timer that the code of a timer adds takes the place of this one: a timer that is always set again in its
       own code is never refused
-    - what waits for a sandbox counts in every sandbox that governs the code, and in the sandboxes whose code created
-      these; the first limit that is reached refuses it
+    - what waits for a sandbox counts in every sandbox that governs the code, in the sandboxes of the calls that the
+      code is in when it submits the task or adds the timer (as for the limit for threads), and in the sandboxes whose
+      code created these; the first limit that is reached refuses it, and the error names the limit only if it is one
+      of a sandbox that governs the code
     - the results of operations and the steps of poll operations are not limited
     - a notification about a stream that calls the code of a sandbox needs a timer of this sandbox: when the sandbox has
       as many timers as its limit allows, the code is called with the next notification, so the last data of a stream

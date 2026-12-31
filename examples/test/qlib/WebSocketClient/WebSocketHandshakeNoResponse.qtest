@@ -13,6 +13,7 @@
 %requires QUnit
 %requires WebSocketClient >= 2.16
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketHandshakeNoResponseTest
 
@@ -24,7 +25,9 @@ class ClosingServer {
     }
 
     private {
-        Socket listener();
+        # the client also tries HTTP/3 over TLS: no HTTP/3 server of another test can have the port
+        GuardedTcpListener guard();
+        Socket listener;
         Counter done(1);
         bool tls;
         bool stop = False;
@@ -32,13 +35,12 @@ class ClosingServer {
 
     constructor(bool tls) {
         self.tls = tls;
+        listener = guard.sock;
+        port = guard.port;
         if (tls) {
             listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
             listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         }
-        listener.bindINET("127.0.0.1", "0");
-        listener.listen();
-        port = listener.getSocketInfo().port;
         background run();
     }
 

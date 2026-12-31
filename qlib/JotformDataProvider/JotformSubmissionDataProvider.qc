@@ -26,6 +26,9 @@
 public namespace JotformDataProvider {
 
 #! JotForm single submission data provider
+/** @note JotForm submission updates use form-encoded POST requests that cannot clear a field to empty; passing
+    @ref nothing or @ref NULL for a field in an update raises \c JOTFORM-UPDATE-ERROR before sending any request.
+*/
 public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
     public {
         #! Provider info
@@ -201,6 +204,12 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
         @see https://api.jotform.com/docs/#post-submission-id
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        foreach hash<auto> i in (set.pairIterator()) {
+            if (!exists i.value || i.value.typeCode() == NT_NULL) {
+                throw "JOTFORM-UPDATE-ERROR", sprintf("field %y cannot be set to empty in a JotForm submission "
+                    "update", i.key);
+            }
+        }
         *DataProviderCondition cond = prepareCondition(where_cond);
         @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: updating submission %s with raw data: %y", submissionID,
             http_mask_value(set)));

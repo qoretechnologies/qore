@@ -12,6 +12,7 @@
 %requires Logger
 %requires Util
 %requires ../../TestConnectionCount.qm
+%requires ../../RefusedQuicPort.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -96,6 +97,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     constructor() : QUnit::Test("HttpClientIoAutoAlpnHttp11Test", "1.0") {
         addTestCase("auto: a server that only negotiates http/1.1 is reached over HTTP/1.1", \testAuto());
         addTestCase("h2: a server that only negotiates http/1.1 refuses the connection", \testH2());
+        addTestCase("the UDP port of the server is held: no other HTTP/3 server answers its clients",
+            \testUdpPortHeld());
         addTestCase("the alert of a refused handshake is in the socket exception", \testSocketAlert());
         foreach string api in (Apis) {
             addTestCase("auto, " + api + ": the alert gives HTTP/1.1", \testAlertFallback(), (api, False));
@@ -129,6 +132,10 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testH2() {
+        testSkip("the process module is not available");
+    }
+
+    testUdpPortHeld() {
         testSkip("the process module is not available");
     }
 
@@ -199,6 +206,16 @@ l50Xb2GWQesIt9k5jF5IOw==
             "an explicit HTTP/2 selection offers h2 only");
         assertEq({"refused": 1, "completed": 0}, server.getCounts(),
             "an explicit HTTP/2 refusal is not retried (qore#10094)");
+    }
+
+    #! an HTTP/3 server of another test with the port number of this server would answer its clients
+    testUdpPortHeld() {
+        StrictServer server = startServer();
+        on_exit server.stop();
+        hash<ExceptionInfo> ex = getException(sub () {
+            HttpClientIoAutoAlpnHttp11Test::getSilentUdp(server.port.toInt());
+        });
+        assertEq("SOCKET-BIND-ERROR", ex.err);
     }
 
     #! issue #10086: the number of a received TLS alert is in the argument of SOCKET-SSL-ERROR
@@ -408,7 +425,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     */
     private Socket bindUdp(reference<StrictServer> server) {
         for (int i = 0;; ++i) {
-            server = startServer();
+            server = startServer(False);
             on_error server.stop();
             try {
                 return HttpClientIoAutoAlpnHttp11Test::getSilentUdp(server.port.toInt());
@@ -446,12 +463,26 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     #! starts the node server that only negotiates http/1.1; skips the test if node is not available
-    private StrictServer startServer() {
+    /** @param hold_udp if True, the UDP port with the number of the server's port is held and refuses all packets, as
+        the clients also try HTTP/3 there and another test that runs at the same time could have an HTTP/3 server on it;
+        if False, the caller holds it
+    */
+    private StrictServer startServer(bool hold_udp = True) {
         string node_bin = ENV.NODE_BIN ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1")) {
             testSkip("node is not available");
         }
-        StrictServer server(node_bin, get_script_dir() + "/http11-only-tls-server.js", CertPem, KeyPem);
+        code<StrictServer(int)> start = StrictServer sub (int port) {
+            return new StrictServer(node_bin, get_script_dir() + "/http11-only-tls-server.js", CertPem, KeyPem, port);
+        };
+        StrictServer server;
+        if (hold_udp) {
+            hash<GuardedExternalServerInfo> info = RefusedQuicPort::bind_with_guarded_udp_port(start);
+            server = info.result;
+            server.udp_guard = info.udp_guard;
+        } else {
+            server = start(0);
+        }
         on_error server.stop();
         # the server must refuse a client that offers only "h2" with the no_application_protocol alert, as nginx does;
         # a node without ALPNCallback (before 18.18) completes the handshake without ALPN instead, which a client
@@ -556,6 +587,8 @@ class StrictServer {
     public {
         string port;
         string url;
+        #! holds the UDP port with the same number until the server is stopped
+        *RefusedUdpPort udp_guard;
     }
 
     private {
@@ -566,22 +599,23 @@ class StrictServer {
         TmpDir dir("http11-only-tls-");
     }
 
-    constructor(string node_bin, string script, string cert_pem, string key_pem) {
+    #! starts the server on the given TCP port, or with 0 on a port that the system chooses
+    constructor(string node_bin, string script, string cert_pem, string key_pem, int port) {
         foreach hash<auto> i in ({"cert.pem": cert_pem, "key.pem": key_pem}.pairIterator()) {
             File f();
             f.open2(dir.path + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY, 0600);
             f.write(i.value);
             f.close();
         }
-        p = new Process(node_bin, (script, dir.path + "/cert.pem", dir.path + "/key.pem"));
+        p = new Process(node_bin, (script, dir.path + "/cert.pem", dir.path + "/key.pem", string(port)));
         on_error stop();
         string line = readLine();
-        *string port = (line =~ x/READY ([0-9]+)/)[0];
-        if (!exists port) {
+        *string bound_port = (line =~ x/READY ([0-9]+)/)[0];
+        if (!exists bound_port) {
             throw "TEST-ERROR", "the node server reported no port: " + line;
         }
-        self.port = port;
-        url = "https://127.0.0.1:" + port;
+        self.port = bound_port;
+        url = "https://127.0.0.1:" + bound_port;
     }
 
     #! the TLS handshakes since the server started or resetCounts() was called
@@ -621,6 +655,9 @@ class StrictServer {
             p.terminate();
         }
         p.wait();
+        if (udp_guard) {
+            udp_guard.close();
+        }
     }
 
     private string readLine() {

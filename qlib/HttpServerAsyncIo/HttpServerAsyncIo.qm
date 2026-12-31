@@ -38,13 +38,17 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.26";
+    version = "1.27";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
     init = sub () {
         # Module initialization
+    };
+    # the controllers that are left when the program ends are stopped while the variables of the modules exist
+    del = sub () {
+        Priv::ControllerExitStops::stopAll();
     };
 }
 
@@ -295,6 +299,24 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_27 Version 1.27
+    - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run
+    - a connection is handled to its end also if no thread can be started for the \c after_send callback of its response
+    - the stream of an HTTP/3 request that the handler pool could not run is reset, so that the client does not wait
+      for a response
+    - a controller that still exists when the program ends (one that a module holds) is stopped before the modules are
+      released, so that the stop does not wait for a request that arrives meanwhile
+    - the setters of the completion context of the poll operations release the objects that they replace when all new
+      values are set
+    - a drain of the server or of a listener ends the event streams that are open, after the events that they have
+      queued, also when their event sources are still sending; before, it waited the whole drain timeout for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - an HTTP/1.1 event stream refuses an event that is queued after its end with \c SSE-CLOSED, as HTTP/2 and HTTP/3
+      streams do (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - an @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" and the object of an SSE
+      stream (@ref HttpServerAsyncIo::AbstractSseConnection "AbstractSseConnection") cannot be copied; an attempt raises
+      \c COPY-ERROR
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context
@@ -667,10 +689,11 @@ public namespace HttpServerAsyncIo {
             worker's task; when the handler pool no longer accepts tasks (the controller is stopping), it is called,
             and released, in a thread of its own.  It is not called, and is released in the thread that releases the
             controller's last reference to the result, only when the handling of the result fails with an exception
-            before its response is sent, or when the handler pool cancels the task that calls it (the pool was
-            stopped from outside the controller).  A target that returns the result keeps no reference of its
-            own to the callback, so that the release of what it captures (and the destructors that it runs) happens
-            there.
+            before its response is sent, when the handler pool cancels the task that calls it (the pool was
+            stopped from outside the controller), or when the handler pool does not take the task and no thread can
+            be started for it (a thread limit, for example), which is logged as an error.  A target that returns
+            the result keeps no reference of its own to the callback, so that the release of what it captures (and
+            the destructors that it runs) happens there.
 
             HTTP/2 and HTTP/3 responses are watched with the \c watch_response_send closure in \c header_info
             instead; see @ref HttpConnectionInfo.
@@ -733,7 +756,9 @@ public namespace HttpServerAsyncIo {
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the frame with its \c END_STREAM flag has been written to the socket) or @ref False "False" if
           it was not; it is released in that thread when the call returns, as the \c after_send callback of an
-          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send); the closure raises
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send, also for the cases when it is not
+          called); if the connection is closed already and no thread can be started for the callback, the closure
+          raises the exception of that thread, and the callback is not called; the closure raises
           \c SANDBOX-REGISTRATION-ERROR, and the callback is not called, if a process-wide registration accepted the
           server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
           handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that
@@ -750,7 +775,9 @@ public namespace HttpServerAsyncIo {
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the stream has been closed after the peer acknowledged the complete response) or @ref False "False" if
           it was not; it is released in that thread when the call returns, as the \c after_send callback of an
-          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send); the closure raises
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send, also for the cases when it is not
+          called); if the connection is closed already and no thread can be started for the callback, the closure
+          raises the exception of that thread, and the callback is not called; the closure raises
           \c SANDBOX-REGISTRATION-ERROR, and the callback is not called, if a process-wide registration accepted the
           server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
           handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that

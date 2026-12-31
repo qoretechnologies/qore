@@ -12,7 +12,7 @@
 //   certificate that it does not trust); an HTTP/1.1 connection that offers no ALPN protocols is counted when its
 //   handshake completes or fails
 // - "h2": "H2", from now on the server also negotiates "h2" (a server that later supports HTTP/2)
-// Usage: http11-only-tls-server.js <cert.pem> <key.pem>
+// Usage: http11-only-tls-server.js <cert.pem> <key.pem> [port]
 
 'use strict';
 
@@ -21,7 +21,7 @@ const http2 = require('http2');
 const readline = require('readline');
 
 if (process.argv.length < 4) {
-  console.error('Usage: http11-only-tls-server.js <cert.pem> <key.pem>');
+  console.error('Usage: http11-only-tls-server.js <cert.pem> <key.pem> [port]');
   process.exit(2);
 }
 
@@ -68,7 +68,7 @@ server.on('tlsClientError', (err) => {
   }
 });
 
-server.listen(0, '127.0.0.1', () => {
+server.listen(Number(process.argv[4] || 0), '127.0.0.1', () => {
   process.stdout.write('READY ' + server.address().port + '\n');
 });
 

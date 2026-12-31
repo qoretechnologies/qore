@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.34";
+    version = "1.35";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,17 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_35 HttpServerUtil 1.35
+    - added @ref HttpServer::HttpListenerInterface::isLogRecvBodyEnabled()
+      "HttpListenerInterface::isLogRecvBodyEnabled()" so request handlers can check whether received body text logging
+      is enabled on the listener
+    - added @ref HttpServer::HttpListenerInterface::isLogSendBodyEnabled()
+      "HttpListenerInterface::isLogSendBodyEnabled()" so request handlers can check whether sent response body text
+      logging is enabled on the listener
+    - documented what happens to the \c after_send callback of a response if no thread can be started for it, and what a
+      call that stops the server does in the \c stopc closure of a listener
+    - a @ref HttpServer::PendingRequestBody "PendingRequestBody" cannot be copied; an attempt raises \c COPY-ERROR
 
     @section httputil1_34 HttpServerUtil 1.34
     - documented how the body of a request over HTTP/2 or HTTP/3 is read in parts and how much of it can wait in memory
@@ -1671,6 +1682,11 @@ public hashdecl HttpResponseInfo {
         handler returns, and with @ref False "False" for an HTTP/2 or HTTP/3 response, whose transmission the
         server cannot observe in that case.
 
+        If the handler pool cannot take the call (the server is stopping, for example) and no thread can be started for
+        the callback (a thread limit, for example), an error is logged, and the callback is not called, or it is called
+        with @ref False "False" although the response can have been sent; what it captures can then be released in any
+        thread.
+
         @since HttpServerUtil 1.6
     */
     *code<nothing(hash<auto>, bool)> after_send;
@@ -1829,6 +1845,11 @@ public hashdecl HttpHandlerResponseInfo {
         handler returns, and with @ref False "False" for an HTTP/2 or HTTP/3 response, whose transmission the
         server cannot observe in that case.
 
+        If the handler pool cannot take the call (the server is stopping, for example) and no thread can be started for
+        the callback (a thread limit, for example), an error is logged, and the callback is not called, or it is called
+        with @ref False "False" although the response can have been sent; what it captures can then be released in any
+        thread.
+
         @since HttpServerUtil 1.6
     */
     *code<nothing(hash<auto>, bool)> after_send;
@@ -1909,7 +1930,10 @@ public hashdecl HttpListenerOptionInfo {
     #! logger interface
     *LoggerInterface logger;
 
-    #! stopc stop notification closure
+    #! stop notification closure: called with the name of the listener when the listener has stopped
+    /** A call in it that stops the server or one of its listeners starts the stop and returns without waiting for it;
+        see @ref HttpServer::HttpServer::stop() "HttpServer::stop()"
+    */
     *code stopc;
 
     #! network family
@@ -4145,6 +4169,20 @@ public class HttpListenerInterface inherits AbstractLogger {
     */
     logResponse(hash<auto> cx, hash<auto> rv) {
         # no implementation in the base class
+    }
+
+    #! Returns @ref True if received request body text logging (\c log_recv_body) is enabled on this listener
+    /** @since %HttpServerUtil 1.35
+    */
+    bool isLogRecvBodyEnabled() {
+        return False;
+    }
+
+    #! Returns @ref True if sent response body text logging (\c log_send_body) is enabled on this listener
+    /** @since %HttpServerUtil 1.35
+    */
+    bool isLogSendBodyEnabled() {
+        return False;
     }
 
     #! Removes a dedicated socket handler from the listener
@@ -8050,6 +8088,15 @@ public class PendingRequestBody {
             get_duration_milliseconds(ReadTimeout), start);
     }
 
+    #! Raises an exception: the body cannot be copied
+    /** @throw COPY-ERROR always
+
+        @since HttpServerUtil 1.35
+    */
+    copy() {
+        throw "COPY-ERROR", "this object cannot be copied";
+    }
+
     #! Releases the room of a body whose request no thread got
     destructor() {
         release();
@@ -11022,6 +11069,10 @@ public class AbstractHttpRequestHandler {
         of the server that the request came to selects (the \c query_log_mask key of the request context; without
         it, the default masking), then with @ref maskValue() and @ref maskData(), so that a value from the query is
         masked by the same rules as in the logged request target (see @ref httpserverutil_query_log_masking)
+
+        @note the returned text includes the masked argument values, not only their names; a log that must never
+        contain a request value (such as the dispatch and error logs of @ref RestHandler::RestHandler "RestHandler")
+        gives the argument names only
 
         @par Example:
         @code{.py}

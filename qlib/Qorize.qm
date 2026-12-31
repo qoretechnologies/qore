@@ -29,7 +29,7 @@
 %modern
 
 module Qorize {
-    version = "0.1.3";
+    version = "0.1.4";
     desc = "Create Qore source code from data structures";
     author = "Petr Vanek";
     url = "http://qore.org";
@@ -37,6 +37,12 @@ module Qorize {
 }
 
 /*  Version History
+    * 2026-12-31 v 0.1.4
+      + the source code gives the original values of strings, hash keys, dates, floats, special values, lists with one
+        element and empty hashes; dates have their UTC offset
+      + the generated code changes for texts with a backslash: a program that doubled backslashes itself before the
+        call must no longer do so
+
     * 2026-12-19 v 0.1.3
       + the table of the objects already written is keyed by the engine's identity of an object
         (get_object_unique_hash()), so that an object whose class declares uniqueHash() is not written as a reference
@@ -94,6 +100,10 @@ Currently it can handle only simple types:
   - list of simple types (recursive parsing supported)
   - hash of simple types (recursive parsing supported)
   - object
+
+The code gives the original value; a float has as many digits as it needs for this.  A number is written with the
+digits that give it at its own precision, but the precision of a literal follows from its digits, so the result of a
+calculation such as <tt>1n / 3n</tt> can differ from the original in its last digits.
 
 @note There is no support for private object members and overloaded constructors.  References are not considered
 
@@ -178,9 +188,9 @@ public string sub qorize(int val, string name = "var", bool newstyle = True) {
 
 @code{.py}
     string s = qorize(1.2);
-    # "float var = 1;"
+    # "float var = 1.2;"
     string s = qorize(1.2, "foo", True);
-    # "float foo = 1;"
+    # "float foo = 1.2;"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -220,10 +230,13 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 
 @code{.py}
     string s = qorize(now());
-    # "date var = 2013-08-16T14:37:05.000;"
-    string s = qorize(now(), "foo", True);
-    # "date foo = 2013-08-16T14:37:05.000;"
+    # "date var = 2013-08-16T14:37:05.000+02:00;"
+    string s = qorize(now_us(), "foo", True);
+    # "date foo = 2013-08-16T14:37:05.123456+02:00;"
 @endcode
+
+    An absolute date is written with its UTC offset, and with microseconds if it has any, otherwise with milliseconds;
+    the name of its time zone is not written.
 
     Relative date values (1D, etc.) are converted to @ref short_reldates
 
@@ -276,11 +289,11 @@ public string sub qorize(binary val, string name = "var", bool newstyle = True) 
     list l =  (True, False, now(), 12, 12.1, ( 'a', 'b'), );
     string s = qorize(l);
     # "list var =
-    #    (True,False,2013-08-16T15:06:29.000,12,12.1,
+    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
     #        ("a","b",),);"
     string s = qorize(l, "foo", True);
     # "list foo =
-    #    (True,False,2013-08-16T15:06:29.000,12,12.1,
+    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
     #        ("a","b",),);"
 @endcode
 
@@ -312,7 +325,7 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     string s = qorize(h);
     # "hash var = (
     #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000,
+    #      "key1" : 2013-08-16T15:10:30.000+02:00,
     #      "key2" : 12,
     #      "key3" : (1,2,3,),
     #      "key4" : (
@@ -323,7 +336,7 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     string s = qorize(h, "foo", True);
     # "hash foo = (
     #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000,
+    #      "key1" : 2013-08-16T15:10:30.000+02:00,
     #      "key2" : 12,
     #      "key3" : (1,2,3,),
     #      "key4" : (
@@ -381,7 +394,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     string s = qorize_named(h);
     # "hash name;
     # var."foo" = "bar";
-    # var."key1" = 2013-08-16T15:14:40.000;
+    # var."key1" = 2013-08-16T15:14:40.000+02:00;
     # var."key2" = 12;
     # var."key3"[0] = 1;
     # var."key3"[1] = 2;
@@ -391,7 +404,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     string s = qorize_named(h, "foo", True);
     # "hash foo;
     # foo."foo" = "bar";
-    # foo."key1" = 2013-08-16T15:14:40.000;
+    # foo."key1" = 2013-08-16T15:14:40.000+02:00;
     # foo."key2" = 12;
     # foo."key3"[0] = 1;
     # foo."key3"[1] = 2;
@@ -469,12 +482,8 @@ public string sub qorize_named(object val, string name = "var", bool newstyle = 
     @throw QORIZE-ERROR in case of error in code generator
 */
 public string sub qorize_named(list val, string name = "var", bool newstyle = True) {
-    string rv = QorizeHelper::checkVariableName(name, val, newstyle) + ";\n";
-    if (val) {
-        QorizeHelper qh(val, newstyle);
-        rv += qh.named(name);
-    }
-    return rv;
+    QorizeHelper qh(val, newstyle);
+    return QorizeHelper::checkVariableName(name, val, newstyle) + ";\n" + qh.named(name);
 }
 
 #! Deprecated, use qorize_named() instead
@@ -598,27 +607,56 @@ class QorizeHelper {
     }
 
     static string escape(string val) {
-        string escaped = replace(val, '"', '\"');
-        return sprintf("\"%s\"", escaped);
+        return QorizeHelper::quote(val);
+    }
+
+    # returns the string literal that has the value of the string or hash key given
+    static string quote(string val) {
+        string str = replace(replace(val, "\\", "\\\\"), "\"", "\\\"");
+        # a zero byte is written with three digits, so that a digit after it is not taken for a part of it
+        return "\"" + replace(str, "\0", "\\000") + "\"";
     }
 
     static string escape(int val) {
-        return sprintf("%d", val);
+        # the digits of the smallest integer are out of range for a literal, as the sign is no part of it
+        return val == MININT ? "MININT" : sprintf("%d", val);
     }
 
     static string escape(float val) {
-        return sprintf("%s", string(val));
+        if (val.nanp() || val.infp()) {
+            return QorizeHelper::getSpecialValue(val);
+        }
+        string str = QorizeHelper::getDecimal(val, 16);
+        # a literal without a decimal point and an exponent is an integer
+        return str =~ /[.e]/ ? str : str + ".0";
     }
 
     static string escape(number val) {
-        return sprintf("%sn", string(val));
+        return (val.nanp() || val.infp() ? QorizeHelper::getSpecialValue(val) : QorizeHelper::getDecimal(val, 100))
+            + "n";
+    }
+
+    # returns the literal of a float or number that is infinite or not a number
+    private static string getSpecialValue(auto val) {
+        return val.nanp() ? "@nan@" : (val < 0 ? "-@inf@" : "@inf@");
+    }
+
+    # returns the shortest decimal text that gives the float or number; it has an exponent if the value is below
+    # 0.00001 or has more than the given number of digits before the decimal point
+    private static string getDecimal(auto val, int max_digits) {
+        string str = val.toStringRoundTrip(True);
+        int exponent = str.split("e")[1].toInt();
+        return exponent < -5 || exponent >= max_digits ? str : val.toStringRoundTrip();
     }
 
     static string escape(date val) {
         hash info = date_info(val);
         if (!info.relative) {
-            string escaped = format_date("YYYY-MM-DDTHH:mm:SS.ms", val);
-            return sprintf("%s", escaped);
+            # microseconds are written only if there are any, and the UTC offset always: a date literal without it is
+            # a local time where the code is parsed
+            string str = format_date("YYYY-MM-DDTHH:mm:SS." + (info.microsecond % 1000 ? "us" : "ms") + "@", val);
+            # the year of a date literal has four digits and no sign
+            return info.year >= 0 && info.year <= 9999 ? str : "date(\"" + str + "\")";
         }
         else {
             #PnYnMnDTnHnMnSnu
@@ -631,7 +669,7 @@ class QorizeHelper {
             if (info.minute) ret += sprintf("%dM", info.minute);
             if (info.second) ret += sprintf("%dS", info.second);
             if (info.microsecond) ret += sprintf("%du", info.microsecond);
-            return ret;
+            return ret == "P" ? "PT0S" : ret;
         }
     }
 
@@ -690,9 +728,13 @@ class QorizeHelper {
     }
 
     private processNamed(hash val, string prefixName) {
+        if (!val) {
+            code += sprintf("%s = %s;\n", prefixName, newstyle ? "{}" : "hash()");
+            return;
+        }
         HashIterator it = val.iterator();
         while (it.next()) {
-            processNamed(it.getValue(), prefixName+".\""+it.getKey()+"\"");
+            processNamed(it.getValue(), prefixName + "." + QorizeHelper::quote(it.getKey()));
         }
     }
 
@@ -707,7 +749,7 @@ class QorizeHelper {
         if (it2 instanceof HashIterator) {
             HashIterator it = cast<HashIterator>(it2);
             while (it.next()) {
-                processNamed(it.getValue(), prefixName+".\""+it.getKey()+"\"");
+                processNamed(it.getValue(), prefixName + "." + QorizeHelper::quote(it.getKey()));
             }
         } else {
             # when a class overrides iterator() then process it as well
@@ -724,7 +766,8 @@ class QorizeHelper {
             ListIterator it = val.iterator();
             while (it.next()) {
                 auto value = it.getValue();
-                if (exists value) {
+                # an element without a value is there when a later one is set; the last one gives the list its size
+                if (exists value || it.last()) {
                     processNamed(value, prefixName + sprintf("[%d]", it.index()));
                 }
             }
@@ -768,6 +811,10 @@ class QorizeHelper {
                 }
                 process(v);
             }
+            # without a comma, one element in parentheses is no list
+            if (val.size() == 1) {
+                code += ",";
+            }
             level--;
             if (substruct) {
                 code += sprintf("\n%s", strmul(" ", level*indentation));
@@ -788,7 +835,7 @@ class QorizeHelper {
             level++;
             HashIterator it(val);
             while (it.next()) {
-                 code += sprintf("\n%s\"%s\": ", strmul(" ", level*indentation), it.getKey());
+                 code += sprintf("\n%s%s: ", strmul(" ", level*indentation), QorizeHelper::quote(it.getKey()));
                  process(it.getValue());
                  code += ",";
             }

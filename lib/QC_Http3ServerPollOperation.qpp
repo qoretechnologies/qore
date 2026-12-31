@@ -1846,7 +1846,10 @@ nothing Http3ServerPollOperation::reloadCertificate(SSLCertificate[QoreSSLCertif
     @param owner the owner identifier
 
     @throw PERMISSION-DENIED the controller or the target is an object of a class of code that may not control threads,
-    as their methods are called on other threads (see @ref sandbox_thread_callables); nothing is stored
+    as their methods are called on other threads (see @ref sandbox_thread_callables)
+
+    @note after an exception the completion context is undefined, and the operation must not be submitted: set the
+    context again or drop the operation
 */
 nothing Http3ServerPollOperation::setCompletionContext(object controller, object listener,
         *object target, string owner) [flags=NAMED_ARGS] {
@@ -1862,6 +1865,14 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
             xsink)
             || qore_check_thread_callable(tgt_arg, QDOM_THREAD_CONTROL,
                 "Http3ServerPollOperation::setCompletionContext()", xsink)) {
+        return QoreValue();
+    }
+    // the objects that are replaced are released when all new values are stored: the destructor of one of them can
+    // raise an exception, which would otherwise end this call with a part of the context stored
+    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
+    ValueHolder old_lsnr(self->getReferencedMemberNoMethod("completion_listener", xsink), xsink);
+    ValueHolder old_tgt(self->getReferencedMemberNoMethod("completion_target", xsink), xsink);
+    if (*xsink) {
         return QoreValue();
     }
     if (ctrl_arg.getType() == NT_OBJECT) {
@@ -1899,7 +1910,10 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     @param state the connection state
 
     @throw PERMISSION-DENIED the controller is an object of a class of code that may not control threads, as its
-    methods are called on other threads (see @ref sandbox_thread_callables); nothing is stored
+    methods are called on other threads (see @ref sandbox_thread_callables)
+
+    @note after an exception the completion context is undefined, and the operation must not be submitted: set the
+    context again or drop the operation
 */
 nothing Http3ServerPollOperation::setConnectionCompletionContext(object controller,
         string connection_unique_hash, string state) [flags=NAMED_ARGS] {
@@ -1908,6 +1922,11 @@ nothing Http3ServerPollOperation::setConnectionCompletionContext(object controll
     // its methods are called on the controller's threads
     if (qore_check_thread_callable(ctrl_arg, QDOM_THREAD_CONTROL,
             "Http3ServerPollOperation::setConnectionCompletionContext()", xsink)) {
+        return QoreValue();
+    }
+    // released when all new values are stored, as in setCompletionContext()
+    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
+    if (*xsink) {
         return QoreValue();
     }
     if (ctrl_arg.getType() == NT_OBJECT) {

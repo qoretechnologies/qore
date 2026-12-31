@@ -6,6 +6,7 @@
 # that the program loads later; also a logger that still works then
 
 %modern
+%allow-weak-references
 
 %requires Logger
 
@@ -51,8 +52,38 @@ public class LateReleaseCall {
     }
 }
 
+#! A stop notification of a listener that stops the server, and prints that the call returned
+public class LateReleaseNotification {
+    private:internal {
+        *object server;
+    }
+
+    setServer(object server) {
+        # weak, so that the notification does not keep the server
+        self.server := server;
+    }
+
+    stopped(string name) {
+        try {
+            server.stop();
+            print("stop() in the notification returned\n");
+        } catch (hash<ExceptionInfo> ex) {
+            print(sprintf("stop() in the notification raised %s\n", ex.err));
+        }
+    }
+}
+
 #! Prints what is logged; it is defined here, as a logger of the program or of a module loaded later is gone by then
 public class LateReleaseLogger inherits LoggerInterface {
+    private:internal {
+        *code<nothing(string)> on_message;
+    }
+
+    #! @param on_message called with each message after it was printed
+    constructor(*code<nothing(string)> on_message) {
+        self.on_message = on_message;
+    }
+
     bool isDebugEnabled() { return False; }
     bool isEnabledFor(int level) { return True; }
     bool isEnabledFor(LoggerLevel level) { return True; }
@@ -86,6 +117,10 @@ public class LateReleaseLogger inherits LoggerInterface {
     nothing logArgs(string level, string message, *softlist<auto> args) { write(message, args); }
 
     private:internal write(string message, *softlist<auto> args) {
-        print(vsprintf(message, args) + "\n");
+        string msg = vsprintf(message, args);
+        print(msg + "\n");
+        if (on_message) {
+            on_message(msg);
+        }
     }
 }

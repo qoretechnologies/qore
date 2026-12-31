@@ -57,6 +57,7 @@ public class SystemeIoDeleteTagDataProvider inherits SystemeIoDataProviderBase {
 
     #! Returns the response type
     private *AbstractDataProviderType getResponseTypeImpl() {
+        return AbstractDataProviderTypeMap."hash";
     }
 
     #! Executes the request

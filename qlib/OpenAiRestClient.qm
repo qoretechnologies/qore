@@ -36,16 +36,16 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.36
-%requires(reexport) RestClientIo >= 1.23
+%requires(reexport) RestClientIo >= 1.44
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
-%requires QoreLlmTypes >= 1.5
+%requires QoreLlmTypes >= 1.7
 %requires QoreRagTypes
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.15";
+    version = "1.16";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,10 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_16 OpenAiRestClient v1.16
+    - each physical attempt of a request is reported to the attempt callback of the request options, also a redirect or
+      a transport retry (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection OpenAiRestClientv1_15 OpenAiRestClient v1.15
     - requests that turn reasoning off use the Responses API for \c gpt-5.3-codex, which OpenAI offers only there, and
@@ -1581,11 +1585,18 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         body = strict_context.body;
         hash<auto> wire = prepareOpenAiWireRequest(body);
 
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         hash<auto> resp;
         try {
             resp = withRetry(hash<auto> sub () {
-                return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
-                    buildAuthHeader(), getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
+                        buildAuthHeader(), getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1621,15 +1632,22 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         hash<auto> body = strict_context.body;
         hash<auto> wire = prepareOpenAiWireRequest(body);
 
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         hash<auto> resp;
         try {
             resp = withRetry(hash<auto> sub () {
-                if (opts.cancellation) {
-                    return rest_client.restDoCancellableRequestTarget("POST", wire.target, wire.body,
-                        buildAuthHeader(), getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
-                }
-                return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
-                    buildAuthHeader(), getRequestTimeoutMs(opts));
+                return rest_client.withCallOptions(attempt_call_opts, hash<auto> sub () {
+                    if (opts.cancellation) {
+                        return rest_client.restDoCancellableRequestTarget("POST", wire.target, wire.body,
+                            buildAuthHeader(), getRequestTimeoutMs(opts), getRequestCancelRegistration(opts));
+                    }
+                    return rest_client.restDoRequestTargetWithTimeout("POST", wire.target, wire.body,
+                        buildAuthHeader(), getRequestTimeoutMs(opts));
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1685,12 +1703,20 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 cancel_ids += addRequestCancelHandler(opts, sub () { stream.cancel(); });
             }
             : NOTHING;
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         HttpClientStreamingIo::SseStreamReader reader;
         try {
             reader = withRetry(HttpClientStreamingIo::SseStreamReader sub () {
-                return rest_client.restSseReaderTarget("POST",
-                    wire.target, hdr, json_body,
-                    remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                return rest_client.withCallOptions(attempt_call_opts,
+                        HttpClientStreamingIo::SseStreamReader sub () {
+                    return rest_client.restSseReaderTarget("POST",
+                        wire.target, hdr, json_body,
+                        remainingStreamTimeout(getRequestTimeoutMs(opts), request_deadline), on_stream);
+                });
             }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") {
@@ -1954,9 +1980,17 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
             error_cb(ex);
             return;
         }
+        *hash<auto> attempt_call_opts = opts.transport_attempt_callback
+            ? {"attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+                opts.transport_attempt_callback(info);
+            }}
+            : NOTHING;
         startRequestAsync(op, opts, hash<QoreLlmUtils::LlmAsyncSubmission> sub (EventNotifier notifier) {
-            RestClientIo::RestFuture future = rest_client.restDoRequestAsyncTargetWithNotifier("POST", wire.target,
-                wire.body, buildAuthHeader(), getRequestTimeoutMs(opts), notifier);
+            RestClientIo::RestFuture future = rest_client.withCallOptions(attempt_call_opts,
+                    RestClientIo::RestFuture sub () {
+                return rest_client.restDoRequestAsyncTargetWithNotifier("POST", wire.target,
+                    wire.body, buildAuthHeader(), getRequestTimeoutMs(opts), notifier);
+            });
             return <QoreLlmUtils::LlmAsyncSubmission>{
                 "cancel": sub () { future.cancel(); },
                 "is_done": bool sub () { return future.isDone(); },
@@ -2014,13 +2048,20 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         }
         hash<auto!> loop_state = newStreamLoopState();
         int timeout_ms;
+        *code<nothing(hash<HttpClientIo::HttpClientAttemptInfo>)> attempt_cb = opts.transport_attempt_callback
+            ? sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { opts.transport_attempt_callback(info); }
+            : NOTHING;
         QoreLlmUtils::LlmAsyncSseRequest req(self, op, opts,
             code<nothing()> sub (QoreLlmUtils::LlmAsyncSseRequest r, int attempt) {
                 timeout_ms = getRequestTimeoutMs(opts);
                 # raises the error of a request whose deadline has passed, as the synchronous request does
                 remainingStreamTimeout(timeout_ms, request_deadline);
+                hash<auto> sse_opts = {"idle_timeout": timeout_ms, "emit_heartbeat": False};
+                if (attempt_cb) {
+                    sse_opts.attempt_callback = attempt_cb;
+                }
                 HttpClientStreamingIo::SseObservable obs = rest_client.restObserveSseTarget("POST", wire.target,
-                    wire.body, hdr, {"idle_timeout": timeout_ms, "emit_heartbeat": False});
+                    wire.body, hdr, sse_opts);
                 obs.registerObserver(new OpenAiAsyncSseObserver(r, attempt));
                 obs.observersReady();
                 return sub () { obs.stopEvents(); };

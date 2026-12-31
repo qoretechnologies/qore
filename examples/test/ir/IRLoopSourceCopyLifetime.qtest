@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes with their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation of loops that read a copy of a list
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class IRLoopSourceCopyLifetimeTest
+
+#! Counted loops over lists that a weak reference designated read every entry, in every execution mode
+/** Native code reads the entries of a counted loop over a list without an index check, from a copy of a list that a
+    weak reference designated before (qore_rt_list_loop_source()); the copy is held from the read of the size until
+    the loop has ended.  The fixture's loops are left in each way a loop ends, run nested and again in an outer loop,
+    and two loops over lists that hold an object check that the object is destroyed when its list goes out of scope.
+    The rounds of the fixture run the same code again, so that in tiered mode it runs on each tier.  The test needs no
+    hook of a debug build.
+*/
+class IRLoopSourceCopyLifetimeTest inherits QUnit::Test {
+    public {
+        const Expected = "for 12497500\nwhile 12497500\nlocal 12497500\nnested 37492500\nbreak 4950\nreturn 4950\n"
+            "throw STOP 4950\ndiv DIVISION-BY-ZERO\ncalls 37492500\nfloat 6248750.0\nobjects 4\ndestroyed weak\n"
+            "after weak block\n"
+            "count 1\ndestroyed block\nafter block\n";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/IRLoopSourceCopyLifetime/loops.q";
+        string push_fixture = get_script_dir() + "/IRLoopSourceCopyLifetime/push.q";
+        # a debug build counts the copies of containers: the push after the loop copies no list
+        string push_expected = sprintf("sum 12497500 size 5001 push copies %d\n",
+            Option::HAVE_LIBRARY_DEBUGGING ? 0 : -1);
+    }
+
+    constructor() : Test("loop source copy lifetime", "1.0", \ARGV) {
+        addTestCase("interpreted, JIT and tiered modes", \modes());
+        addTestCase("qcc executables", \compiled());
+        set_return_value(main());
+    }
+
+    modes() {
+        string env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1";
+        foreach string mode in ("ast", "ir", "jit") {
+            assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s %s -b --exec-mode=%s %s", env,
+                quote(qore_bin), mode, quote(fixture))), mode);
+            assertEq(push_expected, ExecModeHarness::run_stdout(sprintf("%s %s -b --exec-mode=%s %s", env,
+                quote(qore_bin), mode, quote(push_fixture))), mode + " push");
+        }
+        # the thresholds of the tiered CI jobs
+        assertEq(Expected, ExecModeHarness::run_stdout(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=3 "
+            "QORE_JIT_THRESHOLD=10 %s -b --exec-mode=tiered %s", quote(qore_bin), quote(fixture))), "tiered");
+        assertEq(push_expected, ExecModeHarness::run_stdout(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=3 "
+            "QORE_JIT_THRESHOLD=10 %s -b --exec-mode=tiered %s", quote(qore_bin), quote(push_fixture))),
+            "tiered push");
+        # the size of a loop's list is then not moved before the loop: its reads keep their checks
+        assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST=1 %s -b "
+            "--exec-mode=jit %s", env, quote(qore_bin), quote(fixture))), "jit without the size hoist");
+    }
+
+    compiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir dir("qore-loop-source-copy-lifetime-");
+        foreach string level in ("-O0", "-O3") {
+            foreach list<string> row in ((fixture, Expected, "loops"), (push_fixture, push_expected, "push")) {
+                string exe = sprintf("%s/%s%s", dir.path, row[2], level);
+                string what = sprintf("qcc %s %s", level, row[2]);
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s",
+                    quote(qcc_bin), level, quote(exe), quote(row[0])));
+                assertEq(0, r.rc, what + ": " + r.out);
+                r = ExecModeHarness::run_command(sprintf("%s -b", quote(exe)));
+                assertEq(0, r.rc, what + ": " + r.out);
+                assertEq("", r.stderr, what + ": " + r.out);
+                assertEq(row[1], r.stdout, what);
+            }
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+}

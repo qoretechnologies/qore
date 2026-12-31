@@ -253,15 +253,17 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
         Queue results();
         Counter done();
         for (int t = 0; t < 8; ++t) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            int own = t;
             done.inc();
             background sub() {
                 on_exit done.dec();
                 try {
                     for (int i = 0; i < 25; ++i) {
-                        list<auto> c = Cases[(i + t) % Cases.size()];
+                        list<auto> c = Cases[(i + own) % Cases.size()];
                         # alternate between values every thread uses and values unique to the request
                         if (i % 2) {
-                            string header = sprintf("x-%d-%d, br", t, i);
+                            string header = sprintf("x-%d-%d, br", own, i);
                             results.push(("expected": "br", "actual": getEncoding(header), "header": header));
                         } else {
                             results.push(("expected": c[1], "actual": getEncoding(c[0]), "header": c[0]));
@@ -275,11 +277,16 @@ class HttpServerEncodingPreferencesTest inherits QUnit::Test {
         done.waitForZero();
 
         int count = 0;
+        hash<string, bool> unique;
         while (results.size()) {
             hash<auto> r = results.get();
+            if (r.header =~ /^x-\d+-/) {
+                unique{r.header} = True;
+            }
             assertEq(r.expected, r.actual, sprintf("header %y", r.header));
             ++count;
         }
         assertEq(8 * 25, count);
+        assertEq(8 * 12, unique.size(), "each thread sent values of its own");
     }
 }

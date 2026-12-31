@@ -26,13 +26,13 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes >= 1.5
+%requires(reexport) QoreLlmTypes >= 1.7
 %requires reflection
 
 %requires json
 
 module QoreLlmUtils {
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -224,10 +224,15 @@ printf("Structured output: %s\n", result.content);
 
 hash<LlmCompletionResult> sub complete_with_failover(list<LlmBackend> backends, string system_prompt,
         string user_prompt) {
+    string correlation_id = LlmAttemptTracker::generateCorrelationId();
     *hash<ExceptionInfo> last_error;
-    foreach LlmBackend llm in (backends) {
+    for (int i = 0; i < backends.size(); ++i) {
+        LlmBackend llm = backends[i];
         try {
             return llm.complete(system_prompt, user_prompt, NOTHING, <LlmRequestOptions>{
+                "attempt_correlation_id": correlation_id,
+                "attempt_cause": i == 0 ? LlmAttemptCause::First : LlmAttemptCause::Fallback,
+                "attempt_cause_reason": i == 0 ? NOTHING : "provider_failover",
                 "telemetry_observer": <LlmTelemetryObserver>{
                     "retry_callback": sub (hash<LlmTelemetryEvent> event) {
                         printf("%s: request %d failed (HTTP %y); retrying in %d ms\n", event.provider_mode,
@@ -261,6 +266,14 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_8 QoreLlmUtils Module Version 1.8
+    - added per-physical-attempt reporting (@ref QoreLlmUtils::LlmAttemptTracker "LlmAttemptTracker",
+      @ref QoreLlmUtils::LlmAttemptTracker::recordTransportAttempt() "LlmAttemptTracker::recordTransportAttempt()",
+      and @ref QoreLlmUtils::LlmTelemetryObserver::attempt_callback "LlmTelemetryObserver::attempt_callback") across
+      synchronous, streaming, asynchronous, redirect, authentication-replay, retry, and tool-repair fallback LLM calls
+      with single-writer transport merging and a zero-listener fast path
+      (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
 
     @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7
     - @ref QoreLlmUtils::CitationValidator "CitationValidator" and

@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file FreetdsSqlUtil.qm Qore user module for working with FreeTDS SQL data
 
-/*  FreetdsSqlUtil.qm Copyright (C) 2015 - 2024 Qore Technologies, s.r.o.
+/*  FreetdsSqlUtil.qm Copyright (C) 2015 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -33,7 +33,7 @@
 %requires Util >= 3.0
 
 # the implementation is in MssqlSqlUtilBase
-%requires MssqlSqlUtilBase >= 1.7
+%requires MssqlSqlUtilBase >= 1.12
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -43,7 +43,7 @@
 # enable all warnings
 
 module FreetdsSqlUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with FreeTDS SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -91,6 +91,15 @@ module FreetdsSqlUtil {
     time zone of the connection, and the two instants of a repeated hour give the same value there.
 
     @section freetdssqlutil_relnotes Release Notes
+
+    @subsection freetdssqlutilv111 FreetdsSqlUtil v1.11
+    - @ref FreetdsSqlUtil::FreetdsTable::getSqlValueImpl() "FreetdsTable::getSqlValueImpl()" now formats ordinary date
+      values as \c cast('...' as datetime2(6)) in the program's local time zone instead of
+      \c cast('...' as datetimeoffset(6)) without an offset, so selected date literals read back as the same local
+      instant on non-UTC hosts while preserving comparisons with \c datetime, \c datetime2, \c smalldatetime, and
+      \c date columns; dates marked for \c datetimeoffset columns continue to be formatted as
+      \c cast('... Z' as datetimeoffset(6)) with their UTC offset
+
     @subsection freetdssqlutilv110 FreetdsSqlUtil v1.10
     - an object given as a value is refused with \c VALUE-ERROR
 
@@ -241,98 +250,46 @@ public class FreetdsTable inherits MssqlSqlUtilBase::MssqlTable {
         @since %FreetdsSqlUtil 1.9
     */
     list<auto> getRowBindArgs(hash<auto> row) {
-        if (!(map True, row.iterator(), FreetdsTable::hasInstant($1))) {
+        if (!(map True, row.iterator(), MssqlTable::hasInstant($1))) {
             return row.values();
         }
         Columns cols = describeForLibrary();
-        return map FreetdsTable::hasInstant($1.value) && cols.hasKey($1.key)
-            && FreetdsTable::isOffsetColumn(cols.memberGate($1.key)) && bindsInstants()
-                ? FreetdsTable::bindInstants($1.value) : $1.value, row.pairIterator();
+        return map MssqlTable::hasInstant($1.value) && cols.hasKey($1.key)
+            && MssqlTable::isOffsetColumn(cols.memberGate($1.key)) && bindsInstants()
+                ? MssqlTable::bindInstants($1.value) : $1.value, row.pairIterator();
     }
 
     #! Returns the SQL of a comparison of a \c datetimeoffset column with dates, which are bound with this type
     private *string getWhereColumnComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
             *string cprefix, string op, auto arg) {
-        if (!FreetdsTable::hasInstant(arg)) {
+        if (op == OP_IN) {
+            return MssqlTable::getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, op, arg);
+        }
+        if (!MssqlTable::hasInstant(arg)) {
             return;
         }
         *AbstractColumn col = getWhereColumnIntern(info, column_name, cprefix);
-        if (!col || !FreetdsTable::isOffsetColumn(col) || !bindsInstants()) {
+        if (!col || !MssqlTable::isOffsetColumn(col) || !bindsInstants()) {
             return;
         }
-        return info.where_operator_map{op}.code(\info, cn, FreetdsTable::bindInstants(arg));
+        return info.where_operator_map{op}.code(\info, cn, MssqlTable::bindInstants(arg));
     }
 
     #! Returns an expression whose dates are bound as \c datetimeoffset values if it has a column of this type
     private hash<DataProviderExpression> getBindExpressionImpl(hash<QueryInfo> info,
             hash<DataProviderExpression> exp) {
-        if (map True, exp.args, FreetdsTable::hasInstant($1)) {
+        if (map True, exp.args, MssqlTable::hasInstant($1)) {
             foreach auto arg in (exp.args) {
                 if (arg instanceof hash<DataProviderFieldReference>) {
                     *AbstractColumn col = getWhereColumnIntern(info, arg.field);
-                    if (col && FreetdsTable::isOffsetColumn(col) && bindsInstants()) {
-                        exp.args = map FreetdsTable::bindInstants($1), exp.args;
+                    if (col && MssqlTable::isOffsetColumn(col) && bindsInstants()) {
+                        exp.args = map MssqlTable::bindInstants($1), exp.args;
                         break;
                     }
                 }
             }
         }
         return exp;
-    }
-
-    #! Returns @ref True "True" if the value is an absolute date or a list with one
-    private:internal static bool hasInstant(auto v) {
-        if (v instanceof list<auto>) {
-            return (map True, v, $1 instanceof date && $1.absolute()) ? True : False;
-        }
-        return v instanceof date && v.absolute();
-    }
-
-    #! Returns @ref True "True" if the column stores a date with its UTC offset
-    private:internal static bool isOffsetColumn(AbstractColumn col) {
-        return col.native_type =~ /^datetimeoffset\b/i;
-    }
-
-    #! Returns the value with each absolute date in the driver's bind hash for a \c datetimeoffset value
-    private:internal static auto bindInstants(auto v) {
-        if (v instanceof list<auto>) {
-            return map FreetdsTable::bindInstants($1), v;
-        }
-        return v instanceof date && v.absolute() ? {"type": "datetimeoffset", "value": v} : v;
-    }
-
-    #! returns a string for use in SQL queries representing the DB-specific value of the argument
-    /** returns NOTHING if the type cannot be converted to an SQL string
-    */
-    private *string getSqlValueImpl(auto v) {
-        # an object has no literal, also if its class has a typeCode() method of its own
-        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
-            case NT_FLOAT:
-            case NT_INT: return v.toString();
-
-            case NT_NUMBER: return string(v);
-
-            # double any single quotes in strings
-            # issue #6586: the quotes are doubled without a regular expression, and a string whose encoding is
-            # invalid is refused
-            case NT_STRING: return AbstractSqlUtilBase::getSqlStringLiteral(v);
-
-            case NT_NULL:
-            case NT_NOTHING: return "null";
-
-            # issue #6586: T-SQL has no boolean literal; a bit value is given
-            case NT_BOOLEAN: return v ? "1" : "0";
-
-            case NT_DATE: return sprintf("cast('%s' as datetimeoffset(6))",
-                TimeZone::get().date(v).format("YYYY-MM-DD HH:mm:SS.us"));
-
-            # a date that is compared with a datetimeoffset column (see bindInstants()) is given with its UTC offset
-            case NT_HASH: {
-                if (v.type === "datetimeoffset" && v.value instanceof date) {
-                    return sprintf("cast('%s' as datetimeoffset(6))", v.value.format("YYYY-MM-DD HH:mm:SS.us Z"));
-                }
-            }
-        }
     }
 }
 }

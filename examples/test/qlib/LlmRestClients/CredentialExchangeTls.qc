@@ -42,6 +42,7 @@ class TokenEndpoint inherits AbstractHttpRequestHandler {
 
     private {
         HttpServer server;
+        *LoopbackTcpOnlyListenerGuard udp_guard;
         Mutex m();
         int hits = 0;
     }
@@ -51,8 +52,13 @@ class TokenEndpoint inherits AbstractHttpRequestHandler {
             "logger": new Logger("credential-tls", LoggerLevel::getLevelInfo()),
         });
         server.setDefaultHandler("all", self);
-        hash<auto!> opts = {"cert": new SSLCertificate(cert), "key": new SSLPrivateKey(key), "enable_h3": False};
-        url = sprintf("https://localhost:%d", add_loopback_listeners(server, opts));
+        # the clients also try HTTP/3: the UDP port is held, so that no HTTP/3 server of a test that runs at the same
+        # time answers them
+        udp_guard = new LoopbackTcpOnlyListenerGuard(server, <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(cert),
+            "key": new SSLPrivateKey(key),
+        });
+        url = sprintf("https://localhost:%d", udp_guard.port);
     }
 
     destructor() {
@@ -91,6 +97,7 @@ class CredentialEndpoint inherits AbstractHttpRequestHandler {
 
     private {
         HttpServer server;
+        *LoopbackTcpOnlyListenerGuard udp_guard;
         Mutex m();
         int hits = 0;
         #! the base URL that every request is redirected to, if any
@@ -108,11 +115,17 @@ class CredentialEndpoint inherits AbstractHttpRequestHandler {
             "logger": new Logger("credential-endpoint", LoggerLevel::getLevelInfo()),
         });
         server.setDefaultHandler("all", self);
-        hash<auto!> opts = {"enable_h3": False};
-        if (cert) {
-            opts += {"cert": new SSLCertificate(cert), "key": new SSLPrivateKey(key)};
+        if (!cert) {
+            url = sprintf("http://localhost:%d", add_loopback_listeners(server, {"enable_h3": False}));
+            return;
         }
-        url = sprintf("%s://localhost:%d", cert ? "https" : "http", add_loopback_listeners(server, opts));
+        # the clients also try HTTP/3: the UDP port is held, so that no HTTP/3 server of a test that runs at the same
+        # time answers them
+        udp_guard = new LoopbackTcpOnlyListenerGuard(server, <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(cert),
+            "key": new SSLPrivateKey(key),
+        });
+        url = sprintf("https://localhost:%d", udp_guard.port);
     }
 
     destructor() {

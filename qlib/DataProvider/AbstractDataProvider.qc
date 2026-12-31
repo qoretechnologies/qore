@@ -2599,6 +2599,18 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         */
         const string GenericApiCallRestMemberName = "rest";
 
+        #! Convention-based member name of the REST client that a watch data provider uses for its current look
+        /** A provider whose client can be replaced while it polls takes the client in
+            @ref GenericApiCallRestMemberName "rest" when a look starts, and makes all requests of the look with it.  It
+            has it in a member with this name while the look runs, and only then: the member is empty again when the
+            look has ended, also after an error.
+            @ref DataProvider::AbstractWatchDataProviderBase::getServiceClockOffset()
+            "AbstractWatchDataProviderBase::getServiceClockOffset()" takes the time of the service from this client.
+
+            @since DataProvider 3.77
+        */
+        const string ActivePollRestMemberName = "active_poll_rest";
+
         #! Convention-based connection member name used by reflective REST-client discovery
         /** Some frameworks (notably the @c TypeScriptActionInterface module in module-v8) hold an
             @c AbstractConnection in a member named @c "conn" rather than storing the REST client
@@ -3543,6 +3555,100 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         return searchRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
     }
 
+    #! Returns the exact query capabilities declared by this provider for @ref planQuery() and @ref searchQuery()
+    /** Providers that do not override @ref getQueryCapabilitiesImpl() declare no native query support and
+        \c complete_results = @ref False, preserving existing behavior unchanged.
+
+        @param query optional query being planned
+        @param query_opts optional execution options
+
+        @return the declared @ref DataProviderQueryCapabilities
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryCapabilities> getQueryCapabilities(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return getQueryCapabilitiesImpl(query, query_opts);
+    }
+
+    #! Plans a @ref DataProviderQuery without reading any records from the source
+    /** Validates query structure, expression depth/size limits, and conflicting search options, then partitions
+        clauses between source pushdown and local execution according to @ref getQueryCapabilities().
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options (conflicting options such as \c columns or
+        \c limit are refused)
+
+        @return a @ref DataProviderQueryPlan describing the steps and any refusal problems or warnings
+
+        @throw INVALID-OPERATION the data provider does not support reading
+
+        @since DataProvider 3.77
+    */
+    hash<DataProviderQueryPlan> planQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        checkRead();
+        return DataProviderQueryPlanner::plan(self, query, query_opts, search_options);
+    }
+
+    #! Executes a @ref DataProviderQuery using the exact plan produced by @ref planQuery()
+    /** If the plan is not executable, throws \c QUERY-NOT-EXECUTABLE before reading any records from the source.
+
+        @param query the typed query specification
+        @param query_opts optional execution options (local work is off by default)
+        @param search_options optional provider-specific search options
+
+        @return a record iterator yielding the query results
+
+        @throw INVALID-OPERATION the data provider does not support reading
+        @throw QUERY-NOT-EXECUTABLE the query cannot be executed under the provider's capabilities and \a query_opts
+        (the \c arg member contains \c problems from the plan)
+        @throw QUERY-LIMIT-EXCEEDED a runtime execution limit (\c max_scan_records, \c max_groups, \c max_bytes,
+        \c max_requests, or \c max_time) was exceeded
+
+        @since DataProvider 3.77
+    */
+    AbstractDataProviderRecordIterator searchQuery(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts, *hash<auto> search_options) {
+        hash<DataProviderQueryPlan> plan = planQuery(query, query_opts, search_options);
+        if (!plan.executable) {
+            list<string> descs = map sprintf("%s: %s", $1.code, $1.desc), plan.problems;
+            throw "QUERY-NOT-EXECUTABLE",
+                sprintf("query cannot be executed: %s", descs.join("; ")),
+                {"problems": plan.problems, "plan": plan};
+        }
+        if (plan.execution_spec.limit_zero) {
+            return new DataProviderQueryRecordIterator(NOTHING, plan.execution_spec);
+        }
+        return searchQueryImpl(plan);
+    }
+
+    #! Override in subclasses to declare exact native query capabilities
+    /** @note Subclasses that declare native capabilities beyond \c supports_where (such as \c supports_output,
+        \c supports_group_by, \c supports_having, \c supports_order_by, \c supports_limit, or \c supports_offset)
+        MUST also override @ref searchQueryImpl() to execute those pushed clauses natively; the base
+        @ref searchQueryImpl() forwards only \c source_where and \c search_options to @ref searchRecords().
+
+        @since DataProvider 3.77
+    */
+    private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> query_opts) {
+        return <DataProviderQueryCapabilities>{};
+    }
+
+    #! Override in subclasses to execute pushed query clauses natively
+    /** The default implementation executes any pushed @c source_where via @ref searchRecords() and wraps the
+        resulting iterator in @ref DataProviderQueryRecordIterator to run remaining clauses locally.
+
+        @since DataProvider 3.77
+    */
+    private AbstractDataProviderRecordIterator searchQueryImpl(hash<DataProviderQueryPlan> plan) {
+        hash<auto> spec = plan.execution_spec;
+        AbstractDataProviderRecordIterator src = searchRecords(spec.source_where, spec.search_options);
+        return new DataProviderQueryRecordIterator(src, spec);
+    }
+
     #! Returns an iterator for zero or more records matching the search options according to an API request
     /** @param req the request to serialize and make according to the request type
         @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
@@ -3600,7 +3706,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processSearchParameters()
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3638,7 +3746,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processFieldValues(); an empty or blank string
         for a field that does not take text is an error (\c FIELD-VALUE-ERROR) and is never converted to the field's
         type
@@ -3697,7 +3807,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the DPQL search expression
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param dpql_where the DPQL search expression string (e.g. \c '\@name == "John"')
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3725,7 +3837,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
         as a provider that overrides it can limit the records
@@ -3772,7 +3886,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processFieldValues(); an empty or blank string for a field that does not take text is an error
         (\c FIELD-VALUE-ERROR) and is never converted to the field's type
@@ -4412,7 +4528,9 @@ if (provider.supportsRequestObservation()) {
     #! Updates records asynchronously
     /** The default implementation runs updateRecords() in a background thread using Promise/Future.
 
-        @param set the hash of field data to set
+        @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond the search criteria
         @param search_options the search options
 
@@ -8484,6 +8602,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", nested.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
@@ -8591,6 +8715,75 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             type = field_type;
         }
         return type;
+    }
+
+    #! Validates nested segments of a field reference path against the known fields of a record
+    /** If the first segment is present in \a fields and the path has further segments, walks each nested segment as
+        long as the type of the current level is known and closed (a @ref hashdecl or a @ref HashDataType that declares
+        fields and has no @ref HashDataType::getDefaultOtherFieldType() "default other field type").  List types on the
+        way (including nested lists, soft lists, and or-nothing lists) are unwrapped through their element type.  If
+        the first segment is not in \a fields, or as soon as a level allows unlisted fields, is \c auto or \c any, or
+        has no known fields, validation stops and nothing is refused.
+
+        @param ref the field reference (uses \c field_path if present, otherwise splits \c field with
+        @ref getFieldPath(), which handles escaped dots such as <tt>outer.a\\.b</tt>)
+        @param fields the top-level fields of the record; if @ref nothing or empty, nothing is refused
+
+        @return an error description naming the path and level if a nested segment is unknown at a known closed level,
+        or @ref nothing if the path is valid, the first segment is not listed, or it reaches an open or untyped level
+
+        @since DataProvider 3.77
+    */
+    static *string getFieldReferencePathProblem(hash<DataProviderFieldReference> ref,
+            *hash<string, AbstractDataField> fields) {
+        if (!fields) {
+            return;
+        }
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        if (path.size() < 2) {
+            return;
+        }
+        string first = path[0];
+        *AbstractDataField field = fields{first};
+        if (!field) {
+            return;
+        }
+        AbstractDataProviderType type = field.getType();
+        string level = replace(first, ".", "\\.");
+        for (int i = 1; i < path.size(); ++i) {
+            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists); note isList() can return True for
+            # non-list or-nothing types (e.g. *hash<T>) because NOTHING is compatible with *list<auto>, so check the
+            # base type code directly
+            while (type.getBaseTypeCode() == NT_LIST) {
+                *AbstractDataProviderType elem = type.getElementType();
+                if (!elem || elem == type) {
+                    return;
+                }
+                type = elem;
+            }
+            if (!AbstractDataProvider::isClosedStructuredType(type)) {
+                return;
+            }
+            string seg = path[i];
+            *AbstractDataField next_field = type.getField(seg);
+            if (!next_field) {
+                return sprintf("Unknown field '%s' in '%s' (at level '%s')", seg, ref.field, level);
+            }
+            type = next_field.getType();
+            level += "." + replace(seg, ".", "\\.");
+        }
+    }
+
+    #! Returns @ref True if \a type has a known, closed set of fields
+    private static bool isClosedStructuredType(AbstractDataProviderType type) {
+        if (!type.hasType()) {
+            return False;
+        }
+        if (type instanceof HashDataType && cast<HashDataType>(type).getDefaultOtherFieldType()) {
+            return False;
+        }
+        *hash<string, AbstractDataField> fields = type.getFields();
+        return boolean(fields);
     }
 
     #! Verifies the type of a value given for an argument of an expression
@@ -8702,6 +8895,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
                 arg_desc = sprintf("expression %y", arg.exp);
             } else {
+                if (arg_fields && exp.exp != DP_OP_EXISTS && arg instanceof hash<DataProviderFieldReference>) {
+                    if (*string err = AbstractDataProvider::getFieldReferencePathProblem(
+                            cast<hash<DataProviderFieldReference>>(arg), arg_fields)) {
+                        throw "DATA-PROVIDER-EXPRESSION-ERROR", err;
+                    }
+                }
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
@@ -9376,8 +9575,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         the converted value would select other records
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
-        that the values are valid for the comparison or set operation; hash values are assumed to be provider-
-        specific comparison or set operations and should be processed by the provider-specific method
+        that the values are valid for the comparison or set operation; for set operations (\a condition is @ref False),
+        a key with @ref nothing is validated without substituting the field's default value; hash values are assumed to
+        be provider-specific comparison or set operations and should be processed by the provider-specific method
     */
     private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, bool condition = False) {
         if (!h) {
@@ -9403,8 +9603,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
-            auto val = rec{i.key}.acceptsValue(i.value);
-            rv{i.key} = condition ? AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val) : val;
+            if (condition) {
+                auto val = rec{i.key}.acceptsValue(i.value);
+                rv{i.key} = AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val);
+            } else {
+                rv{i.key} = rec{i.key}.acceptsValueWithoutDefault(i.value);
+            }
         }
         return rv;
     }
@@ -10431,7 +10635,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @note
         - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.  Only an error that ends the
+          calling code is raised: the thread was cancelled, the %Program was stopped, or a limit was reached.
         - This method is also called for restricted code that the host lent the provider to; the value that it returns
           is used for the generic API call child only and is not given to that code
 
@@ -10445,6 +10650,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 return val;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # ignore; fall through to the connection-member fallback
         }
 
@@ -10476,6 +10684,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;

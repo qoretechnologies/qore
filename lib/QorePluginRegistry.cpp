@@ -1711,6 +1711,33 @@ bool qore_plugin_has_registered_operations() {
     return plugin_operations_published.load(std::memory_order_acquire);
 }
 
+bool qore_plugin_program_has_operations(QoreProgram* pgm) {
+    if (!qore_plugin_has_registered_operations()) {
+        return false;
+    }
+    ExceptionSink xsink;
+    std::set<std::string> active_modules;
+    if (pgm) {
+        active_modules = getActivePluginModuleSet(pgm, &xsink);
+        if (xsink) {
+            // the answer that keeps the code that the operations can need
+            xsink.clear();
+            return true;
+        }
+    }
+    std::lock_guard<std::mutex> lock(plugin_registry_mutex);
+    for (const auto& module_pair : plugin_modules) {
+        const RegisteredPluginModule& module = module_pair.second;
+        if (pgm && active_modules.find(module.module_name) == active_modules.end()) {
+            continue;
+        }
+        if (!module.operations.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int qore_plugin_get_lowering_infos(QoreProgram* pgm, qore_type_t node_type,
         std::vector<QorePluginLoweringInfo>& infos, ExceptionSink* xsink) {
     infos.clear();

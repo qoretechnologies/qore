@@ -251,6 +251,11 @@
     the new object normally, running its destructor when no other reference remains; AST execution previously skipped
     the destructor in this case.
 
+    @par No Destructor Call After a Failed copy()
+    The destructor of an object whose \c copy() failed is no longer called; its members are released.  Give back what the
+    \c copy() method, or that of a base class, acquired before the exception in the method (see
+    @ref copy_failure "Exceptions in copy() Methods").
+
     @par A Return in a try Statement in a Handler Replaces the Return Value
     A @ref return "return" in a @ref try "try statement" in the code of an @ref on_exit "on_exit",
     @ref on_success "on_success" or @ref on_error "on_error" statement replaces the value of the return that left the
@@ -1261,6 +1266,11 @@
     @ref Qore::Socket::setHttpFieldsAtTopLevel() "Socket::setHttpFieldsAtTopLevel()" and
     @ref HttpUtil::http_get_field() "http_get_field()"; issues #6761, #6811, #6851, #6869).
 
+    @par RestClient::setOAuth2Options() Sets Every Option That Is Given
+    @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" also sets the options that it
+    ignored before, such as \c oauth2_scopes and \c oauth2_auto_refresh: do not pass an option that is not to change
+    (see @ref restclientv2_58 "RestClient v2.58"); a user name given alone keeps the password that the client has.
+
     @par RestClient Requires the HTTP Fields at the Top Level of a Response
     @ref restclientintro "RestClient" and the clients built on it raise \c RESTCLIENT-ERROR for the HTTPClient option
     \c http_fields_at_top_level set to @ref False, as they read the fields of a response at its top level (see
@@ -1413,6 +1423,12 @@
 
     @section porting_3_0_http_server HTTP Servers and Handlers
 
+    @par The Logs of HTTP Servers and REST Handlers Give Sizes and Names, Not Values
+    @ref HttpServer::HttpServer "HttpServer" logs a received body by its size, content type and content encoding; its
+    text, and at \c DEBUG that of an error of its parsing, is logged if @ref HttpServer::LLO_RECV_BODY "LLO_RECV_BODY"
+    (\c log_recv_body) is enabled.  The dispatch messages of @ref RestHandler::RestHandler "RestHandler" give the masked
+    names of the arguments (see @ref http1_45 "HttpServer 1.45" and @ref rh_1_33 "RestHandler 1.33").
+
     @par HTTP Handlers Get an Object of Their Listener's Interface, Not the Listener
     The handlers of an HTTP server get an object with only the methods of
     @ref HttpServer::HttpListenerInterface "HttpListenerInterface" for the listener of their request, one per listener,
@@ -1429,6 +1445,11 @@
     handler's \c 101 response is answered with \c 500 (see @ref httpserver_handler_socket "The Socket of a Request" and
     @ref websockethandler_v2_8 "WebSocketHandler 2.8"; <a
     href="https://github.com/qoretechnologies/qore/issues/7476">issue 7476</a>).
+
+    @par HttpServer Calls in Code of a Stop Do Not Wait for Other Stops
+    In a stop notification, a dedicated handler's \c stop(), or \c listenerStarted(), the calls that stop the server or
+    a listener start the stop and return, and \c waitStop() raises an exception; see
+    @ref HttpServer::HttpServer::stop() "HttpServer::stop()".
 
     @par HttpServer Limits the Request Bodies That It Buffers to 256 MiB by Default
     A request body that @ref HttpServer::HttpServer "HttpServer" reads into memory and that is larger than

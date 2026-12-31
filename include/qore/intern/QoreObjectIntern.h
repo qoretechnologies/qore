@@ -1456,7 +1456,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! A constructor failed. Even if it published self, deletion must skip the whole destructor chain (#9100).
+    //! A constructor or a copy method failed. Even if it published self, deletion must skip the whole destructor chain
+    //! (#9100): a copy has the members of its source until its copy methods have ended
     std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
@@ -3364,7 +3365,8 @@ public:
 
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
-        construction did not make; a copy whose members could not be copied can have no member hash (qore#8772)
+        construction did not make, or, for a copy whose copy methods did not end, members that belong to its source; a
+        copy whose members could not be copied can have no member hash (qore#8772)
     */
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
         // Another owner of self can perform the eventual deletion, including an explicit delete.

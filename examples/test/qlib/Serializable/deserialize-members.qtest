@@ -22,6 +22,10 @@
     it appears in the list if its access changes.  The library ignores transient members in the data of a class
     without a \c deserializeMembers() method.
 
+    A class can name the listed transient members in a constant for its method: all of them in \c TransientMembers,
+    which the method leaves out, or none of them in \c SerializedMembers, which are the only members that it takes; both
+    are checked.
+
     The test only looks at the declarations; it serializes nothing.  It covers only the modules in \c qlib.
 
     Run the test with \c QORE_DESERIALIZE_MEMBERS_UPDATE=1 to rewrite the list from the classes.
@@ -77,6 +81,7 @@ public class DeserializeMembersTest inherits QUnit::Test {
 
         hash<string, string> lines = {};
         int count = 0;
+        list<string> with_constant = ();
         foreach Class cls in (DeserializeMembersTest::getClasses(Namespace::forName("::"))) {
             # Serializable itself declares both methods, to document them
             if (cls.getPathName() =~ /^(::)?Qore::Serializable$/) {
@@ -93,12 +98,31 @@ public class DeserializeMembersTest inherits QUnit::Test {
                 map names{$1.getName()} = True, c.getMembers(), $1.isTransient()
                     && (c.getPathName() == cls.getPathName() || $1.getAccessModifierString() != "private:internal");
             }
+            # a deserializeMembers() method that leaves out the members of a constant "TransientMembers" names all of
+            # them there, and one that takes the members of a constant "SerializedMembers" names none of them, so that a
+            # new transient member is not taken from the data
+            foreach ClassConstant constant in (cls.getConstants()) {
+                switch (constant.getName()) {
+                    case "TransientMembers":
+                        assertEq(sort(keys names), sort(constant.getValue()), cls.getPathName() + "::TransientMembers");
+                        push with_constant, constant.getName();
+                        break;
+                    case "SerializedMembers":
+                        assertEq((), (select constant.getValue(), names{$1}),
+                            cls.getPathName() + "::SerializedMembers");
+                        push with_constant, constant.getName();
+                        break;
+                }
+            }
             lines{cls.getPathName()} = (foldl $1 + " " + $2, (cls.getPathName(),
                 "(" + (foldl $1 + ", " + $2, sort(methods)) + "):") + sort(keys names));
         }
         list<string> current = sort(lines.values());
         # each method in the sources was found, so no class is missing
         assertEq((foldl $1 + $2, modules.values()), count, "a loaded class for each method in the sources");
+        # AbstractConnection has the first of these constants and AbstractSqlUtilBase the second one
+        assertTrue(inlist("TransientMembers", with_constant), "TransientMembers was found");
+        assertTrue(inlist("SerializedMembers", with_constant), "SerializedMembers was found");
 
         string path = get_script_dir() + "/" + ListFile;
         if (ENV.QORE_DESERIALIZE_MEMBERS_UPDATE) {

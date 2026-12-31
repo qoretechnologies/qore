@@ -1954,12 +1954,17 @@ class RestClientIoTest inherits QUnit::Test {
         # Launch 5 threads concurrently — only 1 should refresh
         Counter cnt(5);
         *hash<ExceptionInfo> bg_ex;
+        list<string> seen_paths = ();
         Mutex ex_mtx();
         for (int i = 0; i < 5; ++i) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            int own_i = i;
             background sub () {
                 on_exit cnt.dec();
                 try {
-                    rest.restGet(sprintf("/api/item/%d", i));
+                    hash<RestClient::RestResponseInfo> resp = rest.restGet(sprintf("/api/item/%d", own_i));
+                    AutoLock al(ex_mtx);
+                    seen_paths += sprintf("%d:%s", resp.status_code, resp.body.path);
                 } catch (hash<ExceptionInfo> ex) {
                     AutoLock al(ex_mtx);
                     if (!bg_ex) {
@@ -1973,6 +1978,8 @@ class RestClientIoTest inherits QUnit::Test {
         if (bg_ex) {
             throw bg_ex.err, bg_ex.desc;
         }
+        assertEq((map sprintf("200:api/item/%d", $1), xrange(5)), sort(seen_paths),
+            "every thread completed its own request");
         # Only 1 token refresh request should have hit the server
         assertEq(1, token_handler.getRequestCount(), "only 1 refresh request");
         assertEq("concurrent-refreshed-token", rest.getToken());
@@ -4167,7 +4174,7 @@ class RestClientIoTest inherits QUnit::Test {
     }
 
     testOptionPkceInvalid() {
-        assertThrows("RESTCLIENTIO-OPTION-ERROR", "invalid oauth2_pkce option value",
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "Invalid 'oauth2_pkce' option value",
             sub () { createClient({"oauth2_pkce": "not-a-real-method"}); });
     }
 

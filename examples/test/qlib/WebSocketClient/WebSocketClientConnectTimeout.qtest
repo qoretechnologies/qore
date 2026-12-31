@@ -729,22 +729,34 @@ string sub setCreationClaimedHook() {
             f.write(i.value);
             f.close();
         }
-        Process p(node_bin, (get_script_dir() + "/http2-silent-connect-server.js", dir.path + "/cert.pem",
-            dir.path + "/key.pem"));
-        on_exit {
+        # the client also tries HTTP/3: the UDP port is held, so that no HTTP/3 server of a test that runs at the same
+        # time answers it
+        *Process p;
+        string line;
+        on_exit if (p) {
             if (p.running()) {
                 p.terminate();
             }
             p.wait();
         }
-        string line = "";
-        while (line !~ /\n/) {
-            *string s = p.readStdout(1024, 60s);
-            if (!exists s) {
-                throw "TEST-ERROR", sprintf("the node server did not start: %s", p.readStderr(4096, 0) ?? "");
+        hash<GuardedExternalServerInfo> info = RefusedQuicPort::bind_with_guarded_udp_port(nothing sub (int port) {
+            p = new Process(node_bin, (get_script_dir() + "/http2-silent-connect-server.js",
+                dir.path + "/cert.pem", dir.path + "/key.pem", string(port)));
+            line = "";
+            while (line !~ /\n/) {
+                *string s = p.readStdout(1024, 60s);
+                if (!exists s) {
+                    # the process has ended or gives no answer: another number is tried if its TCP port is in use
+                    if (p.running()) {
+                        p.terminate();
+                    }
+                    p.wait();
+                    throw "TEST-ERROR", sprintf("the node server did not start: %s", p.readStderr(4096, 0) ?? "");
+                }
+                line += s;
             }
-            line += s;
-        }
+        });
+        on_exit info.udp_guard.close();
         *string node_port = (line =~ x/READY ([0-9]+)/)[0];
         if (!exists node_port) {
             throw "TEST-ERROR", "the node server reported no port: " + line;

@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.26";
+    version = "2.27";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_27 RestSchemaValidator v2.27
+    - @ref RestSchemaValidator::AbstractRestSchemaValidator::parseRequest() "parseRequest()" takes a \c Content-Type
+      value that is a list of equal values in the header hash as one value, and an empty list as a missing header; a
+      list of differing values in the header hash is refused with \c DESERIALIZATION-ERROR
 
     @subsection restschemavalidator_2_26 RestSchemaValidator v2.26
     - added @ref RestSchemaValidator::RestSchemaPathParams "RestSchemaPathParams" for shared open path parameter
@@ -7547,7 +7552,44 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         */
         hash<RestRequestServerInfo> parseRequest(string method, string path, *data http_body,
                 reference<hash<auto>> headers) {
+            # the Content-Type value in the header hash can be a list, but validators read it as a single string;
+            # collapse it (an empty list is treated as missing) before validating
+            AbstractRestSchemaValidator::collapseRequestContentType(\headers);
             return parseRequestImpl(method, path, http_body, \headers);
+        }
+
+        #! Collapses a \c Content-Type value that is a list in the header hash into a single value
+        /** The \c Content-Type value in the header hash can be a list, but validators read it as a single
+            string.  An empty list is treated as a missing header (removed); a list whose values are all equal is
+            collapsed to the single value; a list of differing values is refused with \c DESERIALIZATION-ERROR.
+
+            @param hdr a reference to the request header hash, modified in place
+
+            @throw DESERIALIZATION-ERROR the header hash has a list of differing \c Content-Type values
+
+            @since %RestSchemaValidator 2.27
+        */
+        private:internal static collapseRequestContentType(reference<hash<auto>> hdr) {
+            foreach string k in (keys hdr) {
+                if (k.lwr() != "content-type" || hdr{k}.typeCode() != NT_LIST) {
+                    continue;
+                }
+                list<auto> vals = hdr{k};
+                if (!vals) {
+                    # an empty list is treated as a missing Content-Type header, not an error
+                    remove hdr{k};
+                    continue;
+                }
+                hash<auto> seen = {};
+                foreach auto v in (vals) {
+                    seen{sprintf("%y", v)} = True;
+                }
+                if (seen.size() > 1) {
+                    throw "DESERIALIZATION-ERROR", sprintf("the request has %d differing %s headers; a single "
+                        + "Content-Type header is required", vals.size(), k);
+                }
+                hdr{k} = vals[0];
+            }
         }
 
         #! Processes a REST response with a serialized message body

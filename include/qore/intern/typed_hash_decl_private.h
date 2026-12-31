@@ -125,6 +125,12 @@ public:
 
     DLLLOCAL HashDeclMemberInfo* instantiate(const QoreTypeInfo* receiver_type_info) const;
 
+    //! returns true if the type or the default value of the member is still as it was parsed
+    /** So for a member declared in source until parseInit() is called; the default value can then be a node that cannot
+        be evaluated and does not say so (the name of a constant)
+    */
+    DLLLOCAL bool isParsePending() const;
+
     //! sets the default value of a member that was added without it, which it takes over
     /** used for the expression default values of the members of a hashdecl deserialized from an AOT binary, which are
         read after the members are added (qore#7493)
@@ -424,10 +430,17 @@ public:
 
     DLLLOCAL int parseInit();
 
-    //! returns true if parseInit() found an error, also when it was called before (it then returns 0)
-    DLLLOCAL bool parseInitFailed() const {
-        return parse_init_failed;
-    }
+    //! Initializes a hashdecl of an AOT binary once the parents of all hashdecls are set
+    /** The commit of a source that is compiled against the binary, or a parameterized form made from the hashdecl, can
+        have initialized it before its parent had a parent itself: the check for members that a parent has as well is
+        made again then.
+
+        @return 0 if there was no error, also in an initialization before this call, -1 if there was one
+    */
+    DLLLOCAL int parseInitLoaded();
+
+    //! raises a parse error for each member that a parent has as well; returns -1 if there is one, 0 if not
+    DLLLOCAL int parseCheckShadowedMembers() const;
 
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
@@ -688,6 +701,9 @@ public:
     DLLLOCAL const TypedHashDecl* makeParameterizedHashDecl(
             const std::vector<const QoreTypeInfo*>& args) const;
 
+    //! Sets the parent and the members of a declaration for type arguments from those of its generic hashdecl
+    DLLLOCAL void instantiateMembers(const typed_hash_decl_private& base);
+
     //! Returns the type of the declaration for the type arguments, or a type that accepts no value if the stack is used
     DLLLOCAL const QoreTypeInfo* getParameterizedTypeInfo(const std::vector<const QoreTypeInfo*>& args,
             bool or_nothing = false) const {
@@ -924,6 +940,53 @@ public:
             }
         }
     }
+
+    //! The state of the members of a hashdecl that the loader of an AOT binary creates
+    enum class LoadState : uint8_t {
+        //! the hashdecl has its members
+        Done,
+        //! the loader adds the members later: a parameterized form is made without a parent and without members
+        Pending,
+        //! the hashdecl has its members, and the forms made before are given theirs; it is not initialized now
+        Completing,
+    };
+
+    //! Sets the state of the members of a hashdecl that the loader of an AOT binary creates
+    DLLLOCAL void setLoadState(LoadState state) {
+        load_state = state;
+    }
+
+    //! Gives the parameterized forms that were made before the members existed their parents and members
+    /** Called with the state LoadState::Completing for each hashdecl of a load once the members of all of them exist.
+        The forms made meanwhile are whole; one of them can still name a form without members, by its type only.
+
+        @param completed the forms to complete are added here with a reference each, which the caller releases
+
+        @return false if there is not enough stack; the caller refuses all forms then
+    */
+    DLLLOCAL bool completeParameterizedHashDecls(std::vector<const typed_hash_decl_private*>& completed);
+
+    //! Returns true if the parents of the hashdecl lead back to it
+    DLLLOCAL bool isInParentCycle() const;
+
+    //! Releases the parents of the hashdecl and of its parameterized forms that are in a cycle of parents
+    /** Called for each hashdecl of a load by the loader of an AOT binary, once the forms have their parents: binaries
+        compiled apart can close a cycle through a parameterized parent, and the lookups in the parents end only without
+        a cycle.  A cycle has a hashdecl of the load or a form of one.
+
+        @return a hashdecl whose parent was released, or nullptr if there is no cycle
+    */
+    DLLLOCAL const TypedHashDecl* releaseCyclicParents() noexcept;
+
+    //! Lets all parameterized forms accept no value, when the load that creates the hashdecl has failed
+    /** Also a form that has its members can name one that has none or that is beyond a limit
+    */
+    DLLLOCAL void refuseParameterizedHashDecls() noexcept;
+
+    //! Marks the types of a declaration for type arguments if they or what it is made of are beyond a limit
+    /** @return false if they are
+    */
+    DLLLOCAL bool checkTypeLimits();
 
     DLLLOCAL HashDeclMemberInfo* findLocalMember(const char* name) {
         return members.find(name);
@@ -1162,6 +1225,13 @@ public:
         assert(!parse_parent);
         parse_parent = parent;
     }
+
+    //! Returns true if the hashdecl or one of its parents has a parent or a member that is not resolved yet
+    /** This is so for a hashdecl of a source that has been parsed and not committed yet
+
+        @param hd the hashdecl; can be nullptr
+    */
+    DLLLOCAL static bool hasUnresolvedMembers(const TypedHashDecl* hd);
 
     //! Resolves the parse-time parent hashdecl type, if any
     DLLLOCAL int resolveParseParent();
@@ -1596,8 +1666,12 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
-    //! if parseInit() found an error (see parseInitFailed())
+    //! if parseInit() found an error (see parseInitLoaded())
     bool parse_init_failed = false;
+    //! the state of the members while the loader of an AOT binary creates the hashdecl; Program parse lock held
+    LoadState load_state = LoadState::Done;
+    //! true for a parameterized form that was made before its generic hashdecl had members
+    bool incomplete = false;
 #ifdef DEBUG
     //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
     bool aot_load_init = false;

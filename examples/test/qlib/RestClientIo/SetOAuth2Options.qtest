@@ -1,0 +1,1144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  setOAuth2Options() of RestClient and of RestClientIo sets the same options in the same way: each option that is
+    given, and nothing else (Refs qore#9811).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/SetOAuth2Options"
+
+%requires QUnit
+%requires Util
+%requires HttpServer
+%requires json
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires AaSetOAuth2Options
+
+%exec-class SetOAuth2OptionsTest
+
+#! A token endpoint that records the parameters of the requests; it gives no refresh token for a user and password
+class TokenServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        #! called while the next request is answered
+        *code<nothing ()> hook;
+    }
+
+    setHook(code<nothing ()> hook) {
+        AutoLock al(m);
+        self.hook = hook;
+    }
+
+    list<hash<auto>> takeRequests() {
+        AutoLock al(m);
+        on_exit requests = ();
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *code<nothing ()> call;
+        int num;
+        hash<auto> params = {} + parse_uri_query("?" + (body ?? "").toString()).params;
+        {
+            AutoLock al(m);
+            call = remove hook;
+            push requests, {} + {"path": hdr.path} + params;
+            num = requests.size();
+        }
+        if (call) {
+            call();
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({
+                "access_token": "token-" + num,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            } + (params.grant_type == "password" ? NOTHING : {"refresh_token": "refresh-" + num})),
+        };
+    }
+}
+
+#! Keeps the messages of a client, and its warnings
+class MessageAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("messages", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            push messages, params.toString();
+        }
+    }
+
+    list<string> getWarnings() {
+        return select messages, $1 =~ /^WARN/;
+    }
+}
+
+#! A client for which a test runs code while it makes a token request
+class SyncClient inherits RestClient::RestClient {
+    public {
+        #! called when the client reads its URL for the third time for a token request: after it has noted its callback
+        #! and who has set the token URL, and before it reads the token URL; ownerTest() fails if it is another moment
+        *code<nothing ()> before_place;
+        int calls = 0;
+        bool header_error = False;
+        #! called by setOAuth2Options() after its checks and before its first change
+        *code<nothing ()> before_change;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private bool isUserForLoginOnly() {
+        if (*code<nothing ()> call = remove before_change) {
+            call();
+        }
+        return RestClient::RestClient::isUserForLoginOnly();
+    }
+
+    private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        calls = 0;
+        return RestClient::RestClient::oauth2AuthIntern(login, \info, refresh);
+    }
+
+    private *hash<auto> getOAuth2AuthHeaders() {
+        if (header_error) {
+            throw "HEADER-ERROR", "no headers";
+        }
+        return RestClient::RestClient::getOAuth2AuthHeaders();
+    }
+
+    *string getURL() {
+        if (before_place && ++calls == 3) {
+            code<nothing ()> call = remove before_place;
+            call();
+        }
+        return RestClient::RestClient::getURL();
+    }
+}
+
+class AsyncClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+}
+
+class SetOAuth2OptionsTest inherits QUnit::Test {
+    private {
+        TokenServer handler();
+        TokenServer other_handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        HttpServer other_server(<HttpServerOptionInfo>{});
+        string url;
+        string other_url;
+
+        const Url = "http://127.0.0.1:1";
+
+        #! a client that can request a token
+        const Full = {
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret-1",
+            "oauth2_token_url": "/token",
+        };
+        #! a client that has a login
+        const Login = {"token": "t", "oauth2_refresh_token": "r", "oauth2_token_expiry": 2040-01-01Z};
+    }
+
+    constructor() : QUnit::Test("SetOAuth2Options", "1.0", \ARGV) {
+        server.setDefaultHandler("token", handler);
+        other_server.setDefaultHandler("token", other_handler);
+        url = listen(server);
+        other_url = listen(other_server);
+        foreach bool io in ((False, True)) {
+            bool async = io;
+            string name = io ? "RestClientIo: " : "RestClient: ";
+            addTestCase(name + "what is set", sub () { setTest(async); });
+            addTestCase(name + "own options given back", sub () { roundTripTest(async); });
+            addTestCase(name + "one option of the own ones changed", sub () { oneChangedTest(async); });
+            addTestCase(name + "an error changes nothing", sub () { errorTest(async); });
+            addTestCase(name + "incomplete grant type", sub () { incompleteTest(async); });
+            addTestCase(name + "sealed credentials", sub () { sealedTest(async); });
+            addTestCase(name + "PKCE", sub () { pkceTest(async); });
+            addTestCase(name + "the next login uses the options", sub () { loginTest(async); });
+        }
+        addTestCase("RestClient: user of the connection", \userTest());
+        addTestCase("RestClient: invalid user", \userErrorTest());
+        addTestCase("RestClient: password grant and a token, user in the options", \passwordGrantTest(), False);
+        addTestCase("RestClient: password grant and a token, user in the URL", \passwordGrantTest(), True);
+        addTestCase("RestClient: user of the URL and a token request", \urlUserTest());
+        addTestCase("RestClient: user set during a token request", \userDuringTest());
+        addTestCase("RestClient: the user after a move to another server", \movedUserTest());
+        addTestCase("RestClient: the user after a canceled token request", \canceledThreadTest());
+        addTestCase("RestClient: all options are set in a canceled thread", \canceledChangeTest());
+        addTestCase("RestClientIo: the user of the options", \asyncUserTest());
+        addTestCase("RestClient: a failed polled token request keeps the user", \polledUserTest());
+        addTestCase("RestClient: setUserPassword() and the password grant", \setUserPasswordTest());
+        addTestCase("RestClientIo: a borrower sets the token URL", \borrowedIoTest());
+        addTestCase("RestClient: a borrower sets the token URL in a login", \borrowedInLoginTest());
+        addTestCase("RestClient: a refused change of a borrower keeps the callback", \borrowedErrorTest());
+        addTestCase("RestClient: library code called by a borrower sets a user", \borrowedLibraryTest());
+        foreach string option in (("oauth2_token_url", "oauth2_alt_token_url")) {
+            string o = option;
+            addTestCase("RestClient: a borrower sets " + o + " before the request", sub () { borrowedTest(o); });
+        }
+        foreach string option in (("oauth2_token_url", "oauth2_alt_token_url", "oauth2_sealed_credentials")) {
+            string o = option;
+            addTestCase("RestClient: a borrower sets " + o + " during the request", sub () {
+                borrowedDuringTest(o);
+            });
+        }
+        addTestCase("RestClient: the owner takes the borrower's URL", \ownerTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    private static string listen(HttpServer srv) {
+        return sprintf("http://127.0.0.1:%d", srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    private static object make(bool io, hash<auto> opts) {
+        opts = {} + {"url": Url, "data": "json"} + opts;
+        return io ? new AsyncClient(opts) : new SyncClient(opts);
+    }
+
+    #! Returns the options that differ
+    private static hash<auto> diff(hash<auto> old, hash<auto> now) {
+        return {} + (map {$1: now{$1}}, keys (old + now), now{$1} !== old{$1});
+    }
+
+    setTest(bool io) {
+        hash<auto> auth = {"oauth2_auth_url": "http://127.0.0.1:1/auth", "oauth2_redirect_url": "http://127.0.0.1:1/r"};
+        list<hash<auto>> sets = (
+            # each option alone, with a grant type and without one
+            {"start": Full, "set": {"oauth2_scopes": ("a", "b")}},
+            {"start": {}, "set": {"oauth2_scopes": ("a", "b")}},
+            {"start": Full, "set": {"oauth2_scopes": "a"}, "diff": {"oauth2_scopes": ("a",)}},
+            {"start": Full, "set": {"oauth2_scope_separator_char": ","}},
+            {"start": Full, "set": {"oauth2_client_id": "id2"}},
+            {"start": Full, "set": {"oauth2_client_secret": "secret-2"}},
+            {"start": Full, "set": {"oauth2_token_url": "/other"}},
+            {"start": Full, "set": {"oauth2_alt_token_url": "http://127.0.0.1:1/alt"}},
+            {"start": Full, "set": {"oauth2_alt_url_subst": {"a": "b"}}},
+            {"start": Full, "set": {"oauth2_auth_args": {"x": 1}}},
+            {"start": Full, "set": {"oauth2_token_args": {"x": 1}}},
+            {"start": Full, "set": auth},
+            {"start": Full, "set": {"oauth2_token_use_basic_auth": True, "oauth2_token_auth_secret_only": True}},
+            {"start": Full, "set": {"oauth2_token_use_basic_auth": "true"},
+                "diff": {"oauth2_token_use_basic_auth": True}},
+            {"start": Full + Login, "set": {"oauth2_auto_refresh": False}},
+            {"start": Full + Login, "set": {"oauth2_token_expiry_hint": "5"},
+                "diff": {"oauth2_token_expiry_hint": 5}},
+            # as a host does it that only knows a new time
+            {"start": Full + Login, "set": {"oauth2_token_expiry": 2041-01-01Z}},
+            {"start": Full, "set": {"username": "u", "password": "p"}},
+            # a grant type with some of its options: the client has the rest
+            {"start": Full, "set": {"oauth2_grant_type": "client_credentials", "oauth2_client_id": "id2"},
+                "diff": {"oauth2_client_id": "id2"}},
+            {"start": Full + Login, "set": {"oauth2_grant_type": "client_credentials", "oauth2_client_id": "id2"},
+                "diff": {"oauth2_client_id": "id2"}},
+            {"start": Full + Login, "set": auth + {"oauth2_grant_type": "authorization_code"}},
+            {"start": Full + {"username": "u"}, "set": {"oauth2_grant_type": "password", "password": "p"}},
+            # an empty value is not given, a login and an unknown option are not used
+            {"start": Full, "set": {"oauth2_client_id": "", "oauth2_scopes": (), "oauth2_token_args": {},
+                "oauth2_token_expiry": NOTHING}, "diff": {}},
+            {"start": Full + Login, "set": {"token": "x", "token_type": "Other", "oauth2_refresh_token": "y"},
+                "diff": {}},
+            {"start": Full, "set": {"unknown": 1, "timeout": 5}, "diff": {}},
+            # these are values
+            {"start": Full, "set": {"username": "0", "password": "0"}},
+            {"start": Full + Login, "set": {"oauth2_token_expiry_hint": 0}},
+        );
+        if (io) {
+            string type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            code provider = string sub () { return "assertion"; };
+            sets += (
+                {"start": Full, "set": {"oauth2_client_assertion": "a", "oauth2_client_assertion_type": type}},
+                {"start": Full, "set": {"oauth2_client_assertion_provider": provider,
+                    "oauth2_client_assertion_type": type}},
+            );
+        }
+        foreach hash<auto> h in (sets) {
+            object client = make(io, h.start);
+            hash<auto> old = client.getOAuth2Options();
+            client.setOAuth2Options(h.set);
+            assertEq(h.diff ?? h.set, diff(old, client.getOAuth2Options()), sprintf("%y", h));
+        }
+
+        # no grant type any more
+        object client = make(io, Full + Login);
+        client.setOAuth2Options({"oauth2_grant_type": "none"});
+        assertEq(io ? "none" : NOTHING, client.getOAuth2Options().oauth2_grant_type);
+        assertEq("t", client.getToken());
+        assertEq(make(io, Full + {"oauth2_grant_type": "none"}).getOAuth2Options().oauth2_grant_type,
+            client.getOAuth2Options().oauth2_grant_type, "as when it is created");
+    }
+
+    #! a client with a value for each option
+    private static hash<auto> getAll(bool io) {
+        return Full + Login + {
+            "username": "u",
+            "password": "p",
+            "token_type": "Bearer",
+            "oauth2_alt_token_url": "http://127.0.0.1:1/alt",
+            "oauth2_alt_url_subst": {"a": "b"},
+            "oauth2_auth_args": {"x": 1},
+            "oauth2_auth_url": "http://127.0.0.1:1/auth",
+            "oauth2_auto_refresh": False,
+            "oauth2_pkce": "S256",
+            "oauth2_redirect_url": "http://127.0.0.1:1/r",
+            "oauth2_scopes": ("a", "b"),
+            "oauth2_scope_separator_char": ",",
+            "oauth2_token_args": {"y": 1},
+            "oauth2_token_auth_secret_only": True,
+            "oauth2_token_expiry_hint": 7,
+            "oauth2_token_use_basic_auth": True,
+        } + (io ? {
+            "oauth2_app": "app",
+            "oauth2_redirect_passthrough_state": True,
+        } : NOTHING);
+    }
+
+    roundTripTest(bool io) {
+        foreach hash<auto> start in (({}, Full, Full + Login, getAll(io))) {
+            object client = make(io, start);
+            hash<auto> old = client.getOAuth2Options();
+            client.setOAuth2Options(old);
+            assertEq({}, diff(old, client.getOAuth2Options()), sprintf("%y", keys start));
+        }
+
+        # a token that expires in two seconds is renewed before a request from the first second on; the same expiry
+        # given again does not move this time
+        handler.takeRequests();
+        object client = make(io, Full + Login + {"url": url, "oauth2_token_expiry": now_us() + 2s});
+        usleep(1200ms);
+        client.setOAuth2Options(client.getOAuth2Options());
+        if (io) {
+            client.restGet("api");
+        } else {
+            client.get("api");
+        }
+        assertEq(("token", "api"), (map $1.path, handler.takeRequests()));
+
+        # every option has a value above
+        hash<auto> all = make(io, getAll(io)).getOAuth2Options();
+        assertEq(io ? ("oauth2_client_assertion", "oauth2_client_assertion_provider",
+            "oauth2_client_assertion_type")
+            # a client with a token, or without a grant type that requires them, does not get them when it is created
+            : ("oauth2_auth_url", "oauth2_redirect_url", "password", "username"),
+            sort((select keys all, !exists all{$1}) ?? ()));
+    }
+
+    oneChangedTest(bool io) {
+        hash<auto> changes = {
+            "username": "u2",
+            "password": "p2",
+            "oauth2_alt_token_url": "http://127.0.0.1:1/alt2",
+            "oauth2_alt_url_subst": {"a": "c"},
+            "oauth2_auth_args": {"x": 2},
+            "oauth2_auth_url": "http://127.0.0.1:1/auth2",
+            "oauth2_auto_refresh": True,
+            "oauth2_client_id": "id2",
+            "oauth2_client_secret": "secret-2",
+            "oauth2_grant_type": "password",
+            "oauth2_pkce": "plain",
+            "oauth2_redirect_url": "http://127.0.0.1:1/r2",
+            "oauth2_scopes": ("c",),
+            "oauth2_scope_separator_char": ";",
+            "oauth2_token_args": {"y": 2},
+            "oauth2_token_auth_secret_only": False,
+            "oauth2_token_expiry": 2041-01-01Z,
+            "oauth2_token_expiry_hint": 8,
+            "oauth2_token_url": "/token2",
+            "oauth2_token_use_basic_auth": False,
+        } + (io ? {
+            "oauth2_app": "app2",
+            "oauth2_redirect_passthrough_state": False,
+        } : NOTHING);
+        foreach hash<auto> change in (changes.pairIterator()) {
+            object client = make(io, getAll(io));
+            hash<auto> old = client.getOAuth2Options();
+            client.setOAuth2Options(old + {change.key: change.value});
+            assertEq({change.key: change.value}, diff(old, client.getOAuth2Options()), change.key);
+        }
+        # the options of the client without a row above; see setTest() for those of a client assertion
+        assertEq((io ? ("oauth2_client_assertion", "oauth2_client_assertion_provider",
+            "oauth2_client_assertion_type") : ()) + ("oauth2_refresh_token", "token", "token_type"),
+            sort(keys (make(io, {}).getOAuth2Options() - keys changes)));
+    }
+
+    errorTest(bool io) {
+        string opt_err = io ? "RESTCLIENTIO-OPTION-ERROR" : "RESTCLIENT-ERROR";
+        # valid options that come first
+        hash<auto> valid = {"oauth2_scopes": ("z",), "oauth2_client_id": "id2", "oauth2_token_url": "/z"};
+        foreach hash<auto> h in ((
+            {"set": {"oauth2_grant_type": "unknown"}, "err": "OAUTH2-ERROR"},
+            {"set": {"oauth2_grant_type": "authorization_code"}, "err": "OAUTH2-ERROR"},
+            {"set": {"oauth2_grant_type": "password", "username": "u"}, "err": "OAUTH2-ERROR"},
+            {"set": {"oauth2_client_id": 5}, "err": "OAUTH2-ERROR"},
+            {"set": {"oauth2_alt_token_url": 5}, "err": "RUNTIME-TYPE-ERROR"},
+            {"set": {"oauth2_auth_url": 5}, "err": "RUNTIME-TYPE-ERROR"},
+            {"set": {"oauth2_token_expiry": "tomorrow"}, "err": "RUNTIME-TYPE-ERROR"},
+            {"set": {"username": 5}, "err": "RUNTIME-TYPE-ERROR"},
+            {"set": {"oauth2_auto_refresh": "maybe"}, "err": opt_err},
+            {"set": {"oauth2_pkce": "zz"}, "err": opt_err},
+            {"set": {"oauth2_pkce": ("plain",)}, "err": opt_err},
+            {"set": {"oauth2_sealed_credentials": "x"}, "err": "OAUTH2-SEALED-ERROR"},
+        )) {
+            object client = make(io, Full);
+            hash<auto> old = client.getOAuth2Options();
+            string info = sprintf("%y", h);
+            hash<auto> set = {} + valid + h.set;
+            assertThrows(h.err, sub () { client.setOAuth2Options(set); }, NOTHING, info);
+            assertEq({}, diff(old, client.getOAuth2Options()), info);
+        }
+
+        # the error names the options that have a value
+        object client = make(io, Full);
+        try {
+            client.setOAuth2Options({"oauth2_grant_type": "authorization_code"});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("options provided: .*oauth2_client_id", ex.desc);
+            assertNRegex("oauth2_scopes", ex.desc);
+        }
+    }
+
+    #! A user name or password that the connection refuses changes nothing
+    userErrorTest() {
+        foreach string option in (("username", "password")) {
+            foreach string value in (("a\nb", "a\0b", binary_to_string(<0061d8>, "UTF-16BE"))) {
+                object client = make(False, Full + {"username": "u", "password": "p"});
+                hash<auto> old = client.getOAuth2Options();
+                hash<auto> set = {"oauth2_client_id": "id2", "oauth2_sealed_credentials": getSealed()}
+                    + {option: value};
+                string info = sprintf("%s %y", option, binary(value));
+                assertThrows("HTTP-CLIENT-URL-ERROR", sub () { client.setOAuth2Options(set); }, NOTHING, info);
+                assertEq({}, diff(old, client.getOAuth2Options()), info);
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()), info);
+            }
+        }
+    }
+
+    #! A client with a token and the password grant type still has its user after a token request
+    /** @param in_url the user is in the URL
+    */
+    passwordGrantTest(bool in_url) {
+        handler.takeRequests();
+        hash<auto> user = in_url ? {"url": replace(url, "://", "://u:p@")} : {"username": "u", "password": "p"};
+        object client = make(False, {"url": url, "token": "t"} + Full + {"oauth2_grant_type": "password"} + user);
+        MessageAppender appender();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        client.setLogger(logger);
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        client.getNewToken();
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        hash<auto> request = handler.takeRequests()[0];
+        assertEq(("password", "u", "p"), (request.grant_type, request.username, request.password));
+        # the grant type is complete
+        client.setOAuth2Options({"oauth2_token_expiry": 2041-01-01Z});
+        client.setOAuth2Options({"oauth2_client_secret": "secret-2"});
+        assertEq("secret-2", client.getOAuth2Options().oauth2_client_secret);
+        assertEq((), appender.getWarnings());
+        # the user is there for the next token
+        client.setToken("Bearer", "t2");
+        client.getNewToken();
+        request = handler.takeRequests()[0];
+        assertEq(("password", "u", "p", "secret-2"),
+            (request.grant_type, request.username, request.password, request.client_secret));
+    }
+
+    incompleteTest(bool io) {
+        hash<auto> set = {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_auth_url": "http://127.0.0.1:1/auth",
+            "oauth2_client_id": "id2",
+            "oauth2_client_secret": "secret-2",
+            "oauth2_token_url": "/other",
+            "oauth2_alt_token_url": "http://127.0.0.1:1/alt",
+            "username": "u",
+            "password": "p",
+            "oauth2_scopes": ("a",),
+            "oauth2_auto_refresh": False,
+        };
+        hash<auto> start = Login + {"oauth2_grant_type": "password", "username": "own", "password": "own-p",
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret-1", "oauth2_token_url": "/token"};
+        foreach string kind in (("grant type", "no grant type")) {
+            object client = make(io, kind == "grant type" ? start : Login);
+            MessageAppender appender();
+            Logger logger("test", LoggerLevel::getLevelDebug());
+            logger.addAppender(appender);
+            client.setLogger(logger);
+            hash<auto> old = client.getOAuth2Options();
+            # the redirect URL has a default, so the authorization URL is the one that can be missing
+            client.setOAuth2Options(set - "oauth2_auth_url");
+            assertEq({"oauth2_scopes": ("a",), "oauth2_auto_refresh": False}, diff(old, client.getOAuth2Options()),
+                kind);
+            assertEq("t", client.getToken(), kind);
+            list<string> warnings = appender.getWarnings();
+            assertEq(1, warnings.size(), kind);
+            assertRegex("authorization_code.*: oauth2_auth_url;", warnings[0], kind);
+            assertEq(0, (select appender.messages, $1 =~ /secret-|own-p/).size(), "no value is logged");
+        }
+        # the options have a token, which is not used
+        object client = make(io, Full);
+        hash<auto> old = client.getOAuth2Options();
+        client.setOAuth2Options({"oauth2_grant_type": "authorization_code", "oauth2_client_id": "id2", "token": "x"});
+        assertEq({}, diff(old, client.getOAuth2Options()));
+        # with the missing one it is set
+        client.setOAuth2Options(set);
+        assertEq(set, client.getOAuth2Options(){keys set});
+    }
+
+    private static RestClient::SealedOAuth2Credentials getSealed() {
+        return new RestClient::SealedOAuth2Credentials({
+            "client_id": "sealed-id",
+            "client_secret": "sealed-secret",
+            "token_url": "https://127.0.0.1:1/token",
+            "grant_types": ("client_credentials", "refresh_token"),
+        });
+    }
+
+    sealedTest(bool io) {
+        RestClient::SealedOAuth2Credentials creds = getSealed();
+        object client = make(io, Login);
+        hash<auto> old = client.getOAuth2Options();
+        client.setOAuth2Options({"oauth2_grant_type": "client_credentials", "oauth2_sealed_credentials": creds});
+        hash<auto> now = client.getOAuth2Options();
+        assertEq({"oauth2_grant_type": "client_credentials", "oauth2_client_id": "sealed-id"},
+            diff(old, now - "oauth2_sealed_credentials"));
+        assertTrue(creds == now.oauth2_sealed_credentials);
+        # the same ones are accepted
+        client.setOAuth2Options(now + {"oauth2_scopes": ("a",)});
+        assertEq({"oauth2_scopes": ("a",)}, diff(now, client.getOAuth2Options()));
+        # they are not replaced
+        now = client.getOAuth2Options();
+        assertThrows("OAUTH2-SEALED-ERROR", sub () {
+            client.setOAuth2Options({"oauth2_scopes": ("b",), "oauth2_sealed_credentials": getSealed()});
+        });
+        assertEq({}, diff(now, client.getOAuth2Options()));
+        # not set with a grant type that cannot be used
+        client = make(io, Login);
+        old = client.getOAuth2Options();
+        client.setOAuth2Options({"oauth2_grant_type": "authorization_code", "oauth2_sealed_credentials": getSealed()});
+        assertEq({}, diff(old, client.getOAuth2Options()));
+    }
+
+    pkceTest(bool io) {
+        foreach hash<auto> h in ((
+            {"value": True, "result": "S256"},
+            {"value": "1", "result": "S256"},
+            {"value": False, "result": "none"},
+            {"value": "0", "result": "none"},
+            {"value": 1, "result": "S256"},
+            {"value": 0, "result": "none"},
+            {"value": convert_encoding("1", "UTF-16BE"), "result": "S256"},
+            {"value": convert_encoding("0", "UTF-16BE"), "result": "none"},
+            {"value": "plain", "result": "plain"},
+        )) {
+            object client = make(io, Full);
+            client.setOAuth2Options({"oauth2_pkce": h.value});
+            assertEq(h.result, client.getOAuth2Options().oauth2_pkce, sprintf("%y", h));
+            # as when it is created
+            assertEq(h.result, make(io, Full + {"oauth2_pkce": h.value}).getOAuth2Options().oauth2_pkce ?? "none");
+        }
+    }
+
+    loginTest(bool io) {
+        handler.takeRequests();
+        object client = make(io, Full + Login + {"url": url});
+        client.setOAuth2Options({
+            "oauth2_client_id": "id2",
+            "oauth2_client_secret": "secret-2",
+            "oauth2_token_url": "/token2",
+            "oauth2_token_args": {"extra": "1"},
+        });
+        assertEq("t", client.getToken(), "the client keeps its token");
+        client.getNewToken();
+        assertEq("token-1", client.getToken());
+        list<hash<auto>> requests = handler.takeRequests();
+        assertEq(1, requests.size());
+        assertEq({"path": "token2", "client_id": "id2", "client_secret": "secret-2", "extra": "1",
+            "refresh_token": "r"}, requests[0]{"path", "client_id", "client_secret", "extra", "refresh_token"});
+    }
+
+    #! The user of the client is also the one of its connection
+    userTest() {
+        object client = make(False, {"username": "u", "password": "p"});
+        client.setOAuth2Options({"oauth2_scopes": ("a",)});
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        client.setOAuth2Options({"password": "p2"});
+        assertEq(("u", "p2"), (client.getUsername(), client.getPassword()));
+        client.setOAuth2Options({"username": "u2"});
+        assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
+        # a user name given is set, also if the options have it already and the connection has another user or none
+        foreach *list<string> other in ((NOTHING, ("v", "q"))) {
+            client = make(False, Full + {"token": "t"});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            if (other) {
+                client.setUserPassword(other[0], other[1]);
+            } else {
+                client.setUserPassword();
+            }
+            # the password belongs to the user name in the options
+            client.setOAuth2Options({"password": "p2"});
+            assertEq((other[0], other[1]), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u", "password": "p2"});
+            assertEq(("u", "p2"), (client.getUsername(), client.getPassword()));
+        }
+        # those of the URL count as its own
+        client = make(False, {"url": "http://u:p@127.0.0.1:1"});
+        client.setOAuth2Options({"username": "u", "password": "p"});
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+
+        # they are the same after a token request
+        client = make(False, Full + Login + {"url": url, "username": "u", "password": "p"});
+        client.setOAuth2Options({"username": "u2", "password": "p2"});
+        client.getNewToken();
+        assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
+        handler.takeRequests();
+    }
+
+    #! The user of the connection does not come to another server with options that are only passed on
+    movedUserTest() {
+        # the user name and password of the connection, and those of the options, which can be other ones
+        foreach *list<string> other in ((NOTHING, ("v", "q"))) {
+            code<object ()> moved = object sub () {
+                object client = make(False, Full + Login + {"url": url});
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                # the same server
+                client.setOAuth2Options(client.getOAuth2Options());
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+                if (other) {
+                    client.setUserPassword(other[0], other[1]);
+                }
+                client.setURL(other_url);
+                hash<auto> old = client.getOAuth2Options();
+                foreach hash<auto> opts in ((old, old - ("username", "password"), {"username": "u"},
+                    {"username": other[0] ?? "u", "password": other[1] ?? "p"})) {
+                    client.setOAuth2Options(opts);
+                    assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()),
+                        sprintf("%y", keys opts));
+                }
+                return client;
+            };
+            # another user name or password is set, and then the first one too
+            foreach hash<auto> opts in (({"username": "u2", "password": "p"}, {"username": "u", "password": "p2"})) {
+                object client = moved();
+                client.setOAuth2Options(opts);
+                assertEq((opts.username, opts.password), (client.getUsername(), client.getPassword()));
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+            }
+            # these end it
+            foreach code<nothing (object)> change in ((
+                nothing sub (object client) { client.setUserPassword("x", "y"); },
+                nothing sub (object client) { client.setUserPassword(); },
+                nothing sub (object client) { client.clearUserPassword(); },
+                nothing sub (object client) { client.setURL(replace(other_url, "://", "://x:y@")); },
+                # back on the first server
+                nothing sub (object client) { client.setURL(url); },
+            )) {
+                object client = moved();
+                change(client);
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                assertEq(("u", "p"), (client.getUsername(), client.getPassword()), sprintf("change %d", $#));
+            }
+        }
+
+        # a password that was given after the move belongs to this server, but not to the next one
+        {
+            object client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"password": "p2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setURL("http://127.0.0.2:1");
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            # back on the first server: the password of the other one is not set for it
+            client.setURL(url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options({"username": "u"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"password": "p3"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u", "p3"), (client.getUsername(), client.getPassword()));
+        }
+
+        # a user name that is given alone after the move is refused, and so are the options that have it with the
+        # password of the first server then, passed on or written anew
+        {
+            code<object ()> moved = object sub () {
+                object client = make(False, Full + Login + {"url": url});
+                client.setOAuth2Options({"username": "u", "password": "p"});
+                client.setURL(other_url);
+                client.setOAuth2Options({"username": "u2"});
+                assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+                assertEq({"username": "u2", "password": "p"}, client.getOAuth2Options(){"username", "password"});
+                return client;
+            };
+            code<nothing (object, string)> refused = nothing sub (object client, string label) {
+                foreach hash<auto> opts in ((client.getOAuth2Options(), {"username": "u2", "password": "p"},
+                    {"username": "u2"}, {"username": "u", "password": "p"})) {
+                    client.setOAuth2Options(opts);
+                    assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()),
+                        sprintf("%s, options %d", label, $#));
+                }
+            };
+            object client = moved();
+            refused(client, "after the move");
+            # another user name after that one, and the first one again
+            client.setOAuth2Options({"username": "u3"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+            refused(client, "after another user name");
+            # on a third server
+            client.setOAuth2Options({"username": "u2"});
+            client.setURL("http://127.0.0.2:1");
+            refused(client, "after another move");
+            # a password that is given for this server
+            client.setOAuth2Options({"username": "u2", "password": "new"});
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+
+            # the password belongs to the first server
+            foreach bool third in (False, True) {
+                client = moved();
+                if (third) {
+                    client.setURL("http://127.0.0.2:1");
+                }
+                client.setURL(url);
+                client.setOAuth2Options(client.getOAuth2Options());
+                assertEq(("u2", "p"), (client.getUsername(), client.getPassword()), sprintf("third: %y", third));
+            }
+            client = moved();
+            client.setURL(url);
+            client.setOAuth2Options({"username": "u2", "password": "new"});
+            assertEq(("u2", "new"), (client.getUsername(), client.getPassword()));
+
+            # a password that was given alone after the move belongs to this server, also with a user name given alone
+            client = moved();
+            client.setOAuth2Options({"password": "p2"});
+            client.setOAuth2Options({"username": "u3"});
+            assertEq(("u3", "p2"), (client.getUsername(), client.getPassword()));
+
+            # without a move
+            client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setOAuth2Options({"username": "u2"});
+            assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+
+            # the options had a password without a user name
+            client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"password": "p"});
+            client.setURL(other_url);
+            client.setOAuth2Options({"username": "u2"});
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        }
+
+        # a client that had no URL has left no server
+        {
+            SyncClient client(Full + Login);
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setURL(url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        }
+
+        # the connection was cleared on the first server: the options still have its user
+        foreach code<nothing (object)> clear in ((
+            nothing sub (object client) { client.setURL(url + "/v2"); },
+            nothing sub (object client) { client.clearUserPassword(); },
+        )) {
+            object client = make(False, Full + Login + {"url": url});
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            clear(client);
+            client.setURL(other_url);
+            client.setOAuth2Options(client.getOAuth2Options());
+            # nor does the password go there with another user name
+            client.setOAuth2Options({"username": "u2"});
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()), sprintf("clear %d", $#));
+            client.setOAuth2Options({"username": "u2", "password": "p2"});
+            assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()));
+        }
+
+        # another thread moves the client after the checks
+        {
+            SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": url}));
+            client.setOAuth2Options({"username": "u", "password": "p"});
+            client.setUserPassword("v", "q");
+            client.before_change = sub () { client.setURL(other_url); };
+            client.setOAuth2Options(client.getOAuth2Options());
+            assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        }
+
+        # the same with a user name alone: the password of the connection, which the options do not have, stays behind
+        foreach bool move in (False, True) {
+            SyncClient client = cast<SyncClient>(make(False, Full + {"url": url}));
+            client.setUserPassword("v", "q");
+            assertEq((NOTHING, NOTHING), (client.getOAuth2Options().username, client.getOAuth2Options().password));
+            if (move) {
+                client.before_change = sub () { client.setURL(other_url); };
+            }
+            client.setOAuth2Options({"username": "u2"});
+            assertEq(("u2", move ? "" : "q"), (client.getUsername(), client.getPassword() ?? ""),
+                sprintf("move: %y", move));
+        }
+
+        # a move while a token request has removed the user
+        object client = make(False, Full + Login + {"url": replace(url, "://", "://u:p@")});
+        handler.setHook(sub () { client.setURL(other_url); });
+        client.getNewToken();
+        client.setOAuth2Options({"username": "u", "password": "p"});
+        assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+        handler.takeRequests();
+    }
+
+    #! A thread that is canceled in setOAuth2Options() after the checks makes all changes
+    canceledChangeTest() {
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": url}));
+        client.before_change = sub () {
+            int tid = gettid();
+            defer_thread_cancel(sub () {
+                Counter canceled(1);
+                background sub () {
+                    on_exit canceled.dec();
+                    cancel_thread(tid);
+                }();
+                canceled.waitForZero(30s);
+            });
+        };
+        Queue results();
+        background sub () {
+            string err = "none";
+            try {
+                client.setOAuth2Options({"username": "u", "password": "p", "oauth2_client_id": "id-2",
+                    "oauth2_scopes": ("s2",)});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { results.push(err); });
+        }();
+        assertTrue(inlist(results.get(30s), ("none", "THREAD-CANCELLED")));
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        assertEq({"username": "u", "password": "p", "oauth2_client_id": "id-2", "oauth2_scopes": ("s2",)},
+            client.getOAuth2Options(){"username", "password", "oauth2_client_id", "oauth2_scopes"});
+    }
+
+    #! RestClientIo: the options have the user of the login, and not of other requests
+    asyncUserTest() {
+        object client = make(True, {"username": "u", "password": "p"});
+        string auth = client.getDefaultHeaders().authorization;
+        assertEq("Basic " + "u:p".toBase64(), auth);
+        client.setOAuth2Options({"username": "u2", "password": "p2"});
+        assertEq(("u2", "p2"), (client.getOAuth2Options().username, client.getOAuth2Options().password));
+        assertEq(auth, client.getDefaultHeaders().authorization);
+    }
+
+    #! The user of the URL stays with the server that it was given for
+    urlUserTest() {
+        hash<auto> opts = Full + Login + {"url": replace(url, "://", "://u:p@")};
+        object client = make(False, opts);
+        client.setOAuth2Options({"username": "u2"});
+        client.getNewToken();
+        assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+
+        client = make(False, opts);
+        client.getNewToken();
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        handler.setHook(sub () { client.setURL(other_url); });
+        client.getNewToken();
+        assertEq(other_url, client.getURL());
+        assertEq((NOTHING, NOTHING), (client.getUsername(), client.getPassword()));
+
+        # a URL of the same server has its own user, or none
+        foreach hash<auto> h in ((
+            {"user": "", "result": (NOTHING, NOTHING)},
+            {"user": "u3:p3@", "result": ("u3", "p3")},
+        )) {
+            client = make(False, opts);
+            string new_url = replace(url, "://", "://" + h.user) + "/v2";
+            handler.setHook(sub () { client.setURL(new_url); });
+            client.getNewToken();
+            assertEq(h.result, (client.getUsername(), client.getPassword()), h.user);
+        }
+        handler.takeRequests();
+    }
+
+    #! The connection has no user during a token request
+    userDuringTest() {
+        object client = make(False, Full + Login + {"url": replace(url, "://", "://u:p@")});
+        list<auto> users = ();
+        handler.setHook(sub () {
+            push users, client.getUsername();
+            client.setOAuth2Options({"username": "u2"});
+        });
+        client.getNewToken();
+        assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+        # the same user again is no change
+        handler.setHook(sub () {
+            client.setOAuth2Options({"username": "u2", "password": "p"});
+            push users, client.getUsername();
+        });
+        client.getNewToken();
+        assertEq((NOTHING, NOTHING), users);
+        assertEq(("u2", "p"), (client.getUsername(), client.getPassword()));
+        # cleared ones are not set again
+        foreach code<nothing ()> clear in ((\client.setUserPassword(), \client.clearUserPassword(),
+            nothing sub () { client.setUserPassword("", ""); })) {
+            client.setUserPassword("u2", "p");
+            handler.setHook(sub () { clear(); });
+            client.getNewToken();
+            assertEq(("", ""), (client.getUsername() ?? "", client.getPassword() ?? ""));
+        }
+        handler.takeRequests();
+    }
+
+    #! The user comes back also if the thread is canceled while it waits for the answer
+    canceledThreadTest() {
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": replace(url, "://", "://u:p@")}));
+        Queue tids();
+        Queue results();
+        # the thread ends when it has the answer, which has the only new refresh token
+        handler.setHook(sub () {
+            results.push(client.getUsername() ?? "none");
+            cancel_thread(tids.get(30s));
+        });
+        background sub () {
+            defer_thread_cancel(sub () { tids.push(gettid()); });
+            string err = "none";
+            try {
+                client.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { results.push(err); });
+        }();
+        assertEq("none", results.get(30s));
+        assertEq("THREAD-CANCELLED", results.get(30s));
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        handler.takeRequests();
+    }
+
+    polledUserTest() {
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {"url": replace(url, "://", "://u:p@")}));
+        client.header_error = True;
+        assertThrows("HEADER-ERROR", \client.startOAuth2PollRefreshToken());
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        client.header_error = False;
+        AbstractPollOperation op = client.startOAuth2PollRefreshToken();
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        assertTrue(op.goalReached());
+        assertEq(("r",), (map $1.refresh_token, handler.takeRequests()));
+    }
+
+    setUserPasswordTest() {
+        handler.takeRequests();
+        foreach *string token in ((NOTHING, "t")) {
+            object client = make(False, Full + {"url": url, "token": token, "oauth2_grant_type": "password",
+                "username": "u", "password": "p"});
+            client.setUserPassword("u2", "p2");
+            client.getNewToken();
+            hash<auto> request = handler.takeRequests()[0];
+            assertEq(("u2", "p2"), (request.username, request.password), token);
+            assertEq(("u2", "p2"), (client.getUsername(), client.getPassword()), token);
+        }
+    }
+
+    #! The callback is removed, as in RestClient
+    borrowedIoTest() {
+        foreach bool borrowed in ((False, True)) {
+            string info = borrowed ? "borrower" : "owner";
+            handler.takeRequests();
+            other_handler.takeRequests();
+            list<auto> reports = ();
+            object client = make(True, Full + Login + {
+                "url": url,
+                "update_options": sub (hash<auto> opts) { push reports, opts; },
+            });
+            hash<auto> set = {"oauth2_token_url": other_url + "/token"};
+            if (borrowed) {
+                getBorrower(client)(set);
+            } else {
+                client.setOAuth2Options(set);
+            }
+            client.getNewToken();
+            assertEq(0, handler.takeRequests().size(), info);
+            assertEq(("r",), (map $1.refresh_token, other_handler.takeRequests()), info);
+            assertEq(borrowed ? () : ("refresh-1",), (map $1.oauth2_refresh_token, reports), info);
+        }
+    }
+
+    #! Returns code that sets options as code that the client was lent to
+    /** @param same_thread @ref True: in the calling thread, @ref False: in a thread of its own
+        @param library @ref True: through a module that the test has loaded
+    */
+    private static code getBorrower(object client, bool same_thread = False, bool library = False) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires RestClient
+%requires RestClientIo
+" + (library ? "%requires AaSetOAuth2Options\n" : "") + "sub set_opts(object client, hash<auto> opts) {
+    " + (library ? "set_oauth2_options(client, opts);" : "client.setOAuth2Options(opts);") + "
+}", "borrower");
+        return sub (hash<auto> opts) {
+            if (same_thread) {
+                p.callFunction("set_opts", client, opts);
+                return;
+            }
+            Queue q();
+            background sub () {
+                on_exit q.push(True);
+                p.callFunction("set_opts", client, opts);
+            }();
+            q.get(30s);
+        };
+    }
+
+    #! The answer of a server that the borrower has chosen is not a login of the owner
+    borrowedTest(string option) {
+        handler.takeRequests();
+        other_handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client);
+        client.before_place = sub () { set({option: other_url + "/token"}); };
+        client.getNewToken();
+        assertEq(0, handler.takeRequests().size());
+        assertEq(("r",), (map $1.refresh_token, other_handler.takeRequests()));
+        assertEq((), reports);
+    }
+
+    #! As borrowedTest() in the thread that logs in: the next login is not one of the owner either
+    borrowedInLoginTest() {
+        handler.takeRequests();
+        other_handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client, True);
+        client.before_place = sub () { set({"oauth2_token_url": other_url + "/token"}); };
+        client.getNewToken();
+        client.getNewToken();
+        assertEq(0, handler.takeRequests().size());
+        assertEq(2, other_handler.takeRequests().size());
+        assertEq((), reports);
+    }
+
+    #! The options are checked before the callback of the owner is removed
+    borrowedErrorTest() {
+        handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client, True);
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            set({"oauth2_token_url": other_url + "/token", "username": "a\nb"});
+        });
+        client.getNewToken();
+        assertEq(1, handler.takeRequests().size());
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+    }
+
+    #! Library code that a borrower calls sets a user while the client logs in: the owner keeps its callback
+    borrowedLibraryTest() {
+        handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client, False, True);
+        handler.setHook(sub () { set({"username": "u", "password": "p"}); });
+        client.getNewToken();
+        assertEq(("u", "p"), (client.getUsername(), client.getPassword()));
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+    }
+
+    #! The owner gets the login of its own server, whatever the borrower sets meanwhile
+    borrowedDuringTest(string option) {
+        handler.takeRequests();
+        other_handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client);
+        auto value = option == "oauth2_sealed_credentials" ? getSealed() : other_url + "/token";
+        handler.setHook(sub () { set({option: value}); });
+        client.getNewToken();
+        assertEq(("r",), (map $1.refresh_token, handler.takeRequests()));
+        assertEq(0, other_handler.takeRequests().size());
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+    }
+
+    #! The owner sets the same URL, so that it is one of the owner
+    ownerTest() {
+        handler.takeRequests();
+        other_handler.takeRequests();
+        list<auto> reports = ();
+        SyncClient client = cast<SyncClient>(make(False, Full + Login + {
+            "url": url,
+            "update_options": sub (hash<auto> opts) { push reports, opts; },
+        }));
+        code set = getBorrower(client);
+        client.before_place = sub () {
+            set({"oauth2_token_url": other_url + "/token"});
+            # in a thread of its own, as this one processes the login
+            Queue q();
+            background sub () {
+                on_exit q.push(True);
+                client.setOAuth2Options({"oauth2_token_url": other_url + "/token"});
+            }();
+            q.get(30s);
+        };
+        client.getNewToken();
+        assertEq(0, handler.takeRequests().size());
+        assertEq(("r",), (map $1.refresh_token, other_handler.takeRequests()));
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+    }
+}

@@ -53,6 +53,14 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         addTestCase("root-qualified ::Ns::fn() and cross-file ::fn() resolution", \testRootQualifiedCalls());
         addTestCase("cross-file ambiguous prepareRename refusal and ClassGraph stale edge clearing", \testCrossFileAmbiguousPrepareRenameAndClassGraphStaleEdges());
         addTestCase("cross-module inherited method shadows top-level sub of same name", \testCrossModuleInheritedMethodOverTopLevelSub());
+        addTestCase("open file replaces workspace ClassGraph, delete/rename/close/symlink/escape",
+            \testOpenFileReplacesWorkspaceClassGraph());
+        addTestCase("requires-scoped bare superclass narrowing, 3-level nested inheritance, ambiguous rename",
+            \testRequiresScopedSuperclassNarrowing());
+        addTestCase("qualified typeHierarchy/subtypes, implementation 3-level, and superclass cycle guard",
+            \testSubtypesImplementationAndCycles());
+        addTestCase("didClose std-only/deleted files and same-file namespace implementation",
+            \testDidCloseStdAndDeletedAndSameFileNamespaces());
 
         set_return_value(main());
     }
@@ -1480,5 +1488,344 @@ public class FindReferencesScopeTest inherits QUnit::Test {
             sprintf("inherited Base::helper() must win over top-level sub helper(); got %y", refs));
         assertEq((3,), (map $1.range.start.line, refs, $1.uri == appUri),
             "must not include top-level sub helper() on line 2");
+    }
+
+    testOpenFileReplacesWorkspaceClassGraph() {
+        TmpDir tmp("qls-9443-open-replace");
+        TmpDir linkDir("qls-9443-open-link");
+        string basePath = tmp.path + "/base.ql";
+        string childPath = tmp.path + "/my child.ql";
+        string linkPath = linkDir.path + "/child_link.ql";
+        string baseSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class OldBase { public { int v; } }\n"
+            + "    public class NewBase { public { int v; } }\n"
+            + "}\n";
+        string childDiskSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class Child inherits OldBase { int get() { return v; } }\n"
+            + "}\n";
+        writeFile(basePath, baseSrc);
+        writeFile(childPath, childDiskSrc);
+        symlink(childPath, linkPath);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string baseUri = openDoc(server, basePath, baseSrc);
+        string childUri = QLS::Document::getFileUri(childPath);
+
+        # Disk state: OldBase::v (line 2 col 40) has refs in base.ql and my%20child.ql
+        list<auto> refs0 = getRefs(server, baseUri, 2, 40, True);
+        assertEq(sort((baseUri, childUri)), sort(map $1.uri, refs0),
+            "disk state: Child inherits OldBase");
+
+        # Open via symlink URI and edit superclass from OldBase -> NewBase
+        string linkUri = QLS::Document::getFileUri(linkPath);
+        string childNewBaseSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class Child inherits NewBase { int get() { return v; } }\n"
+            + "}\n";
+        notify(server, "textDocument/didOpen", {
+            "textDocument": {"uri": linkUri, "languageId": "qore", "version": 1, "text": childNewBaseSrc},
+        });
+        list<auto> refsOld1 = getRefs(server, baseUri, 2, 40, True);
+        assertEq((baseUri,), sort(map $1.uri, refsOld1),
+            "after editing superclass via symlink URI, OldBase::v no longer includes Child");
+        list<auto> refsNew1 = getRefs(server, baseUri, 3, 40, True);
+        assertEq(sort((baseUri, linkUri)), sort(map $1.uri, refsNew1),
+            "after editing superclass via symlink URI, NewBase::v includes Child");
+
+        # Rename class in editor (Child -> RenamedChild)
+        string childRenamedSrc = "%modern\n"
+            + "namespace N {\n"
+            + "    public class RenamedChild inherits NewBase { int get() { return v; } }\n"
+            + "}\n";
+        changeDoc(server, linkUri, childRenamedSrc, 2);
+        list<auto> refsNew2 = getRefs(server, baseUri, 3, 40, True);
+        assertEq(sort((baseUri, linkUri)), sort(map $1.uri, refsNew2),
+            "after renaming class in editor, NewBase::v includes RenamedChild");
+
+        # Delete class in editor completely
+        changeDoc(server, linkUri, "%modern\n", 3);
+        list<auto> refsNew3 = getRefs(server, baseUri, 3, 40, True);
+        assertEq((baseUri,), sort(map $1.uri, refsNew3),
+            "after deleting class in editor, NewBase::v has no subclass refs");
+
+        # Close without saving: disk state (Child inherits OldBase) is restored!
+        notify(server, "textDocument/didClose", {"textDocument": {"uri": linkUri}});
+        list<auto> refsOldRestored = getRefs(server, baseUri, 2, 40, True);
+        assertEq(sort((baseUri, childUri)), sort(map $1.uri, refsOldRestored),
+            "after didClose without saving, disk state (OldBase::v -> Child) is restored");
+    }
+
+    testRequiresScopedSuperclassNarrowing() {
+        TmpDir tmp("qls-9443-req-narrow");
+        string modAPath = tmp.path + "/ModA.qm";
+        string modBPath = tmp.path + "/ModB.qm";
+        string childAPath = tmp.path + "/child_a.q";
+        string grandAPath = tmp.path + "/grand_a.q";
+        string childBPath = tmp.path + "/child_b.q";
+        string childBothPath = tmp.path + "/child_both.q";
+
+        string modASrc = "%modern\nmodule ModA { version = \"1.0\"; }\n"
+            + "public namespace Outer {\n"
+            + "    public namespace InnerA {\n"
+            + "        public class Base { public { int v; } }\n"
+            + "    }\n"
+            + "}\n";
+        string modBSrc = "%modern\nmodule ModB { version = \"1.0\"; }\n"
+            + "public namespace Outer {\n"
+            + "    public namespace InnerB {\n"
+            + "        public class Base { public { int v; } }\n"
+            + "    }\n"
+            + "}\n";
+        # child_a.q ONLY %requires ModA -> bare `Base` narrows unambiguously to Outer::InnerA::Base!
+        string childASrc = "%modern\n%requires ModA\n"
+            + "class ChildA inherits Base { int getA() { return v; } }\n";
+        # 3-level inheritance across files: Outer::InnerA::Base -> ChildA -> GrandA
+        string grandASrc = "%modern\n%requires ModA\n%include child_a.q\n"
+            + "class GrandA inherits ChildA { int getG() { return v; } }\n";
+        # child_b.q ONLY %requires ModB -> bare `Base` narrows unambiguously to Outer::InnerB::Base!
+        string childBSrc = "%modern\n%requires ModB\n"
+            + "class ChildB inherits Base { int getB() { return v; } }\n";
+        # child_both.q %requires BOTH ModA and ModB -> bare `Base` remains ambiguous (edge stays out, no guess!)
+        string childBothSrc = "%modern\n%requires ModA\n%requires ModB\n"
+            + "class ChildBoth inherits Base { int getBoth() { return v; } }\n";
+
+        writeFile(modAPath, modASrc);
+        writeFile(modBPath, modBSrc);
+        writeFile(childAPath, childASrc);
+        writeFile(grandAPath, grandASrc);
+        writeFile(childBPath, childBSrc);
+        writeFile(childBothPath, childBothSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modAUri = openDoc(server, modAPath, modASrc);
+        string modBUri = openDoc(server, modBPath, modBSrc);
+        string childAUri = QLS::Document::getFileUri(childAPath);
+        string grandAUri = QLS::Document::getFileUri(grandAPath);
+        string childBUri = QLS::Document::getFileUri(childBPath);
+        string childBothUri = QLS::Document::getFileUri(childBothPath);
+
+        # 1. Outer::InnerA::Base::v (line 4 col 41): finds ModA, ChildA, and 3rd-level GrandA;
+        # NEVER ModB, ChildB, or ambiguous ChildBoth!
+        list<auto> refsA = getRefs(server, modAUri, 4, 41, True);
+        assertEq(sort((modAUri, childAUri, grandAUri)), sort(map $1.uri, refsA),
+            sprintf("ModA::Base::v must include ChildA and GrandA only; got %y", refsA));
+
+        # 2. Outer::InnerB::Base::v (line 4 col 41): finds ModB and ChildB only; NEVER ModA/ChildA/GrandA/ChildBoth!
+        list<auto> refsB = getRefs(server, modBUri, 4, 41, True);
+        assertEq(sort((modBUri, childBUri)), sort(map $1.uri, refsB),
+            sprintf("ModB::Base::v must include ChildB only; got %y", refsB));
+
+        # 3. Rename on Outer::InnerA::Base::v renames ModA + ChildA + GrandA and does NOT touch ambiguous ChildBoth
+        *hash<auto> renResp = callReq(server, "textDocument/rename", {
+            "textDocument": {"uri": modAUri},
+            "position": {"line": 4, "character": 41},
+            "newName": "v2",
+        });
+        assertTrue(exists renResp && !exists renResp.error);
+        assertEq(sort((modAUri, childAUri, grandAUri)), sort(keys renResp.result.changes),
+            "rename on ModA::Base::v edits only resolved hierarchy and never guesses ambiguous ChildBoth");
+        assertFalse(exists renResp.result.changes{childBothUri},
+            "ambiguous ChildBoth is untouched by rename of ModA::Base::v");
+    }
+
+    testSubtypesImplementationAndCycles() {
+        TmpDir tmp("qls-9443-subtypes-impl");
+        string fileA = tmp.path + "/a.ql";
+        string fileB = tmp.path + "/b.ql";
+        string fileCyc = tmp.path + "/cycle.ql";
+
+        string srcA = "%modern\n"
+            + "namespace NsA {\n"
+            + "    public class Base { public int run() { return 1; } }\n"
+            + "    public class Sub1 inherits Base { public int run() { return 2; } }\n"
+            + "    public class Sub2 inherits Sub1 { public int run() { return 3; } }\n"
+            + "}\n";
+        string srcB = "%modern\n"
+            + "namespace NsB {\n"
+            + "    public class Base { public int run() { return 10; } }\n"
+            + "    public class SubB inherits Base { public int run() { return 20; } }\n"
+            + "}\n";
+        string srcCyc = "%modern\n"
+            + "namespace Cyc {\n"
+            + "    public class CycA inherits CycB { public int ping() { return 1; } }\n"
+            + "    public class CycB inherits CycA { public int ping() { return 2; } }\n"
+            + "}\n";
+
+        writeFile(fileA, srcA);
+        writeFile(fileB, srcB);
+        writeFile(fileCyc, srcCyc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string uriA = openDoc(server, fileA, srcA);
+        string uriB = openDoc(server, fileB, srcB);
+        string uriCyc = openDoc(server, fileCyc, srcCyc);
+
+        # 1. typeHierarchy/subtypes on NsA::Base (line 2 col 17): DIRECT subclasses only (Sub1),
+        # NEVER grandchild Sub2 and NEVER NsB::SubB!
+        *hash<auto> subResp = callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "Base",
+                "kind": 5,
+                "uri": uriA,
+                "range": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+                "selectionRange": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+            },
+        });
+        assertTrue(exists subResp && !exists subResp.error);
+        assertEq(("Sub1",), (map $1.name, subResp.result),
+            sprintf("typeHierarchy/subtypes(NsA::Base) must return ONLY direct Sub1; got %y", subResp.result));
+
+        # 2. textDocument/implementation on NsA::Base class (line 2 col 17): BOTH Sub1 and 3rd-level Sub2,
+        # NEVER NsB::SubB!
+        *hash<auto> implCls = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriA},
+            "position": {"line": 2, "character": 17},
+        });
+        assertTrue(exists implCls && !exists implCls.error);
+        assertEq((3, 4), sort(map $1.range.start.line, implCls.result),
+            sprintf("implementation(NsA::Base) must return Sub1 (line 3) and Sub2 (line 4); got %y", implCls.result));
+        assertEq((uriA, uriA), (map $1.uri, implCls.result));
+
+        # 3. textDocument/implementation on NsA::Base::run() method (line 2 col 35): Sub1::run and Sub2::run only!
+        *hash<auto> implMeth = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriA},
+            "position": {"line": 2, "character": 35},
+        });
+        assertTrue(exists implMeth && !exists implMeth.error);
+        assertEq((3, 4), sort(map $1.range.start.line, implMeth.result),
+            sprintf("implementation(NsA::Base::run) must return Sub1 & Sub2 only; got %y", implMeth.result));
+        assertEq((uriA, uriA), (map $1.uri, implMeth.result));
+
+        # 4. Superclass cycle (CycA inherits CycB, CycB inherits CycA) terminates promptly (< 5s)
+        date t0 = now_us();
+        *hash<auto> cycSub = callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "CycA",
+                "kind": 5,
+                "uri": uriCyc,
+                "range": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+                "selectionRange": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+            },
+        });
+        *hash<auto> cycImpl = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriCyc},
+            "position": {"line": 2, "character": 17},
+        });
+        int elapsedMs = (now_us() - t0).durationMilliseconds();
+        assertLt(5000, elapsedMs, sprintf("cycle guard must terminate promptly (took %d ms)", elapsedMs));
+        assertEq(("CycB",), (map $1.name, cycSub.result), "cyclic subtypes returns CycB without looping");
+        assertEq((3,), (map $1.range.start.line, cycImpl.result), "cyclic implementation returns CycB without looping");
+    }
+
+    testDidCloseStdAndDeletedAndSameFileNamespaces() {
+        TmpDir tmp("qls-9443-close-and-ns-impl");
+
+        # 1. Two namespaces in ONE file declaring classes with the SAME bare name (Base, Sub) and method (act)
+        string nsFile = tmp.path + "/same_file_ns.ql";
+        string nsSrc = "%modern\n"
+            + "namespace NsOne {\n"
+            + "    public class Base { public int act() { return 1; } }\n"
+            + "    public class Sub inherits Base { public int act() { return 2; } }\n"
+            + "}\n"
+            + "namespace NsTwo {\n"
+            + "    public class Base { public int act() { return 10; } }\n"
+            + "    public class Sub inherits Base { public int act() { return 20; } }\n"
+            + "}\n";
+        writeFile(nsFile, nsSrc);
+
+        # 2. A workspace file that will be deleted while open
+        string delFile = tmp.path + "/to_delete.ql";
+        string delSrc = "%modern\npublic class EphemeralClass9443 { public int f() { return 1; } }\n";
+        writeFile(delFile, delSrc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string nsUri = openDoc(server, nsFile, nsSrc);
+
+        # Request textDocument/implementation on NsOne::Base::act (line 2, col 35) -> ONLY line 3 (NsOne::Sub::act)
+        *hash<auto> impl1 = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": nsUri},
+            "position": {"line": 2, "character": 35},
+        });
+        assertTrue(exists impl1 && !exists impl1.error);
+        assertEq((3,), (map $1.range.start.line, impl1.result),
+            sprintf("implementation(NsOne::Base::act) must return line 3 only; got %y", impl1.result));
+
+        # Request textDocument/implementation on NsTwo::Base::act (line 6, col 35) -> ONLY line 7 (NsTwo::Sub::act),
+        # NOT line 3 (NsOne::Sub::act) even though both classes have bare name "Sub" in the same file!
+        *hash<auto> impl2 = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": nsUri},
+            "position": {"line": 6, "character": 35},
+        });
+        assertTrue(exists impl2 && !exists impl2.error);
+        assertEq((7,), (map $1.range.start.line, impl2.result),
+            sprintf("implementation(NsTwo::Base::act) must return line 7 only; got %y", impl2.result));
+
+        # 3. File deleted while open: didClose catches FileIndex::fromFile() error, logs it, completes notification
+        string delUri = openDoc(server, delFile, delSrc);
+        unlink(delFile);
+        softlist<auto> closeResp = server.handleRequest(make_json({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": delUri}},
+        }));
+        assertEq(1, closeResp.size(), "didClose on deleted file still returns diagnostics clearing notification");
+        hash<auto> closeNotif = parse_json(closeResp[0]);
+        assertEq("textDocument/publishDiagnostics", closeNotif.method);
+        assertEq(delUri, closeNotif.params.uri);
+        *hash<auto> wsAfterDel = callReq(server, "workspace/symbol", {"query": "EphemeralClass9443"});
+        assertEq((), wsAfterDel.result, "deleted file is not re-added to workspaceIndex on didClose");
+
+        # 4. Standard-index file opened and closed without saving goes back into stdModuleIndex ONLY,
+        # NOT into workspaceIndex as well
+        # Trigger standard module index loading
+        callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "NoSuchClass9443",
+                "kind": 5,
+                "uri": nsUri,
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+            },
+        });
+        hash<QLS::IndexInfo> infoBefore = server.getIndexInfo();
+        assertTrue(infoBefore.stdModulesLoaded, "standard module index loaded");
+
+        # Pick a standard module file not in our temp workspace
+        list<string> stdFiles = QLS::Files::find_std_modules();
+        *string stdPath;
+        foreach string p in (stdFiles) {
+            if (p =~ /Util\.qm$/) {
+                stdPath = p;
+                break;
+            }
+        }
+        if (!stdPath && stdFiles) {
+            stdPath = stdFiles[0];
+        }
+        assertTrue(exists stdPath, "found a standard module file to open");
+        string stdUri = QLS::Document::getFileUri(stdPath);
+        string stdOrig = ReadOnlyFile::readTextFile(stdPath);
+        string stdEdited = stdOrig + "\npublic class UnsavedStdEdit9443 {}\n";
+
+        # Open with unsaved edit -> visible once in workspace/symbol while open
+        openDoc(server, stdPath, stdEdited);
+        *hash<auto> wsWhileOpen = callReq(server, "workspace/symbol", {"query": "UnsavedStdEdit9443"});
+        assertEq(1, wsWhileOpen.result.size(), "unsaved edit visible once while std file is open");
+
+        # Close without saving -> goes back to stdModuleIndex ONLY (workspaceFiles unchanged, not in workspaceIndex)
+        server.handleRequest(make_json({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": stdUri}},
+        }));
+        hash<QLS::IndexInfo> infoAfter = server.getIndexInfo();
+        assertEq(infoBefore.workspaceFiles, infoAfter.workspaceFiles,
+            "closing a std-index file must not add it to workspaceIndex");
+        assertEq(infoBefore.stdModuleFiles, infoAfter.stdModuleFiles,
+            "stdModuleIndex still holds the file once");
+        *hash<auto> wsAfterClose = callReq(server, "workspace/symbol", {"query": "UnsavedStdEdit9443"});
+        assertEq((), wsAfterClose.result, "unsaved edit discarded on didClose of std-index file");
     }
 }

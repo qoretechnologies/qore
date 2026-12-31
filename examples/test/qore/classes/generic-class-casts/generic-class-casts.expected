@@ -1,0 +1,60 @@
+the same type argument: 5
+another type argument: RUNTIME-TYPE-ERROR
+a float for an int: RUNTIME-TYPE-ERROR
+a declared variable: RUNTIME-TYPE-ERROR
+a subclass: 7
+a subclass, another type argument: RUNTIME-TYPE-ERROR
+a generic subclass: 8
+a generic subclass, another type argument: RUNTIME-TYPE-ERROR
+to the subclass: 7
+a list as type argument: [1, 2]
+another list as type argument: RUNTIME-TYPE-ERROR
+a box in a box: 3
+another box in a box: RUNTIME-TYPE-ERROR
+an argument: 5
+an argument, another type argument: RUNTIME-TYPE-ERROR
+an assignment: RUNTIME-TYPE-ERROR
+object: 1
+any type argument: "a"
+an upper bound: 5
+an upper bound, another type argument: RUNTIME-TYPE-ERROR
+or nothing, no value: null
+or nothing, the same type argument: 5
+or nothing, another type argument: RUNTIME-TYPE-ERROR
+no value: RUNTIME-CAST-ERROR
+no object: RUNTIME-CAST-ERROR
+another class: RUNTIME-CAST-ERROR
+a private parent: RUNTIME-CAST-ERROR
+a private parent in the class: 9
+a private parent in the class, another type argument: RUNTIME-TYPE-ERROR
+a function's type parameter: 5
+a function's type parameter, another type argument: RUNTIME-TYPE-ERROR
+the same function with another type: "a"
+the class's type parameter: 5
+the class's type parameter, another type argument: RUNTIME-TYPE-ERROR
+a method's type parameter: "a"
+a method's type parameter, another type argument: RUNTIME-TYPE-ERROR
+a static method's type parameter: "a"
+a static method's type parameter, another type argument: RUNTIME-TYPE-ERROR
+in turn, int: 5
+in turn, string: "a"
+in turn, int, another type argument: RUNTIME-TYPE-ERROR
+in turn, string, another type argument: RUNTIME-TYPE-ERROR
+in turn, int again: 5
+static in turn, int: 5
+static in turn, string: "a"
+static in turn, int, another type argument: RUNTIME-TYPE-ERROR
+static in turn, string, another type argument: RUNTIME-TYPE-ERROR
+static in turn, int again: 5
+a queue: 0
+a queue, another type argument: RUNTIME-TYPE-ERROR
+a queue without type arguments: 0
+a queue without type arguments to another one: RUNTIME-TYPE-ERROR
+to a queue without type arguments: 0
+value 0: 1
+value 1: refused with RUNTIME-TYPE-ERROR
+value 2: 2
+value 3: refused with RUNTIME-CAST-ERROR
+value 4: 3
+in another thread: 5
+a deleted object: 1

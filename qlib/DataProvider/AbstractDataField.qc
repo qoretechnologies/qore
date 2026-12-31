@@ -851,6 +851,46 @@ public class AbstractDataField inherits Qore::Serializable {
         if (!exists value && exists (auto dv = getDefaultValue())) {
             return dv;
         }
+        return acceptsValueTyped(value);
+    }
+
+    #! Returns the value if it can be assigned to the field, without substituting field or record-type defaults
+    /** Used when updating existing records so that a key present with @ref nothing or @ref NULL sets the field to
+        empty instead of applying any field, type, or nested-record default value; mandatory fields raise the error of
+        their type.
+
+        @param value the value to validate and convert
+
+        @return the validated/converted value
+
+        @throw TYPE-VALUE-ERROR the value cannot be assigned to the field's type
+        @throw FIELD-VALUE-ERROR the value is not in the field's allowed values
+
+        @since DataProvider 3.77
+    */
+    auto acceptsValueWithoutDefault(auto value) {
+        try {
+            if (!exists value || value.typeCode() == NT_NULL) {
+                AbstractDataProviderType t = getType();
+                if (t.isOrNothingType()) {
+                    # Do not substitute field, type, or nested-record defaults, and treat NULL identically to NOTHING
+                    # even on optional HashDataType fields with mandatory subfields
+                    return;
+                }
+                if (value.typeCode() == NT_NULL && t.getAcceptTypeHash()."null") {
+                    return NULL;
+                }
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", t.getName(),
+                    value.type());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, sprintf("%s (while setting field %y)", ex.desc, getName()), ex.arg;
+        }
+        return acceptsValueTyped(value);
+    }
+
+    #! Validates and converts a value using the field's type and allowed-value constraints
+    private auto acceptsValueTyped(auto value) {
         try {
             # first do any value / type filtering / conversions
             value = getType().acceptsValue(value);
@@ -1128,6 +1168,27 @@ public class AbstractDataField inherits Qore::Serializable {
         desc =~ s/\*\*([^*]+)\*\*/$1/g;
         desc =~ s/(^|[[:space:]])_([^_]+)_(?=[[:space:][:punct:]]|$)/$1$2/g;
 
+        # Most field descriptions contain no quotes. Only scan character by character when a
+        # quoted span could hide punctuation, after backquotes have been converted above.
+        string masked = desc =~ /['"]/ ? AbstractDataField::maskQuotedSpans(desc) : desc;
+
+        # end after the first sentence or newline, if any
+        int end = AbstractDataField::findSentenceEnd(masked);
+        if (end >= 0) {
+            splice desc, end;
+        }
+        trim desc;
+
+        if (maxlen > 0 && char_width(desc) > maxlen) {
+            desc = AbstractDataField::truncateShortDescription(desc,
+                maxlen);
+        }
+
+        return desc;
+    }
+
+    #! Masks quoted spans for sentence detection while preserving character offsets
+    private static string maskQuotedSpans(string desc) {
         # Mask complete quoted spans without changing character offsets. Replacing their contents with
         # numbered markers can alter ordinary words (a quoted "k" also occurs in "tokens"), and quoted
         # digits can overwrite the markers themselves. Keep the original text for the final slice.
@@ -1153,21 +1214,7 @@ public class AbstractDataField inherits Qore::Serializable {
             offset = close + 1;
             i = close;
         }
-        masked += desc.substr(offset);
-
-        # end after the first sentence or newline, if any
-        int end = AbstractDataField::findSentenceEnd(masked);
-        if (end >= 0) {
-            splice desc, end;
-        }
-        trim desc;
-
-        if (maxlen > 0 && char_width(desc) > maxlen) {
-            desc = AbstractDataField::truncateShortDescription(desc,
-                maxlen);
-        }
-
-        return desc;
+        return masked + desc.substr(offset);
     }
 
     #! Truncates plain presentation text on a safe display boundary
@@ -1401,6 +1448,10 @@ public class AbstractDataField inherits Qore::Serializable {
         # detected below, as case transitions carry no information in an all upper-case word
         if (name =~ /\p{Lu}/) {
             name = AbstractDataField::foldUpperCaseWords(name, extra_acronyms, function_words, locale);
+        } else if (name.val() && name !~ /[. ]/) {
+            # Without upper-case letters or separators there is exactly one word. Still apply the
+            # caller's acronym overrides, canonical spelling and locale rules.
+            return AbstractDataField::renderWord(name, True, True, extra_acronyms, style, function_words, locale);
         }
         list<string> words = AbstractDataField::splitWords(name);
         list<string> rv = ();

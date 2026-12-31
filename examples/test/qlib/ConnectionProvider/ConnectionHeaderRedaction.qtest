@@ -2626,17 +2626,25 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         });
         Queue errors();
         Counter done();
+        Mutex count_m();
+        list<int> counts = map 0, xrange(8);
         for (int t = 0; t < 8; ++t) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            int tid = t;
             done.inc();
             background sub () {
                 on_exit done.dec();
                 try {
+                    int n = 0;
                     for (int i = 0; i < 50; ++i) {
                         hash<auto> sh = rcc.getInfo().opts.headers;
                         if (sh."X-A" != "<redacted>" || sh."X-Z" != "visible") {
-                            errors.push(sprintf("thread %d call %d: %y", t, i, sh));
+                            errors.push(sprintf("thread %d call %d: %y", tid, i, sh));
                         }
+                        ++n;
                     }
+                    AutoLock al(count_m);
+                    counts[tid] = n;
                 } catch (hash<ExceptionInfo> ex) {
                     errors.push(get_exception_string(ex));
                 }
@@ -2647,6 +2655,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         }
         done.waitForZero();
         assertEq(0, errors.size(), "concurrent calls");
+        assertEq((map 50, xrange(8)), counts, "each concurrent thread ran all calls");
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the build and step counts need a debug build of the library");
         }

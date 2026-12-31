@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.10";
+    version = "1.11";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

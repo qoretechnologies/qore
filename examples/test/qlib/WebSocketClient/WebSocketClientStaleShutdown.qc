@@ -1,6 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %requires ../../TestConnectionCount.qm
+%requires ../../RefusedQuicPort.qm
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The cases of the WebSocketClientStaleShutdown-<n>.qtest tests (see addPartCase()), so that each part fits the time
@@ -1266,19 +1267,22 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setDefaultHandler("ws-handler", new LifecycleWsHandler());
+        # held until the cases have run
+        *TcpOnlyHttpsListenerGuard h2_guard;
         if (part == 11) {
             startRaceListeners();
         } else {
             ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
             try {
-                ports.h2 = server.addListener(<HttpListenerOptionInfo>{
+                # the clients also try HTTP/3: the UDP port is held, so that no HTTP/3 server of a test that runs at the
+                # same time answers them
+                h2_guard = new TcpOnlyHttpsListenerGuard(server, <HttpListenerOptionInfo>{
                     "node": "127.0.0.1",
-                    "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
                     "http_version": "auto",
-                    "enable_h3": False,
-                }).port;
+                });
+                ports.h2 = h2_guard.port;
                 ports.h3 = server.addListener(<HttpListenerOptionInfo>{
                     "node": "127.0.0.1",
                     "service": 0,
@@ -3304,10 +3308,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     #! The client is destroyed while its connect waits for the server's TLS handshake: connectAsync() returned at
     #! once, and the destructor shuts the connection manager down instead of waiting for the connect timeout
     destroyDuringTlsHandshakeTest(string http_version) {
-        Socket srv();
-        srv.bindINET("127.0.0.1", "0");
-        srv.listen();
-        int port = srv.getSocketInfo().port;
+        # with "auto" the client also tries HTTP/3: no HTTP/3 server of another test can have the port
+        GuardedTcpListener listener();
+        Socket srv = listener.sock;
+        int port = listener.port;
         Queue accepted();
         Counter server_done(1);
         on_exit if (server_done.getCount()) {

@@ -1181,7 +1181,8 @@ public class TallyDataProviderTest inherits QUnit::Test {
         # in UTC with "Z": not every service takes an offset
         assertRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$", start_date);
         date start = date(start_date);
-        assertTrue(start > before - 7D - 1s && start <= after - 7D, sprintf("start %y", start));
+        # one day more than the seven, as the clock of the service is not known before the first answer
+        assertTrue(start > before - 8D - 1s && start <= after - 8D, sprintf("start %y", start));
 
         # one page has all submissions: the second poll does not read those of the seven days again
         FakeTallySubmissions one_page();

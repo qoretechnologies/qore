@@ -281,7 +281,7 @@ public:
         }
     }
 
-    //! Releases the same for an object whose destructor is not run (its constructor failed, for example)
+    //! Releases the same for an object whose destructor is not run (its constructor or its copy() failed, for example)
     DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
         clear(xsink);
     }

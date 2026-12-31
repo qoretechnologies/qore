@@ -3219,8 +3219,8 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         string login_origin_url;
 
         #! the identity of the object that the connections belong to
-        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
-            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
+            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
         */
         transient *string holder_id;
     }
@@ -3350,8 +3350,6 @@ WebSocketClient ws(\event(), {
 
         @throw COPY-ERROR always
 
-        @note The destructor of a subclass also runs for the refused copy: one that ends something that the copy
-        shares with the original must not do it if @ref isRefusedCopy() returns @ref True
         @since WebSocketClient 2.25
     */
     copy() {
@@ -3359,8 +3357,9 @@ WebSocketClient ws(\event(), {
             self.className());
     }
 
-    #! Returns True in the destructor of an object that copy() refused, or whose copy failed in another class
-    /** Such an object shares everything with the client that was to be copied, which goes on
+    #! Returns True if the object is a copy, not the client that the constructor created
+    /** No destructor is called for a copy that is refused (see @ref copy_failure), so a destructor does not have to call
+        this method
 
         @since WebSocketClient 2.25
     */

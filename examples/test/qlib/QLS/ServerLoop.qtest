@@ -60,6 +60,8 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("main loop exits cleanly on broken output pipe", \testMainLoopBrokenPipe());
         addTestCase("hover does not block on standard module indexing in background mode", \testNonBlockingStdModuleHover());
         addTestCase("initialize replies during cold metadata loading", \testColdMetadata());
+        addTestCase("failed background metadata start rolls back counter and pending key",
+            \testFailedMetadataBackgroundStart());
         addTestCase("logging from the server thread", \testLoggingThread());
 
         on_exit {
@@ -614,6 +616,60 @@ class ServerLoopTest inherits QUnit::Test {
         client.send(makeNotification("exit"));
         done.waitForZero();
         assertEq(0, status);
+    }
+
+    testFailedMetadataBackgroundStart() {
+        FailedMetadataStartServer server();
+        server.clearCache();
+        server.enableAsyncMetadata();
+
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            *softlist<string> resps = server.handleRequest(makeRequest("initialize",
+                {"processId": getpid(), "capabilities": {}}, 1));
+            assertEq(1, resps.size());
+            hash<auto> parsed = parse_json(resps[0]);
+            assertEq(1, parsed.id);
+            assertTrue(exists parsed.result.capabilities);
+        }
+        assertEq(0, server.metadataCounter(), "metadataLoadingCounter must return to 0 when background start fails");
+        assertNothing(server.pendingKey(), "pendingMetadataCacheKey must be cleared when background start fails");
+
+        # main() must exit cleanly without deadlocking on metadataLoadingCounter.waitForZero()
+        StreamPipe input(False);
+        Queue replies();
+        Counter done(1);
+        int status = -1;
+        background sub () {
+            on_exit done.dec();
+            status = server.main(new ReplyConnection(input.getInputStream(), replies));
+        }();
+        on_exit {
+            input.getOutputStream().close();
+            done.waitForZero();
+        }
+        QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
+        client.send(makeRequest("shutdown", NOTHING, 2));
+        assertEq(2, replies.get(30s).id);
+        client.send(makeNotification("exit"));
+        assertEq(0, done.waitForZero(30s), "main() must not hang waiting on failed metadata background load");
+        assertEq(0, status);
+    }
+}
+
+class FailedMetadataStartServer inherits ColdServer {
+    enableAsyncMetadata() {
+        asyncMetadataLoading = True;
+    }
+
+    int metadataCounter() {
+        return metadataLoadingCounter.getCount();
+    }
+
+    *string pendingKey() {
+        return pendingMetadataCacheKey;
     }
 }
 

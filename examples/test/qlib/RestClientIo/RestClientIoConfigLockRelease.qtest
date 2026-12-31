@@ -1,0 +1,501 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestClientIoConfigLockRelease.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClientIo
+%requires RestSchemaValidator
+%requires json
+%requires Logger
+
+%exec-class RestClientIoConfigLockReleaseTest
+
+class EchoRequestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "/";
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        return makeResponse(200, make_json({
+            "path": path,
+            "x_initial": hdr."x-initial",
+            "x_mutated": hdr."x-mutated",
+            "authorization": hdr.authorization,
+        }), {
+            "Content-Type": "application/json",
+        });
+    }
+}
+
+class ReentrantValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    private {
+        string base_path;
+        *code<nothing()> on_manages;
+        *code<nothing()> on_get_base;
+    }
+
+    constructor(string bp, *code<nothing()> on_manages, *code<nothing()> on_get_base) {
+        base_path = bp;
+        self.on_manages = on_manages;
+        self.on_get_base = on_get_base;
+    }
+
+    bool managesUriPath() {
+        if (on_manages) {
+            on_manages();
+        }
+        return True;
+    }
+
+    string getBasePath() {
+        if (on_get_base) {
+            on_get_base();
+        }
+        return base_path;
+    }
+}
+
+class ReentrantPathRestClientIo inherits RestClientIo {
+    private {
+        *code<nothing(RestClientIo)> on_prepare_path;
+    }
+
+    constructor(hash<auto> opts, *code<nothing(RestClientIo)> on_prepare_path) : RestClientIo(opts) {
+        self.on_prepare_path = on_prepare_path;
+    }
+
+    private string prepareRequestPath(string method, string path) {
+        if (on_prepare_path) {
+            on_prepare_path(self);
+        }
+        return path + (path =~ /\?/ ? "&" : "?") + "hook=1";
+    }
+}
+
+class DestructorMutatingValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    private {
+        *code<nothing()> on_dtor;
+    }
+
+    constructor(*code<nothing()> on_dtor) {
+        self.on_dtor = on_dtor;
+    }
+
+    destructor() {
+        if (on_dtor) {
+            on_dtor();
+        }
+    }
+}
+
+public class RestClientIoConfigLockReleaseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        EchoRequestHandler handler();
+        int port;
+        string base_url;
+    }
+
+    constructor() : Test("RestClientIoConfigLockReleaseTest", "1.0") {
+        addTestCase("validator getBasePath() mutates client (addDefaultHeaders, setValidator) sync + polled",
+            \testValidatorMutatesClient());
+        addTestCase("validator managesUriPath() mutates client",
+            \testValidatorManagesUriPathMutatesClient());
+        addTestCase("validator getBasePath() waits for another thread mutating client",
+            \testValidatorWaitsForOtherThread());
+        addTestCase("resolveRequestTarget() with hash<RestRequestTarget> runs validator outside config_lock",
+            \testResolveRequestTargetWithRestRequestTarget());
+        addTestCase("prepareRequestPath() override calls addDefaultHeaders/setToken/setOAuth2Options sync + polled",
+            \testPrepareRequestPathMutatesClient());
+        addTestCase("prepareRequestPath() override waits for another thread mutating client",
+            \testPrepareRequestPathWaitsForOtherThread());
+        addTestCase("setValidator() destroys previous validator outside config_lock",
+            \testSetValidatorReleasesOldValidatorOutsideLock());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        server.setDefaultHandler("echo", handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        port = linfo.port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private auto drivePoll(Qore::AbstractPollOperation op, timeout limit = 60s) {
+        int deadline = clock_get_monotonic_us() + limit * 1000;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int rem_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (rem_ms <= 0) {
+                throw "TEST-TIMEOUT", "poll operation exceeded outer time limit";
+            }
+            if (info) {
+                Socket::poll((info,), min(rem_ms, 1000));
+            }
+        }
+        return op.getOutput();
+    }
+
+    testValidatorMutatesClient() {
+        # 1. Synchronous: validator getBasePath() calls addDefaultHeaders() and setValidator() on the same client.
+        # Must NOT throw LOCK-ERROR; this request must go out with its pre-change snapshot (initial headers + /v1),
+        # while the next request uses the new validator (/v2) and new header.
+        RestClientIo rc;
+        ReentrantValidator v2("/v2");
+        int v1_calls = 0;
+        ReentrantValidator v1("/v1", NOTHING, sub () {
+            ++v1_calls;
+            rc.addDefaultHeaders({"X-Mutated": "from-v1"});
+            rc.setValidator(v2);
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "yes"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/items");
+        assertEq(200, r1.status_code);
+        assertEq(1, v1_calls);
+        assertEq("/v1/items", r1.body.path);
+        assertEq("yes", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/items");
+        assertEq(200, r2.status_code);
+        assertEq("/v2/items", r2.body.path);
+        assertEq("from-v1", r2.body.x_mutated);
+
+        # 2. Polled (startPollRequestWithOptions): validator getBasePath() mutates client without LOCK-ERROR
+        RestClientIo rc_poll;
+        ReentrantValidator pv2("/pv2");
+        int pv1_calls = 0;
+        ReentrantValidator pv1("/pv1", NOTHING, sub () {
+            ++pv1_calls;
+            rc_poll.addDefaultHeaders({"X-Mutated": "from-poll-v1"});
+            rc_poll.setValidator(pv2);
+        });
+        rc_poll = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "poll"},
+            "validator": pv1,
+        });
+        on_exit rc_poll.close();
+
+        Qore::AbstractPollOperation op = rc_poll.startPollRequestWithOptions("GET", "/items", NOTHING, NOTHING,
+            {"error_passthru": False});
+        hash<RestResponseInfo> pr1 = drivePoll(op, 60s);
+        assertEq(200, pr1.status_code);
+        assertEq(1, pv1_calls);
+        assertEq("/pv1/items", pr1.body.path);
+        assertEq("poll", pr1.body.x_initial);
+
+        Qore::AbstractPollOperation op2 = rc_poll.startPollRequest("GET", "/items");
+        hash<RestResponseInfo> pr2 = drivePoll(op2, 60s);
+        assertEq(200, pr2.status_code);
+        assertEq("/pv2/items", pr2.body.path);
+        assertEq("from-poll-v1", pr2.body.x_mutated);
+    }
+
+    testValidatorWaitsForOtherThread() {
+        # Validator getBasePath() signals a worker thread to call addDefaultHeaders() + setValidator() and waits
+        # deterministically for that worker to finish (would deadlock if config_lock read lock were held!).
+        Counter entered(1);
+        Counter mutated(1);
+        RestClientIo rc;
+        ReentrantValidator v2("/v2");
+        ReentrantValidator v1("/v1", NOTHING, sub () {
+            entered.dec();
+            assertEq(0, mutated.waitForZero(60s));
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "thread-sync"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            try {
+                if (entered.waitForZero(60s) != 0) {
+                    throw "TEST-TIMEOUT", "timed out waiting for validator hook";
+                }
+                rc.addDefaultHeaders({"X-Mutated": "from-bg"});
+                rc.setValidator(v2);
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+            mutated.dec();
+        }();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/thread-test");
+        assertNothing(bg_ex);
+        assertEq(200, r1.status_code);
+        assertEq("/v1/thread-test", r1.body.path);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/thread-test");
+        assertEq(200, r2.status_code);
+        assertEq("/v2/thread-test", r2.body.path);
+        assertEq("from-bg", r2.body.x_mutated);
+    }
+
+    testPrepareRequestPathMutatesClient() {
+        # 1. Synchronous: prepareRequestPath() calls addDefaultHeaders(), setToken(), setOAuth2Options()
+        int hook_calls = 0;
+        ReentrantPathRestClientIo rc({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "yes"},
+            "token": "tok-initial",
+            "token_type": "Bearer",
+        }, sub (RestClientIo self_rc) {
+            ++hook_calls;
+            if (hook_calls == 1) {
+                self_rc.addDefaultHeaders({"X-Mutated": "from-hook"});
+                self_rc.setToken("Bearer", "tok-updated");
+                self_rc.setOAuth2Options({"oauth2_scopes": ("read",)});
+            }
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/hooked");
+        assertEq(200, r1.status_code);
+        assertEq(1, hook_calls);
+        assertEq("/hooked?hook=1", r1.body.path);
+        assertEq("yes", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+        assertEq("Bearer tok-initial", r1.body.authorization);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/hooked");
+        assertEq(200, r2.status_code);
+        assertEq("/hooked?hook=1", r2.body.path);
+        assertEq("from-hook", r2.body.x_mutated);
+        assertEq("Bearer tok-updated", r2.body.authorization);
+
+        # 2. Polled: prepareRequestPath() mutates same client without LOCK-ERROR
+        int poll_hook_calls = 0;
+        ReentrantPathRestClientIo rc_poll({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "poll-hook"},
+        }, sub (RestClientIo self_rc) {
+            ++poll_hook_calls;
+            if (poll_hook_calls == 1) {
+                self_rc.addDefaultHeaders({"X-Mutated": "from-poll-hook"});
+            }
+        });
+        on_exit rc_poll.close();
+
+        Qore::AbstractPollOperation op = rc_poll.startPollRequest("GET", "/poll-hooked");
+        hash<RestResponseInfo> pr1 = drivePoll(op, 60s);
+        assertEq(200, pr1.status_code);
+        assertEq(1, poll_hook_calls);
+        assertEq("/poll-hooked?hook=1", pr1.body.path);
+        assertEq("poll-hook", pr1.body.x_initial);
+    }
+
+    testPrepareRequestPathWaitsForOtherThread() {
+        # prepareRequestPath() waits for another thread that calls addDefaultHeaders() + setToken()
+        # (would deadlock if config_lock read lock were held!).
+        Counter entered(1);
+        Counter mutated(1);
+        ReentrantPathRestClientIo rc({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "bg-hook"},
+        }, sub (RestClientIo self_rc) {
+            if (entered.getCount() > 0) {
+                entered.dec();
+                assertEq(0, mutated.waitForZero(60s));
+            }
+        });
+        on_exit rc.close();
+
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            try {
+                if (entered.waitForZero(60s) != 0) {
+                    throw "TEST-TIMEOUT", "timed out waiting for prepareRequestPath hook";
+                }
+                rc.addDefaultHeaders({"X-Mutated": "bg-hook-mut"});
+                rc.setToken("Bearer", "tok-bg");
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+            mutated.dec();
+        }();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/bg-hook");
+        assertNothing(bg_ex);
+        assertEq(200, r1.status_code);
+        assertEq("/bg-hook?hook=1", r1.body.path);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/bg-hook");
+        assertEq(200, r2.status_code);
+        assertEq("bg-hook-mut", r2.body.x_mutated);
+        assertEq("Bearer tok-bg", r2.body.authorization);
+    }
+
+    testValidatorManagesUriPathMutatesClient() {
+        # Validator managesUriPath() mutates the same client without LOCK-ERROR
+        RestClientIo rc;
+        ReentrantValidator v2("/m2");
+        int manages_calls = 0;
+        ReentrantValidator v1("/m1", sub () {
+            ++manages_calls;
+            rc.addDefaultHeaders({"X-Mutated": "from-manages"});
+            rc.setValidator(v2);
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "manages"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/items");
+        assertEq(200, r1.status_code);
+        assertEq(1, manages_calls);
+        assertEq("/m1/items", r1.body.path);
+        assertEq("manages", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/items");
+        assertEq(200, r2.status_code);
+        assertEq("/m2/items", r2.body.path);
+        assertEq("from-manages", r2.body.x_mutated);
+    }
+
+    testResolveRequestTargetWithRestRequestTarget() {
+        # Exercises resolveRequestTarget() via restDoRequestTarget() with hash<RestRequestTarget>
+        RestClientIo rc;
+        ReentrantValidator v2("/t2");
+        int target_calls = 0;
+        ReentrantValidator v1("/t1", sub () {
+            ++target_calls;
+            rc.addDefaultHeaders({"X-Mutated": "from-target"});
+            rc.setValidator(v2);
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "target"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "orders"}, NOTHING);
+        assertEq(200, r1.status_code);
+        assertEq(1, target_calls);
+        assertEq("/t1/orders", r1.body.path);
+        assertEq("target", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "orders"}, NOTHING);
+        assertEq(200, r2.status_code);
+        assertEq("/t2/orders", r2.body.path);
+        assertEq("from-target", r2.body.x_mutated);
+    }
+
+    testSetValidatorReleasesOldValidatorOutsideLock() {
+        # 1. Same-thread: previous validator's destructor mutates the same client when replaced by setValidator()
+        RestClientIo rc({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "dtor-same"},
+        });
+        on_exit rc.close();
+        int dtor_ran = 0;
+        rc.setValidator(new DestructorMutatingValidator(sub () {
+            ++dtor_ran;
+            rc.addDefaultHeaders({"X-Mutated": "from-dtor"});
+        }));
+
+        rc.setValidator(new RestSchemaValidator::NullRestSchemaValidator());
+        assertEq(1, dtor_ran);
+        hash<RestResponseInfo> r1 = rc.restGet("/dtor-same");
+        assertEq(200, r1.status_code);
+        assertEq("from-dtor", r1.body.x_mutated);
+
+        # 2. Cross-thread: previous validator's destructor waits for another thread to mutate the same client
+        Counter entered(1);
+        Counter mutated(1);
+        RestClientIo rc2({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "dtor-bg"},
+        });
+        on_exit rc2.close();
+        rc2.setValidator(new DestructorMutatingValidator(sub () {
+            entered.dec();
+            assertEq(0, mutated.waitForZero(60s));
+        }));
+
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            try {
+                if (entered.waitForZero(60s) != 0) {
+                    throw "TEST-TIMEOUT", "timed out waiting for validator destructor";
+                }
+                rc2.addDefaultHeaders({"X-Mutated": "from-dtor-bg"});
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+            mutated.dec();
+        }();
+
+        rc2.setValidator(new RestSchemaValidator::NullRestSchemaValidator());
+        assertNothing(bg_ex);
+        hash<RestResponseInfo> r2 = rc2.restGet("/dtor-bg");
+        assertEq(200, r2.status_code);
+        assertEq("from-dtor-bg", r2.body.x_mutated);
+    }
+}

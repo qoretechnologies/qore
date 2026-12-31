@@ -1973,6 +1973,14 @@ bool QoreHashNode::compareSoft(const QoreHashNode* h, ExceptionSink* xsink) cons
     return !QoreLogicalEqualsOperatorNode::softEqualNative(QoreValue(this), QoreValue(h), xsink);
 }
 
+//! QoreHashNode::compareHard() if weak references designate one of the hashes (see qore_hash_private::isDesignated())
+static QORE_INTERN_NOINLINE __attribute__((cold)) bool compare_hard_designated(const QoreHashNode* hash,
+        const QoreHashNode* h, ExceptionSink* xsink) {
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> other(h, xsink);
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> self(hash, xsink);
+    return self->compareHard(*other, xsink);
+}
+
 // does a "hard" compare (types must be exactly the same)
 // 0 = equal, 1 = not equal
 bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) const {
@@ -1983,9 +1991,10 @@ bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) cons
         }
     }
     // the members can run code when they are compared, so the hashes must not change meanwhile (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> other(h, xsink);
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> self(this, xsink);
-    if (other->priv->size() != self->priv->size()) {
+    if (h->priv->isDesignated() || priv->isDesignated()) [[unlikely]] {
+        return compare_hard_designated(this, h, xsink);
+    }
+    if (h->priv->size() != priv->size()) {
         return 1;
     }
     // comparing recurses with the nesting of the hashes, which is unbounded
@@ -1994,12 +2003,12 @@ bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) cons
     }
 
     // an exception raised before makes the first member unequal, also when the inline comparison compares it
-    if (xsink && !self->priv->empty() && *xsink) {
+    if (xsink && !priv->empty() && *xsink) {
         return 1;
     }
     // the members are compared in the order of this hash, as a lookup of each of its keys in the other hash does
     // (qore#7266)
-    return !self->priv->membersEqual(*other->priv, [xsink](const QoreValue& lv, const QoreValue& rv) -> bool {
+    return !priv->membersEqual(*h->priv, [xsink](const QoreValue& lv, const QoreValue& rv) -> bool {
         // two ints or two floats compare as QoreValue::isEqualHard() compares them (a NaN is not equal to itself)
         if (lv.isInt()) {
             if (rv.isInt()) {
@@ -2075,33 +2084,14 @@ bool QoreHashNode::existsKeyValue(const char* key) const {
     return priv->existsKeyValue(key);
 }
 
-int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
-    // formatting recurses with the nesting of the value, which is unbounded
-    if (xsink && q_check_stack(xsink)) {
-        return -1;
-    }
-
-    // applies any format bounds active in this thread; when bounds are active, a recursive reference is rendered
-    // as an alias to the anchor rendered with the container, so this check is made before the recursion check
-    QoreFormatBoundsHelper fbh(str, this, empty() ? "{}" : "{...}");
-    if (fbh.elided()) {
-        return 0;
-    }
-
-    QoreContainerHelper cch(this);
-    if (!cch) {
-        str.sprintf("{ERROR: recursive reference to hash %p}", this);
-        return 0;
-    }
-
-    // the values are formatted by code that can change the hash through a weak reference, as other threads can; the
-    // recursion above is found by the address of the hash itself (qore#9670)
-    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(this, xsink);
-    const size_t elements = snapshot->size();
+//! formats the members of \a h: a hash that does not change meanwhile (see QoreHashNode::getAsString())
+static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreString& str, int foff,
+        QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    const size_t elements = h->size();
 
     if (foff == FMT_YAML_SHORT) {
         str.concat('{');
-        ConstHashIterator hi(*snapshot);
+        ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
@@ -2128,7 +2118,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
             str.concat("{}");
             return 0;
         }
-        ConstHashIterator hi(*snapshot);
+        ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
@@ -2158,7 +2148,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         str.sprintf("%lu member%s)\n", elements, elements == 1 ? "" : "s");
     }
 
-    ConstHashIterator hi(*snapshot);
+    ConstHashIterator hi(h);
     size_t count = 0;
     while (hi.next()) {
         if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), false)) {
@@ -2185,6 +2175,38 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         str.concat(')');
 
     return 0;
+}
+
+//! format_hash() if weak references designate the hash (see qore_hash_private::isDesignated())
+static QORE_INTERN_NOINLINE __attribute__((cold)) int format_hash_designated(const QoreHashNode* h, QoreString& str,
+        int foff, QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(h, xsink);
+    return format_hash(*snapshot, str, foff, fbh, xsink);
+}
+
+int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+    // formatting recurses with the nesting of the value, which is unbounded
+    if (xsink && q_check_stack(xsink)) {
+        return -1;
+    }
+
+    // applies any format bounds active in this thread; when bounds are active, a recursive reference is rendered
+    // as an alias to the anchor rendered with the container, so this check is made before the recursion check
+    QoreFormatBoundsHelper fbh(str, this, empty() ? "{}" : "{...}");
+    if (fbh.elided()) {
+        return 0;
+    }
+
+    QoreContainerHelper cch(this);
+    if (!cch) {
+        str.sprintf("{ERROR: recursive reference to hash %p}", this);
+        return 0;
+    }
+
+    // the values are formatted by code that can change the hash through a weak reference, as other threads can; the
+    // recursion above is found by the address of the hash itself (qore#9670)
+    return priv->isDesignated() ? format_hash_designated(this, str, foff, fbh, xsink)
+        : format_hash(this, str, foff, fbh, xsink);
 }
 
 QoreString* QoreHashNode::getAsString(bool &del, int foff, ExceptionSink* xsink) const {

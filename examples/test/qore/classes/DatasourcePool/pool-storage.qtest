@@ -320,9 +320,8 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
                 DbiTest::fail_open(0);
                 assertEq("DBI-TEST-OPEN-ERROR", ex.err, label + ": error");
                 assertEq(base + 3, liveConnections(), label + ": the copy left no connection open");
-                # the failed copy is destroyed without a pool attached
-                assertEq(1, DatasourcePoolCopyProbe::results.size(), label + ": the destructor of the copy ran");
-                assertEq(Type::String, DatasourcePoolCopyProbe::results[0].type(), label + ": the copy has no pool attached");
+                # an object whose copy() failed is released without its destructor, so no code sees it without a pool
+                assertEq(0, DatasourcePoolCopyProbe::results.size(), label + ": the destructor of the copy did not run");
             }
 
             # the original is still usable, and so is a copy

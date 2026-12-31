@@ -1,0 +1,978 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+%requires RestClient
+%requires RestClientIo
+%requires OpenApi3
+%requires RestSchemaActions
+%requires json
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class UpdateEmptyFieldValuesTest
+
+#! Data field whose default value is computed by code in getDefaultValue()
+class CodeDefaultDataField inherits QoreDataField {
+    private {
+        code<auto()> getter;
+    }
+
+    constructor(hash<auto> opts, code<auto()> getter) : QoreDataField(opts) {
+        self.getter = getter;
+    }
+
+    auto getDefaultValue() {
+        return getter();
+    }
+}
+
+#! Minimal in-memory non-database data provider that records update arguments and persists rows in memory
+class MemoryUpdateDataProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "MemoryUpdateDataProvider",
+            "has_record": True,
+            "supports_read": True,
+            "supports_update": True,
+            "supports_create": True,
+            "supports_upsert": True,
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        };
+
+        int code_default_calls = 0;
+        *hash<auto> last_set;
+        *hash<auto> last_where;
+        int update_calls = 0;
+        list<hash<auto>> rows = ();
+    }
+
+    private {
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor() {
+        # F1: optional nested record type whose subfields all have defaults (created via AutoHashType so
+        # optional_by_defaults is True)
+        HashDataType rec_defaults_type(AutoHashType);
+        rec_defaults_type.addField(new QoreDataField({
+            "name": "a",
+            "type": IntType,
+            "default_value": 5,
+        }));
+        rec_defaults_type.addField(new QoreDataField({
+            "name": "b",
+            "type": StringOrNothingType,
+            "default_value": "x",
+        }));
+
+        # Optional nested record type with a mandatory subfield (F2)
+        HashDataType rec_req_type(AutoHashOrNothingType);
+        rec_req_type.addField(new QoreDataField({
+            "name": "a",
+            "type": IntType,
+        }));
+
+        fields = {
+            "id": new QoreDataField({
+                "name": "id",
+                "type": IntType,
+            }),
+            "with_default": new QoreDataField({
+                "name": "with_default",
+                "type": IntOrNothingType,
+                "default_value": 5,
+            }),
+            "with_zero_default": new QoreDataField({
+                "name": "with_zero_default",
+                "type": IntOrNothingType,
+                "default_value": 0,
+            }),
+            "with_code_default": new CodeDefaultDataField({
+                "name": "with_code_default",
+                "type": IntOrNothingType,
+            }, int sub () {
+                ++code_default_calls;
+                return 42;
+            }),
+            "no_default": new QoreDataField({
+                "name": "no_default",
+                "type": StringOrNothingType,
+            }),
+            "rec_defaults": new QoreDataField({
+                "name": "rec_defaults",
+                "type": rec_defaults_type,
+            }),
+            "rec_req": new QoreDataField({
+                "name": "rec_req",
+                "type": rec_req_type,
+            }),
+            "req_with_default": new QoreDataField({
+                "name": "req_with_default",
+                "type": IntType,
+                "default_value": 7,
+            }),
+            "req_no_default": new QoreDataField({
+                "name": "req_no_default",
+                "type": IntType,
+            }),
+        };
+    }
+
+    string getName() {
+        return "memory-update";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private bool matchesRow(hash<auto> row, *hash<auto> where_cond) {
+        if (!where_cond) {
+            return True;
+        }
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            return evalGenericExpression(row, cast<hash<DataProviderExpression>>(where_cond));
+        }
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (row{i.key} != i.value) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        last_where = where_cond;
+        list<hash<auto>> matched = ();
+        foreach hash<auto> r in (rows) {
+            if (matchesRow(r, where_cond)) {
+                matched += r;
+            }
+        }
+        return new DefaultRecordIterator(new ListHashIterator(matched), NOTHING, NOTHING, fields);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        ++update_calls;
+        last_set = set;
+        last_where = where_cond;
+        int count = 0;
+        for (int idx = 0; idx < rows.size(); ++idx) {
+            if (matchesRow(rows[idx], where_cond)) {
+                foreach hash<auto> i in (set.pairIterator()) {
+                    rows[idx]{i.key} = i.value;
+                }
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        ++update_calls;
+        last_set = set;
+        last_where = where_cond;
+        list<int> idxs = ();
+        for (int idx = 0; idx < rows.size(); ++idx) {
+            if (matchesRow(rows[idx], where_cond)) {
+                idxs += idx;
+            }
+        }
+        if (idxs.size() > 1) {
+            throw "UPDATE-SINGLE-RECORD-ERROR", sprintf("%d records matched", idxs.size());
+        }
+        if (!idxs) {
+            return False;
+        }
+        foreach hash<auto> i in (set.pairIterator()) {
+            rows[idxs[0]]{i.key} = i.value;
+        }
+        return True;
+    }
+}
+
+#! Recording REST client stub for RestSchemaTableDataProvider body inspection
+class RecordingRestClient inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> calls = ();
+    }
+
+    constructor() : RestClientIo({"url": "https://record.example.com"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return restDoRawRequest(method, target.path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        calls += {
+            "method": method,
+            "path": path,
+            "body": body,
+        };
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"data": {"id": "1", "name": "a", "note": NOTHING}},
+            "headers": {},
+        };
+    }
+}
+
+class UpdateEmptyFieldValuesTest inherits QUnit::Test {
+    constructor() : Test("UpdateEmptyFieldValuesTest", "1.0") {
+        addTestCase("non-DB provider: updateRecords / updateRecordsWithOptions / updateSingleRecord",
+            \memoryProviderUpdateTest());
+        addTestCase("non-DB provider: nested optional record types (defaults & mandatory subfields)",
+            \memoryProviderNestedRecordTest());
+        addTestCase("non-DB provider: mandatory fields reject NOTHING and NULL and leave row unchanged",
+            \memoryProviderMandatoryErrorTest());
+        addTestCase("non-DB provider: conditions and acceptsValue() keep default behaviour",
+            \memoryProviderConditionsAndAcceptsValueTest());
+        addTestCase("REST schema table: nullable sends JSON null, non-nullable refuses, create unchanged",
+            \restSchemaTableUpdateTest());
+        addTestCase("SQLite DbTableDataProvider: updateRecords / updateRecordsWithOptions / updateSingleRecord",
+            \dbProviderUpdateTest());
+        addTestCase("SQLite DbTableDataProvider: mandatory columns reject NOTHING and NULL",
+            \dbProviderMandatoryErrorTest());
+        addTestCase("SQLite DbTableDataProvider: createRecord / createRecordsBulk / upsertRecord with NOTHING",
+            \dbProviderCreateAndUpsertTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> initialMemoryRow(int id) {
+        return {
+            "id": id,
+            "with_default": 11,
+            "with_zero_default": 22,
+            "with_code_default": 33,
+            "no_default": "keep",
+            "rec_defaults": {"a": 10, "b": "old"},
+            "rec_req": {"a": 20},
+            "req_with_default": 77,
+            "req_no_default": 88,
+        };
+    }
+
+    memoryProviderUpdateTest() {
+        list<hash<auto>> cases = (
+            {"label": "updateRecords hash NOTHING", "api": "updateRecords", "cond": "hash", "empty": NOTHING},
+            {"label": "updateRecords expr NOTHING", "api": "updateRecords", "cond": "expr", "empty": NOTHING},
+            {"label": "updateRecords dpql NOTHING", "api": "updateRecordsDpql", "cond": "dpql", "empty": NOTHING},
+            {"label": "updateRecordsAsync NOTHING", "api": "updateRecordsAsync", "cond": "hash", "empty": NOTHING},
+            {"label": "updateRecordsWithOptions NOTHING", "api": "updateRecordsWithOptions",
+                "cond": "hash", "empty": NOTHING},
+            {"label": "updateSingleRecord hash NOTHING", "api": "updateSingleRecord",
+                "cond": "hash", "empty": NOTHING},
+            {"label": "updateSingleRecord expr NOTHING", "api": "updateSingleRecord",
+                "cond": "expr", "empty": NOTHING},
+            {"label": "updateRecords hash NULL", "api": "updateRecords", "cond": "hash", "empty": NULL},
+            {"label": "updateRecords expr NULL", "api": "updateRecords", "cond": "expr", "empty": NULL},
+            {"label": "updateRecordsWithOptions NULL", "api": "updateRecordsWithOptions",
+                "cond": "hash", "empty": NULL},
+            {"label": "updateSingleRecord hash NULL", "api": "updateSingleRecord", "cond": "hash", "empty": NULL},
+            {"label": "updateSingleRecord expr NULL", "api": "updateSingleRecord", "cond": "expr", "empty": NULL},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            MemoryUpdateDataProvider prov();
+            prov.rows = (initialMemoryRow(1), initialMemoryRow(2));
+
+            hash<auto> set = {
+                "with_default": tc.empty,
+                "with_zero_default": tc.empty,
+                "with_code_default": tc.empty,
+                "no_default": tc.empty,
+            };
+            assertTrue(set.hasKey("with_default"), tc.label + ": precondition key present");
+            assertTrue(set.hasKey("with_zero_default"), tc.label + ": precondition key present");
+            assertTrue(set.hasKey("with_code_default"), tc.label + ": precondition key present");
+            assertTrue(set.hasKey("no_default"), tc.label + ": precondition key present");
+            assertFalse(set.hasKey("req_with_default"), tc.label + ": precondition key omitted");
+
+            auto where_cond = tc.cond == "expr"
+                ? <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+                }
+                : {"id": 1};
+
+            if (tc.api == "updateRecords") {
+                assertEq(1, prov.updateRecords(set, where_cond), tc.label + ": updated count");
+            } else if (tc.api == "updateRecordsDpql") {
+                assertEq(1, prov.updateRecords(set, "@id == 1"), tc.label + ": dpql updated count");
+            } else if (tc.api == "updateRecordsAsync") {
+                assertEq(1, prov.updateRecordsAsync(set, where_cond).get(), tc.label + ": async updated count");
+            } else if (tc.api == "updateRecordsWithOptions") {
+                assertEq(1, prov.updateRecordsWithOptions({"set": set, "where_cond": where_cond}),
+                    tc.label + ": updated count");
+            } else {
+                assertTrue(prov.updateSingleRecord(set, where_cond), tc.label + ": updated single");
+            }
+
+            assertEq(0, prov.code_default_calls, tc.label + ": code default must not be called");
+            assertTrue(prov.last_set.hasKey("with_default"), tc.label + ": with_default key present");
+            assertFalse(prov.last_set.hasKey("req_with_default"), tc.label + ": missing key not added");
+            assertFalse(prov.last_set.hasKey("req_no_default"), tc.label + ": missing key not added");
+
+            assertNothing(prov.last_set.with_default, tc.label + ": with_default empty");
+            assertNothing(prov.last_set.with_zero_default, tc.label + ": with_zero_default empty");
+            assertNothing(prov.last_set.with_code_default, tc.label + ": with_code_default empty");
+            assertNothing(prov.last_set.no_default, tc.label + ": no_default empty");
+
+            hash<auto> r1 = prov.rows[0];
+            assertNothing(r1.with_default, tc.label + ": r1.with_default");
+            assertNothing(r1.with_zero_default, tc.label + ": r1.with_zero_default");
+            assertNothing(r1.with_code_default, tc.label + ": r1.with_code_default");
+            assertNothing(r1.no_default, tc.label + ": r1.no_default");
+            assertEq(77, r1.req_with_default, tc.label + ": omitted req_with_default unchanged");
+            assertEq(88, r1.req_no_default, tc.label + ": omitted req_no_default unchanged");
+            assertEq(initialMemoryRow(2), prov.rows[1], tc.label + ": row 2 unchanged");
+        }
+    }
+
+    memoryProviderNestedRecordTest() {
+        foreach auto empty in (NOTHING, NULL) {
+            string tag = exists empty ? "NULL" : "NOTHING";
+            MemoryUpdateDataProvider prov();
+            prov.rows = (initialMemoryRow(1),);
+
+            # F1: optional record type whose subfields all have defaults -> emptied (NOT {a: 5, b: "x"})
+            # F2: optional record type with a mandatory subfield -> emptied (NOT UPDATE-RECORDS-ERROR)
+            hash<auto> set = {
+                "rec_defaults": empty,
+                "rec_req": empty,
+            };
+            assertTrue(set.hasKey("rec_defaults"), tag + ": precondition rec_defaults");
+            assertTrue(set.hasKey("rec_req"), tag + ": precondition rec_req");
+            assertEq(1, prov.updateRecords(set, {"id": 1}), tag + ": updateRecords succeeded");
+            assertNothing(prov.last_set.rec_defaults, tag + ": rec_defaults emptied");
+            assertNothing(prov.last_set.rec_req, tag + ": rec_req emptied");
+            assertNothing(prov.rows[0].rec_defaults, tag + ": stored rec_defaults emptied");
+            assertNothing(prov.rows[0].rec_req, tag + ": stored rec_req emptied");
+
+            # Same for updateSingleRecord
+            prov.rows = (initialMemoryRow(1),);
+            assertTrue(prov.updateSingleRecord(set, {"id": 1}), tag + ": updateSingleRecord succeeded");
+            assertNothing(prov.rows[0].rec_defaults, tag + ": single stored rec_defaults emptied");
+            assertNothing(prov.rows[0].rec_req, tag + ": single stored rec_req emptied");
+        }
+
+        # When a record value IS given directly to acceptsValueWithoutDefault(), nested defaults apply
+        *hash<string, AbstractDataField> rt = (new MemoryUpdateDataProvider()).getRecordType();
+        assertEq({"a": 5, "b": "y"}, rt.rec_defaults.acceptsValueWithoutDefault({"b": "y"}),
+            "record defaults apply when record is given");
+    }
+
+    memoryProviderMandatoryErrorTest() {
+        foreach string field_name in ("req_no_default", "req_with_default") {
+            foreach auto empty in (NOTHING, NULL) {
+                string val_tag = exists empty ? "NULL" : "NOTHING";
+                foreach string api in ("updateRecords", "updateSingleRecord") {
+                    MemoryUpdateDataProvider prov();
+                    hash<auto> before = initialMemoryRow(1);
+                    prov.rows = (before,);
+                    string label = sprintf("%s %s %s", api, field_name, val_tag);
+
+                    if (api == "updateRecords") {
+                        assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                            prov.updateRecords({field_name: empty, "with_default": 99}, {"id": 1});
+                        }, NOTHING, label);
+                    } else {
+                        assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                            prov.updateSingleRecord({field_name: empty, "with_default": 99}, {"id": 1});
+                        }, NOTHING, label);
+                    }
+                    assertEq(0, prov.update_calls, label + ": impl must not be called on field error");
+                    list<hash<auto>> after = map $1, prov.searchRecords({"id": 1});
+                    assertEq(1, after.size(), label + ": row still exists");
+                    assertEq(before, after[0], label + ": row unchanged after error");
+                }
+            }
+        }
+    }
+
+    memoryProviderConditionsAndAcceptsValueTest() {
+        MemoryUpdateDataProvider prov();
+        prov.rows = (
+            initialMemoryRow(1) + {"with_default": 5},
+            initialMemoryRow(2) + {"with_default": 11},
+        );
+        list<hash<auto>> matched = map $1, prov.searchRecords({"with_default": NOTHING});
+        assertEq(5, prov.last_where.args[1], "search condition keeps default substitution");
+        assertEq(1, matched.size(), "search matched row with default 5");
+        assertEq(1, matched[0].id);
+
+        *hash<string, AbstractDataField> rt = prov.getRecordType();
+        assertEq(5, rt.with_default.acceptsValue(NOTHING));
+        assertEq(0, rt.with_zero_default.acceptsValue(NOTHING));
+        assertEq(42, rt.with_code_default.acceptsValue(NOTHING));
+        assertEq(7, rt.req_with_default.acceptsValue(NOTHING));
+        assertEq({"a": 5, "b": "x"}, rt.rec_defaults.acceptsValue(NOTHING));
+    }
+
+    restSchemaTableUpdateTest() {
+        hash<auto> spec = {
+            "openapi": "3.0.3",
+            "info": {"title": "UpdateEmptyTest", "version": "1.0"},
+            "paths": {
+                "/items": {
+                    "get": {
+                        "operationId": "listItems",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "data": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "id": {"type": "string"},
+                                                            "name": {"type": "string"},
+                                                            "note": {"type": "string", "nullable": True},
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "post": {
+                        "operationId": "createItem",
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "note": {"type": "string", "nullable": True, "default": "d"},
+                                            "untyped": {},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "data": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {"type": "string"},
+                                                        "name": {"type": "string"},
+                                                        "note": {"type": "string", "nullable": True},
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/items/{item_id}": {
+                    "patch": {
+                        "operationId": "updateItem",
+                        "parameters": (
+                            {"name": "item_id", "in": "path", "required": True, "schema": {"type": "string"}},
+                        ),
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "note": {"type": "string", "nullable": True, "default": "d"},
+                                            "untyped": {},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "data": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {"type": "string"},
+                                                        "name": {"type": "string"},
+                                                        "note": {"type": "string", "nullable": True},
+                                                        "untyped": {},
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/batch-items": {
+                    "patch": {
+                        "operationId": "updateBatchItems",
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "records": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": {"type": "string"},
+                                                        "name": {"type": "string"},
+                                                        "note": {"type": "string", "nullable": True},
+                                                        "untyped": {},
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        OpenApi3Schema schema("memory", spec);
+        list<hash<RestSchemaActionInfo>> manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list-items", "method": "GET", "path": "/items", "operation_id": "listItems",
+                "display_name": "List items", "short_desc": "list items", "desc": "lists items",
+            },
+            <RestSchemaActionInfo>{
+                "action": "create-item", "method": "POST", "path": "/items", "operation_id": "createItem",
+                "display_name": "Create item", "short_desc": "create item", "desc": "creates item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-item", "method": "PATCH", "path": "/items/{item_id}",
+                "operation_id": "updateItem", "display_name": "Update item", "short_desc": "update item",
+                "desc": "updates item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-batch-items", "method": "PATCH", "path": "/batch-items",
+                "operation_id": "updateBatchItems", "display_name": "Update batch items",
+                "short_desc": "update batch items", "desc": "updates batch items",
+            },
+        );
+        RestSchemaActionSet aset(schema, manifest);
+        hash<RestSchemaRecordTableInfo> tinfo = <RestSchemaRecordTableInfo>{
+            "name": "items",
+            "display_name": "Items",
+            "short_desc": "items",
+            "desc": "items",
+            "list_action": "list-items",
+            "records_path": ("data",),
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "id_field": "id",
+            "id_option": "item_id",
+            "create_action": "create-item",
+            "update_action": "update-item",
+            "record_type": {
+                "id": new QoreDataField({"name": "id", "type": StringType}),
+                "name": new QoreDataField({"name": "name", "type": StringOrNothingType}),
+                "note": new QoreDataField({
+                    "name": "note",
+                    "type": StringOrNothingType,
+                    "default_value": "d",
+                }),
+                "untyped": new QoreDataField({"name": "untyped", "type": AutoType}),
+            },
+        };
+
+        # Nullable property: NOTHING and NULL both send {"note":null} (never {})
+        foreach auto empty in (NOTHING, NULL) {
+            string tag = exists empty ? "NULL" : "NOTHING";
+            RecordingRestClient client();
+            RestSchemaTableDataProvider tbl(aset, tinfo, client);
+            assertEq(1, tbl.updateRecords({"note": empty}, {"id": "1"}), tag + ": nullable update");
+            assertEq(1, client.calls.size(), tag + ": one PATCH sent");
+            assertEq("PATCH", client.calls[0].method);
+            assertEq("/items/1", client.calls[0].path);
+            assertEq("{\"note\":null}", client.calls[0].body, tag + ": explicit JSON null in body");
+        }
+
+        # Non-nullable property and untyped property: NOTHING and NULL both refused before sending any request
+        foreach string fld in ("name", "untyped") {
+            foreach auto empty in (NOTHING, NULL) {
+                string tag = sprintf("flat %s %s", fld, exists empty ? "NULL" : "NOTHING");
+                RecordingRestClient client();
+                RestSchemaTableDataProvider tbl(aset, tinfo, client);
+                assertThrows("UPDATE-RECORDS-ERROR", fld, sub () {
+                    tbl.updateRecords({fld: empty}, {"id": "1"});
+                }, NOTHING, tag + ": refused");
+                assertEq(0, client.calls.size(), tag + ": no HTTP request sent on refusal");
+            }
+        }
+
+        # List-body table (write_list_options, as used by Xero/Pinecone)
+        hash<RestSchemaRecordTableInfo> ltinfo = <RestSchemaRecordTableInfo>{
+            "name": "batch_items",
+            "display_name": "Batch items",
+            "short_desc": "batch items",
+            "desc": "batch items",
+            "list_action": "list-items",
+            "records_path": ("data",),
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "id_field": "id",
+            "update_action": "update-batch-items",
+            "write_list_options": {"update-batch-items": "records"},
+            "record_type": tinfo.record_type,
+        };
+        foreach auto empty in (NOTHING, NULL) {
+            string tag = sprintf("list-body nullable %s", exists empty ? "NULL" : "NOTHING");
+            RecordingRestClient client();
+            RestSchemaTableDataProvider tbl(aset, ltinfo, client);
+            assertEq(1, tbl.updateRecords({"note": empty}, {"id": "1"}), tag + ": nullable update");
+            assertEq(1, client.calls.size(), tag + ": one PATCH sent");
+            assertEq("PATCH", client.calls[0].method);
+            assertEq("/batch-items", client.calls[0].path);
+            hash<auto> sent = parse_json(client.calls[0].body);
+            assertEq(1, sent.records.size(), tag + ": one record in list");
+            assertTrue(sent.records[0].hasKey("note"), tag + ": note key present");
+            assertEq(NOTHING, sent.records[0].note, tag + ": note is JSON null");
+            assertEq("1", sent.records[0].id, tag + ": id included");
+        }
+        foreach string fld in ("name", "untyped") {
+            foreach auto empty in (NOTHING, NULL) {
+                string tag = sprintf("list-body %s %s", fld, exists empty ? "NULL" : "NOTHING");
+                RecordingRestClient client();
+                RestSchemaTableDataProvider tbl(aset, ltinfo, client);
+                assertThrows("UPDATE-RECORDS-ERROR", fld, sub () {
+                    tbl.updateRecords({fld: empty}, {"id": "1"});
+                }, NOTHING, tag + ": refused");
+                assertEq(0, client.calls.size(), tag + ": 0 HTTP requests sent on refusal");
+            }
+        }
+
+        # Create still omits NOTHING (existing create behaviour unchanged)
+        RecordingRestClient cclient();
+        RestSchemaTableDataProvider ctbl(aset, tinfo, cclient);
+        ctbl.createRecord({"name": "a", "note": NOTHING});
+        assertEq(1, cclient.calls.size());
+        assertEq("{\"name\":\"a\"}", cclient.calls[0].body, "create omits NOTHING");
+    }
+
+    private *hash<auto> makeSqliteTable() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.open();
+        ds.exec("CREATE TABLE dp_upd_empty_test ("
+            "id INTEGER PRIMARY KEY, "
+            "marker INTEGER NOT NULL DEFAULT 1, "
+            "with_default INTEGER DEFAULT 5, "
+            "with_zero_default INTEGER DEFAULT 0, "
+            "no_default TEXT, "
+            "req_with_default INTEGER NOT NULL DEFAULT 7, "
+            "req_no_default INTEGER NOT NULL"
+            ")");
+        ds.commit();
+        Sqlite3Table table(ds, "dp_upd_empty_test");
+        DbTableDataProvider prov(table);
+        return {"ds": ds, "table": table, "prov": prov};
+%endif
+    }
+
+    dbProviderUpdateTest() {
+        *hash<auto> env = makeSqliteTable();
+        if (!env) {
+            return;
+        }
+        DbTableDataProvider prov = env.prov;
+        Datasource ds = env.ds;
+        on_exit ds.close();
+
+        list<hash<auto>> cases = (
+            {"label": "db updateRecords hash NOTHING", "api": "updateRecords", "cond": "hash", "empty": NOTHING},
+            {"label": "db updateRecords expr NOTHING", "api": "updateRecords", "cond": "expr", "empty": NOTHING},
+            {"label": "db updateRecordsWithOptions NOTHING", "api": "updateRecordsWithOptions",
+                "cond": "hash", "empty": NOTHING},
+            {"label": "db updateSingleRecord hash NOTHING", "api": "updateSingleRecord",
+                "cond": "hash", "empty": NOTHING},
+            {"label": "db updateSingleRecord expr NOTHING", "api": "updateSingleRecord",
+                "cond": "expr", "empty": NOTHING},
+            {"label": "db updateRecords hash NULL", "api": "updateRecords", "cond": "hash", "empty": NULL},
+            {"label": "db updateRecords expr NULL", "api": "updateRecords", "cond": "expr", "empty": NULL},
+            {"label": "db updateRecordsWithOptions NULL", "api": "updateRecordsWithOptions",
+                "cond": "hash", "empty": NULL},
+            {"label": "db updateSingleRecord hash NULL", "api": "updateSingleRecord",
+                "cond": "hash", "empty": NULL},
+            {"label": "db updateSingleRecord expr NULL", "api": "updateSingleRecord",
+                "cond": "expr", "empty": NULL},
+        );
+
+        prov.createRecord({
+            "id": 999,
+            "marker": 1,
+            "with_default": 36,
+            "with_zero_default": 36,
+            "no_default": "untouched",
+            "req_with_default": 36,
+            "req_no_default": 36,
+        });
+
+        int id = 0;
+        foreach hash<auto> tc in (cases) {
+            ++id;
+            prov.createRecord({
+                "id": id,
+                "marker": 1,
+                "with_default": 36,
+                "with_zero_default": 36,
+                "no_default": "initial",
+                "req_with_default": 36,
+                "req_no_default": 36,
+            });
+
+            hash<auto> set = {
+                "marker": 2,
+                "with_default": tc.empty,
+                "with_zero_default": tc.empty,
+                "no_default": tc.empty,
+            };
+            assertTrue(set.hasKey("with_default"), tc.label + ": precondition key present");
+            assertTrue(set.hasKey("with_zero_default"), tc.label + ": precondition key present");
+            assertTrue(set.hasKey("no_default"), tc.label + ": precondition key present");
+            assertFalse(set.hasKey("req_with_default"), tc.label + ": precondition key omitted");
+            auto where_cond = tc.cond == "expr"
+                ? <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderFieldReference>{"field": "id"}, id),
+                }
+                : {"id": id};
+
+            if (tc.api == "updateRecords") {
+                assertEq(1, prov.updateRecords(set, where_cond), tc.label);
+            } else if (tc.api == "updateRecordsWithOptions") {
+                assertEq(1, prov.updateRecordsWithOptions({"set": set, "where_cond": where_cond}), tc.label);
+            } else {
+                assertTrue(prov.updateSingleRecord(set, where_cond), tc.label);
+            }
+
+            *hash<auto> row = prov.searchSingleRecord({"id": id});
+            assertTrue(exists row, tc.label + ": row exists");
+            assertEq(2, row.marker, tc.label + ": marker updated to 2");
+            assertEq(NULL, row.with_default, tc.label + ": with_default persisted as SQL NULL");
+            assertEq(NULL, row.with_zero_default, tc.label + ": with_zero_default persisted as SQL NULL");
+            assertEq(NULL, row.no_default, tc.label + ": no_default persisted as SQL NULL");
+            assertEq(36, row.req_with_default, tc.label + ": omitted req_with_default unchanged");
+            assertEq(36, row.req_no_default, tc.label + ": omitted req_no_default unchanged");
+        }
+
+        # Positive non-empty value 17 by itself on updateRecords and updateSingleRecord
+        prov.createRecord({
+            "id": 500, "marker": 1, "with_default": 36, "with_zero_default": 36,
+            "req_with_default": 36, "req_no_default": 36,
+        });
+        assertEq(1, prov.updateRecords({"with_default": 17, "marker": 2}, {"id": 500}));
+        *hash<auto> r500 = prov.searchSingleRecord({"id": 500});
+        assertEq(17, r500.with_default);
+        assertEq(36, r500.with_zero_default);
+        assertEq(2, r500.marker);
+
+        prov.createRecord({
+            "id": 501, "marker": 1, "with_default": 36, "with_zero_default": 36,
+            "req_with_default": 36, "req_no_default": 36,
+        });
+        assertTrue(prov.updateSingleRecord({"with_zero_default": 17, "marker": 2}, {"id": 501}));
+        *hash<auto> r501 = prov.searchSingleRecord({"id": 501});
+        assertEq(36, r501.with_default);
+        assertEq(17, r501.with_zero_default);
+        assertEq(2, r501.marker);
+
+        # Sentinel row stays completely untouched
+        *hash<auto> sentinel = prov.searchSingleRecord({"id": 999});
+        assertEq(1, sentinel.marker, "sentinel marker untouched");
+        assertEq(36, sentinel.with_default, "sentinel with_default untouched");
+        assertEq(36, sentinel.with_zero_default, "sentinel with_zero_default untouched");
+        assertEq("untouched", sentinel.no_default, "sentinel no_default untouched");
+    }
+
+    dbProviderMandatoryErrorTest() {
+        *hash<auto> env = makeSqliteTable();
+        if (!env) {
+            return;
+        }
+        DbTableDataProvider prov = env.prov;
+        Datasource ds = env.ds;
+        on_exit ds.close();
+
+        int id = 0;
+        foreach string col in ("req_no_default", "req_with_default") {
+            foreach auto empty in (NOTHING, NULL) {
+                string val_tag = exists empty ? "NULL" : "NOTHING";
+                foreach string api in ("updateRecords", "updateSingleRecord") {
+                    ++id;
+                    prov.createRecord({
+                        "id": id,
+                        "marker": 1,
+                        "with_default": 36,
+                        "with_zero_default": 36,
+                        "no_default": "stay",
+                        "req_with_default": 36,
+                        "req_no_default": 36,
+                    });
+                    string label = sprintf("db %s %s %s", api, col, val_tag);
+                    hash<auto> bad_set = {col: empty, "marker": 2, "with_default": 99};
+                    assertTrue(bad_set.hasKey(col), label + ": precondition key present");
+                    if (api == "updateRecords") {
+                        assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                            prov.updateRecords(bad_set, {"id": id});
+                        }, NOTHING, label);
+                    } else {
+                        assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                            prov.updateSingleRecord(bad_set, {"id": id});
+                        }, NOTHING, label);
+                    }
+                    *hash<auto> row = prov.searchSingleRecord({"id": id});
+                    assertEq(1, row.marker, label + ": marker unchanged");
+                    assertEq(36, row.with_default, label + ": with_default unchanged");
+                    assertEq(36, row.with_zero_default, label + ": with_zero_default unchanged");
+                    assertEq("stay", row.no_default, label + ": no_default unchanged");
+                    assertEq(36, row.req_with_default, label + ": req_with_default unchanged");
+                    assertEq(36, row.req_no_default, label + ": req_no_default unchanged");
+                }
+            }
+        }
+    }
+
+    dbProviderCreateAndUpsertTest() {
+        *hash<auto> env = makeSqliteTable();
+        if (!env) {
+            return;
+        }
+        DbTableDataProvider prov = env.prov;
+        Datasource ds = env.ds;
+        on_exit ds.close();
+
+        prov.createRecord({"id": 10, "req_no_default": 10});
+        *hash<auto> r10 = prov.searchSingleRecord({"id": 10});
+        assertEq(5, r10.with_default, "createRecord omitted nullable default 5 -> 5");
+        assertEq(0, r10.with_zero_default, "createRecord omitted nullable default 0 -> 0");
+        assertEq(NULL, r10.no_default, "createRecord omitted nullable no default -> NULL");
+        assertEq(7, r10.req_with_default, "createRecord omitted mandatory default 7 -> 7");
+
+        assertThrows("CREATE-RECORD-ERROR", sub () {
+            prov.createRecord({"id": 11});
+        }, NOTHING, "createRecord omitted mandatory without default fails");
+        assertNothing(prov.searchSingleRecord({"id": 11}), "failed createRecord inserts no row");
+
+        assertThrows("CREATE-RECORD-ERROR", sub () {
+            prov.createRecord({"id": 12, "req_no_default": NOTHING});
+        }, NOTHING, "createRecord explicit NOTHING on mandatory without default fails");
+        assertNothing(prov.searchSingleRecord({"id": 12}), "failed createRecord inserts no row");
+
+        assertThrows("CREATE-RECORD-ERROR", sub () {
+            prov.createRecord({"id": 13, "req_with_default": NOTHING, "req_no_default": 13});
+        }, NOTHING, "createRecord explicit NOTHING on mandatory with default fails");
+        assertNothing(prov.searchSingleRecord({"id": 13}), "failed createRecord inserts no row");
+
+        prov.createRecord({"id": 1, "with_default": NOTHING, "with_zero_default": NOTHING, "req_no_default": 10});
+        *hash<auto> r1 = prov.searchSingleRecord({"id": 1});
+        assertEq(NULL, r1.with_default, "createRecord explicit NOTHING writes SQL NULL");
+        assertEq(NULL, r1.with_zero_default, "createRecord explicit NOTHING writes SQL NULL");
+        assertEq(7, r1.req_with_default, "createRecord absent column uses DB default");
+
+        prov.createRecordsBulk({
+            "id": (2,),
+            "with_default": (NOTHING,),
+            "with_zero_default": (NOTHING,),
+            "req_no_default": (20,),
+        });
+        *hash<auto> r2 = prov.searchSingleRecord({"id": 2});
+        assertEq(NULL, r2.with_default, "createRecordsBulk explicit NOTHING writes SQL NULL");
+        assertEq(NULL, r2.with_zero_default, "createRecordsBulk explicit NOTHING writes SQL NULL");
+        assertEq(7, r2.req_with_default, "createRecordsBulk absent column uses DB default");
+
+        prov.upsertRecord({"id": 3, "with_default": NOTHING, "with_zero_default": NOTHING, "req_no_default": 30});
+        *hash<auto> r3 = prov.searchSingleRecord({"id": 3});
+        assertEq(NULL, r3.with_default, "upsertRecord insert explicit NOTHING writes SQL NULL");
+        assertEq(NULL, r3.with_zero_default, "upsertRecord insert explicit NOTHING writes SQL NULL");
+
+        prov.updateRecords({"with_default": 55, "with_zero_default": 66}, {"id": 3});
+        prov.upsertRecord({"id": 3, "with_default": NOTHING, "with_zero_default": NOTHING, "req_no_default": 30});
+        *hash<auto> r3u = prov.searchSingleRecord({"id": 3});
+        assertEq(NULL, r3u.with_default, "upsertRecord update explicit NOTHING writes SQL NULL");
+        assertEq(NULL, r3u.with_zero_default, "upsertRecord update explicit NOTHING writes SQL NULL");
+    }
+}

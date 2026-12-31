@@ -76,17 +76,19 @@ class RunningProcessesTest inherits QUnit::Test {
         testSkip("Windows");
 %endif
         TmpDir proc("qore-running-processes-");
-        # a process that is running
-        makeProcess(proc.path, 101, "/usr/bin/sleep", ("sleep", "60"), "S", "sleep");
+        # a process that is running; arguments are never printed
+        makeProcess(proc.path, 101, "/usr/bin/sleep", ("sleep", "60", "quux-arg-9182"), "S", "sleep");
         # the watcher of BusyBox timeout
         makeProcess(proc.path, 102, "/bin/busybox", ("timeout", "-s", "TERM", "600", "qore", "x.qtest"), "S",
             "timeout");
         # the same, started with a path
         makeProcess(proc.path, 103, "/bin/busybox", ("/usr/bin/timeout", "5", "sh"), "S", "timeout");
-        # another BusyBox command
-        makeProcess(proc.path, 104, "/bin/busybox", ("sh", "-c", "sleep 60"), "R", "sh");
-        # a process of another user, whose executable cannot be read
-        makeProcess(proc.path, 105, NOTHING, ("qore", "server.q"), "S", "qore");
+        # another BusyBox command; its arguments must not appear in the output
+        makeProcess(proc.path, 104, "/bin/busybox", ("sh", "-c", "quux-cmd-4729"), "R", "sh");
+        # a process of another user, whose executable cannot be read: qore reports only the script basename,
+        # never flags, paths, or other arguments
+        makeProcess(proc.path, 105, NOTHING, ("qore", "--token=quux-flag-6315", "/private-dir-quux/server.q",
+            "quux-tail-8401"), "S", "qore");
         # 106: a process that had ended when it was examined
         # a process that ended after its executable was read
         makeProcess(proc.path, 107, "/bin/busybox");
@@ -96,7 +98,7 @@ class RunningProcessesTest inherits QUnit::Test {
         # the same, dead
         makeProcess(proc.path, 109, NOTHING, (), "X", "timeout");
         # a process whose command name has parentheses and spaces
-        makeProcess(proc.path, 110, "/usr/bin/qore", ("qore", "t.q"), "S", "a) Z (b");
+        makeProcess(proc.path, 110, "/usr/bin/qore", ("qore", "quux-paren-5512"), "S", "a) Z (b");
         # a process that ended after its command line was read
         makeProcess(proc.path, 111, "/usr/bin/qore", ("qore", "u.q"));
         # a process that is exiting but is not a zombie yet: PF_EXITING (0x4) is set in its flags, and once it has
@@ -112,13 +114,14 @@ class RunningProcessesTest inherits QUnit::Test {
 
         string out = runningProcesses(proc.path, (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
             114, 115));
-        assertEq("running 101 sleep 60 \n"
+        assertEq("running 101 sleep\n"
             "watcher 102\n"
             "watcher 103\n"
-            "running 104 sh -c sleep 60 \n"
-            "running 105 qore server.q \n"
-            "running 110 qore t.q \n"
-            "running 115 \n", out);
+            "running 104 sh\n"
+            "running 105 qore (server.q)\n"
+            "running 110 a) Z (b\n"
+            "running 115 qore\n", out);
+        assertEq(-1, out.find("quux"), "process arguments and paths must not be printed");
     }
 
     testNone() {

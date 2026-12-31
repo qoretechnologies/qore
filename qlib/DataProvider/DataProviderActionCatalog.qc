@@ -1288,11 +1288,12 @@ class DataProviderBatchState {
 
     An action whose output type is expensive to build registers a \c get_output_type callback in place of an
     \c output_type.  The getter determines when the catalog calls the callback:
-    - getAppAction() and getAppActionEx() with \c resolve_output_type set to @ref False complete pending and
-      lazy registrations without building the output type.  An unresolved action keeps \c get_output_type and
-      has no \c output_type.  An already resolved action keeps its \c output_type.  getActionProcessing(),
+    - getAppAction(), getAppActionEx(), getActions() and getActionsEx() with \c resolve_output_type set to @ref False
+      complete pending and lazy registrations without building output types.
+      An unresolved action keeps \c get_output_type and has no \c output_type. An already resolved action
+      keeps its \c output_type. getActionProcessing(),
       getActionBilling(), checkAppActionOptions() and getTypeForActionOptions() use this mode (DataProvider 3.17)
-    - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
+    - By default getAppAction() and getAppActionEx() resolve one action, and getActions(), getActionsEx(),
       getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
       of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
       (its argument is the list of the failure records, whose arguments are plain data for all that get them, the host
@@ -7758,11 +7759,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** @param app the data provider application
         @param check_index if \c True, check the provider index for an on-demand module before reading registered
             actions
+        @param resolve_output_type pass @ref False to finish registering actions without calling their
+            \c get_output_type callbacks. Already resolved actions keep their output types. See getAppAction().
+            (since %DataProvider 3.77)
 
         @return a list of actions for the given application
 
         @see getActionsEx()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
         (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
@@ -7771,7 +7775,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
         the load (since %DataProvider 3.74; see @ref dataprovider_lazy_actions)
     */
-    static *list<hash<DataProviderActionInfo>> getActions(string app, bool check_index = True) {
+    static *list<hash<DataProviderActionInfo>> getActions(string app, bool check_index = True,
+            bool resolve_output_type = True) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
         if (DataProviderActionCatalog::answerFromIndex(app)) {
             return DataProviderActionCatalog::getIndexedActions(app) ?: NOTHING;
@@ -7784,7 +7789,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initApp(app);
-        if (exists resolve_output_types{app}) {
+        if (resolve_output_type && exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
@@ -7813,13 +7818,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     # process-wide registry getter (qore#8245)
     #! Returns all actions for the given application; throws an exception if the app is not registered
     /** @param app the data provider application
+        @param resolve_output_type pass @ref False to finish registering actions without calling their
+            \c get_output_type callbacks. Already resolved actions keep their output types. See getAppAction().
+            (since %DataProvider 3.77)
 
         @return a list of actions for the given application
 
         @throw APP-ERROR the given application is not registered
 
         @see getActions()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
         (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
@@ -7831,7 +7839,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.74; see
         @ref dataprovider_lazy_actions)
     */
-    static list<hash<DataProviderActionInfo>> getActionsEx(string app) {
+    static list<hash<DataProviderActionInfo>> getActionsEx(string app, bool resolve_output_type = True) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
         if (DataProviderActionCatalog::answerFromIndex(app)) {
             if (list<hash<DataProviderActionInfo>> rv = DataProviderActionCatalog::getIndexedActions(app)) {
@@ -7845,7 +7853,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initNamedApp(app);
-        if (exists resolve_output_types{app}) {
+        if (resolve_output_type && exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         if (*list<hash<DataProviderActionInfo>> rv = app_actionmap{app}.values()) {

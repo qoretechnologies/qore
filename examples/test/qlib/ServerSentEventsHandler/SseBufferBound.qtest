@@ -770,14 +770,16 @@ class SseBufferBoundTest inherits QUnit::Test {
             assertThrows("SSE-CLOSED", \op.queueRawString(), "z");
         }
         {
-            # a draining stream (close()) still has a client, which is dropped for its bound
+            # a draining stream (close()) takes no more data, which could exceed its bound: its client is not dropped
+            # and gets the data that was queued before (qore#9937)
             HttpServerAsyncIo::HttpSseStreamPollOperation op(new Socket());
             op.setMaxBufferSize(100);
             op.queueRawString(strmul("y", 150));
             op.close();
             assertEq(HttpServerAsyncIo::HttpSseStreamPollOperation::STATE_DRAINING, op.getState());
-            assertThrows("SSE-CLIENT-OVERFLOW", \op.queueRawString(), "z");
-            assertTrue(op.isDisconnected(), "the client of the draining stream is dropped");
+            assertThrows("SSE-CLOSED", \op.queueRawString(), "z");
+            assertFalse(op.isDisconnected(), "the client of the draining stream is not dropped");
+            assertEq(150, op.getQueuedBytes(), "the client gets the data that was queued before");
         }
         {
             # the end of a stream reported before its peer-close callback is set is delivered when it is set

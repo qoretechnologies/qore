@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in children that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class FunctionalWeakElementsTest
+
+#! map, select and the hash maps over typed lists whose elements are weak references give the same values in every mode
+/** The loops of elements.q run over lists of hashes, of hashdecl hashes, of lists, of objects, of auto, of an optional
+    hash type, of a union and of a type parameter (also optional and in a union) whose elements are weak references,
+    with a call in each body, so that no loop is a direct-index loop, and with a call that raises at the second element,
+    caught in the same function; each element's target is held until the process ends, by the global hash targets for a
+    hash or a list and by a local variable for an object.  The output is compared with the AST in the ir, jit and tiered modes, on the IR tier of the
+    tiered mode, and in executables made by qcc at -O0 and -O3.
+*/
+class FunctionalWeakElementsTest inherits QUnit::Test {
+    public {
+        #! the execution modes compared with the AST
+        const Modes = ("ir", "jit", "tiered");
+
+        #! the qcc optimization levels
+        const OptLevels = ("-O0", "-O3");
+
+        #! the environment of a run in which every function is compiled at its first call
+        const CompileEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    private {
+        string qore_bin;
+        #! the library path of the qcc compiles and of the executables
+        string lib_env;
+    }
+
+    constructor() : QUnit::Test("FunctionalWeakElementsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        addTestCase("functional operators over weak elements", \elementTest());
+        set_return_value(main());
+    }
+
+    #! the functions of elements.q with the loops, which the jit run must compile natively
+    const LoopFunctions = ("hash_auto", "hash_int", "hash_decl", "list_list", "object_list", "auto_list",
+        "optional_hash", "union_hash", "gen_rows", "gen_opt_rows", "raising",
+        "declared_type", "result_types", "converted_type");
+
+    #! Returns the output of the script \a path in \a mode
+    private string runMode(string path, string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -b --enable-debug "
+            "--exec-mode=%s %s", lib_env, CompileEnv, qore_bin, mode, path), NOTHING,
+            mode == "jit" ? "QORE_JIT_TIMING=1" : NOTHING);
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        if (mode == "jit") {
+            # the loops ran as native code
+            foreach string func in (LoopFunctions) {
+                assertTrue((select r.trace, $1.find("compiled '" + func) >= 0).size() > 0,
+                    sprintf("jit: %s compiled (trace: %y)", func, r.trace));
+            }
+        }
+        return r.stdout;
+    }
+
+    #! Returns the output of a run without the label lines of converted_type(), which are checked for \a mode
+    /** The values that an override gives for a declared float are converted to float in every mode, and the result
+        of map and of map with select has the common type of its values as they are stored (list<float>) in every
+        mode
+    */
+    private string checkLabel(string out, string mode) {
+        list<string> lines = out.split("\n");
+        string type = "list<float>";
+        *list<string> label = (select lines, $1 =~ /^converted (select )?label: /);
+        assertEq(("converted label: " + type, "converted select label: " + type), label, mode + ": the labels");
+        return (select lines, $1 !~ /^converted (select )?label: /).join("\n");
+    }
+
+    elementTest() {
+        TmpDir dir("qore-functional-weak-elements-");
+        string src = join_paths(dir.path, "elements.q");
+        copy_file(get_script_dir() + "/elements.q", src);
+        string expected = checkLabel(runMode(src, "ast"), "ast");
+        # every row of elements.q, each compared in every mode below
+        int rows = (select expected.split("\n"), $1 != "").size();
+        printf("elements.q: %d rows\n", rows);
+        assertEq(69, rows, "the rows of the AST");
+        assertRegex("(?m)^hash<auto> map: \\[1, 2\\]$", expected, "the AST reads the targets");
+        assertRegex("(?m)^Item hash map select: \\{y: 2\\}$", expected, "the AST reads the targets");
+        foreach string mode in (Modes) {
+            assertEq(expected, checkLabel(runMode(src, mode), mode), mode);
+        }
+        assertEq(expected, checkLabel(ExecModeHarness::run_ir_tier(sprintf("%s %s -b --enable-debug "
+            "--exec-mode=tiered %s", lib_env, qore_bin, src)), "IR tier"), "IR tier");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (OptLevels) {
+            string exe = join_paths(dir.path, "elements" + opt);
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s",
+                lib_env, qcc_bin, opt, exe, src));
+            assertEq(0, c.rc, sprintf("qcc %s: exit status (output: %y)", opt, c.out));
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", lib_env, exe));
+            assertEq(0, r.rc, sprintf("qcc %s executable: exit status (output: %y)", opt, r.out));
+            assertEq(expected, checkLabel(r.stdout, "qcc " + opt), "qcc " + opt);
+        }
+    }
+}

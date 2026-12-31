@@ -24,20 +24,26 @@ tree.  If the watchdog cannot use its FIFO, it prints `WATCHDOG ERROR` and the
 test is run with a plain time limit; the test's own result is kept, but the run
 fails as a harness error, and the summary lists the test under "Harness errors".
 
-After each test, `run_tests.sh` kills the processes the test left running: those
-that inherited the test's `QORE_TEST_PROCESS_MARK`, and those that descend from
-the runner and hold the output of the tests (Linux).  Only descendants count, so
-that runners sharing one output (the shards of a job) never kill each other; a
-process without the mark that has left the runner's process tree is not found.
-A runner ended by `SIGHUP`, `SIGINT` or `SIGTERM` stops the test's watchdog,
-kills what the test left, sends the test the signal (`SIGTERM` for `SIGINT`),
-waits up to `QORE_TEST_INTERRUPT_WAIT` seconds (default 10) for it before it
-kills it, removes its files and then ends by the signal itself.  A parallel run
-(`QORE_TEST_JOBS`) does this for each test that runs, prints their output, and
-then ends by the signal.
+After each test, `run_tests.sh` kills the processes the test left running via a
+per-test helper (`python3 -I -S`) that isolates each test in a process group of
+its own without ever reading foreign `/proc/*/environ` or running `ps -E`: on
+Linux it sets `PR_SET_CHILD_SUBREAPER` and `PR_SET_PDEATHSIG` so even
+double-forked `setsid()` / `env -i` orphans are adopted, listed by PID and
+`comm`, killed, and reaped before the helper exits; on macOS it watches the
+runner shell with `kqueue` `NOTE_EXIT` and cleans up the test's process group
+and descendants (a process on macOS that leaves both its process group and the
+test's process tree cannot be detected because macOS has no subreaper).  Timed
+runs (`-t`) bypass the per-test helper and have weaker escaped-process
+detection.  A runner ended by `SIGHUP`, `SIGINT` or `SIGTERM` stops the test's
+watchdog, kills what the test left, sends the test the signal (`SIGTERM` for
+`SIGINT`), waits up to `QORE_TEST_INTERRUPT_WAIT` seconds (default 10) for it
+before it kills it, removes its files and then ends by the signal itself.  A
+parallel run (`QORE_TEST_JOBS`) does this for each test that runs, prints their
+output, and then ends by the signal.
 
 A test that ends by itself fails if a process that it started crashed: a core
-dump that holds the test's `QORE_TEST_PROCESS_MARK` is reported with its stacks
+dump that holds the test's `QORE_TEST_PROCESS_MARK` (used only for core dump
+matching, never for scanning live processes) is reported with its stacks
 (`backtrace-<test>-child.txt` in `CORE_DIR`) and kept there.  Without it, a crash
 at the end of a program that had done its work is not seen by a test that checks
 only the work, or the status of a pipeline (that of its last command).  Start a

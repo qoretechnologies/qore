@@ -1373,6 +1373,8 @@
     - @ref sap4hanarestclientintro "Sap4HanaRestClient" module
       - the connection scheme and HTTPS mapping now use the registered name \c sap4hanarests
         (see @ref sap4hanarestclientv1_4 "Sap4HanaRestClient v1.4")
+      - the \c headers option can have values that are not strings when an API key is used
+        (see @ref sap4hanarestclientv1_5 "Sap4HanaRestClient v1.5")
     - @ref servicenowrestclientintro "ServiceNowRestClient" module
       - the new @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" (HTTP/1.1, HTTP/2 and
         HTTP/3), which the data providers of the connections use for their API calls, and the connections for their
@@ -1432,7 +1434,11 @@
       - type names in module documentation that are given without their namespace, such as \c LoggerInterface, are
         links to the documentation of the type
       - see @ref qdx_1_2 "Qdx v1.2" for all changes
-    - @ref qorizeintro "Qorize" module (0.1.3)
+    - @ref qorizeintro "Qorize" module (0.1.4)
+      - the source code gives the original values of strings, hash keys, dates, floats, special values, lists with one
+        element and empty hashes; dates have their UTC offset
+      - the generated code changes for texts with a backslash: a program that doubled backslashes itself before the
+        call must no longer do so
       - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
         that an object whose class declares \c uniqueHash() is not written as a reference to another
         (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)

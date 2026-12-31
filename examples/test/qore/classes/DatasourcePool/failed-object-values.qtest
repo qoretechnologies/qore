@@ -25,10 +25,12 @@ class Noted {
     }
 }
 
-#! has a warning callback; its constructor can fail
+#! has a warning callback; its constructor or its copy() can fail
 class TestPool inherits DatasourcePool {
     public {
         Queue ends;
+        #! other code that gets the copy before it fails
+        *Queue kept;
     }
 
     constructor(string ds, Queue ends, bool fail) : DatasourcePool(ds) {
@@ -37,6 +39,15 @@ class TestPool inherits DatasourcePool {
         if (fail) {
             throw "TEST-ERROR", "constructor";
         }
+    }
+
+    copy(TestPool old) {
+        # in place of the callback of the original, which the copy shares
+        setWarningCallback(1h, sub (string desc, int us, int limit, auto arg) {}, new Noted(old.ends));
+        if (old.kept) {
+            old.kept.push(self);
+        }
+        throw "TEST-ERROR", "copy";
     }
 
     destructor() {
@@ -73,6 +84,8 @@ class FailedObjectValuesTest inherits QUnit::Test {
 
     constructor() : Test("DatasourcePool failed object values", "1.0", \ARGV) {
         addTestCase("the constructor of a derived class fails", \constructorTest());
+        addTestCase("the copy() of a derived class fails", \copyTest());
+        addTestCase("a copy that other code got before it failed", \keptCopyTest());
         addTestCase("two builtin base classes", \bothTest());
         addTestCase("a transaction of the constructor", \transactionTest());
         addTestCase("a thread that waits for a connection", \waitingTest());
@@ -93,6 +106,43 @@ class FailedObjectValuesTest inherits QUnit::Test {
         assertThrows("TEST-ERROR", "constructor", sub () { TestPool p(ds, ends, True); });
         assertEq(1, ends.size());
         assertEq("released", ends.get(0));
+    }
+
+    copyTest() {
+        Queue ends();
+        TestPool p(ds, ends, False);
+        assertThrows("TEST-ERROR", "copy", sub () { object c = p.copy(); });
+        assertEq(1, ends.size());
+        assertEq("released", ends.get(0));
+        # the original keeps its callback
+        assertEq(3600000, p.getUsageInfo().timeout);
+        delete p;
+        assertEq("destructor", ends.get(0));
+        assertEq("released", ends.get(0));
+        assertEq(0, ends.size());
+    }
+
+    #! what the copy holds is released once, when the last reference to it is released or when it is deleted
+    keptCopyTest() {
+        foreach bool explicit in ((False, True)) {
+            Queue ends();
+            TestPool p(ds, ends, False);
+            p.kept = new Queue();
+            assertThrows("TEST-ERROR", "copy", sub () { object c = p.copy(); });
+            assertEq(0, ends.size(), "other code still has the copy");
+            *TestPool c = p.kept.get(0);
+            if (explicit) {
+                delete c;
+            } else {
+                remove c;
+            }
+            assertEq(1, ends.size(), explicit ? "deleted" : "released");
+            assertEq("released", ends.get(0));
+            delete p;
+            assertEq("destructor", ends.get(0));
+            assertEq("released", ends.get(0));
+            assertEq(0, ends.size());
+        }
     }
 
     bothTest() {

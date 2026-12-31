@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class RefusedObjectTypeTest
+
+class CountedObject<T> inherits Serializable {
+    public {
+        static int destroyed = 0;
+    }
+
+    private {
+        T value;
+    }
+
+    constructor(T value) {
+        self.value = value;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+
+    T get() {
+        return value;
+    }
+}
+
+class OtherObject<T> inherits Serializable {
+    public {
+        *T other;
+    }
+}
+
+#! An object whose restoring is refused before it has its members is released without its destructor
+class RefusedObjectTypeTest inherits QUnit::Test {
+    constructor() : Test("RefusedObjectType", "1.0", \ARGV) {
+        addTestCase("refused object types", \refusedTest());
+        addTestCase("restored object", \restoredTest());
+        set_return_value(main());
+    }
+
+    private hash<SerializationInfo> getData() {
+        CountedObject<int> obj(11);
+        return obj.serializeToData();
+    }
+
+    refusedTest() {
+        hash<SerializationInfo> data = getData();
+        assertRegex("CountedObject<int>", data._index."0"._object_type);
+        CountedObject::destroyed = 0;
+
+        hash<string, string> types = {
+            "a name with a NUL character": "object<CountedObject<int>>\x00",
+            "no type": "no type at all",
+            "a class without type arguments": "object<RefusedObjectTypeTest>",
+            "a type of another class": "object<OtherObject<int>>",
+            "a type that accepts no value": "*" + data._index."0"._object_type,
+        };
+        foreach hash<auto> i in (types.pairIterator()) {
+            hash<SerializationInfo> bad = data;
+            bad._index."0"._object_type = i.value;
+            assertThrows("DESERIALIZATION-ERROR", \Serializable::deserialize(), bad, i.key);
+            assertEq(0, CountedObject::destroyed, i.key);
+        }
+    }
+
+    restoredTest() {
+        hash<SerializationInfo> data = getData();
+        CountedObject::destroyed = 0;
+        {
+            CountedObject<int> obj = Serializable::deserialize(data);
+            assertEq(11, obj.get());
+            assertEq(0, CountedObject::destroyed);
+        }
+        assertEq(1, CountedObject::destroyed);
+    }
+}

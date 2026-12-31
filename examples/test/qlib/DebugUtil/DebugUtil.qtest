@@ -7,7 +7,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires DebugUtil
+%requires Util
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class DebugUtilTest
 
@@ -159,6 +161,8 @@ public class DebugUtilTest inherits QUnit::Test {
         addTestCase("a capture that starts before a thread of the last one has ended", \outputRestartTest());
         addTestCase("flushes while another thread stops the capture", \outputFlushWhileStoppingTest());
         addTestCase("output while another thread stops the capture", \outputWhileStoppingTest());
+        addTestCase("capture of the output rolls back when a forwarder thread fails to start",
+            \outputCaptureStartFailureTest());
         set_return_value(main());
     }
 
@@ -1210,6 +1214,154 @@ public class DebugUtilTest inherits QUnit::Test {
             return {"err": ex.err + ": " + ex.desc};
         }
         return {};
+    }
+
+    outputCaptureStartFailureTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("the output is not captured on Windows");
+        }
+        list<string> out = ();
+        list<string> err = ();
+        Mutex m();
+        DebugOutputCapture capture(sub (string category, string output) {
+            m.lock();
+            on_exit m.unlock();
+            if (category == "stdout") {
+                out += output;
+            } else {
+                err += output;
+            }
+        });
+
+        # Case 1: first forwarder background start fails
+        int saved_stack = get_default_thread_stack_size();
+        set_default_thread_stack_size(1 << 50);
+        {
+            on_exit set_default_thread_stack_size(saved_stack);
+            assertThrows("THREAD-CREATION-FAILURE", \capture.start());
+        }
+        assertFalse(capture.isCapturing(), "isCapturing() must be False after failed first forwarder start");
+
+        # stdout and stderr must have been restored, and a subsequent capture must succeed
+        assertTrue(capture.start());
+        bool stopped = False;
+        on_exit if (!stopped) {
+            capture.stop();
+        }
+        stdout.print("after-fail-1-out\n");
+        stderr.print("after-fail-1-err\n");
+        capture.flushAndWait();
+        capture.stop();
+        stopped = True;
+        assertEq("after-fail-1-out\n", out.join(""));
+        assertEq("after-fail-1-err\n", err.join(""));
+
+        # Case 2: second forwarder background start fails after the first forwarder has started,
+        # triggered with a DebugProgram breakpoint on the second background forward() statement
+        string qlib_dir = get_script_dir() + "/../../../../qlib";
+        string tmp_script = sprintf("%s/debug-capture-fail2-%d-%d.q", tmp_location(), getpid(), gettid());
+        File f();
+        f.open2(tmp_script, O_CREAT | O_WRONLY | O_TRUNC, 0700);
+        f.write(sprintf("%%modern
+%%allow-debugger
+%%allow-weak-references
+class BreakOnSecondForward inherits DebugProgram {
+    public { int saved = get_default_thread_stack_size(); bool tripped = False; }
+    onStep(ProgramControl pgm, int bsid, *int sid, *int bpid, reference flow, reference rs, reference rtid) {
+        if (exists bpid && !tripped) {
+            tripped = True;
+            set_default_thread_stack_size(1 << 50);
+        }
+        rs = DebugRun;
+    }
+    onAttach(ProgramControl pgm, reference rs, reference rtid) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rtid) { rs = DebugRun; }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rtid) {
+        rs = DebugRun;
+    }
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rtid) { rs = DebugRun; }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rtid) { rs = DebugRun; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rtid) { rs = DebugRun; }
+}
+string du_src = ReadOnlyFile::readTextFile(%y);
+list<string> lines = du_src.split(\"\\n\");
+int target_line = 0;
+for (int i = 0; i < lines.size(); ++i) {
+    if (lines[i].find('background forward(err, err.saved)') >= 0) {
+        target_line = i + 1;
+        break;
+    }
+}
+if (!target_line) { throw 'TEST-ERROR', 'second background forward line not found'; }
+# strip %%no-debugging, %%allow-weak-references and the module header so DebugUtil.qm parses in a debuggable Program
+string mod_src = regex_subst(du_src, '^%%no-debugging\\b', '# stripped-no-debugging', RE_MultiLine);
+mod_src = regex_subst(mod_src, '^%%allow-weak-references\\b', '# stripped-allow-weak-references', RE_MultiLine);
+mod_src = regex_subst(mod_src, '^module\\s+DebugUtil\\s*\\{[^}]*\\}', '', RE_MultiLine);
+Program target(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_WEAK_REFERENCES);
+target.parse(mod_src + \"
+string sub run_case2() {
+    list<string> out2 = ();
+    list<string> err2 = ();
+    Mutex m2();
+    DebugUtil::DebugOutputCapture cap(sub (string c, string t) {
+        m2.lock();
+        on_exit m2.unlock();
+        if (c == 'stdout') { out2 += t; } else { err2 += t; }
+    });
+    string caught = '';
+    try {
+        cap.start();
+    } catch (hash<ExceptionInfo> ex) {
+        caught = ex.err;
+    }
+    return caught + ':' + (cap.isCapturing() ? 'CAP' : 'NOCAP');
+}
+string sub run_after() {
+    list<string> out2 = ();
+    list<string> err2 = ();
+    Mutex m2();
+    DebugUtil::DebugOutputCapture cap(sub (string c, string t) {
+        m2.lock();
+        on_exit m2.unlock();
+        if (c == 'stdout') { out2 += t; } else { err2 += t; }
+    });
+    if (!cap.start()) { return 'NOSTART'; }
+    stdout.print('after-fail-2-out\\n');
+    stderr.print('after-fail-2-err\\n');
+    cap.flushAndWait();
+    cap.stop();
+    return out2.join('') + '|' + err2.join('');
+}
+\", 'DebugUtil.qm');
+ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+BreakOnSecondForward dbg();
+dbg.addProgram(pc);
+Breakpoint bp();
+bp.setEnabled(True);
+# find statement on the exact target_line (accounting for removed module header lines)
+int stripped_lines = du_src.split(\"\\n\").size() - mod_src.split(\"\\n\").size();
+int stmt_id = pc.findStatementId('DebugUtil.qm', target_line - stripped_lines);
+pc.assignBreakpoint(bp);
+bp.assignStatement(stmt_id);
+string r1;
+{
+    on_exit {
+        set_default_thread_stack_size(dbg.saved);
+        bp.setEnabled(False);
+    }
+    r1 = target.callFunction('run_case2');
+}
+if (!dbg.tripped) { throw 'TEST-ERROR', 'breakpoint on 2nd background forward did not fire'; }
+if (r1 != 'THREAD-CREATION-FAILURE:NOCAP') { throw 'TEST-ERROR', 'unexpected case2 result: ' + r1; }
+string r2 = target.callFunction('run_after');
+if (r2 != \"after-fail-2-out\\n|after-fail-2-err\\n\") { throw 'TEST-ERROR', 'bad after capture: ' + r2; }
+printf('CASE2_OK\\n');
+", qlib_dir + "/DebugUtil.qm"));
+        f.close();
+        on_exit unlink(tmp_script);
+        string qore = TestInterpreter::qore_interpreter();
+        string res = backquote(sprintf("'%s' --enable-debug '%s' 2>&1", qore, tmp_script));
+        assertRegex("CASE2_OK", res, "second forwarder failure rollback failed: " + res);
     }
 
     # NOTHING and NULL are written as in Qore at every level; other values as with "%y" and "%Y"

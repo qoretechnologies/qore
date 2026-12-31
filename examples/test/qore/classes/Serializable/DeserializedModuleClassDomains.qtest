@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class DeserializedModuleClassDomainsTest
+
+#! Verifies that code cannot deserialize objects of a compiled module's classes in a functional domain that it is denied
+/** The classes inherit HTTPClient and so are in its functional domain.  The module is compiled with qcc without its
+    source, and its source file is removed, so only the compiled module can be loaded.  The clients are never connected,
+    and no object leaves the call that reads it.
+*/
+class DeserializedModuleClassDomainsTest inherits QUnit::Test {
+    public {
+        const ModuleName = "DeserializedModuleClient";
+
+        const ModuleCode = "%modern
+module DeserializedModuleClient {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+
+# a class in the functional domain of its builtin base class
+public class ModuleClient inherits HTTPClient {
+}
+
+# not a direct subclass of the builtin class, with a constructor of its own
+public class ModuleClientSub inherits ModuleClient {
+    constructor() : ModuleClient() {
+    }
+}
+
+# a class in no functional domain
+public class ModulePlain inherits Serializable {
+    public {
+        int i = 1;
+    }
+}
+";
+
+        const Code = "%modern
+binary sub make(string cls) {
+    return Serializable::serialize(create_object(cls));
+}
+
+hash<SerializationInfo> sub make_hash(string cls) {
+    return Serializable::serializeToData(create_object(cls));
+}
+
+sub create(string cls) {
+    create_object(cls);
+}
+
+string sub read(auto data) {
+    return Serializable::deserialize(data).className();
+}
+";
+    }
+
+    private {
+        TmpDir tmp("qore-deserialized-module-class-domains-");
+        string qmod;
+    }
+
+    constructor() : Test("Deserialized classes of a compiled module", "1.0", \ARGV) {
+        addTestCase("a compiled module's class in a denied domain is refused", \deniedTest());
+        addTestCase("a compiled module's class in no domain is read", \allowedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        string src = tmp.path + DirSep + ModuleName + ".qm";
+        qmod = src + "od";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ModuleCode);
+        f.close();
+        int status;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s --module "
+            "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, qcc_bin, qmod, src), \status);
+        unlink(src);
+        if (status || !is_file(qmod)) {
+            throw "MODULE-COMPILE-ERROR", sprintf("qcc status %d: %s", status, out);
+        }
+    }
+
+    #! Returns a Program that has the compiled module and then gets the given restrictions
+    private Program makeProgram(int po = 0) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule(qmod);
+        p.setParseOptions(po);
+        p.parse(Code, "code");
+        return p;
+    }
+
+    deniedTest() {
+        Program p = makeProgram(PO_NO_NETWORK);
+        Program open = makeProgram();
+        foreach string cls in (("ModuleClient", "ModuleClientSub")) {
+            string msg = "access to the '" + cls + "' class; functional domain";
+            # the class as the Program's code creates it by name
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(), ("create", cls), cls);
+            binary data = open.callFunction("make", cls);
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(), ("read", data), cls);
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(),
+                ("read", open.callFunction("make_hash", cls)), cls + " (hash)");
+            # without the restriction
+            assertEq(cls, open.callFunction("read", data), cls);
+            assertEq(cls, open.callFunction("read", open.callFunction("make_hash", cls)), cls + " (hash)");
+        }
+    }
+
+    allowedTest() {
+        Program p = makeProgram(PO_NO_NETWORK);
+        assertEq("ModulePlain", p.callFunction("read", p.callFunction("make", "ModulePlain")));
+        assertEq("ModulePlain", p.callFunction("read", p.callFunction("make_hash", "ModulePlain")));
+    }
+}

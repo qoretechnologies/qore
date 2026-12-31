@@ -30,6 +30,12 @@
     The nested local variables of top-level code that its compiled code runs with are instantiated for it as well;
     the allocation of a block of the local variable stack fails among them (dbg_fail_allocation(1, -3)).
 
+    call_async() releases its code when the copy of its arguments cannot be allocated (dbg_fail_allocation(n, 1)), and
+    does not run it when the object of its result cannot be created (site 3 of dbg_fail_background_start()); it releases
+    its code and arguments when the argument of its thread cannot be created (site 2 of dbg_fail_background_start(),
+    in q_start_thread(), which reports it like any other failure of a start); the TID of that thread is free then.
+    parallel_map() raises the same failure, and returns when the threads that it had started have ended.
+
     The code runs in a child Program in each execution mode (Program::setExecMode()).
 */
 class BackgroundStartAllocFailureTest inherits QUnit::Test {
@@ -41,6 +47,21 @@ our int destroyed = 0;
 class Arg {
     destructor() {
         ++destroyed;
+    }
+}
+
+# notes its release, which another thread can make
+class AsyncArg {
+    private {
+        Queue released;
+    }
+
+    constructor(Queue released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.push(True);
     }
 }
 
@@ -105,6 +126,45 @@ int sub start_reference() {
     return background fr(a1, \\a2, id(a3));
 }
 
+# the closure is the only owner of the object when the function returns
+auto sub start_async(int failure, Queue released, Counter ran, Counter returned) {
+    AsyncArg a(released);
+    code c = AsyncArg sub (int i) { ran.inc(); return a; };
+    dbg_fail_allocation(failure, 1);
+    # the argument list of the call that ends the hook is an allocation too, which can be the one that fails
+    on_exit dbg_fail_allocation(0, 1);
+    auto rv = call_async(c, 1);
+    returned.inc();
+    return rv;
+}
+
+# step is a step of the creation of the object of the result, or 0
+auto sub start_async_result(int step, Queue released, Counter ran) {
+    AsyncArg a(released);
+    code c = AsyncArg sub (int i) { ran.inc(); return a; };
+    if (step) {
+        call_function(\"dbg_fail_background_start\", 3, step);
+    }
+    on_exit call_function(\"dbg_fail_background_start\", -1);
+    return call_async(c, 1);
+}
+
+# fails is a site of dbg_fail_background_start()
+auto sub start_async_thread(int fails, Queue released) {
+    AsyncArg a(released);
+    code c = int sub (AsyncArg arg) { return a && arg ? gettid() : 0; };
+    call_function(\"dbg_fail_background_start\", fails);
+    on_exit call_function(\"dbg_fail_background_start\", -1);
+    return call_async(c, new AsyncArg(released));
+}
+
+# fails is a site of dbg_fail_background_start(), n the thread
+auto sub map_parallel(int fails, int n) {
+    call_function(\"dbg_fail_background_start\", fails, n);
+    on_exit call_function(\"dbg_fail_background_start\", -1);
+    return parallel_map(int sub (int i) { return i * 2; }, (1, 2, 3, 4), 2);
+}
+
 int sub start_holder() {
     return (new Holder()).start();
 }
@@ -122,12 +182,20 @@ int sub start_holder() {
         const ThreadParams = 0;
         #! the site of the instantiation of a parameter of the helper
         const HelperParam = 1;
+        #! the site of the creation of the argument of a thread of q_start_thread()
+        const ThreadArg = 2;
+        #! a TID that no thread of the test has
+        const FreeTid = 1500;
     }
 
     constructor() : QUnit::Test("BackgroundStartAllocFailureTest", "1.0", \ARGV) {
 %ifdef QoreDebug
         addTestCase("a parameter of the helper cannot be instantiated", \helperParamTest());
         addTestCase("the parameters of the thread cannot be created", \threadParamsTest());
+        addTestCase("call_async() cannot copy its arguments", \callAsyncTest());
+        addTestCase("call_async() cannot create its result", \callAsyncResultTest());
+        addTestCase("call_async() cannot start its thread", \callAsyncThreadTest());
+        addTestCase("parallel_map() cannot start a thread", \parallelMapTest());
         addTestCase("a nested local variable of top-level code cannot be instantiated", \toplevelLocalsTest());
 %else
         addTestCase("requires a debug build", \requiresDebugBuildTest());
@@ -181,6 +249,100 @@ int sub start_holder() {
                     assertLt(8, failed, label + ": a parameter past the last one");
                     assertEq(func == "start_reference" ? 1 : 0, closure_failures, label + ": closure variables");
                 }
+            }
+        }
+    }
+
+    callAsyncTest() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            int failed = 0;
+            bool done;
+            for (int n = 1; n < 20 && !done; ++n) {
+                Queue released();
+                Counter ran();
+                Counter returned();
+                auto future;
+                try {
+                    future = pgm.callFunction("start_async", n, released, ran, returned);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("MEMORY-ALLOCATION-ERROR", ex.err, i.key);
+                    if (returned.getCount()) {
+                        # an allocation after call_async() failed: the thread runs the code and releases the object
+                        assertTrue(released.get(60s), i.key + ": the thread releases the object");
+                        assertEq(1, ran.getCount(), i.key + ": the thread has run the code");
+                        done = True;
+                        break;
+                    }
+                    ++failed;
+                    # nothing runs: the starting code has released the object of the closure
+                    string label = sprintf("%s: failure %d", i.key, n);
+                    assertEq(1, released.size(), label);
+                    assertEq(0, ran.getCount(), label + ": the code has not run");
+                    continue;
+                }
+                # the result holds the object of the closure
+                future.get(60s);
+                assertEq(1, ran.getCount(), i.key + ": the code has run once");
+                done = True;
+            }
+            assertTrue(done, i.key + ": the thread starts without a failure");
+            assertGe(1, failed, i.key + ": the failures");
+        }
+    }
+
+    callAsyncResultTest() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            foreach int step in ((1, 2)) {
+                string label = sprintf("%s: step %d", i.key, step);
+                Queue released();
+                Counter ran();
+                assertThrows("MEMORY-ALLOCATION-ERROR", \pgm.callFunction(),
+                    ("start_async_result", step, released, ran), label);
+                # no thread has the code: the starting code has released the object of the closure
+                assertEq(1, released.size(), label);
+                assertEq(0, ran.getCount(), label + ": the code has not run");
+            }
+            Queue released();
+            Counter ran();
+            auto future = pgm.callFunction("start_async_result", 0, released, ran);
+            future.get(60s);
+            assertEq(1, ran.getCount(), i.key + ": the next call");
+        }
+    }
+
+    callAsyncThreadTest() {
+        on_exit dbg_thread_list_next_tid(0);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            Queue released();
+            dbg_thread_list_next_tid(FreeTid);
+            assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+                pgm.callFunction("start_async_thread", ThreadArg, released);
+            }, NOTHING, i.key);
+            # the starting code releases the objects of the closure and of the argument
+            assertEq(2, released.size(), i.key + ": the objects are released once");
+            released.clear();
+            # the TID of the thread that did not start is free
+            dbg_thread_list_next_tid(FreeTid);
+            auto future = pgm.callFunction("start_async_thread", -1, released);
+            assertEq(FreeTid, future.get(60s), i.key + ": the TID");
+            map assertTrue(released.get(60s), i.key + ": the thread releases them"), xrange(0, 2);
+            # the next mode takes the same TID
+            thread_join(FreeTid);
+        }
+    }
+
+    #! the counter that parallel_map() waits for has no count of the thread that did not start
+    parallelMapTest() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            # the first thread doesn't start, or the second one, when the first one runs
+            foreach int n in ((1, 2)) {
+                string label = sprintf("%s: thread %d", i.key, n);
+                assertThrows("MEMORY-ALLOCATION-ERROR", \pgm.callFunction(), ("map_parallel", ThreadArg, n), label);
+                assertEq((2, 4, 6, 8), pgm.callFunction("map_parallel", -1, 0), label + ": the next call");
             }
         }
     }

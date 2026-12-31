@@ -1585,7 +1585,7 @@ DLLLOCAL const QoreClass* qore_aot_select_module_class(const QoreClass* qc, cons
         const char* module);
 
 //! Returns the serialized target of a cast to a class
-/** It is the class reference, or "object" without a class.  For a type with type parameters in its type arguments the
+/** It is the class reference, or "object" without a class.  For a type with type arguments the
     path of the type comes first: "@cast-type:<type path>\n<class reference>"; neither part of a type path has a newline
 */
 DLLLOCAL std::string qore_aot_encode_class_cast(const QoreClassCastOperatorNode& node);

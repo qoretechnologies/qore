@@ -1719,7 +1719,12 @@ void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
 // by a weak reference
 // \a prune: skips the contents of a container that does not need a scan: a designated container needs one, and every
 // container on the path to it counts it (qore_weak_target_pin()), so there is none below it
-static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false) {
+// \a visited: if given, counts the containers of all walks of one operation, and the walk stops with true and an
+// exception in \a xsink when the thread is cancelled or a limit has passed: true means that a container was found only
+// if \a xsink has no exception, so the caller tests it before it uses the result
+static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, ExceptionSink* xsink = nullptr,
+        size_t* visited = nullptr) {
+    assert(!visited || xsink);
     // for a value that is only read (\a prune), a container that was ever pinned too: it can be designated again while
     // it is read, whatever holds it (qore_stable_view_needs_copy(), qore#9670)
     auto found = [prune](const AbstractQoreNode* n) {
@@ -1750,6 +1755,10 @@ static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false) {
         if (n->reference_count() > 1 && !walk.markSeen(n)) {
             continue;
         }
+        // the walk can be made with the lock of the changes through weak references held
+        if (visited && !(++*visited % 100) && qore_check_cancel(xsink, "weak reference search")) {
+            return true;
+        }
         if (found(n)) {
             return true;
         }
@@ -1772,7 +1781,7 @@ static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false) {
 struct QoreWeakDetachState {
     ExceptionSink* xsink;
     std::unordered_map<uintptr_t, QoreValue> memo;
-    // the containers visited, for the cancellation check
+    // the containers visited by all walks, for the cancellation check
     size_t visited = 0;
     // what the walk gives up, which the caller releases with no lock held: a list or a hash that a weak reference
     // designates is read with the lock of the changes through weak references, so that the copy can hold the last
@@ -1799,7 +1808,9 @@ struct QoreWeakDetachState {
     std::vector<std::pair<AbstractQoreNode*, const AbstractQoreNode*>> weak_copies;
 
     //! adds the lists and hashes that weak references in \a v designate and that \a v holds to internal
-    DLLLOCAL void findInternalTargets(const QoreValue& v);
+    /** @return 0 for OK, -1 if an exception was raised: the thread was cancelled or a limit has passed
+    */
+    DLLLOCAL int findInternalTargets(const QoreValue& v);
 
     //! lets the new weak references in the result designate the copies of their targets
     /** Called once the result is stored where it stays: a store of a list or a hash that a weak reference designates
@@ -1843,7 +1854,7 @@ struct QoreWeakDetachState {
     }
 };
 
-void QoreWeakDetachState::findInternalTargets(const QoreValue& v) {
+int QoreWeakDetachState::findInternalTargets(const QoreValue& v) {
     std::unordered_set<const AbstractQoreNode*> strong;
     std::unordered_set<const AbstractQoreNode*> targets;
     std::vector<const AbstractQoreNode*> todo;
@@ -1867,6 +1878,10 @@ void QoreWeakDetachState::findInternalTargets(const QoreValue& v) {
     };
     add(v);
     while (!todo.empty()) {
+        // the walk is made with the lock of the changes through weak references held
+        if (!(++visited % 100) && qore_check_cancel(xsink, "weak reference search")) {
+            return -1;
+        }
         const AbstractQoreNode* n = todo.back();
         todo.pop_back();
         if (n->getType() == NT_LIST) {
@@ -1886,6 +1901,7 @@ void QoreWeakDetachState::findInternalTargets(const QoreValue& v) {
             internal.insert(n);
         }
     }
+    return 0;
 }
 
 void QoreWeakDetachState::retarget() {
@@ -2522,13 +2538,19 @@ int qore_weak_read_value(QoreValue& v, ExceptionSink* xsink, std::vector<Abstrac
     QoreWeakTargetHolder held(xsink);
     try {
         // without the lock (see qore_weak_read_args())
-        if (!qore_weak_graph_designated(v, true)) {
+        size_t visited = 0;
+        if (!qore_weak_graph_designated(v, true, xsink, &visited)) {
             return 0;
+        }
+        if (*xsink) {
+            return -1;
         }
         QoreWeakReadGuard guard(true);
         QoreWeakDetachState st(xsink, held, false, true);
         st.designated_copies = designated_copies;
-        st.findInternalTargets(v);
+        if (st.findInternalTargets(v)) {
+            return -1;
+        }
         ValueHolder nv(qore_weak_detach_value(v, 0, st), xsink);
         if (*xsink) {
             return -1;
@@ -2870,8 +2892,12 @@ QoreListNode* qore_weak_read_args(const QoreListNode* args, ExceptionSink* xsink
         // change of one in any thread copies it first, and a weak assignment finds it, or one on the path to it,
         // shared, and designates another one.
         size_t first = 0;
-        while (first < size && !qore_weak_graph_designated(args->retrieveEntry(first), true)) {
+        size_t visited = 0;
+        while (first < size && !qore_weak_graph_designated(args->retrieveEntry(first), true, xsink, &visited)) {
             ++first;
+        }
+        if (*xsink) {
+            return nullptr;
         }
         if (first == size) {
             return nullptr;
@@ -2881,14 +2907,17 @@ QoreListNode* qore_weak_read_args(const QoreListNode* args, ExceptionSink* xsink
         QoreWeakDetachState st(xsink, held, false, true);
         for (size_t i = first; i < size; ++i) {
             const QoreValue v = args->retrieveEntry(i);
-            if (qore_weak_graph_designated(v, true)) {
-                st.findInternalTargets(v);
+            if (qore_weak_graph_designated(v, true, xsink, &st.visited) && (*xsink || st.findInternalTargets(v))) {
+                return nullptr;
             }
         }
         for (size_t i = first; i < size; ++i) {
             QoreValue v = args->retrieveEntry(i);
-            if (!qore_weak_graph_designated(v, true)) {
+            if (!qore_weak_graph_designated(v, true, xsink, &st.visited)) {
                 continue;
+            }
+            if (*xsink) {
+                return nullptr;
             }
             ValueHolder nv(qore_weak_detach_value(v, 0, st), xsink);
             if (*xsink) {
