@@ -303,6 +303,7 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
         # the modules of the other parts keep their snapshots
         hash<auto> updated = update ? snapshots : {};
         list<string> mismatches = ();
+        list<string> excl_errors = ();
         int checked_modules = 0;
         int checked_actions = 0;
 
@@ -344,6 +345,7 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
                 }
 
                 hash<auto> actual_app = captureAppActions(mod, app_name);
+                checkExclusiveWithInvariants(mod, app_name, \excl_errors);
                 if (update) {
                     if (missing_onnx && mod_expected{app_name}.actions.hasKey("onnx-model")) {
                         # Preserve onnx-model from existing snapshot when updating on a build without ONNX
@@ -375,6 +377,9 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
                 }
             }
         }
+
+        assertEq((), excl_errors, sprintf("%d exclusive_with invariant violation(s):\n%s",
+            excl_errors.size(), excl_errors.join("\n")));
 
         if (!update) {
             assertGt(0, checked_modules, "premise: checked parity for loaded modules");
@@ -418,6 +423,71 @@ class ActionBatchRegistrationBase inherits QUnit::Test {
             f.close();
             hash<auto> reloaded = parse_json(ReadOnlyFile::readTextFile(snap_path));
             assertEq(updated, reloaded, "written action snapshot round-trips identically");
+        }
+    }
+
+    #! Named one-way exclusive_with exceptions that are intentional
+    /** AssemblyAI allows \c language_detection: \c false alongside \c language_code (vendor docs and
+        \c RestSchemaActionOperation \c .val() enforcement), so \c language_detection intentionally does not exclude
+        \c language_code while \c language_code excludes \c language_detection.
+    */
+    const ExclusiveWithOneWayExceptions = {
+        "AssemblyAiDataProvider/AssemblyAI/create-transcript:language_code->language_detection": True,
+        "AssemblyAiDataProvider/AssemblyAI/transcribe:language_code->language_detection": True,
+    };
+
+    #! Actions whose required option makes a provider-level alternative unusable and therefore omitted from the action
+    const ProjectedAbsentActionOptions = {
+        "CsvUtil/CsvUtil/write": ("stream",),
+        "FixedLengthUtil/FixedLengthUtil/read": ("stream",),
+        "FixedLengthUtil/FixedLengthUtil/write": ("stream",),
+        "SGLangDataProvider/SGLang/generate": ("input_ids",),
+    };
+
+    private checkExclusiveWithInvariants(string mod, string app_name, reference<list<string>> errors) {
+        *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app_name, False);
+        foreach hash<DataProviderActionInfo> act in (acts) {
+            if (exists act.get_dynamic_options) {
+                act = DataProviderActionCatalog::checkAppActionOptions(app_name, act.action);
+            }
+            string act_key = sprintf("%s/%s/%s", mod, app_name, act.action);
+            if (*list<string> forbidden = ProjectedAbsentActionOptions{act_key}) {
+                foreach string opt_name in (forbidden) {
+                    if (act.options.hasKey(opt_name)) {
+                        push errors, sprintf("%s: incompatible option %y must not be offered on this action",
+                            act_key, opt_name);
+                    }
+                }
+            }
+            if (!act.options) {
+                continue;
+            }
+            foreach hash<auto> opt in (act.options.pairIterator()) {
+                if (!opt.value.exclusive_with) {
+                    continue;
+                }
+                if (opt.value.required) {
+                    push errors, sprintf("%s: required option %y has exclusive_with %y",
+                        act_key, opt.key, opt.value.exclusive_with);
+                    continue;
+                }
+                foreach string peer in (opt.value.exclusive_with) {
+                    if (peer == opt.key) {
+                        push errors, sprintf("%s: option %y lists itself in exclusive_with",
+                            act_key, opt.key);
+                    } else if (!act.options.hasKey(peer)) {
+                        push errors, sprintf("%s: option %y exclusive_with references absent option %y",
+                            act_key, opt.key, peer);
+                    } else if (act.options{peer}.required) {
+                        push errors, sprintf("%s: option %y exclusive_with references required option %y",
+                            act_key, opt.key, peer);
+                    } else if (!inlist(opt.key, act.options{peer}.exclusive_with)
+                            && !ExclusiveWithOneWayExceptions{sprintf("%s:%s->%s", act_key, opt.key, peer)}) {
+                        push errors, sprintf("%s: option %y exclusive_with %y is not reciprocal (%y has %y)",
+                            act_key, opt.key, peer, peer, act.options{peer}.exclusive_with);
+                    }
+                }
+            }
         }
     }
 

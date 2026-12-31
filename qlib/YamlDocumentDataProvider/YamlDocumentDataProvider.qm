@@ -160,6 +160,7 @@ module YamlDocumentDataProvider {
                 YamlDocumentWriteDataProvider::ConstructorOptions{"path",}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(

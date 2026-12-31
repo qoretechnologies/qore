@@ -193,6 +193,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
                     "string and `$` has no escape syntax",
+                "exclusive_with": ("stream", "data"),
             },
             "data": <DataProviderOptionInfo>{
                 "display_name": "Input data",
@@ -200,12 +201,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderTypeMap."data",
                 "desc": "CSV data to process, as text or bytes; bytes are decoded with the `encoding` option; "
                     "conflicts with `stream` and `path`",
+                "exclusive_with": ("path", "stream"),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Input stream",
                 "short_desc": "An input stream object for CSV data",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "An input stream for CSV data; conflicts with `path` and `data`",
+                "exclusive_with": ("path", "data"),
             },
             "date_format": <DataProviderOptionInfo>{
                 "display_name": "Date format",

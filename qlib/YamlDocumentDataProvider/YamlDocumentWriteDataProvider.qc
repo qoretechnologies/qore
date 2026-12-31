@@ -95,6 +95,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "desc": "The filesystem path to write the YAML document stream to. "
                         "Documents are separated by `---` markers.",
                 "example_value": "/data/output.yaml",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
@@ -102,6 +103,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An `OutputStream` object to write YAML documents to. Use this for "
                         "writing to network connections, compressed files, or other destinations.",
+                "exclusive_with": ("path",),
             },
             "encoding": <DataProviderOptionInfo>{
                 "display_name": "Character encoding",

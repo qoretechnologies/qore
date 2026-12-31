@@ -191,6 +191,7 @@ namespace Priv {
                 JsonFileReadDataProvider::ConstructorOptions{"path",}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
@@ -220,6 +221,7 @@ namespace Priv {
                 JsonFileReadDataProvider::ConstructorOptions{"data",}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             # the data string is not read from a file or a stream, so encoding_errors does not apply to it
@@ -248,6 +250,7 @@ namespace Priv {
                 JsonFileWriteDataProvider::ConstructorOptions{"path",}, {
                     "preselected": True,
                     "required": True,
+                    "exclusive_with": NOTHING,
                     "loc": "constructor",
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
