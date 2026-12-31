@@ -619,6 +619,7 @@ static constexpr int QTF_NO_SANDBOX_INHERIT = (1 << 2);
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @since %Qore 0.8.8
  */
@@ -640,6 +641,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg = nullptr);
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @note the new thread inherits the sandbox of the code that starts it unless @ref QTF_NO_SANDBOX_INHERIT is set
 
@@ -662,6 +664,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
 
     @throw THREAD-CREATION-FAILURE the thread could not be created, or the sandbox governing the current thread has
     reached its thread limit (QoreSandboxManager::setMaxThreads())
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
 
     @note the new thread inherits the sandbox of the code that starts it unless @ref QTF_NO_SANDBOX_INHERIT is set
 

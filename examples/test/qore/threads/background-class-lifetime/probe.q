@@ -132,6 +132,7 @@ foreach string cls in ("Plain", "WithContext", "IntBox") {
         throw "PROBE-ERROR", "the code of the thread did not run";
     }
     wait_joined();
+    free_retired();
     printf("%s: ran=%d kept=%y released=%y\n", cls, ran, held > before, declarations() == before);
 
     # the thread is not started: an allocation fails when its parameters have taken their references to the types
@@ -147,6 +148,7 @@ foreach string cls in ("Plain", "WithContext", "IntBox") {
     # the count that the code added for the thread
     done.dec();
     wait_joined();
+    free_retired();
     printf("%s, failed start: %s ran=%d released=%y\n", cls, err, ran, declarations() == before);
 }
 

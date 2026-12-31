@@ -4563,9 +4563,14 @@ static std::atomic<int64> dbg_background_closure_param_failures{0};
 //! qore_dbg_arm_background_param_failure())
 static thread_local int64 dbg_local_var_instantiation_countdown = 0;
 
+//! the thread that this thread starts with q_start_thread() for which the creation of the argument fails (1 for the
+//! next one), or 0
+static thread_local int64 dbg_thread_arg_fail = 0;
+
 void qore_dbg_fail_background_start(int site, int64 n) {
     switch (site) {
         case -1:
+            dbg_thread_arg_fail = 0;
             dbg_background_thread_params_fail.store(false, std::memory_order_seq_cst);
             dbg_background_param_fail.store(0, std::memory_order_seq_cst);
             break;
@@ -4575,9 +4580,16 @@ void qore_dbg_fail_background_start(int site, int64 n) {
         case QDBSS_HELPER_PARAM:
             dbg_background_param_fail.store(n > 0 ? n : 0, std::memory_order_seq_cst);
             break;
+        case QDBSS_THREAD_ARG:
+            dbg_thread_arg_fail = n > 0 ? n : 1;
+            break;
         default:
             assert(false);
     }
+}
+
+bool qore_dbg_thread_arg_fails() {
+    return dbg_thread_arg_fail && !--dbg_thread_arg_fail;
 }
 
 bool qore_dbg_background_thread_params_fail() {
@@ -28232,6 +28244,37 @@ struct ThreadArg {
     }
 };
 
+//! Starts a thread; a memory allocation that fails in the start is a failure of the start like any other
+/** The callers release what they passed for the thread if an exception is raised and -1 is returned
+
+    @param start starts the thread and returns its TID, or raises an exception and returns -1
+*/
+template <typename F>
+static int start_thread_no_throw(ExceptionSink* xsink, F&& start) {
+    try {
+        return start();
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the start of a thread");
+        return -1;
+    }
+}
+
+//! Creates the argument of a thread; if this fails, the TID that get_thread_entry() allocated for it is released
+template <typename... Args>
+static ThreadArg* new_thread_arg(int tid, q_thread_t f, void* arg, Args&&... args) {
+    try {
+#ifdef DEBUG
+        if (qore_dbg_thread_arg_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        return new ThreadArg(f, arg, tid, std::forward<Args>(args)...);
+    } catch (...) {
+        deregister_thread(tid);
+        throw;
+    }
+}
+
 //! Starts a native thread of the library that runs no Qore code, with every signal blocked
 /** Such a thread (a native thread reaper, the condition waker) handles no signals: a process-directed signal must be
     delivered to a thread that expects it (the library's signal thread, or a thread of an embedding application), not
@@ -28331,11 +28374,15 @@ public:
     }
 
     //! Starts the reaper if it is not running; returns false if it cannot be started
+    /** Makes no exception, which could fail to be allocated: the caller holds what it allocated for its thread
+    */
     bool ensureStartedQuiet() {
-        ExceptionSink xsink;
-        if (ensureStarted(&xsink)) {
-            xsink.clear();
-            return false;
+        AutoLocker al(mutex);
+        if (!started) {
+            if (addReaperLocked()) {
+                return false;
+            }
+            started = true;
         }
         return true;
     }
@@ -29522,7 +29569,7 @@ static int q_start_thread_default(ExceptionSink* xsink, q_thread_t f, void* arg,
         return -1;
     }
 
-    ThreadArg* ta = new ThreadArg(f, arg, tid, QTF_NONE, std::move(sandbox), exit_counter);
+    ThreadArg* ta = new_thread_arg(tid, f, arg, QTF_NONE, std::move(sandbox), exit_counter);
 
     // the reaper joins the thread when it ends (issue #6412)
     external_thread_reaper.ensureStartedQuiet();
@@ -29546,7 +29593,9 @@ static int q_start_thread_default(ExceptionSink* xsink, q_thread_t f, void* arg,
 }
 
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
-    return q_start_thread_default(xsink, f, arg, nullptr, nullptr);
+    return start_thread_no_throw(xsink, [&]() {
+        return q_start_thread_default(xsink, f, arg, nullptr, nullptr);
+    });
 }
 
 int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* arg,
@@ -29554,7 +29603,9 @@ int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* a
     if (sandbox_limited) {
         *sandbox_limited = false;
     }
-    return q_start_thread_default(xsink, f, arg, sandbox_limited, exit_counter);
+    return start_thread_no_throw(xsink, [&]() {
+        return q_start_thread_default(xsink, f, arg, sandbox_limited, exit_counter);
+    });
 }
 
 size_t q_thread_stack_tls_size() {
@@ -29583,7 +29634,7 @@ size_t q_thread_stack_tls_size() {
 #endif
 }
 
-int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_size, int flags) {
+static int q_start_thread_stack_size(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_size, int flags) {
     // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
     // and the sandbox state can be torn down by libc exit() (qore#8294)
     if (q_thread_refused_at_exit()) {
@@ -29616,7 +29667,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
     }
 
     // QTF_NO_STACK_GUARD: lightweight threads with custom stack sizes bypass the Qore stack guard
-    ThreadArg* ta = new ThreadArg(f, arg, tid, flags | QTF_NO_STACK_GUARD, std::move(sandbox));
+    ThreadArg* ta = new_thread_arg(tid, f, arg, flags | QTF_NO_STACK_GUARD, std::move(sandbox));
 
     // Create a local pthread attr with the requested stack size
     QorePThreadAttr local_attr;
@@ -29652,11 +29703,18 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
     return tid;
 }
 
+int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_size, int flags) {
+    return start_thread_no_throw(xsink, [&]() {
+        return q_start_thread_stack_size(xsink, f, arg, stack_size, flags);
+    });
+}
+
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
     return q_start_thread_charged(xsink, f, arg, flags, nullptr);
 }
 
-int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags, QoreOsThreadCharge* os_charge) {
+static int q_start_thread_charged_intern(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
+        QoreOsThreadCharge* os_charge) {
     // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
     // and the sandbox state can be torn down by libc exit() (qore#8294)
     if (q_thread_refused_at_exit()) {
@@ -29688,7 +29746,7 @@ int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int fl
         return -1;
     }
 
-    ThreadArg* ta = new ThreadArg(f, arg, tid, flags, std::move(sandbox));
+    ThreadArg* ta = new_thread_arg(tid, f, arg, flags, std::move(sandbox));
     // a thread that serves a sandbox (a worker of its pool) counts against the sandbox's limit until it is joined
     // (qore#9437): the thread takes the count over, and the reaper releases it after the join
     if (os_charge) {
@@ -29716,6 +29774,12 @@ int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int fl
     }
 
     return tid;
+}
+
+int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags, QoreOsThreadCharge* os_charge) {
+    return start_thread_no_throw(xsink, [&]() {
+        return q_start_thread_charged_intern(xsink, f, arg, flags, os_charge);
+    });
 }
 
 // returns the default thread stack size for new threads

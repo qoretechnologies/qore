@@ -4036,20 +4036,28 @@ enum qore_dbg_background_start_site_e : int {
     QDBSS_THREAD_PARAMS = 0,
     //! the instantiation of a parameter of the background helper in the new thread (BGThreadHelper::run())
     QDBSS_HELPER_PARAM = 1,
+    //! the creation of the argument of a thread that the current thread starts with q_start_thread() or its variants
+    QDBSS_THREAD_ARG = 2,
 };
 
 //! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
 /** The step is armed for the whole process: the next start of a background thread in any Program and thread takes
-    it, so a test that arms it starts no other background thread meanwhile
+    it, so a test that arms it starts no other background thread meanwhile; QDBSS_THREAD_ARG is armed for the current
+    thread only
 
     @param site the step (qore_dbg_background_start_site_e); -1 disarms all steps
-    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first)
+    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first); for QDBSS_THREAD_ARG,
+    the thread whose start fails (1 for the next one, also if it is 0)
 */
 DLLLOCAL void qore_dbg_fail_background_start(int site, int64 n);
 
 //! Returns true, and disarms the step, if the creation of the parameters of the next background thread is armed to
 //! fail
 DLLLOCAL bool qore_dbg_background_thread_params_fail();
+
+//! Returns true, and disarms the step, if the creation of the argument of the next thread that the current thread
+//! starts with q_start_thread() or its variants is armed to fail
+DLLLOCAL bool qore_dbg_thread_arg_fails();
 
 //! Takes the parameter armed with qore_dbg_fail_background_start(QDBSS_HELPER_PARAM) and makes its instantiation in
 //! the current thread fail; the instantiations of the thread's local variables are counted until
