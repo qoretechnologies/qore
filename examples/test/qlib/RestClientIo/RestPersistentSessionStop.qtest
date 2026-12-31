@@ -9,6 +9,7 @@
 %requires QUnit
 %requires RestClientIo
 %requires HttpClientIo
+%requires Logger
 
 %exec-class RestPersistentSessionStopTest
 
@@ -76,11 +77,32 @@ class CountingServer {
 
 #! A manager that cannot pin a connection
 class NoPinManager inherits HttpClientConnectionManager {
-    constructor() : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"}) {
+    constructor(*LoggerInterface logger) : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+        "protocol": "h1",
+        "logger": logger,
+    }) {
     }
 
     pinConnection(HttpClientConnection conn) {
         throw "TEST-ERROR", "the connection is not pinned";
+    }
+}
+
+#! A logger that refuses the messages on the release of a leased connection
+class ThrowingLogger inherits Logger {
+    public {
+        #! The number of messages that it refused
+        int refused = 0;
+    }
+
+    constructor() : Logger("throwing", LoggerLevel::getLevelDebug()) {
+    }
+
+    log(int level, string message, ...) {
+        if (vsprintf(message, argv) =~ /(discarding|released) leased/) {
+            ++refused;
+            throw "LOGGER-ERROR", "the message is refused";
+        }
     }
 }
 
@@ -103,6 +125,21 @@ class RestPersistentSessionStopTest inherits QUnit::Test {
 
         addTestCase("the end of a session keeps the pin of another one", \otherSession());
         addTestCase("a session that cannot be opened gives its connection back", \failedSession());
+        addTestCase("a session that cannot be opened, with a logger that raises an exception", \failedSession(), True);
+        addTestCase("a session that is closed, with a logger that raises an exception", \throwingLogger());
+        foreach bool explicit in ((True, False)) {
+            addTestCase("the owner " + (explicit ? "closes" : "releases") + " a session that a borrower may not end",
+                \refusedEnd(), explicit);
+        }
+        # the message at which the logger computes -> the session is aborted
+        foreach hash<auto> i in ({
+            "released leased": False,
+            "discarding leased": True,
+            "closing connection": True,
+        }.pairIterator()) {
+            addTestCase("the time limit stops a logger while the session is " + (i.value ? "aborted" : "closed") + ": "
+                + i.key, \slowLogger(), (i.key, i.value));
+        }
 
         set_return_value(main());
     }
@@ -211,25 +248,167 @@ class RestPersistentSessionStopTest inherits QUnit::Test {
         assertEq("c1", mgr.request(url2, "GET", "/").body, "a session that is closed gives its connection back");
     }
 
-    private failedSession() {
+    private failedSession(*bool with_logger) {
         CountingServer server();
-        NoPinManager mgr();
-        on_exit {
-            mgr.closeAll();
-            assertEq(0, server.stop());
-        }
+        on_exit assertEq(0, server.stop());
+        ThrowingLogger logger();
+        NoPinManager mgr(with_logger ? logger : NOTHING);
+        on_exit mgr.closeAll();
         string url = "http://127.0.0.1:" + server.port;
         assertEq("c1", mgr.request(url, "GET", "/").body);
         assertThrows("TEST-ERROR", sub () {
             RestPersistentSession session(mgr, mgr.leaseConnection(url));
         });
+        assertEq(with_logger ? 1 : 0, logger.refused);
         assertEq("c1", mgr.request(url, "GET", "/").body, "the connection is used again");
+    }
+
+    #! The exception of the logger is not the result of the end of a session
+    private throwingLogger() {
+        CountingServer server();
+        on_exit assertEq(0, server.stop());
+        ThrowingLogger logger();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1", "logger": logger});
+        on_exit mgr.closeAll();
+        string url = "http://127.0.0.1:" + server.port;
+        RestPersistentSession session1(mgr, mgr.leaseConnection(url));
+        session1.close();
+        assertEq(1, logger.refused);
+        assertEq("c1", mgr.request(url, "GET", "/").body, "the connection is used again");
+        RestPersistentSession session2(mgr, mgr.leaseConnection(url));
+        session2.abort();
+        assertEq(2, logger.refused);
+        assertEq("c2", mgr.request(url, "GET", "/").body, "the connection was discarded");
+    }
+
+    #! A borrower may not end the session: it stays open, and its owner can still end it
+    private refusedEnd(bool explicit) {
+        CountingServer server();
+        on_exit assertEq(0, server.stop());
+        RestClientIo rest({"url": "http://127.0.0.1:" + server.port, "data": "text", "http_version": "1.1"});
+        on_exit rest.close();
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        Program borrower(PO_NEW_STYLE);
+        borrower.setSandboxManager(sandbox);
+        borrower.parse("
+string sub end(object session) {
+    try {
+        session.close();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'ended';
+}
+", "borrower");
+        code<string()> body = string sub () { return rest.restGet("/").body; };
+        *RestPersistentSession session = rest.startPersistentSession();
+        assertEq("c1", session.pinned(body));
+        assertEq("PERMISSION-DENIED", borrower.callFunction("end", session));
+        assertTrue(session.isOpen(), "the session is open after the refused call");
+        assertEq("c1", session.pinned(body));
+
+        # the session returns its connection when it is closed, and discards it when it is released
+        string next = "c1";
+        if (explicit) {
+            session.close();
+            assertFalse(session.isOpen());
+        } else {
+            delete session;
+            next = "c2";
+        }
+        assertEq(next, body());
+        # the connection is neither pinned nor leased any more
+        RestPersistentSession other = rest.startPersistentSession();
+        assertEq(next, other.pinned(body));
+        other.close();
+    }
+
+    #! The time limit of code that its sandbox governs stops the logger of that code also while a session ends
+    /** The work of the logger ends by itself after the limit, so that the test ends in any case
+    */
+    private slowLogger(string slow_message, bool discard) {
+        CountingServer server();
+        on_exit assertEq(0, server.stop());
+        SandboxManager sandbox();
+        # the code is trusted with uncontrolled APIs: the sandbox governs it, but does not restrict it
+        sandbox.setUncontrolledApiPolicy(True);
+        sandbox.setNetworkDefaultPolicy(True);
+        # long enough for the request, also on a busy host
+        sandbox.setWallTimeLimit(3000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("
+%requires RestClientIo
+%requires HttpClientIo
+%requires Logger
+class SlowLogger inherits Logger {
+    public {
+        *string slow;
+        code event;
+    }
+    constructor(code event) : Logger('slow', LoggerLevel::getLevelDebug()) {
+        self.event = event;
+    }
+    log(int level, string message, ...) {
+        if (!slow || vsprintf(message, argv).find(slow) < 0) {
+            return;
+        }
+        # only the message of this session
+        remove slow;
+        event('logger started');
+        int end = clock_get_monotonic_us() + 8000000;
+        while (clock_get_monotonic_us() < end) {
+        }
+        event('logger ended');
+    }
+}
+sub run(string url, string slow_message, bool discard, code created, code event) {
+    event(SandboxManager::isRestricted() ? 'restricted' : 'governed');
+    SlowLogger logger(event);
+    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{'protocol': 'h1', 'logger': logger});
+    created(mgr);
+    RestPersistentSession session(mgr, mgr.leaseConnection(url));
+    event(session.pinned(any sub () { return mgr.request(url, 'GET', '/').body; }));
+    logger.slow = slow_message;
+    if (discard) {
+        session.abort();
+    } else {
+        session.close();
+    }
+    event(session.isOpen() ? 'open' : 'ended');
+    # the limit is raised again here
+    while (True) {
+    }
+}
+", "slow");
+        *HttpClientConnectionManager mgr;
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        string url = "http://127.0.0.1:" + server.port;
+        list<auto> events;
+        string err = "not stopped";
+        try {
+            p.callFunction("run", url, slow_message, discard, sub (HttpClientConnectionManager m) { mgr = m; },
+                sub (auto event) { push events, event; });
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("SANDBOX-TIMEOUT", err);
+        assertEq(("governed", "c1", "logger started", "ended"), events, "the logger was stopped");
+        assertEq(discard ? "c2" : "c1", mgr.request(url, "GET", "/").body);
+        # the connection is neither pinned nor leased any more
+        RestPersistentSession other(mgr, mgr.leaseConnection(url));
+        assertEq(discard ? "c2" : "c1", other.pinned(auto sub () { return mgr.request(url, "GET", "/").body; }));
+        other.close();
     }
 
     #! The manager is of a class of a Program that may not control threads, and that has a method with the same name as
     #! the method of the module that ends the session
     private subclassManager(bool explicit) {
         CountingServer server();
+        on_exit assertEq(0, server.stop());
         string url = "http://127.0.0.1:" + server.port;
 
         SandboxManager sandbox();
@@ -261,11 +440,8 @@ sub run(string url, bool explicit, code created, code used) {
         # nothing is pushed to it: the wait ends when the limit passes
         Queue never();
         *HttpClientConnectionManager mgr;
-        on_exit {
-            if (mgr) {
-                mgr.closeAll();
-            }
-            assertEq(0, server.stop());
+        on_exit if (mgr) {
+            mgr.closeAll();
         }
         *string body;
         string err = "not stopped";
