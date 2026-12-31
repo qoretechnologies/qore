@@ -80,12 +80,13 @@ public class SemanticDocumentChunker inherits StructuredDocumentChunker {
             letter, quote, or parenthesis.
         */
         const SentenceRegex =
+            "(?<![.!?])"
             "(?<!\\b(?:Dr|Mr|Ms|Sr|Jr|St|vs|al|Co|Eq|No))"
             "(?<!\\b(?:Mrs|Rev|Gen|Gov|Sgt|etc|Inc|Ltd|Vol|Fig|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec))"
             "(?<!\\b(?:Prof|Corp))"
             "(?<!\\b[A-Z])"
-            "([.!?]+[\"')]*)"
-            "\\s+"
+            "([.!?]++[\"')]*+)"
+            "\\s++"
             "(?=[A-Z\"'(])";
     }
 

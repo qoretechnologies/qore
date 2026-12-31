@@ -1308,19 +1308,19 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
             run_split("Dr. Smith met Prof. Jones today. Mrs. Davis and Mr. Brown joined Ms. Lee."),
             "title abbreviations (2-, 3-, and 4-char)");
         assertEq(("Rev. Clark, Gen. Grant, Gov. Adams, and Sgt. Mills spoke.",
-            "Smith Sr. and Smith Jr. live on St. James Road."),
+            "Smith Sr. Attended and Smith Jr. Spoke on St. James Road."),
             run_split("Rev. Clark, Gen. Grant, Gov. Adams, and Sgt. Mills spoke. "
-                "Smith Sr. and Smith Jr. live on St. James Road."),
-            "honorific, suffix, and street abbreviations");
+                "Smith Sr. Attended and Smith Jr. Spoke on St. James Road."),
+            "honorific, suffix, and street abbreviations before uppercase tokens");
         assertEq(("Compare A vs. B and Smith et al. Notes, etc. More detail follows.", "Done now."),
             run_split("Compare A vs. B and Smith et al. Notes, etc. More detail follows. Done now."),
             "latin and misc abbreviations");
         assertEq(("Acme Inc. Works with Foo Corp. Labs, Bar Ltd. Group, and Baz Co. Staff.", "End of report."),
             run_split("Acme Inc. Works with Foo Corp. Labs, Bar Ltd. Group, and Baz Co. Staff. End of report."),
             "company abbreviations");
-        assertEq(("See Vol. 3, Fig. 2, Eq. 5, and No. 9 here.", "Next section begins."),
-            run_split("See Vol. 3, Fig. 2, Eq. 5, and No. 9 here. Next section begins."),
-            "citation abbreviations");
+        assertEq(("See Vol. A, Fig. B, Eq. C, and No. D here.", "Next section begins."),
+            run_split("See Vol. A, Fig. B, Eq. C, and No. D here. Next section begins."),
+            "citation abbreviations before uppercase tokens");
         assertEq(("Meetings in Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Oct. Nov. and Dec. Are scheduled.",
             "Attendance is required."),
             run_split("Meetings in Jan. Feb. Mar. Apr. Jun. Jul. Aug. Sep. Oct. Nov. and Dec. Are scheduled. "
@@ -1345,12 +1345,18 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
             run_split("It shipped in 2024. The next release followed."),
             "year at end of sentence splits");
 
-        # 7. Combined punctuation "?!"
+        # 7. Combined punctuation "?!", ellipsis, and ellipsis after abbreviation
         assertEq(("What happened?!", "Tell me now!"),
             run_split("What happened?! Tell me now!"),
             "combined ?! punctuation splits");
+        assertEq(("Wait...", "Next."),
+            run_split("Wait... Next."),
+            "ellipsis splits before next sentence");
+        assertEq(("Dr... Next.",),
+            run_split("Dr... Next."),
+            "ellipsis after abbreviation does not split mid-ellipsis");
 
-        # 8. Quotes (opening quote on next sentence, closing quote after terminal punctuation, single quotes)
+        # 8. Quotes and closing parentheses
         assertEq(("First sentence.", "\"Quoted second sentence.\""),
             run_split("First sentence. \"Quoted second sentence.\""),
             "opening double quote on next sentence");
@@ -1363,8 +1369,37 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         assertEq(("He shouted 'Stop!'", "'Wait,' she called."),
             run_split("He shouted 'Stop!' 'Wait,' she called."),
             "single quotes at sentence boundary");
+        assertEq(("She asked (really?)", "Next."),
+            run_split("She asked (really?) Next."),
+            "closing parenthesis after terminal punctuation");
+        assertEq(("(See Fig. 1.)", "Next sentence."),
+            run_split("(See Fig. 1.) Next sentence."),
+            "parenthesized sentence with abbreviation splits after closing paren");
 
-        # 9. End-to-end semantic merging when embeddings are identical (cosine similarity 1.0 >= threshold)
+        # 9. Long inputs without a sentence end (e.g. dot leaders) must stay linear (O(N), not O(N^2))
+        #    and return the exact intact text
+        {
+            MockEmbeddingModel long_emb();
+            MockSemanticDocumentChunker long_chunker(tokenizer_config, long_emb, {
+                "chunk_size": 512,
+                "segment_size": 1,
+                "similarity_threshold": 0.5,
+            });
+            foreach string long_text in (
+                strmul(".", 40000),
+                strmul(".", 20000) + strmul(" ", 20000) + "x",
+                "Chapter 1 " + strmul(".", 40000) + " 12",
+                "." + strmul("\"", 40000) + "x",
+                "." + strmul(" ", 40000) + "x",
+            ) {
+                assertEq((long_text,), long_chunker.testSplitSentences(long_text),
+                    "long unsplit input returns exact intact text");
+            }
+            string leader = "Chapter 1 " + strmul(".", 200) + " 12";
+            assertEq((leader,), run_split(leader), "dot leader stays intact through chunkTextSemantic");
+        }
+
+        # 10. End-to-end semantic merging when embeddings are identical (cosine similarity 1.0 >= threshold)
         MockEmbeddingModel same_emb(True);
         MockSemanticDocumentChunker merge_chunker(tokenizer_config, same_emb, {
             "chunk_size": 512,
@@ -1427,6 +1462,10 @@ public class MockSemanticDocumentChunker inherits QoreTokenizerUtils::SemanticDo
                 },
                 options) {
         embedder = mock_emb;
+    }
+
+    list<string> testSplitSentences(string text) {
+        return splitSentences(text);
     }
 }
 
