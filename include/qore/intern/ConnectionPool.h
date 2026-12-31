@@ -128,7 +128,7 @@ public:
     //! Destructor cleanup
     DLLLOCAL void destructor(ExceptionSink* xsink);
 
-    //! Destructor cleanup of an object whose destructor is not run, as its constructor failed
+    //! Destructor cleanup of an object whose destructor is not run (its constructor failed, for example)
     DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override;
 
     //! Returns pool statistics

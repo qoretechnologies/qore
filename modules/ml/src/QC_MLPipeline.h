@@ -175,7 +175,7 @@ public:
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
 
-    //! Does the same for an object that is deleted without its destructor, as its constructor failed
+    //! Does the same for an object that is deleted without its destructor (its constructor failed, for example)
     DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
         destructor(xsink);
     }

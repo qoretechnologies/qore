@@ -160,7 +160,9 @@ public:
       qore_debug_program_private::setCallbackObject(this, n_qo);
       //printd(5, "QoreDebugProgramWithCoreObject::QoreDebugProgramWithCoreObject() this: %p, qo: %p\n", this, n_qo);
    }
-   //! Detaches the Programs, as the destructor of the class does, for an object whose constructor failed
+   //! Detaches the Programs, as the destructor of the class does, for an object whose destructor is not run
+   /** its constructor failed, for example
+   */
    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
       qore_debug_program_private::objectDeleted(this, xsink);
    }

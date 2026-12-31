@@ -255,7 +255,8 @@ DebugProgram::copy() {
  *
  */
 DebugProgram::destructor() {
-   // the same is done in QoreDebugProgramWithQoreObject::objectReleased() for an object whose constructor failed
+   // QoreDebugProgramWithQoreObject::objectReleased() does the same for an object whose destructor is not run (its
+   // constructor failed, for example)
    qore_debug_program_private::objectDeleted(dpgm, xsink);
    dpgm->deref(xsink);
 }

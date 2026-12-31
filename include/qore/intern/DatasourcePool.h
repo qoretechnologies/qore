@@ -538,7 +538,7 @@ public:
     }
 
     DLLLOCAL void destructor(ExceptionSink* xsink);
-    //! Does the same as the destructor for an object that is deleted without it, as its constructor failed
+    //! Does the same as the destructor for an object that is deleted without it (its constructor failed, for example)
     /** The connections are closed with the last reference (see deref()): another thread can be using one
     */
     DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {

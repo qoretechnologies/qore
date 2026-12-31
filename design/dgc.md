@@ -1494,7 +1494,7 @@ Holding a raw `QoreObject*` or `AbstractPrivateData*` without a ref is safe when
 
 If you rely on Pattern A's invariant, verify that the internal-member slot is actually populated by the QPP constructor. A raw pointer *without* a corresponding `setValueIntern` call is the shape of a cycle leak.
 
-The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor failed, or it could not be deserialized).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object.
+The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object.
 
 ## Deleting long chains
 

@@ -647,9 +647,6 @@ void qore_object_private::invalidateIntern(QoreSafeVarRWWriteLocker& sl, Excepti
     // detached with the lock held, as in doDeleteIntern()
     KeyList* pd = privateData;
     privateData = nullptr;
-    if (pd) {
-        pd->setDestructorSkipped();
-    }
     QoreInternalDataSet* tid = internal_data;
     internal_data = nullptr;
     QoreHashNode* td = data;
@@ -7124,9 +7121,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         ++obj->references;
     }
 
-    // read once: another thread can delete the object while its constructor fails
-    const bool run_destructor = !construction_failed.load(std::memory_order_acquire);
-    if (run_destructor) {
+    if (!construction_failed.load(std::memory_order_acquire)) {
         RuntimeConfig& rc = rc_get_current_ref();
         // deletions deferred while the destructor runs are bounded by the stack; see RObject::deleteOrDefer()
         DestructorRunHelper drh;
@@ -7150,9 +7145,6 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         // deleted finds none, so it cannot use it while it is freed outside the lock
         pd = privateData;
         privateData = nullptr;
-        if (pd && !run_destructor) [[unlikely]] {
-            pd->setDestructorSkipped();
-        }
 
         tid = internal_data;
         internal_data = nullptr;

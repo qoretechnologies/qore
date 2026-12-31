@@ -204,6 +204,9 @@ class PrivateDataDtorTest inherits QUnit::Test {
         addTestCase("private data that relies on the destructor: a constructor that succeeds", \toldTest());
         addTestCase("private data that relies on the destructor: exceptions", \toldErrorTest());
         addTestCase("private data that relies on the destructor: a canceled thread", \toldCancelTest());
+%ifdef QoreDebug
+        addTestCase("private data that relies on the destructor: a refused destructor", \toldRefusedTest());
+%endif
         set_return_value(main());
     }
 
@@ -521,6 +524,24 @@ PrivDtorProbe::Kept sub mk() {
         assertEq(("Told destructor", "member deleted"), Log::take());
         assertEq(0, PrivDtorProbe::DtorBase::live());
     }
+
+%ifdef QoreDebug
+    #! the object was made, but its destructor cannot be entered
+    toldRefusedTest() {
+        QTold t(sub () { });
+        dbg_refuse_destructor("Told");
+        on_exit dbg_refuse_destructor("");
+        assertThrows("DBG-DESTRUCTOR-REFUSED", sub () { delete t; });
+        # told once, before its private data and the members are released; the destructor of Other has run
+        assertEq(("Told released, 1 live", "member deleted"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+
+        # the destructor of another object is run
+        QTold t2(sub () { });
+        delete t2;
+        assertEq(("Told destructor", "member deleted"), Log::take());
+    }
+%endif
 
     toldErrorTest() {
         *hash<ExceptionInfo> ex;
