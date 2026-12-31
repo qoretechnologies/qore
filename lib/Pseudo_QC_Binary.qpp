@@ -507,7 +507,8 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
         out_size += line_count * ls_len;
     }
 
-    QoreStringNode* rv = new QoreStringNode;
+    // released if the program's limit ends the call
+    SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
     rv->reserve(out_size + 1);
 
     const int bpl = bytes_per_line;
@@ -531,7 +532,7 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
         }
         ++col;
     }
-    return rv;
+    return rv.release();
 }
 
 //! Returns the base64-encoded representation of the binary object

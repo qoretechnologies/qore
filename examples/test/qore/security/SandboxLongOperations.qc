@@ -446,6 +446,7 @@ class C { public { auto a; auto b; } }
         addPartCase(1, "pseudo-methods", \pseudoMethodsTest());
         addPartCase(1, "operators and statements, rows with an even index", \operatorsTest(), (0,));
         addPartCase(2, "operators and statements, rows with an odd index", \operatorsTest(), (1,));
+        addPartCase(3, "a stopped conversion of a binary value to text gives its memory back", \hexArrayTest());
         addPartCase(3, "an operation with a list of indexes is stopped in the operation itself", \indexListTest());
         addPartCase(3, "a search or sort with a comparison of the host stops at the limit", \hostComparisonTest());
         addPartCase(3, "a conversion of a value with many levels stops at the limit", \levelsTest());
@@ -573,6 +574,23 @@ class C { public { auto a; auto b; } }
             }
         }
         assertEq((), others);
+    }
+
+    #! What was already written is released when the limit stops the operation
+    hexArrayTest() {
+        binary b = binary(strmul("x", 20000000));
+        SandboxManager sm();
+        sm.setCPUTimeLimit(10);
+        # with this limit the memory is counted
+        sm.setMemoryLimit(4000000000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("int sub t(binary b) { return b.toHexArray('0x', ', ').size(); }", "hex-array");
+        int before = sm.getMemoryUsage();
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("SANDBOX-TIMEOUT", "binary hex array", \p.callFunction(), ("t", b));
+            assertEq(before, sm.getMemoryUsage(), "call " + (i + 1));
+        }
     }
 
     #! In the other cases, the limit can be reached while the list of indexes is made
