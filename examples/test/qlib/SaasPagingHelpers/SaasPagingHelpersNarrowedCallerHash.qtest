@@ -154,12 +154,13 @@ class TestSquareCustomers inherits SquareDataProvider::SquareCustomersDataProvid
         return page(path, params);
     }
 
-    hash<auto> doPost(string path, *hash<auto> body) {
-        return page(path, body);
+    # the signature must be that of the base class, or its method is called, which makes a request
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
+        return page(path, body, replay_safe);
     }
 
-    private hash<auto> page(string path, *hash<auto> params) {
-        push calls, {"path": path, "params": params};
+    private hash<auto> page(string path, *hash<auto> params, *bool replay_safe) {
+        push calls, {"path": path, "params": params, "replay_safe": replay_safe};
         if (calls.size() == 1) {
             return {"customers": ({"id": "c1"},), "cursor": "next"};
         }
@@ -306,5 +307,7 @@ public class SaasPagingHelpersNarrowedCallerHashTest inherits QUnit::Test {
         assertEq(("c1", "c2"), map $1.id, recs);
         assertEq("ACTIVE", prov.calls[1].params.query.filter.status);
         assertEq("next", prov.calls[1].params.cursor);
+        # a search changes nothing, so that each of its requests can be repeated
+        assertEq((True, True), map $1.replay_safe, prov.calls);
     }
 }
