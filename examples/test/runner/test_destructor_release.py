@@ -17,9 +17,12 @@ An entry of OTHER that is not needed is an error too.
 Usage: test_destructor_release.py [-v]
 """
 
+from pathlib import Path
 import re
+import sys
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_poll_operation_release import ARG, DESTRUCTOR, QCLASS, check, derived_types, read, strip_comments
 
 BASE = "AbstractDestructorPrivateData"
