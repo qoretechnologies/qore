@@ -335,6 +335,124 @@ public class LlmTelemetry {
         }
     }
 
+    #! Returns True if \a observer listens for physical attempt records (zero allocations)
+    static bool hasAttemptListener(*hash<LlmTelemetryObserver> observer) {
+        return observer && observer.attempt_callback ? True : False;
+    }
+
+    #! Maps an exception error code through @ref LlmAttemptKnownErrorCodes
+    /** Returns a hash with \c error_code (the allow-listed code or @ref nothing) and \c error_code_unlisted
+        (@ref True when a non-empty code was present but not in @ref LlmAttemptKnownErrorCodes).
+    */
+    static hash<auto> sanitizeAttemptErrorCode(*string err) {
+        if (!err.val()) {
+            return {"error_code": NOTHING, "error_code_unlisted": False};
+        }
+        if (LlmAttemptKnownErrorCodes{err}) {
+            return {"error_code": err, "error_code_unlisted": False};
+        }
+        return {"error_code": NOTHING, "error_code_unlisted": True};
+    }
+
+    #! Extracts only \c host and \c port from a URL, stripping userinfo, path, query, and fragment
+    static hash<auto> extractAttemptEndpoint(*string url) {
+        if (!url.val()) {
+            return {};
+        }
+        try {
+            hash<UrlInfo> u = parse_url(url);
+            hash<auto!> rv = {};
+            if (u.host.val()) {
+                rv.host = u.host;
+            }
+            if (exists u.port) {
+                rv.port = u.port;
+            } else if (u.host.val()) {
+                string proto = (u.protocol ?? "").lwr();
+                if (proto == "https" || proto == "wss") {
+                    rv.port = 443;
+                } else if (proto == "http" || proto == "ws") {
+                    rv.port = 80;
+                }
+            }
+            return rv;
+        } catch () {
+            return {};
+        }
+    }
+
+    #! Classifies an exception into attempt outcome, send_state, http_status, error_code, and error_code_unlisted
+    /** Uses \c ex.arg.request_sent (Batch VII's single source of truth) to distinguish \c NothingSent from
+        \c Unknown; never reports \c NothingSent unless the transport proved nothing was written or the failure
+        occurred before opening a connection.
+    */
+    static hash<auto> classifyAttemptException(hash<ExceptionInfo> ex, bool stream_had_delta = False,
+            bool caller_callback_error = False) {
+        hash<auto> err_info = sanitizeAttemptErrorCode(ex.err);
+        *int http_status;
+        *bool request_sent;
+        if (ex.arg.typeCode() == NT_HASH) {
+            hash<auto> arg = cast<hash>(ex.arg);
+            if (exists arg.status_code && arg.status_code.toInt() > 0) {
+                http_status = arg.status_code.toInt();
+            }
+            if (exists arg.request_sent && arg.request_sent.typeCode() == NT_BOOLEAN) {
+                request_sent = arg.request_sent;
+            }
+        }
+
+        enum<LlmAttemptOutcome> outcome;
+        enum<LlmAttemptSendState> send_state = LlmAttemptSendState::Unknown;
+
+        if (caller_callback_error) {
+            outcome = LlmAttemptOutcome::CallerError;
+            if (stream_had_delta) {
+                send_state = LlmAttemptSendState::CompletelySent;
+            }
+        } else if (ex.err == "LLM-CANCELLED" || ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            outcome = LlmAttemptOutcome::Cancelled;
+            if (stream_had_delta) {
+                send_state = LlmAttemptSendState::CompletelySent;
+            } else if (request_sent === False) {
+                send_state = LlmAttemptSendState::NothingSent;
+            }
+        } else if (exists http_status && http_status >= 400) {
+            outcome = LlmAttemptOutcome::HttpError;
+            send_state = LlmAttemptSendState::CompletelySent;
+        } else {
+            outcome = LlmAttemptOutcome::TransportError;
+            if (stream_had_delta) {
+                send_state = LlmAttemptSendState::CompletelySent;
+            } else if (request_sent === False
+                    || ex.err == "SOCKET-CONNECT-ERROR"
+                    || ex.err == "QOREADDRINFO-GETINFO-ERROR"
+                    || ex.err == "NETWORK-ACCESS-DENIED"
+                    || ex.err == "LLM-CONFIG-ERROR") {
+                send_state = LlmAttemptSendState::NothingSent;
+            }
+        }
+
+        return {
+            "outcome": outcome,
+            "send_state": send_state,
+            "http_status": http_status,
+            "error_code": err_info.error_code,
+            "error_code_unlisted": err_info.error_code_unlisted,
+        };
+    }
+
+    #! Dispatches a single @ref LlmAttemptRecord to \a observer.attempt_callback outside locks
+    /** Physical attempt records are delivered exclusively to \c attempt_callback; \c event_callback is
+        not invoked so existing lifecycle-event listeners remain unchanged.
+    */
+    static notifyAttempt(*hash<LlmTelemetryObserver> observer, hash<LlmAttemptRecord> record,
+            *code<nothing(string)> log_err) {
+        if (!hasAttemptListener(observer)) {
+            return;
+        }
+        callAttemptObserver(observer.attempt_callback, record, log_err ?? observer.error_log_callback);
+    }
+
     #! Converts an exception to safe telemetry metadata
     /** @param ex caught exception info
 
@@ -366,13 +484,41 @@ public class LlmTelemetry {
 
     private static callObserver(
             *code<nothing(hash<LlmTelemetryEvent>)> cb,
-            hash<LlmTelemetryEvent> event) {
+            hash<LlmTelemetryEvent> event,
+            *code<nothing(string)> log_err) {
         if (!cb) {
             return;
         }
         try {
             cb(event);
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            if (log_err) {
+                try {
+                    log_err(sprintf("LLM telemetry observer failed: %s: %s", ex.err, ex.desc));
+                } catch () {
+                }
+            }
+        }
+    }
+
+    private static callAttemptObserver(
+            *code<nothing(hash<LlmAttemptRecord>)> cb,
+            hash<LlmAttemptRecord> record,
+            *code<nothing(string)> log_err) {
+        if (!cb) {
+            return;
+        }
+        try {
+            cb(record);
+        } catch (hash<ExceptionInfo> ex) {
+            if (log_err) {
+                try {
+                    log_err(sprintf("LLM attempt observer failed: %s", ex.err));
+                } catch () {
+                }
+            } else {
+                @debug("LLM attempt observer failed: %s", ex.err);
+            }
         }
     }
 
@@ -432,6 +578,205 @@ public class LlmTelemetry {
             return raw.finishReason;
         }
         return NOTHING;
+    }
+}
+
+#! Per-call tracker emitting exactly one @ref LlmAttemptRecord per physical attempt (qore#9838)
+/** Allocated ONLY when @ref LlmTelemetry::hasAttemptListener() is True; never stored on a shared client.
+    Mutable state is guarded by an internal mutex which is always released before invoking callbacks.
+*/
+public class LlmAttemptTracker {
+    private {
+        static Mutex alloc_lock();
+        static int alloc_count = 0;
+        static int seq = 0;
+
+        Mutex lock();
+        string correlation_id;
+        *hash<LlmTelemetryObserver> observer;
+        string operation;
+        string provider_mode;
+        *string model;
+        *hash<auto> telemetry_context;
+        *string host;
+        *int port;
+        *code<nothing(string)> log_err;
+
+        int ordinal = 0;
+        enum<LlmAttemptCause> current_cause = LlmAttemptCause::First;
+        *string current_cause_reason;
+        date attempt_started;
+    }
+
+    constructor(*hash<LlmTelemetryObserver> observer, string operation, string provider_mode,
+            *string model, *hash<auto> telemetry_context, *string url,
+            *code<nothing(string)> log_err, *string correlation_id,
+            enum<LlmAttemptCause> initial_cause = LlmAttemptCause::First,
+            *string initial_cause_reason) {
+        int id_num;
+        {
+            AutoLock al(alloc_lock);
+            ++alloc_count;
+            id_num = ++seq;
+        }
+        self.correlation_id = correlation_id.val() ? correlation_id : sprintf("llm-%d-%d", getpid(), id_num);
+        self.observer = observer;
+        self.operation = operation;
+        self.provider_mode = provider_mode;
+        self.model = model;
+        self.telemetry_context = telemetry_context;
+        self.log_err = log_err ?? observer.error_log_callback;
+        hash<auto> ep = LlmTelemetry::extractAttemptEndpoint(url);
+        self.host = ep.host;
+        self.port = ep.port;
+        self.current_cause = initial_cause;
+        self.current_cause_reason = initial_cause_reason;
+        self.attempt_started = now_us();
+    }
+
+    #! Returns the process-wide number of LlmAttemptTracker instances allocated (for zero-listener tests)
+    static int getAllocationCount() {
+        AutoLock al(alloc_lock);
+        return alloc_count;
+    }
+
+    #! Generates a fresh correlation ID for callers coordinating multi-backend failover
+    static string generateCorrelationId() {
+        int id_num;
+        {
+            AutoLock al(alloc_lock);
+            id_num = ++seq;
+        }
+        return sprintf("llm-%d-%d", getpid(), id_num);
+    }
+
+    string getCorrelationId() {
+        return correlation_id;
+    }
+
+    #! Sets the cause for the next attempt (e.g. LlmAttemptCause::Fallback)
+    setNextCause(enum<LlmAttemptCause> cause, *string reason, *string next_operation) {
+        AutoLock al(lock);
+        current_cause = cause;
+        current_cause_reason = reason;
+        if (next_operation.val()) {
+            operation = next_operation;
+        }
+        attempt_started = now_us();
+    }
+
+    #! Emits one failed attempt record when a provider retry is scheduled, and advances to the next attempt
+    recordRetryFailure(hash<auto> retry_attrs, *hash<ExceptionInfo> retry_ex) {
+        hash<LlmAttemptRecord> rec;
+        {
+            AutoLock al(lock);
+            int ord = ++ordinal;
+            *int http_status = exists retry_attrs.status && retry_attrs.status.toInt() > 0
+                ? retry_attrs.status.toInt()
+                : NOTHING;
+            enum<LlmAttemptOutcome> outcome = exists http_status && http_status >= 400
+                ? LlmAttemptOutcome::HttpError
+                : LlmAttemptOutcome::TransportError;
+            *bool request_sent;
+            if (retry_ex && retry_ex.arg.typeCode() == NT_HASH && retry_ex.arg.hasKey("request_sent")
+                    && retry_ex.arg.request_sent.typeCode() == NT_BOOLEAN) {
+                request_sent = retry_ex.arg.request_sent;
+            }
+            enum<LlmAttemptSendState> send_state;
+            if (request_sent === False) {
+                send_state = LlmAttemptSendState::NothingSent;
+            } else if (exists http_status && http_status >= 400) {
+                send_state = LlmAttemptSendState::CompletelySent;
+            } else {
+                send_state = LlmAttemptSendState::Unknown;
+            }
+            hash<auto> err_info = LlmTelemetry::sanitizeAttemptErrorCode(retry_ex ? retry_ex.err : NOTHING);
+            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            rec = <LlmAttemptRecord>{
+                "correlation_id": correlation_id,
+                "attempt_id": sprintf("%s:%d", correlation_id, ord),
+                "ordinal": ord,
+                "cause": current_cause,
+                "cause_reason": current_cause_reason,
+                "send_state": send_state,
+                "outcome": outcome,
+                "host": host,
+                "port": port,
+                "http_status": http_status,
+                "error_code": err_info.error_code,
+                "error_code_unlisted": err_info.error_code_unlisted,
+                "duration_ms": dur,
+            };
+            # Next attempt is a retry; exclude the backoff wait from the next attempt's duration_ms
+            current_cause = LlmAttemptCause::Retry;
+            current_cause_reason = exists http_status ? sprintf("http_%d", http_status) : "retry";
+            int wait_ms = exists retry_attrs.wait_ms && retry_attrs.wait_ms.toInt() > 0
+                ? retry_attrs.wait_ms.toInt()
+                : 0;
+            attempt_started = now_us() + milliseconds(wait_ms);
+        }
+        emit(rec);
+    }
+
+    #! Emits one succeeded attempt record for the current attempt
+    finishSuccess(*hash<auto> raw_usage, *string response_model, *int http_status) {
+        hash<LlmAttemptRecord> rec;
+        {
+            AutoLock al(lock);
+            int ord = ++ordinal;
+            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            rec = <LlmAttemptRecord>{
+                "correlation_id": correlation_id,
+                "attempt_id": sprintf("%s:%d", correlation_id, ord),
+                "ordinal": ord,
+                "cause": current_cause,
+                "cause_reason": current_cause_reason,
+                "send_state": LlmAttemptSendState::CompletelySent,
+                "outcome": LlmAttemptOutcome::Succeeded,
+                "host": host,
+                "port": port,
+                "http_status": http_status,
+                "usage": raw_usage ? LlmTelemetry::normalizeUsage(raw_usage) : NOTHING,
+                "duration_ms": dur,
+            };
+            if (response_model.val()) {
+                model = response_model;
+            }
+        }
+        emit(rec);
+    }
+
+    #! Emits one failed/cancelled/caller-error attempt record for the current attempt
+    finishError(hash<ExceptionInfo> ex, bool stream_had_delta = False, *hash<auto> raw_usage,
+            bool caller_callback_error = False) {
+        hash<LlmAttemptRecord> rec;
+        {
+            AutoLock al(lock);
+            int ord = ++ordinal;
+            hash<auto> cls = LlmTelemetry::classifyAttemptException(ex, stream_had_delta, caller_callback_error);
+            int dur = max(0, (now_us() - attempt_started).durationMicroseconds() / 1000);
+            rec = <LlmAttemptRecord>{
+                "correlation_id": correlation_id,
+                "attempt_id": sprintf("%s:%d", correlation_id, ord),
+                "ordinal": ord,
+                "cause": current_cause,
+                "cause_reason": current_cause_reason,
+                "send_state": cls.send_state,
+                "outcome": cls.outcome,
+                "host": host,
+                "port": port,
+                "http_status": cls.http_status,
+                "error_code": cls.error_code,
+                "error_code_unlisted": cls.error_code_unlisted,
+                "usage": raw_usage ? LlmTelemetry::normalizeUsage(raw_usage) : NOTHING,
+                "duration_ms": dur,
+            };
+        }
+        emit(rec);
+    }
+
+    private emit(hash<LlmAttemptRecord> rec) {
+        LlmTelemetry::notifyAttempt(observer, rec, log_err);
     }
 }
 
