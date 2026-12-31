@@ -133,7 +133,13 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
             }
             started = True;
         }
-        background datagramLoop();
+        {
+            on_error {
+                AutoLock al(mx);
+                started = False;
+            }
+            background datagramLoop();
+        }
     }
 
     #! Called to stop event generation
