@@ -617,14 +617,13 @@ counts the language exposes.
 
 ## Tiered Execution
 
-Tiered mode lowers `%modern` script functions and methods to IR when their Program
-is committed, while user module code and closures are lowered on their first call
-in normal execution (code evaluated during `qcc` compilation keeps
-`--jit-ir-threshold`, default 100). Functions are promoted by call count:
+Tiered mode lowers `%modern` functions to IR when their Program is committed, so
+they start on the IR tier; a function that is not lowered then (a closure, for
+example) starts on AST. Functions are promoted by call count:
 
-- AST -> IR on first call for user module code and closures in `ir`, `jit` and
-  `tiered` modes (`UserVariantBase::evalTiered()`, qore#5719, qore#10292), or
-  after `--jit-ir-threshold` calls under `qcc`.
+- AST -> IR after `--jit-ir-threshold` calls; the call that promotes the function
+  runs on the IR tier itself (`UserVariantBase::evalTiered()`), so with a threshold
+  of 1 every call runs on the IR tier.
 - IR -> JIT after `--jit-jit-threshold` calls.
 
 IR lowering recurses with the nesting of the code, so it stops while the thread's
@@ -673,11 +672,10 @@ The code lowered at commit (`eagerlyCompileAllFunctions()` in `lib/QoreProgram.c
 modes) is the code that the committing Program defined: the variants whose `UserVariantBase::pgm` it is and the
 classes it declared (`qore_class_private::declaredBy()`), without the variants that have code compiled ahead of time;
 a Program that imports a module never lowers the module's code.  A user module's Program (`PO_IN_MODULE`) lowers
-nothing at commit: a function or method of a user module, and a closure in either a script or a module, is lowered on
-its first call in the AST tier of `UserVariantBase::evalTiered()` (under `qcc`, module code and closures keep
-`--jit-ir-threshold`), so that loading a module from its source or creating uncalled closures lowers only the code that
-runs (qore#5719, qore#10292: lowering the whole HttpServer source stack at commit tripled its load time).  The calls
-made at the same time as the first one wait for its lowering in the variant's
+nothing at commit: a function or method of a user module is lowered on its first call (an IR threshold of 1 in the
+AST tier of `UserVariantBase::evalTiered()`; closures keep the threshold of a script's closures), so that loading a
+module from its source lowers only the code that runs (qore#5719: lowering the whole HttpServer source stack at commit
+tripled its load time).  The calls made at the same time as the first one wait for its lowering in the variant's
 lowering gate (`QoreIRLoweringGate`, see below) and run the IR that it published;
 `QORE_IR_TEST_LAZY_LOWER_PAIR=<name>` makes the lowering of a function wait for a second call, which
 `examples/test/ir/module-code-ir-tier.qtest` uses, and
