@@ -481,9 +481,10 @@ An argument that is not proven takes the fast entry all the same if its value ha
   the first assignment of `a`), has the same check, which gives the fast entry its native value
 
 An unproven list, hash or object is always bound, as its complete type (that of the elements, or the class) would have
-to be compared; so is an argument whose parse-time type is `auto` or a union.  Calls that are merged with the use of
-their result, calls of closures and code references, and calls of functions with reference parameters have no check.  A
-local variable with the declared type keeps a value for the fast entry (`list<int> l = get_list();`).
+to be compared; so is an argument whose parse-time type is `auto` or a union; an expression that reads through a
+variable of a reference type counts as `auto` here.  Calls that are merged with the use of their result, calls of
+closures and code references, and calls of functions with reference parameters have no check. A local variable with the
+declared type keeps a value for the fast entry (`list<int> l = get_list();`).
 
 `qore_ir_classify_local_stores()` decides after the lowering of a function which of its local variables are given only
 checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` lists the instructions whose stores

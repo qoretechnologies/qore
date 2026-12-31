@@ -105,7 +105,8 @@ main();
 ";
 
 # the type of an argument that is a comparison or an int operator is checked at the call if its value is not native, so
-# these calls take the fast entries as well
+# these calls take the fast entries as well; only the argument that is read through a reference is bound, as the target
+# type of the reference is no fact about the value
 string expression_consumer_source = "%modern
 
 int sub main() {
@@ -114,9 +115,12 @@ int sub main() {
     for (int i = 0; i < 1000; ++i) {
         bool left = (i & 1) == 0;
         *int optional = i;
+        int target = i;
+        reference<int> ref = \\target;
         result += CrossStaticSelector<int>::choose<int>(left, i, i + 1);
         result += crossGenericSelect<int>(left, i, optional + 1);
         result += selector.choose((i & 1) == 0, i, i);
+        result += crossGenericGive<int>(ref + 1);
     }
     printf(\"%d\\n\", result);
     return 0;
@@ -227,8 +231,8 @@ const Expected = "1500000:ok:yes:z:True\n";
 const Imports = {"crossGenericSelect": True, "CrossStaticSelector": True, "CrossInstanceSelector": True,
     "crossGenericGive": True};
 check_cross_object("default", "default", "", consumer_source, Expected, Imports);
-check_cross_object("expressions as arguments", "expressions", "", expression_consumer_source, "1499500\n",
-    Imports - "crossGenericGive");
+check_cross_object("expressions as arguments", "expressions", "", expression_consumer_source, "2000000\n",
+    Imports + {"crossGenericGive": False});
 # the objects of code compiled with C++ unwinding have landing pads; the hidden DW.ref.__gxx_personality_v0 symbol of
 # their personality routine, which each object defines in a COMDAT group, stays global in the provider's object
 # after its parallel codegen, so that the consumer's reference resolves to the definition kept from the provider

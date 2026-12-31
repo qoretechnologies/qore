@@ -28,6 +28,8 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
 
         #! the calls of each case with checked arguments that bind them in native code
         /** They are bound if a value does not pass the check of its type at the call: a sum of variables without a value.
+            An argument that is read through a reference is bound, as the target type of the reference is no fact
+            about the value; one that reads the variable itself is checked, also when a reference is made to it.
             get_plain_int(), whose result two of the cases pass, binds an argument itself.  The cases that are not
             listed also call methods through an object or pass values held in nodes, which one of the two compilers binds
         */
@@ -45,6 +47,8 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             "guarded-element": 0,
             "guarded-loop-variable": 0,
             "guarded-captured": 0,
+            "guarded-referenced": 0,
+            "guarded-dereferenced": 1,
             "guarded-string": 0,
             "guarded-number": 0,
             "guarded-values": 1,
@@ -108,10 +112,6 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             }
             list<string> names = ("call", "known")
                 + (ReadOnlyFile::readTextFile(source) =~ x/^string sub (f_\w+)\(/gm);
-            if (Option::HAVE_LIBRARY_DEBUGGING) {
-                # only the rows for overloads call it, which a debug library leaves out
-                names = (select names, $1 != "f_int_values");
-            }
             assertEq((), (select names, !compiled{$1}), "functions that were not compiled");
         }
         return rv;
@@ -128,16 +128,16 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
         assertEq("integer", r."int integer");
         assertEq("RUNTIME-TYPE-ERROR", r."default-argument list");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."closure string");
-        # the results of "element-of-list" follow with the change of the declared types
+        assertEq("integer", r."element-of-list integer");
+        assertEq("RUNTIME-OVERLOAD-ERROR", r."element-of-list string");
         assertEq("hash", r."receiver declared");
         assertEq("RUNTIME-OVERLOAD-ERROR", r."receiver integer");
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             assertEq("integer", r."overload-function integer");
             assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
         }
-        # every case with the declared type and five values, and the cases of the other list; eight cases of the first
-        # list and one of the other follow with the change of the declared types (see the comments in the fixture)
-        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 60 : 64) * 6 + 63, r.size());
+        # every case with the declared type and five values, and the cases of the other list
+        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 72) * 6 + 65, r.size());
     }
 
     private resultsTest() {
