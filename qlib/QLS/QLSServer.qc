@@ -422,6 +422,9 @@ public class QLSServer {
         #! Cached combined load-graph (indexed + open documents) with stdModuleIndex
         *hash<auto> cachedUniverseLoadGraphWithStd;
 
+        #! Cached map from open document URI to shadowed workspace URI(s) removed on didOpen (symlink/escaped alias)
+        hash<string, list<string>> openShadowedWorkspaceUris = {};
+
         #! Cached combined ClassGraph (indexed + open documents) without stdModuleIndex
         *hash<ClassGraph> cachedCombinedClassGraph;
 
@@ -2338,8 +2341,21 @@ public class QLSServer {
             *Document doc;
             # ignore non-local files
             if (textDoc.uri =~ /^file:\//) {
-                # the open document replaces the index of the file; the editor text may differ from the file on disk
+                # the open document replaces the index of the file (matching by exact URI or canonical path for
+                # escaped characters / symlinks); the editor text may differ from the file on disk
+                string openKey = QLSServer::canonicalUriKey(textDoc.uri);
+                list<string> removedUris = ();
                 if (remove workspaceIndex{textDoc.uri}) {
+                    push removedUris, textDoc.uri;
+                }
+                foreach string wsUri in (keys workspaceIndex) {
+                    if (QLSServer::canonicalUriKey(wsUri) == openKey) {
+                        remove workspaceIndex{wsUri};
+                        push removedUris, wsUri;
+                    }
+                }
+                if (removedUris) {
+                    openShadowedWorkspaceUris{textDoc.uri} = removedUris;
                     invalidateIndexCaches();
                 }
                 treeCache.invalidate(textDoc.uri);
@@ -2661,8 +2677,56 @@ public class QLSServer {
         }
 
         string uri = request.params.textDocument.uri;
-        # keep the symbols of the closed document and release its syntax tree
-        workspaceIndex{uri} = (remove documents{uri}).getIndex();
+        Document closedDoc = remove documents{uri};
+        *list<string> shadowedUris = remove openShadowedWorkspaceUris{uri};
+        string closeKey = QLSServer::canonicalUriKey(uri);
+        list<string> matchedStdUris = ();
+        if (stdModuleIndex) {
+            if (exists stdModuleIndex{uri}) {
+                push matchedStdUris, uri;
+            }
+            foreach string sUri in (keys stdModuleIndex) {
+                if (sUri != uri && QLSServer::canonicalUriKey(sUri) == closeKey) {
+                    push matchedStdUris, sUri;
+                }
+            }
+        }
+        # Restore the on-disk symbols into the owning index(es), discarding any unsaved editor changes;
+        # a file belonging only to stdModuleIndex is restored there and not duplicated into workspaceIndex.
+        if (shadowedUris || matchedStdUris) {
+            foreach string rUri in (shadowedUris) {
+                try {
+                    workspaceIndex{rUri} = FileIndex::fromFile(rUri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed workspace document '%s': %s: %s",
+                        rUri, ex.err, ex.desc);
+                }
+            }
+            foreach string sUri in (matchedStdUris) {
+                try {
+                    stdModuleIndex{sUri} = FileIndex::fromFile(sUri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed standard module document '%s': %s: %s",
+                        sUri, ex.err, ex.desc);
+                }
+            }
+        } else {
+            *string closedPath;
+            try {
+                closedPath = Document::getFilePath(uri);
+            } catch () {
+            }
+            if (closedPath && is_file(closedPath)) {
+                try {
+                    workspaceIndex{uri} = FileIndex::fromFile(uri);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(1, "failed to re-index closed document '%s': %s: %s",
+                        uri, ex.err, ex.desc);
+                }
+            } else {
+                workspaceIndex{uri} = closedDoc.getIndex();
+            }
+        }
         invalidateIndexCaches();
         remove qoreDiagnostics{uri};
         remove semanticTokensResults{uri};
@@ -4868,8 +4932,43 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         return make_jsonrpc_response(jsonRpcVer, request.id, result);
     }
 
+    #! Resolves the canonical qualified class name for a TypeHierarchyItem or class position
+    private:internal *string resolveCanonicalClassName(*string uri, *hash<auto> pos, string bareOrQualName,
+            hash<ClassGraph> graph) {
+        if (uri.val()) {
+            *FileIndex idx = exists documents{uri}
+                ? documents{uri}.getIndex()
+                : (workspaceIndex{uri} ?? stdModuleIndex{uri});
+            if (idx) {
+                list<hash<IndexedClass>> clist = idx.getClasses();
+                if (pos) {
+                    foreach hash<IndexedClass> cls in (clist) {
+                        hash<auto> r = idx.getSymbol(cls.symbol).location.range;
+                        if (r.start.line == pos.line && r.start.character == pos.character) {
+                            return cls.qualifiedName;
+                        }
+                    }
+                }
+                foreach hash<IndexedClass> cls in (clist) {
+                    if (cls.qualifiedName == bareOrQualName || cls.name == bareOrQualName) {
+                        return cls.qualifiedName;
+                    }
+                }
+            }
+        }
+        string clean = (bareOrQualName.size() >= 2 && bareOrQualName.substr(0, 2) == "::")
+            ? bareOrQualName.substr(2) : bareOrQualName;
+        if (exists graph.qualifiedParents{clean}) {
+            return clean;
+        }
+        if (graph.classesByBareName{clean} && graph.classesByBareName{clean}.size() == 1) {
+            return (keys graph.classesByBareName{clean})[0];
+        }
+        return NOTHING;
+    }
+
     #! "typeHierarchy/subtypes" method handler
-    /** Finds classes that extend the given TypeHierarchyItem.
+    /** Finds DIRECT subclasses that extend the given TypeHierarchyItem (LSP returns one level at a time).
         @param request LSP request with params: TypeHierarchyItem
         @return JSON-RPC response with TypeHierarchyItem[]
     */
@@ -4885,34 +4984,64 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         }
 
         string targetName = item.name;
+        *hash<auto> itemPos = item.selectionRange.start ?? item.range.start;
 
-        # Scan all documents for classes whose superclass list contains the target
-        list<auto> result = ();
-
-        code<nothing(FileIndex)> scanIndex = sub (FileIndex index) {
-            checkCancelled();
-            foreach hash<IndexedClass> cls in (index.getClasses()) {
-                # Check if this class inherits from targetName
-                if (cls.parents.contains(targetName)) {
-                    hash<auto> range = index.getSymbol(cls.symbol).location.range;
-                    result += {
-                        "name": cls.name,
-                        "kind": LspSymbolKind.Class,
-                        "uri": index.getUri(),
-                        "range": range,
-                        "selectionRange": range,
-                    };
+        code<list<auto>(bool)> collectDirectSubtypes = list<auto> sub (bool includeStd) {
+            hash<ClassGraph> graph = getCombinedClassGraph(includeStd);
+            *string targetQual = resolveCanonicalClassName(item.uri, itemPos, targetName, graph);
+            if (!targetQual) {
+                return ();
+            }
+            *hash<string, bool> directChildren = graph.qualifiedChildren{targetQual};
+            if (!directChildren) {
+                return ();
+            }
+            list<auto> out = ();
+            hash<string, bool> seen = {};
+            foreach FileIndex index in (getAllIndexes(includeStd)) {
+                checkCancelled();
+                foreach hash<IndexedClass> cls in (index.getClasses()) {
+                    if (directChildren{cls.qualifiedName} && !seen{cls.qualifiedName + "|" + index.getUri()}) {
+                        seen{cls.qualifiedName + "|" + index.getUri()} = True;
+                        hash<auto> range = index.getSymbol(cls.symbol).location.range;
+                        out += {
+                            "name": cls.name,
+                            "kind": LspSymbolKind.Class,
+                            "uri": index.getUri(),
+                            "range": range,
+                            "selectionRange": range,
+                        };
+                    }
                 }
             }
+            return out;
         };
 
-        map scanIndex($1), getAllIndexes(False);
+        list<auto> result = collectDirectSubtypes(False);
         if (result.empty()) {
             if (backgroundIndexing && !stdModuleIndexLoaded) {
-                map scanIndex($1), stdIndexPartial.iterator();
+                # Check partially indexed standard modules without blocking for full indexing
+                foreach FileIndex index in (stdIndexPartial.iterator()) {
+                    checkCancelled();
+                    foreach hash<IndexedClass> cls in (index.getClasses()) {
+                        foreach string p in (cls.parents) {
+                            if (p == targetName || FileIndex::getLastComponent(p) == targetName) {
+                                hash<auto> range = index.getSymbol(cls.symbol).location.range;
+                                result += {
+                                    "name": cls.name,
+                                    "kind": LspSymbolKind.Class,
+                                    "uri": index.getUri(),
+                                    "range": range,
+                                    "selectionRange": range,
+                                };
+                                break;
+                            }
+                        }
+                    }
+                }
             } else {
                 ensureStdModuleIndex("typeHierarchy/subtypes: " + targetName);
-                map scanIndex($1), stdModuleIndex.iterator();
+                result = collectDirectSubtypes(True);
             }
         }
 
@@ -5140,57 +5269,85 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         list<auto> result = ();
 
-        if (symbolInfo.kind == ASTSymbolKind.Class) {
-            # Find all subtypes
-            foreach FileIndex index in (getAllIndexes()) {
+        # Collect transitive descendants of a canonical class with cycle protection
+        code<hash<string, bool>(string, hash<ClassGraph>)> getDescendants = hash<string, bool> sub (
+                string rootQual, hash<ClassGraph> graph) {
+            hash<string, bool> visited = {rootQual: True};
+            hash<string, bool> desc = {};
+            list<string> q = (rootQual,);
+            for (int qi = 0; qi < q.size(); ++qi) {
                 checkCancelled();
-                foreach hash<IndexedClass> cls in (index.getClasses()) {
-                    if (cls.parents.contains(symbolInfo.name)) {
-                        result += index.getSymbol(cls.symbol).location;
+                foreach string ch in (keys graph.qualifiedChildren{q[qi]}) {
+                    if (!visited{ch}) {
+                        visited{ch} = True;
+                        desc{ch} = True;
+                        push q, ch;
+                    }
+                }
+            }
+            return desc;
+        };
+
+        if (symbolInfo.kind == ASTSymbolKind.Class) {
+            hash<ClassGraph> graph = getCombinedClassGraph(stdModuleIndexLoaded);
+            *string targetQual = resolveCanonicalClassName(uri, symbolInfo.range.start, symbolInfo.name, graph);
+            if (targetQual) {
+                hash<string, bool> descendants = getDescendants(targetQual, graph);
+                if (descendants) {
+                    foreach FileIndex index in (getAllIndexes()) {
+                        checkCancelled();
+                        foreach hash<IndexedClass> cls in (index.getClasses()) {
+                            if (descendants{cls.qualifiedName}) {
+                                result += index.getSymbol(cls.symbol).location;
+                            }
+                        }
                     }
                 }
             }
         } else if (symbolInfo.kind == ASTSymbolKind.Method
                 || symbolInfo.kind == ASTSymbolKind.Function) {
-            # For methods: find implementations in subclasses
-            # First, find the enclosing class
-            *string enclosingClass;
-            *list<auto> scopeSyms = doc.findScopeSymbolsDetailed(request.params.position);
-            if (scopeSyms) {
-                foreach hash<auto> sym in (scopeSyms) {
-                    if (sym.kind == ASTSymbolKind.Class) {
-                        enclosingClass = sym.name;
-                        break;
+            # For methods: find implementations across all transitive subclasses of the enclosing class
+            *hash<auto> scopeInfo = doc.getReferenceScope(request.params.position);
+            *string enclosingQual = scopeInfo.owner ?? scopeInfo.enclosing_class;
+            hash<ClassGraph> graph = getCombinedClassGraph(stdModuleIndexLoaded);
+            if (!enclosingQual) {
+                *list<auto> scopeSyms = doc.findScopeSymbolsDetailed(request.params.position);
+                if (scopeSyms) {
+                    foreach hash<auto> sym in (scopeSyms) {
+                        if (sym.kind == ASTSymbolKind.Class) {
+                            enclosingQual = resolveCanonicalClassName(uri, sym.range.start, sym.name, graph);
+                            break;
+                        }
                     }
                 }
             }
 
-            if (enclosingClass) {
-                # Find subclasses and check if they have a method with the same name
+            if (enclosingQual) {
                 string methodName = symbolInfo.name;
-
-                foreach FileIndex index in (getAllIndexes()) {
-                    checkCancelled();
-                    *Document d;
-                    foreach hash<IndexedClass> cls in (index.getClasses()) {
-                        if (!cls.parents.contains(enclosingClass)) {
+                hash<string, bool> descendants = getDescendants(enclosingQual, graph);
+                if (descendants) {
+                    foreach FileIndex index in (getAllIndexes()) {
+                        checkCancelled();
+                        list<string> matchingWithMember = index.getQualifiedClassesWithMember(methodName);
+                        if (!matchingWithMember) {
                             continue;
                         }
-                        # only subclasses need the syntax tree
-                        if (!d) {
-                            d = getAnyDocument(index.getUri());
-                            if (!d) {
-                                break;
+                        hash<string, bool> withMemSet = (map {$1: True}, matchingWithMember) ?? {};
+                        foreach hash<IndexedClass> cls in (index.getClasses()) {
+                            if (!descendants{cls.qualifiedName} || !withMemSet{cls.qualifiedName}) {
+                                continue;
                             }
-                        }
-                        # Check if this class has the method
-                        *list<auto> members = d.findTypeMembers(cls.name, False);
-                        if (members) {
-                            foreach hash<auto> member in (members) {
-                                if (member.name == methodName
-                                        && (member.kind == ASTSymbolKind.Method
-                                            || member.kind == ASTSymbolKind.Function)) {
-                                    result += member.location;
+                            # Match by canonical qualified class name so two namespaces in the same file
+                            # declaring classes with the same bare name never collide
+                            string qualMember = cls.qualifiedName + "::" + methodName;
+                            list<hash<auto>> syms = index.findMatchingSymbols(qualMember, True);
+                            if (!syms) {
+                                syms = index.findMatchingSymbols("::" + qualMember, True);
+                            }
+                            foreach hash<auto> sym in (syms) {
+                                if (sym.kind == ASTSymbolKind.Method
+                                        || sym.kind == ASTSymbolKind.Function) {
+                                    result += sym.location;
                                     break;
                                 }
                             }
@@ -5204,6 +5361,8 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
                 *list<auto> defs = doc.resolveDefinition(request.params.position);
                 if (defs) {
                     result = defs;
+                } else {
+                    result += {"uri": uri, "range": symbolInfo.range};
                 }
             }
         } else {
@@ -6469,62 +6628,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # seed only from declaring files actually visible forward from uri (never unrelated scripts).
         list<string> seedUris = (uri,);
         if (needForwardSeed) {
-            string fwdKey = sprintf("%d|%s", inStd ? 1 : 0, uri);
-            *list<string> fwdUris = cachedFwdByUri{fwdKey};
-            if (!exists fwdUris) {
-                hash<string, bool> fwd = {};
-                list<string> fq = (uri,);
-                fwd{uri} = True;
-                # Workspace libraries (.ql / standalone .qc) are visible to workspace files
-                if (!exists stdModuleIndex{uri}) {
-                    foreach string libUri in (keys lg.libraryUris) {
-                        checkCancelled();
-                        if (!fwd{libUri}) {
-                            fwd{libUri} = True;
-                            push fq, libUri;
-                        }
-                    }
-                }
-                int fi = 0;
-                while (fi < fq.size()) {
-                    checkCancelled();
-                    string cur = fq[fi++];
-                    foreach string nb in (keys includeAdj{cur}) {
-                        if (!fwd{nb} && exists loadMap{nb}) {
-                            fwd{nb} = True;
-                            push fq, nb;
-                        }
-                    }
-                    *hash<FileLoadInfo> cli = loadMap{cur};
-                    if (!cli) {
-                        continue;
-                    }
-                    if (cli.isModule && cli.moduleName) {
-                        foreach string mf in (keys moduleFiles{cli.moduleName}) {
-                            if (!fwd{mf}) {
-                                fwd{mf} = True;
-                                push fq, mf;
-                            }
-                        }
-                    }
-                    foreach string rm in (cli.requiredModules) {
-                        foreach string mf in (keys moduleFiles{rm}) {
-                            if (!fwd{mf}) {
-                                fwd{mf} = True;
-                                push fq, mf;
-                            }
-                        }
-                    }
-                    foreach string ru in (cli.requiredUris) {
-                        if (!fwd{ru} && exists loadMap{ru}) {
-                            fwd{ru} = True;
-                            push fq, ru;
-                        }
-                    }
-                }
-                fwdUris = keys fwd;
-                cachedFwdByUri{fwdKey} = fwdUris;
-            }
+            list<string> fwdUris = getForwardReachableUriList(uri, inStd, lg);
             string seedSym = (info.kind == "member" && info.owner)
                 ? FileIndex::getLastComponent(info.owner) : name;
             foreach string furi in (fwdUris) {
@@ -6728,6 +6832,84 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return ret;
     }
 
+    #! Computes and caches the list of URIs visible forward from uri via %requires / %include / libraries
+    private:internal list<string> getForwardReachableUriList(string uri, bool includeStd, *hash<auto> prebuiltLg) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        string fwdKey = sprintf("%d|%s", wantStd ? 1 : 0, uri);
+        *list<string> fwdUris = cachedFwdByUri{fwdKey};
+        if (exists fwdUris) {
+            return fwdUris;
+        }
+        hash<auto> lg = prebuiltLg ?? getUniverseLoadGraph(wantStd);
+        hash<auto> loadMap = lg.loadMap;
+        hash<auto> includeAdj = lg.includeAdj;
+        hash<auto> moduleFiles = lg.moduleFiles;
+        hash<string, bool> fwd = {uri: True};
+        list<string> fq = (uri,);
+        if (!exists stdModuleIndex{uri}) {
+            foreach string libUri in (keys lg.libraryUris) {
+                checkCancelled();
+                if (!fwd{libUri}) {
+                    fwd{libUri} = True;
+                    push fq, libUri;
+                }
+            }
+        }
+        int fi = 0;
+        while (fi < fq.size()) {
+            checkCancelled();
+            string cur = fq[fi++];
+            foreach string nb in (keys includeAdj{cur}) {
+                if (!fwd{nb} && exists loadMap{nb}) {
+                    fwd{nb} = True;
+                    push fq, nb;
+                }
+            }
+            *hash<FileLoadInfo> cli = loadMap{cur};
+            if (!cli) {
+                continue;
+            }
+            if (cli.isModule && cli.moduleName) {
+                foreach string mf in (keys moduleFiles{cli.moduleName}) {
+                    if (!fwd{mf}) {
+                        fwd{mf} = True;
+                        push fq, mf;
+                    }
+                }
+            }
+            foreach string rm in (cli.requiredModules) {
+                foreach string mf in (keys moduleFiles{rm}) {
+                    if (!fwd{mf}) {
+                        fwd{mf} = True;
+                        push fq, mf;
+                    }
+                }
+            }
+            foreach string ru in (cli.requiredUris) {
+                if (!fwd{ru} && exists loadMap{ru}) {
+                    fwd{ru} = True;
+                    push fq, ru;
+                }
+            }
+        }
+        fwdUris = keys fwd;
+        cachedFwdByUri{fwdKey} = fwdUris;
+        return fwdUris;
+    }
+
+    #! Returns a callback mapping a declaring URI to its set of forward-visible URIs for ClassGraph disambiguation
+    private:internal code<*hash<string, bool>(string)> makeVisibleUrisLookup(bool includeStd) {
+        bool wantStd = includeStd && stdModuleIndexLoaded;
+        *hash<auto> lg;
+        return *hash<string, bool> sub (string declUri) {
+            if (!lg) {
+                lg = getUniverseLoadGraph(wantStd);
+            }
+            list<string> uris = getForwardReachableUriList(declUri, wantStd, lg);
+            return (map {$1: True}, uris) ?? {};
+        };
+    }
+
     #! Returns the cached finalized ClassGraph for workspaceIndex only
     private:internal hash<ClassGraph> getWorkspaceClassGraph() {
         if (!workspaceClassGraph) {
@@ -6736,10 +6918,23 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 checkCancelled();
                 idx.addToClassGraph(\graph);
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(False));
             workspaceClassGraph = graph;
         }
         return workspaceClassGraph;
+    }
+
+    #! Returns the canonical file identity key for a URI (decoding URL escapes and resolving symlinks on disk)
+    private:internal static string canonicalUriKey(string uri) {
+        try {
+            string path = Document::getFilePath(uri);
+            if (is_file(path) || is_dir(path)) {
+                return realpath(path);
+            }
+            return path;
+        } catch () {
+            return uri;
+        }
     }
 
     #! Builds the combined directed class graph from cached indexes and live open documents
@@ -6751,34 +6946,54 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         if (!wantStd && cachedCombinedClassGraph) {
             return cachedCombinedClassGraph;
         }
-        bool hasOpenStdOverlap = False;
-        if (includeStd && stdModuleIndexLoaded) {
-            foreach string openUri in (keys documents) {
-                if (exists stdModuleIndex{openUri}) {
-                    hasOpenStdOverlap = True;
+        hash<string, bool> openKeys = {};
+        foreach string openUri in (keys documents) {
+            openKeys{QLSServer::canonicalUriKey(openUri)} = True;
+        }
+        bool hasOpenOverlap = False;
+        if (openKeys) {
+            foreach string wsUri in (keys workspaceIndex) {
+                if (exists documents{wsUri} || openKeys{QLSServer::canonicalUriKey(wsUri)}) {
+                    hasOpenOverlap = True;
                     break;
                 }
             }
-        }
-        if (hasOpenStdOverlap) {
-            # An open document shadows a stdModuleIndex entry: build fresh excluding shadowed std URIs
-            hash<ClassGraph> graph();
-            foreach FileIndex idx in (workspaceIndex.iterator()) {
-                checkCancelled();
-                idx.addToClassGraph(\graph);
+            if (!hasOpenOverlap && wantStd) {
+                foreach string stdUri in (keys stdModuleIndex) {
+                    if (exists documents{stdUri} || openKeys{QLSServer::canonicalUriKey(stdUri)}) {
+                        hasOpenOverlap = True;
+                        break;
+                    }
+                }
             }
-            foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+        }
+        if (hasOpenOverlap) {
+            # An open document shadows a workspace or stdModuleIndex entry: build fresh excluding shadowed URIs
+            hash<ClassGraph> graph();
+            foreach hash<auto> i in (workspaceIndex.pairIterator()) {
                 checkCancelled();
-                if (!exists documents{i.key}) {
+                if (!exists documents{i.key} && !openKeys{QLSServer::canonicalUriKey(i.key)}) {
                     i.value.addToClassGraph(\graph);
+                }
+            }
+            if (wantStd) {
+                foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                    checkCancelled();
+                    if (!exists documents{i.key} && !openKeys{QLSServer::canonicalUriKey(i.key)}) {
+                        i.value.addToClassGraph(\graph);
+                    }
                 }
             }
             foreach FileIndex idx in (getOpenDocumentIndexes()) {
                 checkCancelled();
                 idx.addToClassGraph(\graph);
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
-            cachedCombinedClassGraphWithStd = graph;
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(wantStd));
+            if (wantStd) {
+                cachedCombinedClassGraphWithStd = graph;
+            } else {
+                cachedCombinedClassGraph = graph;
+            }
             return graph;
         }
         hash<ClassGraph> graph = (includeStd && stdModuleIndexLoaded)
@@ -6813,7 +7028,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                     }
                 }
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, keys toResolve, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, keys toResolve, \checkCancelled(),
+                makeVisibleUrisLookup(wantStd));
         }
         if (wantStd) {
             cachedCombinedClassGraphWithStd = graph;
@@ -7136,18 +7352,17 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         list<hash<string, FileIndex>> searchIndexes = getSearchIndexes();
 
-        # the class graph of all open and indexed files
+        # the qualified class graph of all open and indexed files
         list<FileIndex> openIndexes = getOpenDocumentIndexes();
-        hash<ClassGraph> graph = getIndexedClassGraph();
-        map $1.addToClassGraph(\graph), openIndexes;
-        hash<string, hash<string, bool>> parents = graph.parents;
-        hash<string, hash<string, bool>> children = graph.children;
+        hash<ClassGraph> graph = getCombinedClassGraph(True);
+        hash<string, hash<string, bool>> parents = graph.qualifiedParents;
+        hash<string, hash<string, bool>> children = graph.qualifiedChildren;
 
-        # the classes that declare a member with one of the names
+        # the canonical classes that declare a member with one of the names
         hash<string, bool> memberClasses = {};
         code<nothing(FileIndex)> addMemberClasses = sub (FileIndex index) {
             foreach string lookupName in (keys lookupNames) {
-                map memberClasses{$1} = True, index.getClassesWithMember(lookupName);
+                map memberClasses{$1} = True, index.getQualifiedClassesWithMember(lookupName);
             }
         };
         map addMemberClasses($1), openIndexes;
@@ -7155,10 +7370,14 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             map addMemberClasses($1), indexes.iterator();
         }
 
-        # the classes named in the document and their ancestors
+        # the canonical classes named in the document and their ancestors
         hash<string, bool> ancestors = {};
         list<string> todo = ();
-        todo = (select keys doc.getIdentifiers(), exists parents{$1}) ?? ();
+        foreach string ident in (keys doc.getIdentifiers()) {
+            if (graph.classesByBareName{ident}) {
+                todo += keys graph.classesByBareName{ident};
+            }
+        }
         while (todo) {
             string cls = shift todo;
             if (!ancestors{cls}) {
@@ -7167,7 +7386,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # the classes that declare a member with the name, and their descendants
+        # the canonical classes that declare a member with the name, and their descendants
         hash<string, bool> descendants = {};
         todo = keys memberClasses ?? ();
         while (todo) {
@@ -7178,7 +7397,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # the classes that can be on the inheritance path
+        # the canonical classes that can be on the inheritance path
         hash<string, bool> pathClasses = (map {$1: True}, keys ancestors, descendants{$1}) ?? {};
 
         # the files needed for every search, and the files that only declare a name in search order
@@ -7191,7 +7410,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 if (indexUri == uri) {
                     continue;
                 }
-                if (pathClasses && (select index.getClasses(), pathClasses{$1.name})) {
+                if (pathClasses && (select index.getClasses(), pathClasses{$1.qualifiedName})) {
                     pathFiles{indexUri} = True;
                 } else if (select keys lookupNames, index.declares($1)) {
                     push declaringFiles, indexUri;
@@ -7261,7 +7480,7 @@ printf("%d files indexed, %d syntax trees cached\n", info.workspaceFiles, info.c
                     idx.addToClassGraph(\graph);
                 }
             }
-            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled());
+            FileIndex::finalizeQualifiedClassGraph(\graph, NOTHING, \checkCancelled(), makeVisibleUrisLookup(True));
             indexedClassGraph = graph;
         }
         return indexedClassGraph;

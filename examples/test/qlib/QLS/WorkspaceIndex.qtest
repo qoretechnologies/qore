@@ -1076,8 +1076,10 @@ class WorkspaceIndexTest inherits QUnit::Test {
             "textDocument": {"uri": baseUri},
             "position": WorkspaceIndexTest::positionOf(baseText, "Base"),
         }).result;
-        assertEq((QLS::Document::getFileUri(root + "/lib/Middle.qc"),), (map $1.uri, impls),
-            "direct subclass found");
+        assertEq(sort((QLS::Document::getFileUri(root + "/lib/Leaf.qc"),
+                QLS::Document::getFileUri(root + "/lib/Middle.qc"))),
+            sort(map $1.uri, impls),
+            "transitive subclasses found");
 
         # an override in the open file, implemented again in a closed subclass file
         notify(server, "textDocument/didClose", {"textDocument": {"uri": baseUri}});
@@ -1138,8 +1140,9 @@ class WorkspaceIndexTest inherits QUnit::Test {
         assertEq(0, info.openDocuments);
         assertEq(0, info.cachedTrees, "the closed document's tree is released");
         names = map $1.name, request(server, "workspace/symbol", {"query": ""}).result;
-        assertTrue(names.contains("Renamed"), "index of the closed document");
-        assertEq(1, (select names, $1 == "Renamed").size(), "symbols are not duplicated");
+        assertTrue(names.contains("Leaf"), "on-disk index restored after closing without saving");
+        assertFalse(names.contains("Renamed"), "unsaved edit discarded after closing");
+        assertEq(1, (select names, $1 == "Leaf").size(), "symbols are not duplicated");
     }
 
     testServerWatchedFiles() {

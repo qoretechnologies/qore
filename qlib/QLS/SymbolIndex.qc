@@ -117,6 +117,9 @@ public hashdecl ClassGraph {
 
     #! Mapping from bare class name to all canonical namespace-qualified class names
     hash<string, hash<string, bool>> classesByBareName = {};
+
+    #! Declaring URI(s) for each canonical qualified class name (for %requires-scoped disambiguation)
+    hash<string, hash<string, bool>> classUris = {};
 }
 
 #! The symbols declared in a source file, without its syntax tree
@@ -267,8 +270,16 @@ public class FileIndex {
     }
 
     #! Resolves raw superclass names in a ClassGraph into canonical namespace-qualified parent/child edges
+    /** @param graph the class graph to finalize
+        @param onlyClasses optional subset of canonical class names to re-resolve
+        @param checkCancel optional cooperative cancellation callback
+        @param getVisibleUris optional callback returning the set of URIs visible forward from a declaring URI
+        (via \c %requires / \c %include / workspace libraries); when a bare superclass name is globally ambiguous
+        across unrelated namespaces, candidates are narrowed to classes declared in those visible URIs and resolved
+        only if exactly one candidate remains
+    */
     static finalizeQualifiedClassGraph(reference<hash<ClassGraph>> graph, *list<string> onlyClasses,
-            *code checkCancel) {
+            *code checkCancel, *code<*hash<string, bool>(string)> getVisibleUris) {
         list<string> targets = onlyClasses ?? keys graph.rawParents;
         foreach string cls in (targets) {
             if (checkCancel) {
@@ -287,6 +298,8 @@ public class FileIndex {
                 continue;
             }
             string curNs = FileIndex::getParentNamespace(cls);
+            *hash<string, bool> visibleUris;
+            bool computedVisible = False;
             foreach string parent in (rawPs) {
                 bool lc = False;
                 string rel = parent;
@@ -294,8 +307,36 @@ public class FileIndex {
                     lc = True;
                     rel = rel.substr(2);
                 }
+                *list<string> ambigCands;
                 *string resolved = FileIndex::resolveQualifiedName(
-                    curNs, lc, rel, graph.qualifiedParents, graph.classesByBareName);
+                    curNs, lc, rel, graph.qualifiedParents, graph.classesByBareName, \ambigCands);
+                if (!resolved && ambigCands && getVisibleUris && graph.classUris{cls}) {
+                    if (!computedVisible) {
+                        computedVisible = True;
+                        visibleUris = {};
+                        foreach string declUri in (keys graph.classUris{cls}) {
+                            *hash<string, bool> vis = getVisibleUris(declUri);
+                            if (vis) {
+                                visibleUris += vis;
+                            }
+                        }
+                    }
+                    if (visibleUris) {
+                        list<string> narrowed = ();
+                        foreach string cand in (ambigCands) {
+                            foreach string candUri in (keys graph.classUris{cand}) {
+                                if (visibleUris{candUri}) {
+                                    push narrowed, cand;
+                                    break;
+                                }
+                            }
+                        }
+                        # Resolve only when narrowing leaves a single unambiguous candidate; never guess
+                        if (narrowed.size() == 1) {
+                            resolved = narrowed[0];
+                        }
+                    }
+                }
                 if (resolved && resolved != cls) {
                     graph.qualifiedParents{cls}{resolved} = True;
                     graph.qualifiedChildren{resolved}{cls} = True;
@@ -510,6 +551,7 @@ public class FileIndex {
                 graph.rawParents{cls.qualifiedName} = ();
             }
             graph.classesByBareName{cls.name}{cls.qualifiedName} = True;
+            graph.classUris{cls.qualifiedName}{uri} = True;
             foreach string parent in (cls.parents) {
                 string parentName = FileIndex::getLastComponent(parent);
                 graph.parents{cls.name}{parentName} = True;
