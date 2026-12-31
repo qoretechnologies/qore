@@ -229,7 +229,7 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
                 },),
             }, False, \u));
 
-        # Dotted field, $ field, empty IN, mixed IN, unsupported regex flag stay local
+        # Dotted field, $ field, empty IN, mixed IN, and all regex operators stay local
         assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
             "exp": DP_SEARCH_OP_EQ,
             "args": (<DataProviderFieldReference>{"field": "nested.b"}, 1),
@@ -250,11 +250,14 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             "exp": DP_OP_REGEX_MATCH,
             "args": (<DataProviderFieldReference>{"field": "label"}, "^a", ("u",)),
         }, True, \u));
-        assertEq({"label": {"$regex": "^a", "$options": "i", "$type": "string", "$not": {"$type": "array"}}},
-            MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
-                "exp": DP_OP_REGEX_MATCH,
-                "args": (<DataProviderFieldReference>{"field": "label"}, "^a", ("i",)),
-            }, True, \u));
+        assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
+            "exp": DP_OP_REGEX_MATCH,
+            "args": (<DataProviderFieldReference>{"field": "label"}, "^a", ("i",)),
+        }, True, \u));
+        assertNothing(MongoDbCollectionDataProvider::translateDpqlToMongo(<DataProviderExpression>{
+            "exp": DP_OP_REGEX_MATCH,
+            "args": (<DataProviderFieldReference>{"field": "label"}, "^Alpha$"),
+        }, True, \u));
 
         # 4. Mutations (updateRecords / deleteRecords) with DPQL expression stay refused BEFORE server call
         MongoClient unreachable("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50");
@@ -319,7 +322,7 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             });
         });
 
-        # 4. Regex with source_text=True pushes natively
+        # 4. Regex ALWAYS stays local (even with source_text=True) and produces exact ReferenceMemoryProvider result
         hash<DataProviderQuery> q_re = <DataProviderQuery>{
             "where_cond": <DataProviderExpression>{
                 "exp": DP_OP_REGEX_MATCH,
@@ -327,8 +330,12 @@ public class MongoDbCollectionDataProviderQueryTest inherits QUnit::Test {
             },
         };
         assertFalse(live_prov.getQueryCapabilities(q_re).supports_where);
-        assertTrue(live_prov.getQueryCapabilities(q_re, <DataProviderQueryOptions>{"source_text": True}).supports_where);
-        list<hash<auto>> re_res = sort(collect(live_prov.searchQuery(q_re, <DataProviderQueryOptions>{"source_text": True})),
+        assertFalse(live_prov.getQueryCapabilities(q_re, <DataProviderQueryOptions>{"source_text": True}).supports_where);
+        assertFalse(live_prov.planQuery(q_re, <DataProviderQueryOptions>{"source_text": True}).executable);
+        hash<DataProviderQueryPlan> re_plan = live_prov.planQuery(q_re, local_opts);
+        assertTrue(re_plan.executable);
+        assertEq(1, (select re_plan.steps, $1.location == "local" && $1.kind == "condition").size());
+        list<hash<auto>> re_res = sort(collect(live_prov.searchQuery(q_re, local_opts)),
             int sub (hash<auto> a, hash<auto> b) { return a._id <=> b._id; });
         # Matches docs 1 ("Alpha") and 2 ("alpha"), NOT doc 7 (array ["Alpha", "Beta"])
         assertEq((1, 2), (map $1._id, re_res));

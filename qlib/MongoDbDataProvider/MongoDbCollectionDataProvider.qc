@@ -422,6 +422,9 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
         typed BSON values (never interpolated as text); anything not proven exact runs locally (or is refused when
         @c allow_local is @ref False).
 
+        @note Setting \c source_text to @ref True asserts that the collection has no collation that treats different
+        texts as equal. Regular expression operators (\c =~, \c !~) always stay local.
+
         @since MongoDbDataProvider 1.5
     */
     private hash<DataProviderQueryCapabilities> getQueryCapabilitiesImpl(*hash<DataProviderQuery> query,
@@ -439,7 +442,6 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             DP_SEARCH_OP_GE: True,
             DP_SEARCH_OP_IN: True,
             DP_SEARCH_OP_BETWEEN: True,
-            DP_OP_REGEX_MATCH: True,
         };
 
         if (!query) {
@@ -798,49 +800,6 @@ public class MongoDbCollectionDataProvider inherits DataProvider::AbstractDataPr
             };
             if (lo_type == "number") {
                 cond."$ne" = @nan@;
-            }
-            return {(field): cond};
-        }
-
-        # Regex match (=~): only when allow_text=True and only with flags shared by PCRE2 and MongoDB (i, m, s, x)
-        if (op == DP_OP_REGEX_MATCH) {
-            if (!allow_text || args.size() < 2 || args.size() > 3
-                    || !(args[0] instanceof hash<DataProviderFieldReference>)
-                    || args[1].typeCode() != NT_STRING) {
-                return NOTHING;
-            }
-            string field = cast<hash<DataProviderFieldReference>>(args[0]).field;
-            string pat = args[1];
-            if (!isPushableMongoField(field) || pat.find("\0") >= 0) {
-                return NOTHING;
-            }
-            hash<string, bool> flag_set;
-            if (args.size() == 3 && exists args[2]) {
-                if (args[2].typeCode() != NT_LIST) {
-                    return NOTHING;
-                }
-                foreach auto opt in (args[2]) {
-                    if (opt == "i" || opt == "RE_Caseless") {
-                        flag_set.i = True;
-                    } else if (opt == "m" || opt == "RE_MultiLine") {
-                        flag_set.m = True;
-                    } else if (opt == "s" || opt == "RE_DotAll") {
-                        flag_set.s = True;
-                    } else if (opt == "x" || opt == "RE_Extended") {
-                        flag_set.x = True;
-                    } else {
-                        return NOTHING;
-                    }
-                }
-            }
-            uses_text = True;
-            hash<auto> cond = {
-                "$regex": pat,
-                "$type": "string",
-                "$not": {"$type": "array"},
-            };
-            if (flag_set) {
-                cond."$options" = (sort(keys flag_set)).join("");
             }
             return {(field): cond};
         }
