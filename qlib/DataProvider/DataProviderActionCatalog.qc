@@ -5569,6 +5569,21 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
+        # the app is removed as a whole: a stop of the thread is raised after it
+        defer_thread_cancel(\DataProviderActionCatalog::removeDynamicAppIntern(), name, exists app,
+            had_unmaterialized_state);
+        return app;
+    }
+
+    #! Removes a dynamic app with its actions and its pending registrations; see deregisterDynamicApp()
+    /** Runs with the cancellation of the thread deferred, with lck held since no publication of the app is in
+        progress: it does not wait and runs no code of a caller
+
+        @param name the name of the app
+        @param registered @ref True if the app is registered
+        @param had_unmaterialized_state @ref True if the catalog has other state of the app
+    */
+    private:internal static removeDynamicAppIntern(string name, bool registered, bool had_unmaterialized_state) {
         # what is removed is released when lck is released (see keepUntilUnlocked())
         DataProviderActionCatalog::keepUntilUnlocked(remove initmap{name});
         DataProviderSandboxState::clearAppPending(name);
@@ -5601,14 +5616,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove unowned_actions{name};
         remove pending_generic_api_call_apps{name};
         remove stopped_generic_api_call_apps{name};
-        if (!app) {
+        if (!registered) {
             if (had_unmaterialized_state) {
                 ++catalog_revision;
             }
             return;
         }
         deregisterAppIntern(name);
-        return app;
     }
 
     #! Returns whether executing an action can change provider or external state
@@ -5779,7 +5793,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (*hash<DataProviderActionInfo> pub = DataProviderActionCatalog::getActionPublication(entry)) {
             DataProviderActionCatalog::publishForCatalog(action.app, pub);
         }
-        DataProviderActionCatalog::storeAction(app, entry, owner);
+        # the stores are made as a whole, as for a list of actions: a stop of the thread is raised after them
+        defer_thread_cancel(\DataProviderActionCatalog::storeAction(), app, entry, owner);
     }
 
     #! Registers a list of data provider actions in one publication walk
@@ -10037,6 +10052,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists output_type && !already_published) {
             DataProviderActionCatalog::publishForCatalog(app, output_type);
         }
+        # the stores are made as a whole: a stop of the thread is raised after them
+        defer_thread_cancel(\DataProviderActionCatalog::storePublishedOutputType(), app, action, get_output_type,
+            output_type, top_action, app_action);
+    }
+
+    #! Stores the output type that publishOutputType() published in the action; lck is held
+    /** Runs with the cancellation of the thread deferred, and runs no code of a caller
+    */
+    private:internal static storePublishedOutputType(string app, string action, code get_output_type,
+            *AbstractDataProviderType output_type, hash<DataProviderActionInfo> top_action,
+            hash<DataProviderActionInfo> app_action) {
+        string key = app + "/" + action;
         top_action.output_type = output_type;
         app_action.output_type = output_type;
         remove top_action.get_output_type;
@@ -10305,6 +10332,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** What is removed is released when the lock is released (see keepUntilUnlocked())
     */
     private:internal static removeAction(string app, string action) {
+        # the action is removed as a whole: a stop of the thread is raised after it
+        defer_thread_cancel(\DataProviderActionCatalog::removeActionIntern(), app, action);
+    }
+
+    #! Removes an action; see removeAction(). Runs with the cancellation of the thread deferred
+    private:internal static removeActionIntern(string app, string action) {
         *hash<DataProviderActionInfo> info = remove app_actionmap{app}{action};
         if (!info) {
             return;

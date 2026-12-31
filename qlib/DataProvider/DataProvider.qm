@@ -2627,8 +2627,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       with the next check (see @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
     - a check of whether sandboxed code may use an object of a module (@ref DataProvider::DataProviderSandboxCheck)
       that reads the state of the module while it changes decides again, and refuses the object if the state changed
-      each of the 100 times that it was read; a stop of a thread that registers or removes an application is raised
-      after the state of its module is recorded
+      each of the 100 times that it was read
+    - a stop of a thread that registers or removes an application, an action or a type is raised after the change is
+      made as a whole
 
     @section dataprovider_v3_75 DataProvider v3.75
     - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the
