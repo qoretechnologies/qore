@@ -195,7 +195,8 @@ private:
 
 // the steps of cpp_api_fork_in_registration()
 enum class ForkWakeupStep {
-    Unregister, Check, Poll, Rewait, FirstCheck, Cancel, Own, Wait, NoChannel, Nested, NestedNoChannel, Grandchild
+    Unregister, Check, Poll, Rewait, FirstCheck, Cancel, Own, Wait, NoChannel, Nested, NestedNoChannel, Grandchild,
+    Lock
 };
 
 std::optional<ForkWakeupStep> get_fork_wakeup_step(const char* name) {
@@ -212,6 +213,7 @@ std::optional<ForkWakeupStep> get_fork_wakeup_step(const char* name) {
         {"nested", ForkWakeupStep::Nested},
         {"nested-no-channel", ForkWakeupStep::NestedNoChannel},
         {"grandchild", ForkWakeupStep::Grandchild},
+        {"lock", ForkWakeupStep::Lock},
     };
     for (const auto& i : steps) {
         if (!strcmp(i.first, name)) {
@@ -323,8 +325,42 @@ int fork_wakeup_grandchild(int fd) {
     return is_readable(fd) && check_gives("THREAD-CANCELLED") ? 0 : 7;
 }
 
+// a child whose thread holds a lock and has a registration, both since before the fork(); returns 0, the number of the
+// check of the registration that failed (1 to 5), or 10 plus the number of the check of the lock that failed
+int fork_wakeup_lock(int fd, TestPipe& go, TestPipe& up, const ResolvedCallReferenceNode& locked) {
+    // the channel made at the fork() is readable once; that of the parent, which is not cancelled yet, is not
+    if (!is_readable(fd)) {
+        return 1;
+    }
+    up.sendByte();
+    if (!go.waitByte()) {
+        return 2;
+    }
+    // the parent's request is not the child's
+    if (!check_gives(nullptr) || is_readable(fd)) {
+        return 3;
+    }
+    {
+        ExceptionSink sink;
+        ValueHolder rv(locked.execValue(nullptr, &sink), &sink);
+        int rc = sink ? 9 : static_cast<int>(rv->getAsBigInt());
+        sink.clear();
+        if (rc) {
+            return 10 + rc;
+        }
+    }
+    // no time limit: only the request of the thread that has taken the released lock ends the wait
+    if (!wait_ends(-1, "THREAD-CANCELLED")) {
+        return 4;
+    }
+    qore_clear_thread_cancel();
+    // the request was delivered; the next wait ends by its time limit
+    return wait_ends(10, nullptr) ? 0 : 5;
+}
+
 // the child of cpp_api_fork_in_registration(); returns its exit status: 0, or the number of the check that failed
-int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, const struct rlimit& rl) {
+int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, const struct rlimit& rl,
+        const ResolvedCallReferenceNode* locked) {
     switch (step) {
         case ForkWakeupStep::Unregister:
             if (!go.waitByte()) {
@@ -486,6 +522,9 @@ int fork_wakeup_child(ForkWakeupStep step, int fd, TestPipe& go, TestPipe& up, c
 
         case ForkWakeupStep::Grandchild:
             return go.waitByte() ? fork_wakeup_grandchild(fd) : 1;
+
+        case ForkWakeupStep::Lock:
+            return fork_wakeup_lock(fd, go, up, *locked);
     }
     return 99;
 }
@@ -1952,19 +1991,27 @@ bool cpp_api_wakeup_fd_readable() {
     - \c "nested": as \c "check" with two registrations at the fork(), which it ends one after the other
     - \c "nested-no-channel": as \c "nested", but the child cannot create a channel at first
     - \c "grandchild": creates a child of its own; each of the three processes is cancelled
+    - \c "lock": as \c "check", then runs \a locked, and must be woken from a wait without a time limit by a thread
+      that \a locked has started; the parent is cancelled once the child has found its descriptor readable
+    @param locked only for \c "lock": the code that the child runs with the locks that the calling thread holds; it
+    returns 0, or the number of the check that failed (1 to 8)
 
     @return a hash with:
     - \c child: the exit status of the child: 0 if all of its checks passed, otherwise the number of the check that
-      failed; -1 if it did not exit normally
+      failed; -1 if it did not exit normally; with \c "lock", 1 to 5 is a check of the registration, and 11 to 18 is
+      10 plus the return value of \a locked (19: it raised an exception)
     - \c readable: @ref True if the parent's wakeup descriptor is readable after the child has ended
     - \c delivered: @ref True if the parent's check then raises \c THREAD-CANCELLED
 
-    @throw FORK-WAKEUP-ERROR the step is unknown, or a system call failed
+    @throw FORK-WAKEUP-ERROR the step is unknown, \a locked is missing, or a system call failed
 */
-hash<auto> cpp_api_fork_in_registration(string step) [dom=PROCESS] {
+hash<auto> cpp_api_fork_in_registration(string step, *code locked) [dom=PROCESS] {
     std::optional<ForkWakeupStep> s = get_fork_wakeup_step(step->c_str());
     if (!s) {
         return xsink->raiseException("FORK-WAKEUP-ERROR", "unknown step \"%s\"", step->c_str());
+    }
+    if (*s == ForkWakeupStep::Lock && !locked) {
+        return xsink->raiseException("FORK-WAKEUP-ERROR", "the step \"lock\" needs the code that the child runs");
     }
     QoreCancelWakeupHelper cwh(xsink, "cpp api fork");
     if (*xsink) {
@@ -2006,7 +2053,7 @@ hash<auto> cpp_api_fork_in_registration(string step) [dom=PROCESS] {
     if (!pid) {
         go.closeWrite();
         up.closeRead();
-        _exit(fork_wakeup_child(*s, cwh.fd(), go, up, rl));
+        _exit(fork_wakeup_child(*s, cwh.fd(), go, up, rl, locked));
     }
     int fork_err = errno;
     if (no_channel) {
@@ -2018,7 +2065,7 @@ hash<auto> cpp_api_fork_in_registration(string step) [dom=PROCESS] {
     go.closeRead();
     up.closeWrite();
     const bool cancel_parent = *s != ForkWakeupStep::FirstCheck && *s != ForkWakeupStep::Cancel
-        && *s != ForkWakeupStep::Own && *s != ForkWakeupStep::Wait;
+        && *s != ForkWakeupStep::Own && *s != ForkWakeupStep::Wait && *s != ForkWakeupStep::Lock;
     bool ok = true;
     if (cancel_parent) {
         ok = !qore_cancel_thread(q_gettid(), "cpp api fork test");
@@ -2027,6 +2074,9 @@ hash<auto> cpp_api_fork_in_registration(string step) [dom=PROCESS] {
         ExceptionSink sink;
         ok = up.waitByte() && !qore_cancel_wakeup_check(&sink, "cpp api fork");
         sink.clear();
+    } else if (*s == ForkWakeupStep::Lock && up.waitByte()) {
+        // a child that has ended without a byte reports the check that failed with its exit status
+        ok = !qore_cancel_thread(q_gettid(), "cpp api fork test");
     }
     go.sendByte();
     // the child holds the only write end, so the pipe ends with the child
