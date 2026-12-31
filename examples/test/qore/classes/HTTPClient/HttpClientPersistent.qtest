@@ -1765,9 +1765,11 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         list<string> others = ("get", "post", "send callback", "receive callback", "both callbacks", "sendUrl");
         Counter started(others.size());
         foreach string kind in (others) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            string own_kind = kind;
             background sub () {
                 started.dec();
-                request(kind, "/ok");
+                request(own_kind, "/ok");
             }();
         }
         started.waitForZero();

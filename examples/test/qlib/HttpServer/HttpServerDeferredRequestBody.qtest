@@ -613,9 +613,11 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
         foreach hash<auto> i in (({"size": 10, "end": True}, {"size": 1100000, "end": False},
                 {"size": 5000000, "end": True})) {
             HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/refused");
+            # a closure sees the last value of a loop variable (qore#6636), and nothing waits for the thread here
+            hash<auto> own = i;
             background sub () {
                 try {
-                    h.sendData(strmul("x", i.size), i.end);
+                    h.sendData(strmul("x", own.size), own.end);
                 } catch () {
                     # the server has ended the stream
                 }

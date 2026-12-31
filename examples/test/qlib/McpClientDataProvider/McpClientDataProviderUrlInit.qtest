@@ -428,6 +428,8 @@ public class McpClientDataProviderUrlInitTest inherits QUnit::Test {
         list<auto> results = ();
         list<hash<ExceptionInfo>> errors = ();
         foreach AbstractDataProvider child in (children) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            AbstractDataProvider own_child = child;
             background sub () {
                 on_exit {
                     signals.push("end");
@@ -435,7 +437,7 @@ public class McpClientDataProviderUrlInitTest inherits QUnit::Test {
                 }
                 try {
                     started.dec();
-                    hash<auto> rv = child.doRequest();
+                    hash<auto> rv = own_child.doRequest();
                     m.lock();
                     on_exit m.unlock();
                     results += rv;

@@ -367,13 +367,15 @@ class QuicSendRetryTest inherits QUnit::Test {
             list<auto> results = ();
             Mutex m();
             foreach HttpClientIo::HttpClientConnectionManager mgr in (mgrs) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                HttpClientIo::HttpClientConnectionManager own_mgr = mgr;
                 background sub () {
                     on_exit done.dec();
                     auto result;
                     try {
                         list<int> sizes = ();
                         for (int i = 0; i < 3; ++i) {
-                            sizes += mgr.request(getUrl(), "GET", "/size", {"X-Size": DownloadSize}, NOTHING,
+                            sizes += own_mgr.request(getUrl(), "GET", "/size", {"X-Size": DownloadSize}, NOTHING,
                                 HangGuard).body.size();
                         }
                         result = sizes;

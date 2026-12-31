@@ -376,13 +376,15 @@ sub threads() {
             Counter done(objs.size());
             Queue errors();
             foreach C x in (objs) {
+                # a closure sees the last value of a loop variable (qore#6636)
+                C obj = x;
                 background sub () {
                     on_exit done.dec();
                     try {
                         ready.dec();
                         ready.waitForZero();
                         for (int j = 0; j < n; ++j) {
-                            f(x);
+                            f(obj);
                         }
                     } catch (hash<ExceptionInfo> ex) {
                         errors.push(ex.err + ": " + ex.desc);
@@ -392,6 +394,33 @@ sub threads() {
             done.waitForZero();
             check(sprintf("%s, %d threads", i.key, objs.size()), 0, errors.size());
         }
+        # each thread uses all forms in turn and starts with another one, so different forms can
+        # run at the same time
+        link(objs);
+        list<code> forms = map $1.value, Forms.pairIterator();
+        Counter ready(objs.size());
+        Counter done(objs.size());
+        Queue errors();
+        foreach C x in (objs) {
+            # a closure sees the last value of a loop variable (qore#6636)
+            C obj = x;
+            int first = $# * (forms.size() / objs.size());
+            background sub () {
+                on_exit done.dec();
+                try {
+                    ready.dec();
+                    ready.waitForZero();
+                    for (int j = 0; j < n * 4; ++j) {
+                        code f = forms[(first + j) % forms.size()];
+                        f(obj);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(ex.err + ": " + ex.desc);
+                }
+            }();
+        }
+        done.waitForZero();
+        check(sprintf("mixed forms, %d threads", objs.size()), 0, errors.size());
     }
 }
 
