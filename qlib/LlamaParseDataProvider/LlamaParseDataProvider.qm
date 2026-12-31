@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) LlamaParseRestClient
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.18
 %requires OpenApi3 >= 1.17
 %requires RestClientIo
 %requires Mime

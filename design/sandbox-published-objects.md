@@ -396,10 +396,10 @@ hand-written and event actions of its module) with one publication walk for the 
   initialization the admission check (`checkRegistrationAdmission(..., publication=True)`) makes that check; in a
   deferred initialization that trusted code registered (`Priv::_trusted_deferred_init`) or in an already-checked
   registration the admission check returns at once, and `registerActions()` makes it itself. It must:
-  `prepareAction()` calls `get_output_type` and `get_dynamic_options` at once for code that a sandbox governs (and
-  `get_output_type` when there is no catalog worker), and a deferred initialization can run a value that a governed
-  Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program before it is
-  called (the qore#7745 rule).
+  `prepareAction()` calls `get_options`, `get_output_type` and `get_dynamic_options` at once for code that a sandbox
+  governs (and the first two when there is no catalog worker), and a deferred initialization can run a value
+  that a governed Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program
+  before it is called (the qore#7745 rule).
 - a duplicated action of the list is refused (`ACTION-ERROR`) before anything is registered.
 - the list is registered all or nothing, also when it spans several apps, in three steps: (1) under the catalog lock,
   the destination checks of every app (the app exists, an action class is allowed, no conflict with a registered

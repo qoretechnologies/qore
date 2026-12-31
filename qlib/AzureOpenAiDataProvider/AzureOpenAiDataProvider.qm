@@ -29,7 +29,7 @@
 %requires(reexport) AzureOpenAiRestClient
 %requires(reexport) AzureAuth
 %requires RestClientIo
-%requires RestSchemaActions
+%requires RestSchemaActions >= 1.18
 %requires OpenApi3 >= 1.17
 
 module AzureOpenAiDataProvider {

@@ -162,7 +162,8 @@
         lookups work even when the output type cannot be built
       - a module can register actions to be built on first use, and the provider modules generating actions
         from REST API descriptions do, so loading them no longer builds their actions (see
-        @ref dataprovider_lazy_actions "Lazy Action Registration")
+        @ref dataprovider_lazy_actions "Lazy Action Registration"); their options are built on first use, too (see
+        @ref dataprovider_deferred_options "deferred options")
       - actions that share a schema are registered and their deferred output types published in one publication walk
         per application (@ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()",
         @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()";

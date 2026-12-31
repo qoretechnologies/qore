@@ -172,7 +172,7 @@ public class KlaviyoSchema {
             KlaviyoCodecs::register();
             action_set = new RestSchemaActionSet(KlaviyoSchema::getSchemaIntern(),
                 KlaviyoManifest::Manifest, KlaviyoManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

@@ -154,7 +154,7 @@ public class JinaSchema {
                 JinaSchema::getSchemaIntern(),
                 JinaManifest::Manifest,
                 JinaManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }
