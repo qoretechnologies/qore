@@ -2470,6 +2470,7 @@ void LValueHelper::leaveWeakWriteForWait() {
         finishVivified();
         vivified.clear();
     }
+    noteBehindOpaque();
     if (path_has_weak_step && (val || qv)) {
         if ((cold_flags & ColdRegisteredPath) && !unchanged_lvalue && read_access == RA_NONE) {
             markRegisteredPathValue();
@@ -2486,7 +2487,17 @@ void LValueHelper::leaveWeakWriteForWait() {
     releaseWeakWriteLocked();
 }
 
+void LValueHelper::noteBehindOpaqueIntern() noexcept {
+    // not getValue(), which makes a node for a large integer that the lvalue stores natively (qore#6094)
+    const AbstractQoreNode* n = getInternalNode();
+    if (n && (n->getType() == NT_LIST || n->getType() == NT_HASH)) {
+        qore_weak_note_behind_opaque(QoreValue(const_cast<AbstractQoreNode*>(n)), BehindOpaqueEntries);
+    }
+}
+
 LValueHelper::~LValueHelper() {
+    noteBehindOpaque();
+
     // a write whose value was rejected must not leave behind the entries created to reach its target, as a rejected
     // assignment does not (see assign()): a compound assignment can store a default value in a new entry and then
     // fail to convert it, and navigation can fail after creating the entries leading to a target it cannot reach,
@@ -3285,6 +3296,7 @@ int LValueHelper::ensureUniqueSlow(const QoreValue& current, const char* desc) {
     }
     // an opaque reference
     assert(current.isOpaque());
+    path_has_opaque_step = true;
     ensureUniqueNode();
     return 0;
 }
@@ -4031,6 +4043,13 @@ void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n) {
 #endif
 
 QoreWeakSourceHold LValueHelper::pinWeakSource() {
+    // the source of a weak assignment is resolved as for a write (WeakSourceAccess, setWeakSourceResolution()): a path
+    // that is only read does not record its opaque references (see ensureUniqueImpl())
+    assert(!(read_only_resolution | read_value_only));
+    // the container is pinned behind an opaque reference: known before it is pinned
+    if (path_has_opaque_step || getValue().isOpaque()) [[unlikely]] {
+        qore_weak_set_behind_opaque();
+    }
     // a pinned list or hash of a registered graph that the path reached through the copy of its parent (see
     // WeakRegisteredWrite) is held by the original and by that copy only: it is the container that a weak reference to
     // it designates, and making it unique here would copy it into the copy of its parent, which the commit discards
@@ -6986,6 +7005,9 @@ const lvalue_ref* LValueHelper::startReferenceLValue(const ReferenceNode* ref) {
             [[unlikely]] {
         return nullptr;
     }
+    // the path starts anew at the lvalue of the reference: what is changed there is not behind an opaque reference that
+    // the path to the reference crossed
+    path_has_opaque_step = false;
     const lvalue_ref* r = lvalue_ref::get(ref);
     if (!lvid_set) {
         lvid_set = new lvid_set_t;

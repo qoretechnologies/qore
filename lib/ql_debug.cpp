@@ -59732,6 +59732,21 @@ static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfi
 #endif
 }
 
+//! dbg_weak_behind_opaque() - returns true if a list or a hash that was the target of a weak reference has come to lie
+//! behind an opaque reference in this process
+/** The walks that look for such containers then leave no container out; see qore_weak_behind_opaque.
+
+    @throw DEBUG-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_weak_behind_opaque(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_weak_behind_opaque.load();
+#else
+    xsink->raiseException("DEBUG-ERROR", "dbg_weak_behind_opaque() is available in debug builds only");
+    return QoreValue();
+#endif
+}
+
 #ifdef DEBUG
 namespace {
 //! the access to the members of a hash during its release that dbg_hash_access_during_release() makes
@@ -72167,6 +72182,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
     qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, referenceTypeInfo, QORE_PARAM_NO_ARG, "holder");
+    qns.addBuiltinVariant("dbg_weak_behind_opaque", f_dbg_weak_behind_opaque, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo);
     qns.addBuiltinVariant("dbg_hash_access_during_release", f_dbg_hash_access_during_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "access", boolTypeInfo,
         QORE_PARAM_NO_ARG, "deep");

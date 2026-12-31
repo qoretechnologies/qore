@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class WeakBehindOpaqueTest
+
+#! A builtin function gets a copy of a list that a weak reference designates also behind an opaque reference.
+/** The scan count of a container does not cover what it holds through an opaque reference (\@=), so the search for the
+    targets of weak references leaves nothing out once such a target lies behind one.  Each way in which it can come
+    to lie there runs in a process of its own, as the library notes it for the process.
+*/
+class WeakBehindOpaqueTest inherits QUnit::Test {
+    public {
+        #! the text of the table for each way, with \c L for the list that the weak reference designates
+        const Ways = {
+            "list-entry": "{a: L}",
+            "hash-entry": "{a: {l: L}}",
+            "nested-twice": "{a: {b: {l: L}}}",
+            "assigned": "{a: {l: L}}",
+            "member": "{a: {n: 1, e: {l: L}}}",
+            "push": "{a: [1, {l: L}]}",
+            "unshift": "{a: [{l: L}, 1]}",
+            "splice": "{a: [1, {l: L}]}",
+            "plus-equals-list": "{a: [1, {l: L}]}",
+            "plus-equals-hash": "{a: {n: 1, e: {l: L}}}",
+            "push-local": "{a: [1, {n: 0}, {l: L}, {n: 2}]}",
+            "copied": "{a: [1, {l: L}]}",
+            "weak-step": "{a: [1, {l: L}]}",
+        };
+
+        #! the text of the table that holds no target of a weak reference
+        const Plain = "{a: {l: [1, 2], n: 1, h: {l: [3, 4]}}, b: [1, 2, 3]}";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script = get_script_dir() + "/weak-behind-opaque-worker.q";
+    }
+
+    constructor() : QUnit::Test("weak references behind opaque references", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            addTestCase(mode, \modeTest(), mode);
+        }
+        addTestCase("qcc", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode) {
+        check(mode, string sub (string way) {
+            return ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s", env, qore_bin,
+                mode, script, way));
+        });
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-behind-opaque-");
+        string exe = dir.path + "/worker";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s", env, qcc_bin,
+            exe, script));
+        assertEq(0, r.rc, "qcc: " + r.out);
+        check("qcc", string sub (string way) {
+            hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(sprintf("%s %s -b %s", env, exe,
+                way));
+            assertEq(0, run.rc, way + ": " + run.out);
+            assertEq("", run.stderr, way);
+            return run.stdout;
+        });
+    }
+
+    #! checks the output of each way
+    private check(string label, code<string(string)> run) {
+        foreach hash<auto> i in (Ways.pairIterator()) {
+            string before = replace(i.value, "L", "[1, 2]");
+            string other = before.substr(0, -1) + ", other: 1}";
+            string entry = before.substr(4, -1);
+            string expected = sprintf("%stable: %s\nchanged: %s\nvalue: %s\ncopy: %s\nentry: %s\nlist: [%s, 1]\n%s",
+                i.key == "copied" ? "other: [1]\n" : "", before, replace(i.value, "L", "[99, 2]"), before, other,
+                entry, before, noted(True));
+            assertEq(expected, run(i.key), label + ": " + i.key);
+        }
+
+        # opaque references in a process with weak references to other lists: the search goes on leaving out what it can
+        assertEq(sprintf("references: %y True [1, 2, 3] [1, 2, 3]\n"
+            + "table: %s\nchanged: %s\nvalue: %s\ncopy: %s, other: 1}\nentry: %s\nlist: [%s, 1]\n%s",
+            1 << 60, Plain, Plain, Plain, Plain.substr(0, -1), "{l: [1, 2], n: 1, h: {l: [3, 4]}}", Plain,
+            noted(False)),
+            run("plain"), label + ": plain");
+
+        # an operation looks at a bounded number of entries, so that many of them take no quadratic time
+        assertEq("size: 1100\n" + noted(True), run("many"), label + ": many");
+    }
+
+    #! the last line of the output, which only a library with debugging gives
+    private string noted(bool value) {
+        return Option::HAVE_LIBRARY_DEBUGGING ? sprintf("noted: %y\n", value) : "";
+    }
+}

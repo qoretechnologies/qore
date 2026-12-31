@@ -3136,6 +3136,10 @@ static inline QoreValue qore_ir_unique_container(const QoreValue& value, bool& c
 #ifdef DEBUG
         qore_dbg_weak_source_unique_point(node);
 #endif
+        // known before it is pinned; see qore_weak_behind_opaque
+        if (value.isOpaque()) [[unlikely]] {
+            qore_weak_set_behind_opaque();
+        }
         // the weak reference designates it: it is pinned (qore#7318), before it is marked; the variable is its only
         // holder
         qore_weak_target_pin(value);

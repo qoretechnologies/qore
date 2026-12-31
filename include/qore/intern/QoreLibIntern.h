@@ -33,6 +33,7 @@
 
 #define _QORE_QORELIBINTERN_H
 
+#include <limits>
 #include <map>
 #include <new>
 #include <string>
@@ -763,6 +764,55 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
 //! only if it is set (qore#9670): it treats a pinned container as a designated one (see qore_stable_view_needs_copy())
 DLLLOCAL extern std::atomic<bool> qore_weak_ever_pinned;
 DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
+
+//! set, once, before a pinned list or hash comes to lie behind an opaque reference, and never cleared
+/** The scan count of a container does not cover what it holds through an opaque reference, as the collector does not
+    follow one.  The walks that look for the containers that weak references designate or designated leave out a
+    container with no scan count only while this is not set (qore_weak_prune_by_scan_count()).  It is set by:
+    - the creation of an opaque reference to a list or a hash that is pinned or holds a pinned container
+      (QoreValue::makeOpaqueHash(), QoreValue::makeOpaqueList())
+    - a weak assignment from an lvalue whose path has an opaque reference, before it pins the container
+      (LValueHelper::pinWeakSource(), qore_ir_unique_container())
+    - an operation on such an lvalue that leaves a pinned container in it (LValueHelper::noteBehindOpaque())
+
+    It is not enough to set it with the first opaque reference to a list or a hash: HttpServer holds the information
+    on its connections in such references, so that each process with an HTTP server would pay for it.
+
+    A reader loads it after it has its reference to the value, as it loads qore_weak_ever_pinned, and both are
+    sequentially consistent: a container is pinned where it is only if its lvalue holds it, and each container on the
+    path to it, alone.  A thread that pins one either finds the reference of the reader, and pins a copy, or has set
+    this before the reader loads it.  This is so for a reader that took its reference with the lock of the lvalue; one
+    that reaches a container on the path through a weak reference takes no such lock.
+*/
+DLLLOCAL extern std::atomic<bool> qore_weak_behind_opaque;
+
+//! sets qore_weak_behind_opaque
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_set_behind_opaque() noexcept;
+
+//! sets qore_weak_behind_opaque if \a v, held or to be held by an opaque reference, is or holds a pinned list or hash
+/** The caller has a reference to \a v from before the call, so that no other thread pins a container in it afterwards
+    (it pins a copy).  It is set also if there is no memory for the search.
+
+    @param v the value
+    @param max_entries the most entries of containers to look at; if there are more, it is set without the answer, which
+    is always safe
+*/
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_find_behind_opaque(const QoreValue& v,
+        size_t max_entries) noexcept;
+
+//! calls qore_weak_find_behind_opaque() if the answer can change something
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_weak_note_behind_opaque(const QoreValue& v,
+        size_t max_entries = std::numeric_limits<size_t>::max()) noexcept {
+    if (qore_weak_ever_pinned.load(std::memory_order_seq_cst)
+            && !qore_weak_behind_opaque.load(std::memory_order_relaxed)) [[unlikely]] {
+        qore_weak_find_behind_opaque(v, max_entries);
+    }
+}
+
+//! returns true if a list or a hash with no scan count holds no pinned container; see qore_weak_behind_opaque
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_weak_prune_by_scan_count() noexcept {
+    return !qore_weak_behind_opaque.load(std::memory_order_seq_cst);
+}
 
 //! Replaces in \a v each list and hash that a weak reference designates, and each container on the path to one, with a
 //! copy, so that a value that is stored in a registered graph holds no container that a write through a weak reference

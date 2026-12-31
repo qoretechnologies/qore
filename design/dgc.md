@@ -1625,6 +1625,39 @@ the tag is still in hand where the decision is made. **A new traversal site must
 or it will follow opaque edges and silently undo the feature** — silently, because following the edge
 is not incorrect, merely slow, so nothing fails.
 
+### Weak references to what lies behind an opaque reference
+
+The scan count of a list or a hash counts what a scan follows, so it does not cover what the container holds through
+an opaque reference. For the collector this is the point of the operator. The walks that look for the lists and hashes
+that weak references designate, so that code that reads a value without a lock gets a copy of them
+(`qore_weak_graph_designated()` and `qore_weak_detach_value()` in `lib/AbstractQoreNode.cpp`), leave out a container
+with a scan count of zero, and would miss a target behind an opaque reference.
+
+`qore_weak_behind_opaque` (`include/qore/intern/QoreLibIntern.h`) is therefore set, once for the process, before a list
+or a hash that is or was the target of a weak reference comes to lie behind an opaque reference; from then on these
+walks leave nothing out. There are three ways to it:
+
+- an opaque reference is made to a value that is or holds such a container (`QoreValue::makeOpaqueHash()`,
+  `QoreValue::makeOpaqueList()`, also for a copy that keeps the kind of the reference)
+- a weak reference is made from an lvalue whose path crosses or ends at an opaque reference
+  (`LValueHelper::pinWeakSource()`, `qore_ir_unique_container()`)
+- an operation on such an lvalue stores a value that holds one (`LValueHelper::noteBehindOpaque()`, and the push in
+  native code)
+
+The value is searched only if a weak reference to a list or a hash was made in the process and the flag is not set, and
+with the scan counts, as nothing behind an opaque reference can be such a target before the flag is set. An operation
+on an lvalue looks at no more than 1000 entries (`LValueHelper::BehindOpaqueEntries`) and sets the flag if there are
+more, so that filling a large registry of objects entry by entry takes no quadratic time; the flag is then set without
+need, which costs time in the walks but is always safe.
+
+The flag is not set by the first opaque reference to a list or a hash. `HttpServerAsyncIo` holds the information on
+each connection (`connections{uh} @= ...`) in a hash behind an opaque reference, so every process with an HTTP server
+would lose the short walks, although none of these hashes is the target of a weak reference.
+
+`examples/test/qore/misc/weak-behind-opaque/weak-behind-opaque.qtest` covers each way in every execution mode and in a
+qcc executable. **New code that stores into a list or a hash without `LValueHelper` must call
+`qore_weak_note_behind_opaque()` if the container can be held through an opaque reference.**
+
 ### Ownership and Program tracking
 
 `QoreValue`'s reference-counting paths treat an opaque reference exactly like a pointer value, which

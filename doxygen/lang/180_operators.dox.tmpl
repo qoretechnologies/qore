@@ -2835,6 +2835,13 @@ if (x || y)
     reports the target's type, compares equal to it, and can be used in every way the target can.  Only
     the garbage collector treats it differently.
 
+    @note A @ref weak_assignment_operator "weak reference" to a list or a hash that is held, directly or in another
+    container, through an opaque reference makes each later call of a builtin function in the process search all lists
+    and hashes in its arguments, also those that hold only simple values; keep such targets out of values that are
+    held through opaque references where large values are passed to builtin functions.  The same can happen once a
+    weak reference to any list or hash was made and a list or a hash with more than 1000 entries that holds objects is
+    changed through an opaque reference.
+
     @since %Qore 3.0
 
     <hr>

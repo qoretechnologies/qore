@@ -9371,6 +9371,9 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         // registration of its own (refSelf()), which an ordinary list, the push of every loop that builds a list,
         // does not need: its reference is taken directly (#5578)
         if (list_val.isOpaque()) {
+            // the list has the value now, and no other thread sees it before this one stores the result; the copy made
+            // above is searched when its opaque reference is made
+            qore_weak_note_behind_opaque(list_val, LValueHelper::BehindOpaqueEntries);
             return toBits(list_val.refSelf());
         }
         l->ref();

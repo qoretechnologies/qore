@@ -1630,6 +1630,8 @@ private:
         assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
     */
     bool assignment_only : 1 = false;
+    //! true if the path crossed an opaque reference to a list or a hash, or ends at one (see noteBehindOpaque())
+    bool path_has_opaque_step : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path : 1 = false;
@@ -2895,6 +2897,24 @@ public:
     */
     DLLLOCAL void rollbackVivification();
 
+    //! sets qore_weak_behind_opaque if the operation left a pinned list or hash in an lvalue behind an opaque reference
+    /** Called when the helper ends, for every operation (an assignment, push, unshift, splice, +=), before the
+        lvalue's locks are released and before the write of a registered graph is committed.  It looks at the whole
+        value of the lvalue, as it does not know what the operation stored, and at no more than BehindOpaqueEntries
+        entries, so that adding many values to a container one by one does not take time quadratic in their number.
+    */
+    DLLLOCAL void noteBehindOpaque() noexcept {
+        if (path_has_opaque_step && (val || qv) && !unchanged_lvalue) [[unlikely]] {
+            noteBehindOpaqueIntern();
+        }
+    }
+
+    //! noteBehindOpaque() for an lvalue behind an opaque reference
+    DLLLOCAL QORE_INTERN_NOINLINE void noteBehindOpaqueIntern() noexcept;
+
+    //! the most entries of containers that noteBehindOpaque() looks at
+    static constexpr size_t BehindOpaqueEntries = 1000;
+
     //! adds a list or a hash of the path to ocvec, with whether it was reached through a weak reference (\a shared,
     //! qore#7321); for delete or remove (\a for_remove), with the declared type of the lvalue holding it, the type of a
     //! reference naming it and whether its members have declared types; see prepareTypedListElementRemoval()
@@ -2965,6 +2985,8 @@ public:
     DLLLOCAL void clearPathContainers() {
         ocvec.clear();
         path_has_weak_step = false;
+        // the walks that qore_weak_behind_opaque is for do not enter an object
+        path_has_opaque_step = false;
         ref_list_type = nullptr;
         ref_decl_type = nullptr;
     }
