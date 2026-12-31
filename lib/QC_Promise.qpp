@@ -263,12 +263,12 @@ Future<int> f = p.getFuture();
     @throw PROMISE-ERROR Future has already been retrieved from this Promise
  */
 Future<T> Promise::getFuture() {
+    // before the Future is created, as the lookup can allocate memory
+    const QoreParameterizedClassTypeInfo* promise_type = qore_get_object_base_type(self, QC_PROMISE);
     QoreFuture* future = p->getFuture(xsink);
     if (!future) {
         return QoreValue();
     }
-    const QoreParameterizedClassTypeInfo* promise_type
-        = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo());
     // the future is created for the code that calls this method (qore#9565)
     // the stores of the Promise are checked against the Future too: qore_new_future_impl_object() records it (qore#6948)
     QoreReceiverCallerCreationScope creation_scope(self);

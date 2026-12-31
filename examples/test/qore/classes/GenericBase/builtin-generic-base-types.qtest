@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+
+%exec-class BuiltinGenericBaseTypesTest
+
+class IntPromise inherits Promise<int> {}
+# the class of the object has other type parameters than its builtin base class
+class SecondPromise<A, B> inherits Promise<B> {}
+# two levels between the object's class and the builtin class
+class DeepPromise inherits SecondPromise<string, int> {}
+class RawPromise inherits Promise {}
+
+class IntQueue inherits Queue<int> {}
+class SecondQueue<A, B> inherits Queue<B> {}
+
+class IntChannel inherits Channel<int> {
+    constructor() : Channel(2) {}
+}
+class SecondChannel<A, B> inherits Channel<B> {
+    constructor() : Channel(2) {}
+}
+
+class IntTree inherits TreeMap<int> {}
+class SecondTree<A, B> inherits TreeMap<B> {}
+
+class IntPairs inherits HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {}
+}
+class SecondPairs<A, B> inherits HashPairIterator<B> {
+    constructor(hash<string, B> h) : HashPairIterator(h) {}
+}
+class RawPairs inherits HashPairIterator {
+    constructor(hash<auto> h) : HashPairIterator(h) {}
+}
+class EmptyPairs inherits HashPairIterator<int> {}
+class SecondPairsReverse<A, B> inherits HashPairReverseIterator<B> {
+    constructor(hash<string, B> h) : HashPairReverseIterator(h) {}
+}
+# a static method called without type arguments of its class: A is not known there
+class Maker<A> {
+    static auto future() {
+        SecondPromise<string, A> p();
+        return p.getFuture();
+    }
+}
+# two levels, where the class between them is generic
+class ValuePairs<V> inherits HashPairIterator<V> {
+    constructor(hash<string, V> h) : HashPairIterator(h) {}
+}
+class DeepPairs inherits ValuePairs<int> {
+    constructor(hash<string, int> h) : ValuePairs(h) {}
+}
+class IntPairsReverse inherits HashPairReverseIterator<int> {
+    constructor(hash<string, int> h) : HashPairReverseIterator(h) {}
+}
+class IntValues inherits HashIterator<int> {
+    constructor(hash<string, int> h) : HashIterator(h) {}
+}
+class IntValuesReverse inherits HashReverseIterator<int> {
+    constructor(hash<string, int> h) : HashReverseIterator(h) {}
+}
+class IntList inherits ListIterator<int> {
+    constructor(list<int> l) : ListIterator(l) {}
+}
+class SecondList<A, B> inherits ListIterator<B> {
+    constructor(list<B> l) : ListIterator(l) {}
+}
+class IntListReverse inherits ListReverseIterator<int> {
+    constructor(list<int> l) : ListReverseIterator(l) {}
+}
+class IntSingle inherits SingleValueIterator<int> {
+    constructor(int i) : SingleValueIterator(i) {}
+}
+
+# The values that a method of a builtin generic class makes have the type arguments that the object's class gives the
+# builtin class
+class BuiltinGenericBaseTypesTest inherits QUnit::Test {
+    constructor() : Test("builtin generic base types", "1.0") {
+        addTestCase("Promise", \promiseTest());
+        addTestCase("Queue", \queueTest());
+        addTestCase("Channel", \channelTest());
+        addTestCase("TreeMap", \treeMapTest());
+        addTestCase("pair iterators", \pairIteratorTest());
+        addTestCase("pair iterators in operators", \pairOperatorTest());
+        addTestCase("iterators in map", \mapTest());
+        set_return_value(main());
+    }
+
+    # checks the full type of the value with the one that an object of the builtin class itself gives
+    private check(string expected, auto v, string label) {
+        assertEq(expected, v.fullType(), label);
+        assertRegex("int", v.fullType(), label + ": the type argument");
+    }
+
+    # the type of an object does not name its type arguments
+    private checkFuture(auto f, string label) {
+        assertTrue(f instanceof Future<int>, label);
+        assertFalse(f instanceof Future<auto>, label + ": not auto");
+    }
+
+    promiseTest() {
+        Promise<int> p();
+        checkFuture(p.getFuture(), "the builtin class");
+        IntPromise ip();
+        checkFuture(ip.getFuture(), "derived class");
+        SecondPromise<string, int> sp();
+        checkFuture(sp.getFuture(), "derived generic class");
+        DeepPromise dp();
+        checkFuture(dp.getFuture(), "two levels");
+
+        # the Future can be stored as one of its type, and gives the value
+        IntPromise vp();
+        Future<int> f = vp.getFuture();
+        vp.set(5);
+        assertEq(5, f.get(60s), "the value of the Future");
+
+        # without type arguments nothing changes
+        Promise raw();
+        assertTrue(raw.getFuture() instanceof Future<auto>, "no type arguments");
+        RawPromise rp();
+        assertTrue(rp.getFuture() instanceof Future<auto>, "derived class, no type arguments");
+        assertTrue(Maker::future() instanceof Future<auto>, "derived class, type arguments not known");
+    }
+
+    queueTest() {
+        Queue<int> q();
+        q.push(1);
+        q.push(2);
+        string expected = q.tryGet().fullType();
+        assertEq(expected, q.tryPop().fullType());
+
+        IntQueue iq();
+        iq.push(1);
+        iq.push(2);
+        auto v = iq.tryGet();
+        check(expected, v, "tryGet(), derived class");
+        assertEq(1, v.value);
+        v = iq.tryPop();
+        check(expected, v, "tryPop(), derived class");
+        assertEq(2, v.value);
+        assertEq(NOTHING, iq.tryGet(), "empty queue");
+
+        SecondQueue<string, int> sq();
+        sq.push(1);
+        sq.push(1);
+        check(expected, sq.tryGet(), "tryGet(), derived generic class");
+        check(expected, sq.tryPop(), "tryPop(), derived generic class");
+        iq.push(1);
+        IntQueue cq = iq.copy();
+        check(expected, cq.tryGet(), "tryGet(), copy of an object of a derived class");
+    }
+
+    private checkIterator(auto i, string label) {
+        assertTrue(i instanceof ChannelIterator<int>, label);
+        assertFalse(i instanceof ChannelIterator<auto>, label + ": not auto");
+    }
+
+    channelTest() {
+        Channel<int> c(2);
+        c.send(1);
+        string expected = c.tryRecv().fullType();
+        checkIterator(c.iterator(), "iterator(), the builtin class");
+
+        IntChannel ic();
+        ic.send(1);
+        auto v = ic.tryRecv();
+        check(expected, v, "tryRecv(), derived class");
+        assertEq(1, v.value);
+        checkIterator(ic.iterator(), "iterator(), derived class");
+
+        SecondChannel<string, int> sc();
+        sc.send(1);
+        check(expected, sc.tryRecv(), "tryRecv(), derived generic class");
+        checkIterator(sc.iterator(), "iterator(), derived generic class");
+    }
+
+    treeMapTest() {
+        TreeMap<int> t();
+        t.put("a", 1);
+        string expected = t.getAll().fullType();
+
+        IntTree it();
+        assertEq(NOTHING, it.getAll(), "empty map");
+        it.put("a", 1);
+        auto v = it.getAll();
+        check(expected, v, "derived class");
+        assertEq({"a": 1}, v);
+
+        SecondTree<string, int> st();
+        st.put("a", 1);
+        check(expected, st.getAll(), "derived generic class");
+    }
+
+    pairIteratorTest() {
+        hash<string, int> h = {"a": 1};
+        HashPairIterator<int> i(h);
+        assertTrue(i.next());
+        string expected = i.getValue().fullType();
+
+        IntPairs ip(h);
+        assertTrue(ip.next());
+        auto v = ip.getValue();
+        check(expected, v, "derived class");
+        assertEq("a", v.key);
+        assertEq(1, v.value);
+
+        SecondPairs<string, int> sp(h);
+        assertTrue(sp.next());
+        check(expected, sp.getValue(), "derived generic class");
+
+        IntPairsReverse rp(h);
+        assertTrue(rp.next());
+        check(expected, rp.getValue(), "derived class, in reverse order");
+        SecondPairsReverse<string, int> srp(h);
+        assertTrue(srp.next());
+        check(expected, srp.getValue(), "derived generic class, in reverse order");
+        DeepPairs dp(h);
+        assertTrue(dp.next());
+        check(expected, dp.getValue(), "two levels");
+
+        # the iterators of values give pairs as well
+        IntValues iv(h);
+        assertTrue(iv.next());
+        check(expected, iv.getValuePair(), "HashIterator::getValuePair()");
+        IntValuesReverse rv(h);
+        assertTrue(rv.next());
+        check(expected, rv.getValuePair(), "HashReverseIterator::getValuePair()");
+    }
+
+    # the elements of a class derived from a pair iterator are pairs, not values
+    private checkOperators(code<AbstractIterator()> get, string pair, string label) {
+        check(sprintf("list<%s>", pair), (select get(), True), label + ": select, type known at run time");
+    }
+
+    pairOperatorTest() {
+        hash<string, int> h = {"a": 1, "b": 2};
+        HashPairIterator<int> i(h);
+        assertTrue(i.next());
+        string pair = i.getValue().fullType();
+        checkOperators(AbstractIterator sub () { return new IntPairs(h); }, pair, "derived class");
+        checkOperators(AbstractIterator sub () { return new IntPairsReverse(h); }, pair, "in reverse order");
+        checkOperators(AbstractIterator sub () { return new SecondPairs<string, int>(h); }, pair, "generic class");
+        checkOperators(AbstractIterator sub () { return new DeepPairs(h); }, pair, "two levels");
+
+        # the type is known when the code is parsed
+        string expected = (map $1, new HashPairIterator<int>(h)).fullType();
+        auto v = map $1, new IntPairs(h);
+        check(expected, v, "map");
+        assertEq(({"key": "a", "value": 1}, {"key": "b", "value": 2}), v);
+        check(expected, (select new IntPairs(h), True), "select");
+        assertEq((1, 2), (map $1.value, new IntPairs(h)), "map with a member of the pair");
+        assertEq((2,), (map $1.value, new IntPairs(h), $1.key == "b"), "map with a condition");
+        assertEq((2, 1), (map $1.value, new IntPairsReverse(h)), "in reverse order");
+        assertEq((1, 2), (map $1.value, new SecondPairs<string, int>(h)), "generic class");
+        assertEq((2, 1), (map $1.value, new SecondPairsReverse<string, int>(h)), "generic class, in reverse order");
+        assertEq((1, 2), (map $1.value, new DeepPairs(h)), "two levels");
+        assertEq({"a": 1, "b": 2}, (map {$1.key: $1.value}, new IntPairs(h)), "hash");
+        assertEq({"b": 2}, (map {$1.key: $1.value}, new IntPairs(h), $1.value > 1), "hash with a condition");
+        assertEq("b", (foldl $2, new IntPairs(h)).key, "foldl");
+        list<int> values = ();
+        foreach auto e in (new IntPairs(h)) {
+            values += e.value;
+        }
+        assertEq((1, 2), values, "foreach");
+
+        list<auto> got = ();
+        foreach auto e in (iterate new IntPairs(h)) {
+            check(pair, e, "iterate");
+            got += e.value;
+        }
+        assertEq((1, 2), got, "iterate");
+
+        # a copy goes on at the same element and gives pairs too
+        IntPairs ci(h);
+        assertTrue(ci.next());
+        IntPairs copy = ci.copy();
+        check(pair, copy.getValue(), "copy");
+        int kv = copy.getKeyValue();
+        assertEq(1, kv, "copy: getKeyValue()");
+        assertTrue(copy.next());
+        assertEq((1, 2), (ci.getKeyValue(), copy.getKeyValue()), "the copy moves alone");
+        SecondPairs<string, int> sk(h);
+        assertThrows("ITERATOR-ERROR", \sk.getKeyValue());
+        assertTrue(sk.next());
+        assertEq(1, sk.getKeyValue(), "generic class: getKeyValue()");
+        RawPairs rk(h);
+        assertTrue(rk.next());
+        assertEq(1, rk.getKeyValue(), "no type arguments: getKeyValue()");
+
+        # without type arguments, and without elements
+        assertEq((1, 2), (map $1.value, new RawPairs(h)), "no type arguments");
+        assertEq((), (map $1.value, new EmptyPairs()), "no elements");
+
+        # a list with a declared type takes the pairs, and not the values
+        list<hash<KeyValueInfo<int>>> pairs = new IntPairs(h);
+        assertEq((1, 2), (map $1.value, pairs), "list of pairs");
+        list<hash<KeyValueInfo<int>>> reverse = new IntPairsReverse(h);
+        assertEq((2, 1), (map $1.value, reverse), "list of pairs, in reverse order");
+        list<hash<KeyValueInfo<int>>> generic = new SecondPairs<string, int>(h);
+        assertEq((1, 2), (map $1.value, generic), "list of pairs, generic class");
+        list<hash<KeyValueInfo<int>>> deep = new DeepPairs(h);
+        assertEq((1, 2), (map $1.value, deep), "list of pairs, two levels");
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("class IntPairs inherits HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {}
+}
+list<int> sub get() {
+    list<int> l = new IntPairs({'a': 1});
+    return l;
+}
+", "list of values"), "list of values");
+
+        # value types with a structure of their own
+        hash<string, *int> nh = {"a": 1, "b": NOTHING};
+        assertEq((1, NOTHING), (map $1.value, new SecondPairs<string, *int>(nh)), "values that can be nothing");
+        hash<string, list<int>> lh = {"a": (1, 2)};
+        assertEq(((1, 2),), (map $1.value, new SecondPairs<string, list<int>>(lh)), "values that are lists");
+    }
+
+    # The elements of the other iterators have the type arguments from the class hierarchy
+    mapTest() {
+        list<int> l = (1, 2);
+        hash<string, int> h = {"a": 1, "b": 2};
+        string expected = (map $1, new ListIterator<int>(l)).fullType();
+        check(expected, (map $1, new IntList(l)), "ListIterator");
+        check(expected, (map $1, new SecondList<string, int>(l)), "ListIterator, derived generic class");
+        check(expected, (map $1, new IntListReverse(l)), "ListReverseIterator");
+        check(expected, (map $1, new IntValues(h)), "HashIterator");
+        check(expected, (map $1, new IntValuesReverse(h)), "HashReverseIterator");
+        check(expected, (map $1, new IntSingle(1)), "SingleValueIterator");
+    }
+}

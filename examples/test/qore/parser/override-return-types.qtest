@@ -269,6 +269,75 @@ string sub get_rcv() { Base b = new C(); return b.rcv(\"a\", \"b\"); }
         # HTTPClient::get() and post() return union<*data, hash<auto>>, so a subclass can return a decoded hash
         parseAccepted("class MyHttp inherits Qore::HTTPClient { hash<auto> get(string path, *hash<auto> headers, "
             "*reference<hash<auto>> info) { return {\"path\": path}; } }", "HTTPClient subclass");
+
+        # a key iterator inherits getValuePair() from HashIterator<auto>, whatever hash it has
+        foreach string cls in (("HashKeyIterator", "HashKeyReverseIterator")) {
+            Program pk = parseAccepted("string sub run() { hash<string, int> h = {\"a\": 1}; " + cls + " i(h); "
+                "i.next(); hash<KeyValueInfo<auto>> p = i.getValuePair(); return p.fullType() + p.key + p.value; }\n",
+                cls);
+            assertEq("hash<KeyValueInfo<auto>>a1", pk.callFunction("run"), cls + ": getValuePair()");
+        }
+
+        # HashPairIterator<int>::getValue() returns a pair: a class that inherits it is checked against the pair
+        string ctor = "constructor(hash<string, int> h) : HashPairIterator(h) {} ";
+        string run = "list<auto> sub run() { P p({\"a\": 1}); return map $1.value, p; }\n";
+        foreach string cls in ("HashPairIterator", "HashPairReverseIterator") {
+            string cctor = replace(ctor, "HashPairIterator", cls);
+            foreach string parents in (cls + "<int>, Other", "Other, " + cls + "<int>") {
+                Program pi = parseAccepted("class Other { int o() { return 1; } } class P inherits " + parents + " { "
+                    + cctor + "}\n" + run, parents);
+                assertEq((1,), pi.callFunction("run"), parents);
+            }
+            Program po = parseAccepted("class P inherits " + cls + "<int> { " + cctor + "hash<KeyValueInfo<int>> "
+                "getValue() { hash<KeyValueInfo<int>> h = " + cls + "::getValue(); h.value += 1; return h; } }\n" + run,
+                cls + ": override with a pair");
+            assertEq((2,), po.callFunction("run"), cls + ": override with a pair");
+            assertRejected("class P inherits " + cls + "<int> { " + cctor + "int getValue() { return 1; } }",
+                "P::getValue\\(\\) returning int cannot override parent class method " + cls
+                + "::getValue\\(\\) returning hash<KeyValueInfo<int>>", cls + ": override with the value");
+            assertRejected("class Other { string getValue() { return \"\"; } } class P inherits " + cls
+                + "<int>, Other { "
+                + cctor + "}", "class 'P' cannot inherit method " + cls + "::getValue\\(\\) returning "
+                "hash<KeyValueInfo<int>> with parent class method Other::getValue\\(\\) returning string",
+                cls + ": another parent class's method");
+
+            # it is an iterator of its parent class with any values, and not one with values of type int
+            string parent = replace(cls, "Pair", "");
+            string decl = cls + "<int> i({\"a\": 1});\n";
+            foreach string type in (parent, parent + "<auto>", "AbstractIterator<auto>") {
+                parseAccepted(decl + type + " p = i;\n", type + " from " + cls);
+            }
+            foreach string type in (parent + "<int>", "AbstractIterator<int>") {
+                assertRejected(decl + type + " p = i;\n", type, type + " from " + cls);
+            }
+            # the value keeps its type, and the pair of the parent class has the same keys
+            Program pt = parseAccepted("list<auto> sub run() { " + decl + "i.next(); int v = i.getKeyValue(); "
+                "hash<auto> h = i.getValuePair(); return (v, h.key, h.value, i.getKey()); }\n",
+                cls + ": types");
+            assertEq((1, "a", 1, "a"), pt.callFunction("run"), cls + ": types");
+            assertRejected("sub run() { " + decl + "string v = i.getKeyValue(); }\n", "int", cls + ": getKeyValue()");
+            # the pair has the type that the method declares, and is not the one that getValue() returns
+            pt = parseAccepted("list<auto> sub run() { " + decl + "i.next(); hash<KeyValueInfo<int>> v = i.getValue(); "
+                "hash<KeyValueInfo<auto>> h = i.getValuePair(); h.value = \"x\"; return (v.fullType(), v.value, "
+                "h.fullType(), h.value, i.getValue().value, i.copy().getValue().fullType()); }\n",
+                cls + ": pair types");
+            assertEq(("hash<KeyValueInfo<int>>", 1, "hash<KeyValueInfo<auto>>", "x", 1, "hash<KeyValueInfo<int>>"),
+                pt.callFunction("run"), cls + ": pair types");
+            assertRejected("sub run() { " + decl + "hash<KeyValueInfo<int>> h = i.getValuePair(); }\n",
+                "KeyValueInfo<auto>", cls + ": getValuePair()");
+            assertRejected("class P inherits " + cls + "<int> { " + cctor + "hash<KeyValueInfo<int>> getValuePair() { "
+                "return getValue(); } }", "P::getValuePair\\(\\) returning hash<KeyValueInfo<int>> cannot override",
+                cls + ": override of getValuePair()");
+            # the same relation at run time
+            Program pr = parseAccepted("list<auto> sub run() { object i = new " + cls + "<int>({\"a\": 1}); return (i "
+                "instanceof " + parent + "<auto>, i instanceof AbstractIterator<auto>, i instanceof " + parent
+                + "<int>, i instanceof AbstractIterator<int>); }\n"
+                "sub assign(auto i) { " + parent + "<int> p = i; }\nauto sub make() { return new " + cls
+                + "<int>({\"a\": 1}); }\n", cls + ": at run time");
+            assertEq((True, True, False, False), pr.callFunction("run"), cls + ": instanceof");
+            assertThrows("RUNTIME-TYPE-ERROR", parent + "<int>", \pr.callFunction(),
+                ("assign", pr.callFunction("make")), cls + ": assignment at run time");
+        }
     }
 
     #! qore#8272: a child class that overrides every overload of a parent class method exactly is accepted

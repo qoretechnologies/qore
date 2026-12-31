@@ -6686,6 +6686,21 @@ DLLLOCAL const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti,
 //! Returns the effective receiver type for class type-parameter substitution
 DLLLOCAL const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self);
 
+//! Returns the type of the given generic class as the object's class inherits it, or nullptr if it has no type arguments
+/** An object of a derived class has the type arguments that its class gives the base class ("class Q inherits
+    Queue<int>"), not those of its own type, which can have none or others ("class P<A, B> inherits Promise<B>")
+
+    @param self the object
+    @param base the class of the object, or a base class of it
+*/
+DLLLOCAL const QoreParameterizedClassTypeInfo* qore_get_object_base_type(const QoreObject* self,
+        const QoreClass* base);
+
+//! Returns the first type argument of the given generic class as the object's class inherits it; auto if it has none
+/** @see qore_get_object_base_type()
+*/
+DLLLOCAL const QoreTypeInfo* qore_get_object_base_type_arg(const QoreObject* self, const QoreClass* base);
+
 //! Returns the current generic receiver type for type-parameter substitution
 DLLLOCAL const QoreTypeInfo* qore_get_current_receiver_type_info();
 

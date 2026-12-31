@@ -37,13 +37,7 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreObjectIntern.h"
 
-static const QoreTypeInfo* get_queue_value_type(const QoreTypeInfo* queue_type_info) {
-    const QoreParameterizedClassTypeInfo* queue_type = QoreTypeInfo::getParameterizedClassType(queue_type_info);
-    return queue_type && queue_type->getArgCount() ? queue_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
-static const TypedHashDecl* get_queue_try_result_hashdecl(const QoreTypeInfo* queue_type_info) {
-    const QoreTypeInfo* value_type = get_queue_value_type(queue_type_info);
+static const TypedHashDecl* get_queue_try_result_hashdecl(const QoreTypeInfo* value_type) {
     if (!QoreTypeInfo::hasType(value_type)) {
         value_type = autoTypeInfo;
     }
@@ -372,7 +366,8 @@ if (exists result) {
         // Queue is empty
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(get_queue_try_result_hashdecl(self->getInstantiatedTypeInfo()),
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(
+        get_queue_try_result_hashdecl(qore_get_object_base_type_arg(self, QC_QUEUE)),
         xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -421,7 +416,8 @@ if (exists result) {
         // Queue is empty
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(get_queue_try_result_hashdecl(self->getInstantiatedTypeInfo()),
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(
+        get_queue_try_result_hashdecl(qore_get_object_base_type_arg(self, QC_QUEUE)),
         xsink), xsink);
     if (*xsink) {
         return QoreValue();

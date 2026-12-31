@@ -100,6 +100,15 @@ For C++ code that creates objects of a converted generic class directly:
   `FutureImpl<T>`.
 - When wrapping a parameterized parent/child relationship, verify runtime checks
   accept the mapped parent type, for example `FutureImpl<int>` as `Future<int>`.
+- Read the type arguments in the methods and constructors of the class with `qore_get_object_base_type()` or
+  `qore_get_object_base_type_arg()`, not from `getInstantiatedTypeInfo()`: an object of a derived class
+  (`class IntQueue inherits Queue<int>`) has its own class there, with no type arguments or with others.
+- A method that overrides one of a generic parent class must return a type that the parent's method, with the type
+  arguments given in `vparent`, declares: `HashPairIterator<V>` inherits `HashIterator<auto>` and not
+  `HashIterator<V>`, as its `getValue()` returns a hash with the key and the value.
+  A `hash<KeyValueInfo<V>>` is not a `hash<KeyValueInfo<auto>>`: `getValuePair()` is inherited, not overridden.
+- If the elements of a generic iterator are not of the type that it gives `AbstractIterator`, as with
+  `HashPairIterator<V>`, extend `QoreTypeInfo::getAbstractIteratorElementType()`, also for derived classes.
 - Review copy/clone/serialization paths. Copies must preserve the instantiated
   type. Serialization must either preserve the type arguments or fail explicitly.
 

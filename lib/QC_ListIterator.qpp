@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -31,12 +31,6 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreListIterator.h"
 #include "qore/intern/QoreTypeInfo.h"
-
-static const QoreTypeInfo* get_list_iterator_element_type(const QoreTypeInfo* iterator_type_info) {
-    const QoreParameterizedClassTypeInfo* iterator_type
-        = QoreTypeInfo::getParameterizedClassType(iterator_type_info);
-    return iterator_type && iterator_type->getArgCount() ? iterator_type->getTypeArgs()[0] : autoTypeInfo;
-}
 
 QoreObject* qore_new_list_iterator_object(QoreProgram* pgm, const QoreListNode* l) {
     const QoreTypeInfo* element_type = l->getValueTypeInfo();
@@ -90,7 +84,7 @@ ListIterator<int> li(l);
  */
 ListIterator::constructor(softlist<T> list_value) [flags=NAMED_ARGS] {
    self->setPrivate(CID_LISTITERATOR,
-      new QoreListIterator(list_value, get_list_iterator_element_type(self->getInstantiatedTypeInfo())));
+      new QoreListIterator(list_value, qore_get_object_base_type_arg(self, QC_LISTITERATOR)));
 }
 
 //! Creates a copy of the ListIterator object, iterating the same object as the original and in the same position

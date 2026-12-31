@@ -62,6 +62,7 @@
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/AbstractIteratorHelper.h"
+#include "qore/intern/QoreHashIterator.h"
 #include "qore/QoreIteratorBase.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
@@ -10513,6 +10514,33 @@ const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
     return ti ? ti : self->getClass()->getTypeInfo();
 }
 
+const QoreParameterizedClassTypeInfo* qore_get_object_base_type(const QoreObject* self, const QoreClass* base) {
+    assert(self);
+    assert(base);
+    const QoreTypeInfo* ti;
+    if (const QoreParameterizedClassTypeInfo* self_type
+            = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo())) {
+        const QoreClass* cls = self_type->getBaseClass();
+        if (cls == base) {
+            return self_type;
+        }
+        ti = qore_class_private::get(*cls)->getParameterizedBaseTypeInfo(self_type, base);
+    } else {
+        const QoreClass* cls = self->getClass();
+        if (cls == base) {
+            return nullptr;
+        }
+        ti = qore_class_private::get(*cls)->getConcreteParameterizedBaseTypeInfo(base);
+    }
+    // type arguments that are not known (unbound type parameters of the code that created the object) are no arguments
+    return qore_type_contains_type_parameter(ti) ? nullptr : QoreTypeInfo::getParameterizedClassType(ti);
+}
+
+const QoreTypeInfo* qore_get_object_base_type_arg(const QoreObject* self, const QoreClass* base) {
+    const QoreParameterizedClassTypeInfo* base_type = qore_get_object_base_type(self, base);
+    return base_type && base_type->getArgCount() ? base_type->getTypeArgs()[0] : autoTypeInfo;
+}
+
 const QoreTypeInfo* qore_get_current_receiver_type_info() {
     const QoreTypeInfo* ti = runtime_get_receiver_type_info();
     return ti ? ti : qore_get_object_receiver_type_info(runtime_get_stack_object());
@@ -17090,6 +17118,27 @@ static const QoreTypeInfo* get_known_iterator_element_type(const QoreClass* qc, 
     return nullptr;
 }
 
+//! Returns the element type of a class derived from HashPairIterator or HashPairReverseIterator, otherwise nullptr
+/** HashPairIterator<V> is an AbstractIterator<auto>; its elements are hashes with a key and a value
+
+    @param qc the class of the iterator; the check of its base classes is cheap, the lookup of a type is not
+    @param get_base returns the type of a base class as the iterator's class inherits it, or nullptr
+*/
+template <typename F>
+static const QoreTypeInfo* get_derived_pair_iterator_element_type(const QoreClass* qc, F get_base) {
+    for (const QoreClass* base : {QC_HASHPAIRITERATOR, QC_HASHPAIRREVERSEITERATOR}) {
+        assert(base);
+        if (!qc->getClass(base->getID())) {
+            continue;
+        }
+        const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(get_base(base));
+        if (pti && pti->getArgCount()) {
+            return QoreTypeInfo::getHashPairType(pti->getTypeArgs()[0]);
+        }
+    }
+    return nullptr;
+}
+
 const QoreTypeInfo* QoreTypeInfo::getIteratorElementType(const QoreClass* iteratorClass,
         const QoreTypeInfo* sourceTypeInfo) {
     if (!iteratorClass || !sourceTypeInfo) {
@@ -17184,8 +17233,16 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
             return knownType;
         }
 
-        abstract_iterator_type = qore_class_private::get(*pti->getBaseClass())
-            ->getParameterizedBaseTypeInfo(pti, QC_ABSTRACTITERATOR);
+        const qore_class_private* cls = qore_class_private::get(*pti->getBaseClass());
+        abstract_iterator_type = cls->getParameterizedBaseTypeInfo(pti, QC_ABSTRACTITERATOR);
+        if (abstract_iterator_type) {
+            if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(pti->getBaseClass(),
+                    [&](const QoreClass* base) {
+                        return cls->getParameterizedBaseTypeInfo(pti, base);
+                    })) {
+                return pair_type;
+            }
+        }
     }
 
     if (!abstract_iterator_type) {
@@ -17196,8 +17253,16 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
                 return knownType;
             }
 
-            abstract_iterator_type = qore_class_private::get(*qc)
-                ->getConcreteParameterizedBaseTypeInfo(QC_ABSTRACTITERATOR);
+            const qore_class_private* cls = qore_class_private::get(*qc);
+            abstract_iterator_type = cls->getConcreteParameterizedBaseTypeInfo(QC_ABSTRACTITERATOR);
+            if (abstract_iterator_type) {
+                if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(qc,
+                        [&](const QoreClass* base) {
+                            return cls->getConcreteParameterizedBaseTypeInfo(base);
+                        })) {
+                    return pair_type;
+                }
+            }
         }
     }
 

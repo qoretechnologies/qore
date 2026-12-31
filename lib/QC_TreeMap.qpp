@@ -36,14 +36,6 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/RSet.h"
 
-static const QoreTypeInfo* get_treemap_value_type(const QoreTypeInfo* treemap_type_info) {
-    const QoreParameterizedClassTypeInfo* treemap_type
-        = QoreTypeInfo::getParameterizedClassType(treemap_type_info);
-    const QoreTypeInfo* value_type
-        = treemap_type && treemap_type->getArgCount() ? treemap_type->getTypeArgs()[0] : autoTypeInfo;
-    return QoreTypeInfo::hasType(value_type) ? value_type : autoTypeInfo;
-}
-
 //! A container for efficient path prefix lookup.
 /** The primary use of this class is in HttpServer for matching request URIs to handlers.
 
@@ -178,7 +170,8 @@ v = tm.get("def/g/hi/five", \h.unmatched);  # returns "5" and h.unmatched is "fi
 /** @return the entire TreeMap as a hash; returns @ref nothing if the TreeMap is empty
  */
 *hash<string, V> TreeMap::getAll() [flags=CONSTANT] {
-    return tm->getAll(get_treemap_value_type(self->getInstantiatedTypeInfo()));
+    const QoreTypeInfo* value_type = qore_get_object_base_type_arg(self, QC_TREEMAP);
+    return tm->getAll(QoreTypeInfo::hasType(value_type) ? value_type : autoTypeInfo);
 }
 
 void TreeMapData::destructor(ExceptionSink* xsink) {
