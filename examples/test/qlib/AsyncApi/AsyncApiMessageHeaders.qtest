@@ -64,6 +64,8 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         # the exact name comes first; the other one is another header
         refuse(s, {"x-count": 5, "X-Count": 6, "x-request-id": "abc"}, "x-count");
         refuse(schema(Headers), {"x-count": 5, "X-Count": 11, "x-request-id": "abc"}, "X-Count");
+        # only one of two other spellings is the header of the schema
+        check(schema(Headers), {"X-Request-ID": "abc", "x-count": "5", "X-COUNT": "many"});
         # a name that is only required, and a schema with two names that differ by case only
         s = schema({"type": "object", "required": ("X-Trace",)});
         check(s, {"x-trace": "1"});
@@ -149,6 +151,25 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         )});
         check(s, {"x-a": 1});
         check(s, {"x-a": True});
+        refuse(s, {"x-a": "x"});
+        # the text fits the second alternative, and could not be converted for the first one
+        s = schema({"oneOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-A": {"type": "string"}}, "required": ("X-A",)},
+        )});
+        check(s, {"x-a": "abc"});
+        # the same with two formats of one type: the text is not base64
+        s = schema({"anyOf": (
+            {"type": "object", "properties": {"X-A": {"type": "string", "format": "byte"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-A": {"type": "string"}}, "required": ("X-A",)},
+        )});
+        check(s, {"x-a": "abc"});
+        s = schema({"anyOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-B": {"type": "boolean"}}, "required": ("X-B",)},
+        )});
+        check(s, {"x-a": "1"});
+        check(s, {"x-b": "true"});
         refuse(s, {"x-a": "x"});
         # a schema without a type that names headers
         s = schema({"properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)});
