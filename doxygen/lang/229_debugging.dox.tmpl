@@ -301,8 +301,8 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       @ref Qore::DataBreakpointInfo::tid "tid".
     - @ref Qore::DebugProgram::checkDataBreakpoint() "DebugProgram::checkDataBreakpoint()" makes all checks of a data
       breakpoint without adding it, and gives what it would watch.
-    - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
-      of breakpoints.
+    - The data breakpoints of a program end when it is removed from the debugger that added them, or when it is added
+      to another debugger, which then debugs it.  Their IDs are distinct from the IDs of breakpoints.
     - A program without a data breakpoint, and a write of a variable that no data breakpoint watches, run as without
       them.
 

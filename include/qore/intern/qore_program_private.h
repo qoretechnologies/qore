@@ -9787,13 +9787,16 @@ public:
         @param record records the Program in the debug program; called with the stripe lock of the debug program
         held, under which the Program's debug program is set as well, so that a child process created with fork()
         gets the two consistent (see recordLock())
+
+        @return the number of the attachment that this one replaces, or 0 (see dbg_attachment)
     */
     template <typename F>
-    DLLLOCAL void attachDebug(const qore_debug_program_private* n_dpgm, F record) {
+    DLLLOCAL uint64_t attachDebug(const qore_debug_program_private* n_dpgm, F record) {
         printd(5, "qore_program_private::attachDebug(n_dpgm: %p), dpgm: %p\n", n_dpgm,
             dpgm.load(std::memory_order_relaxed));
         AutoLocker al(tlock);
         //QoreAutoRWWriteLocker arwl(&lck_debug_program);
+        uint64_t replaced = dbg_attachment;
 
         {
             // the record and the Program's debug program are one change for fork(); the stripe lock is a leaf lock,
@@ -9801,12 +9804,13 @@ public:
             std::lock_guard<std::mutex> rl(recordLock(n_dpgm));
             record();
             if (dpgm.load(std::memory_order_relaxed) == n_dpgm)
-                return;
+                return 0;
             if (!dpgm.load(std::memory_order_relaxed)) {
                 qore_aot_debug_program_change(true);
             }
             // sequentially consistent with noteAotCodeWithoutDebugging(): one of the two sees the other
             dpgm.store(const_cast<qore_debug_program_private*>(n_dpgm), std::memory_order_seq_cst);
+            dbg_attachment = ++last_dbg_attachment;
         }
         // the warning for AOT code of the Program compiled without debugging is given by the caller, without the
         // locks (qore_debug_program_private::addProgram(), qore#7789)
@@ -9828,26 +9832,44 @@ public:
             i.second->dbgPendingAttach();
             i.second->dbgBreak();
         }
+        return replaced;
+    }
+
+    //! returns true if the debug program debugs the Program: the one that was added last does
+    DLLLOCAL bool isDebuggedBy(const qore_debug_program_private* p) const {
+        return dpgm.load(std::memory_order_acquire) == p;
+    }
+
+    //! returns the number of the current attachment of the debug program, or 0 if it does not debug the Program
+    DLLLOCAL uint64_t getDebugAttachment(const qore_debug_program_private* p) {
+        AutoLocker al(tlock);
+        return isDebuggedBy(p) ? dbg_attachment : 0;
     }
 
     //! detaches the debug program
     /** @param n_dpgm the debug program
         @param unrecord removes the Program from the debug program; called with the stripe lock of the debug program
         held, under which the Program's debug program is cleared as well (see attachDebug())
+
+        If another debug program was attached after it, that one stays attached
+
+        @return the number of the attachment that ends, or 0 if it ended when the debug program was replaced
     */
     template <typename F>
-    DLLLOCAL void detachDebug(const qore_debug_program_private* n_dpgm, F unrecord) {
+    DLLLOCAL uint64_t detachDebug(const qore_debug_program_private* n_dpgm, F unrecord) {
         printd(5, "qore_program_private::detachDebug(n_dpgm: %p), dpgm: %p\n", n_dpgm,
             dpgm.load(std::memory_order_relaxed));
         AutoLocker al(tlock);
         //QoreAutoRWWriteLocker arwl(&lck_debug_program);
-        assert(n_dpgm==dpgm.load(std::memory_order_relaxed));
+        assert(n_dpgm);
         {
             // see attachDebug()
             std::lock_guard<std::mutex> rl(recordLock(n_dpgm));
             unrecord();
-            if (!n_dpgm)
-                return;
+            // the debugger that was added last debugs the Program (see attachDebug())
+            if (n_dpgm != dpgm.load(std::memory_order_relaxed)) {
+                return 0;
+            }
             if (dpgm.exchange(nullptr, std::memory_order_release)) {
                 qore_aot_debug_program_change(false);
             }
@@ -9871,6 +9893,7 @@ public:
         }
         // debug_program_counter may be non zero to finish pending calls. Just this instance cannot be deleted, it's
         // satisfied in the destructor
+        return std::exchange(dbg_attachment, 0);
     }
 
     DLLLOCAL void onAttach(DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
@@ -10591,6 +10614,13 @@ private:
     // can read it concurrently with attachDebug()/detachDebug() (which write under tlock)
     // without a data race; relaxed ordering compiles to a plain aligned load/store.
     std::atomic<qore_debug_program_private*> dpgm{nullptr};
+    //! the number of the current attachment of a debug program, or 0 if there is none; under tlock
+    /** Each attachment has its own number: it identifies the owner of a data breakpoint, also when the same debug
+        program is attached again
+    */
+    uint64_t dbg_attachment = 0;
+    //! the number of the last attachment in the process
+    inline static std::atomic<uint64_t> last_dbg_attachment{0};
     //! set once AOT code compiled without debugging is registered into the Program (noteAotCodeWithoutDebugging())
     std::atomic<bool> aot_without_debugging{false};
     //! set once the warning for that code has been given to a debugger (giveAotWarning()): it is given once for the
@@ -10963,24 +10993,33 @@ public:
     DLLLOCAL void addProgram(QoreProgram* pgm, ExceptionSink *xsink) {
         if (!pgm->priv->checkAllowDebugging(xsink))
             return;
+        bool refused;
+        // the number of the attachment of the debugger that this one replaces, or 0
+        uint64_t replaced = 0;
         {
             QoreAutoRWWriteLocker al(&tlock);
             qore_program_map_t::iterator i = qore_program_map.find(pgm);
             printd(5, "qore_debug_program_private::addProgram(), this: %p, pgm: %p, found: %d\n", this, pgm,
                 (int)(i != qore_program_map.end()));
-            if (i != qore_program_map.end())
-                return;  // already exists
-            pgm->ref();
-            try {
-                // fork() waits for the change (see qore_program_private_base::recordLock())
-                pgm->priv->attachDebug(this, [this, pgm] () {
-                    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
-                    qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
-                });
-            } catch (...) {
-                pgm->deref();
-                throw;
+            bool known = i != qore_program_map.end();
+            if (known && pgm->priv->isDebuggedBy(this)) {
+                return;  // debugs the Program already
             }
+            // a call that still runs in another thread when the object of the debugger is deleted attaches no Program
+            // any more: nothing would detach it
+            refused = object_deleted;
+            if (!refused) {
+                replaced = attachProgramUnlocked(pgm, known);
+            }
+        }
+        if (refused) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "cannot add a Program to a debugger whose object was "
+                "deleted");
+            return;
+        }
+        // the data breakpoints end with the attachment of the debugger that added them (qore#5565)
+        if (replaced) {
+            pgm->priv->data_watches.clear(replaced);
         }
         // the warning for the Program's AOT code compiled without debugging, in the thread that adds the Program,
         // without the locks, as it calls the debugger (qore#7789); the reference of the map keeps the Program
@@ -10988,6 +11027,7 @@ public:
     }
 
     DLLLOCAL void removeProgram(QoreProgram* pgm) {
+        uint64_t ended;
         {
             QoreAutoRWWriteLocker al(&tlock);
             qore_program_map_t::iterator i = qore_program_map.find(pgm);
@@ -10995,37 +11035,32 @@ public:
                 (int)(i != qore_program_map.end()));
             if (i == qore_program_map.end())
                 return;
-            pgm->priv->detachDebug(this, [this, i] () {
+            ended = pgm->priv->detachDebug(this, [this, i] () {
                 qore_program_map.erase(i);
             });
         }
-        // the data breakpoints end with the debugger (qore#5565)
-        pgm->priv->data_watches.clear();
-        // released without the lock: the Program's teardown can run user code
-        pgm->deref();
+        releaseRemoved(pgm, ended);
         // onDetach will not be executed as program is removed
     }
 
     DLLLOCAL void removeAllPrograms() {
-        std::vector<QoreProgram*> removed;
-        {
-            QoreAutoRWWriteLocker al(&tlock);
-            printd(5, "qore_debug_program_private::removeAllPrograms(), this: %p\n", this);
-            removed.reserve(qore_program_map.size());
-            qore_program_map_t::iterator i;
-            while ((i = qore_program_map.begin()) != qore_program_map.end()) {
-                qore_program_private* qpp = i->second;
-                removed.push_back(i->first);
-                qpp->detachDebug(this, [this, i] () {
+        printd(5, "qore_debug_program_private::removeAllPrograms(), this: %p\n", this);
+        // one Program at a time, so that nothing is allocated
+        while (true) {
+            QoreProgram* pgm;
+            uint64_t ended;
+            {
+                QoreAutoRWWriteLocker al(&tlock);
+                qore_program_map_t::iterator i = qore_program_map.begin();
+                if (i == qore_program_map.end()) {
+                    break;
+                }
+                pgm = i->first;
+                ended = pgm->priv->detachDebug(this, [this, i] () {
                     qore_program_map.erase(i);
                 });
             }
-        }
-        // released without the lock: a Program's teardown can run user code; the data breakpoints end with the
-        // debugger (qore#5565)
-        for (QoreProgram* p : removed) {
-            p->priv->data_watches.clear();
-            p->deref();
+            releaseRemoved(pgm, ended);
         }
     }
 
@@ -11264,21 +11299,22 @@ public:
 
     //! adds a data breakpoint to a Program that the debugger debugs; returns its ID, or 0 for an error (qore#5565)
     DLLLOCAL unsigned addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
-        if (checkDataBreakpointProgram(pgm, xsink)) {
+        uint64_t attachment = checkDataBreakpointProgram(pgm, xsink);
+        if (!attachment) {
             return 0;
         }
 #ifdef DEBUG
         qore_dbg_data_watch_add_gate(1);
 #endif
-        unsigned id = pgm->priv->data_watches.add(pgm, target, xsink);
+        unsigned id = pgm->priv->data_watches.add(pgm, target, xsink, attachment);
 #ifdef DEBUG
         if (id) {
             qore_dbg_data_watch_add_gate(2);
         }
 #endif
-        // the Program can leave the debugger meanwhile, which clears its data breakpoints before or after this one
-        // was added
-        if (id && !isDebugTarget(pgm)) {
+        // the Program can leave the debugger meanwhile, or get another one, which clears its data breakpoints before or
+        // after this one was added
+        if (id && pgm->priv->getDebugAttachment(this) != attachment) {
             ExceptionSink rsink;
             pgm->priv->data_watches.remove(id, &rsink);
             rsink.clear();
@@ -11291,17 +11327,17 @@ public:
 
     //! checks a data breakpoint of a Program that the debugger debugs without adding it (qore#5565)
     DLLLOCAL QoreHashNode* checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
-        if (checkDataBreakpointProgram(pgm, xsink)) {
+        if (!checkDataBreakpointProgram(pgm, xsink)) {
             return nullptr;
         }
         QoreHashNode* rv = nullptr;
-        pgm->priv->data_watches.add(pgm, target, xsink, &rv);
+        pgm->priv->data_watches.add(pgm, target, xsink, 0, &rv);
         return rv;
     }
 
     //! removes a data breakpoint of a Program that the debugger debugs (qore#5565)
     DLLLOCAL int removeDataBreakpoint(QoreProgram* pgm, unsigned id, ExceptionSink* xsink) {
-        if (checkDataBreakpointProgram(pgm, xsink)) {
+        if (!checkDataBreakpointProgram(pgm, xsink)) {
             return -1;
         }
         return pgm->priv->data_watches.remove(id, xsink);
@@ -11309,7 +11345,7 @@ public:
 
     //! enables or disables a data breakpoint of a Program that the debugger debugs (qore#5565)
     DLLLOCAL int setDataBreakpointEnabled(QoreProgram* pgm, unsigned id, bool enabled, ExceptionSink* xsink) {
-        if (checkDataBreakpointProgram(pgm, xsink)) {
+        if (!checkDataBreakpointProgram(pgm, xsink)) {
             return -1;
         }
         return pgm->priv->data_watches.setEnabled(id, enabled, xsink);
@@ -11317,25 +11353,20 @@ public:
 
     //! returns the data breakpoints of a Program that the debugger debugs (qore#5565)
     DLLLOCAL QoreListNode* getDataBreakpoints(QoreProgram* pgm, ExceptionSink* xsink) {
-        if (checkDataBreakpointProgram(pgm, xsink)) {
+        if (!checkDataBreakpointProgram(pgm, xsink)) {
             return nullptr;
         }
         return pgm->priv->data_watches.getList(xsink);
     }
 
-    //! returns true if the Program is a debug target of the debugger
-    DLLLOCAL bool isDebugTarget(QoreProgram* pgm) {
-        QoreAutoRWReadLocker al(&tlock);
-        return qore_program_map.find(pgm) != qore_program_map.end();
-    }
-
-    //! raises DATA-BREAKPOINT-ERROR and returns -1 if the Program is not a debug target of the debugger
-    DLLLOCAL int checkDataBreakpointProgram(QoreProgram* pgm, ExceptionSink* xsink) {
-        if (!isDebugTarget(pgm)) {
+    //! returns the number of the attachment of the debugger to the Program, or raises DATA-BREAKPOINT-ERROR and returns
+    //! 0 if the debugger does not debug it: the Program was not added, or another debugger replaced this one
+    DLLLOCAL uint64_t checkDataBreakpointProgram(QoreProgram* pgm, ExceptionSink* xsink) {
+        uint64_t rv = pgm->priv->getDebugAttachment(this);
+        if (!rv) {
             xsink->raiseException("DATA-BREAKPOINT-ERROR", "the program is not a debug target of this debugger");
-            return -1;
         }
-        return 0;
+        return rv;
     }
 
     DLLLOCAL bool attachThread(QoreProgram* pgm, int tid) {
@@ -11425,17 +11456,71 @@ public:
         qore_counter_ops(debug_program_counter).waitForZero();
     }
 
+    //! Ends the debugger when its object is deleted, with or without the destructor of the class
+    /** detaches all Programs and waits for the callbacks in progress; no Program can be added afterwards
+    */
+    DLLLOCAL static void objectDeleted(QoreDebugProgram* dpgm, ExceptionSink* xsink) {
+        {
+            QoreAutoRWWriteLocker al(&dpgm->priv->tlock);
+            dpgm->priv->object_deleted = true;
+        }
+        dpgm->priv->waitForTerminationAndClear(xsink);
+    }
+
     DLLLOCAL int getInterruptedCount() {
         return debug_program_counter.getCount();
     }
 
 private:
+    //! releases a Program that was removed from the debugger; called without the lock
+    /** @param pgm the Program
+        @param ended the number of the attachment that ended, or 0 if another debugger had replaced this one
+    */
+    DLLLOCAL static void releaseRemoved(QoreProgram* pgm, uint64_t ended) {
+        // the data breakpoints end with the attachment of the debugger that added them (qore#5565)
+        if (ended) {
+            pgm->priv->data_watches.clear(ended);
+        }
+        // the Program's teardown can run user code
+        pgm->deref();
+    }
+
+    //! attaches a Program that the debugger does not debug; called with the write lock held
+    /** @param pgm the Program
+        @param known true if the map has the Program already: another debugger replaced this one, or did and is gone
+
+        @return the number of the attachment of the debugger that is replaced, or 0 if the Program had none
+    */
+    DLLLOCAL uint64_t attachProgramUnlocked(QoreProgram* pgm, bool known) {
+        uint64_t replaced;
+        if (!known) {
+            pgm->ref();
+        }
+        try {
+            // fork() waits for the change (see qore_program_private_base::recordLock())
+            replaced = pgm->priv->attachDebug(this, [this, pgm, known] () {
+                if (!known) {
+                    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
+                    qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
+                }
+            });
+        } catch (...) {
+            if (!known) {
+                pgm->deref();
+            }
+            throw;
+        }
+        return replaced;
+    }
+
     // thread variable data lock, for accessing the program list variable
     mutable QoreRWLock tlock;
     QoreDebugProgram* dpgm;
     QoreObject* callback_obj = nullptr;
     qore_program_map_t qore_program_map;
     mutable QoreCounter debug_program_counter;  // number of thread calls from program instance.
+    //! set under the write lock when the object of the debugger is deleted (see objectDeleted())
+    bool object_deleted = false;
 };
 
 inline qore_debug_program_private* qore_program_private::getDebugProgram(AutoQoreCounterDec& ad,

@@ -108,6 +108,8 @@ bool QoreLoggerBridge::deliver(int level, const QoreStringNode* msg, const QoreL
     if (!pch) {
         return false;
     }
+    // a builtin destructor can log a message: see RObject::DestructorCodeHelper
+    RObject::DestructorCodeHelper dch;
     ReferenceHolder<QoreListNode> call_args(new QoreListNode(autoTypeInfo), xsink);
     call_args->push(level, xsink);
     if (msg && !args) {
@@ -130,6 +132,8 @@ bool QoreLoggerBridge::deliver(int level, const QoreStringNode* msg, const QoreL
 }
 
 bool QoreLoggerBridge::isEnabledFor(int level) const {
+    // also for an exception of the logger, which is discarded here
+    RObject::DestructorCodeHelper dch;
     ExceptionSink xsink;
     Enabled rv = checkEnabledFor(level, &xsink);
     xsink.clear();
@@ -163,6 +167,8 @@ bool QoreLoggerBridge::logV(int level, const char* fmt, va_list args, ExceptionS
         return false;
     }
 
+    // also for an exception that is discarded here
+    RObject::DestructorCodeHelper dch;
     // an exception that the logger raises is the caller's to report
     ExceptionSink xsink;
     Enabled enabled = checkEnabledFor(level, &xsink);

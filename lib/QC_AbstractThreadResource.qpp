@@ -121,9 +121,12 @@ AbstractThreadResource::constructor() {
 /**
  */
 AbstractThreadResource::destructor() {
-   if (!remove_thread_resource(atr))
-      atr->cleanup(xsink);
-   atr->deref(xsink);
+    if (!remove_thread_resource(atr)) {
+        // what the Qore code of cleanup() releases is deleted at once, as that of a destructor (qore#10306)
+        RObject::DestructorCodeHelper dch;
+        atr->cleanup(xsink);
+    }
+    atr->deref(xsink);
 }
 
 //! This method is called by %Qore itself when the thread resource is still allocated and requires cleanup

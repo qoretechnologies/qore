@@ -1,0 +1,55 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DestructorReleasesTest
+
+#! Tests that what the code of a destructor releases is deleted before the code goes on (qore#10306)
+/** Deletions nested more than 16 deep are made by a loop, so that data of any depth is deleted; a destructor's code
+    releases objects in the same order at every depth.  See design/dgc.md, "Deleting long chains".
+*/
+class DestructorReleasesTest inherits QUnit::Test {
+    constructor() : Test("DestructorReleasesTest", "1.0") {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, \releasesTest(), mode);
+            addTestCase(mode + ": chains of Programs", \programLinksTest(), mode);
+        }
+        set_return_value(main());
+    }
+
+    private releasesTest(string mode) {
+        string out = ExecModeHarness::run(sprintf("'%s' --exec-mode=%s '%s'", TestInterpreter::qore_interpreter(),
+            mode, get_script_dir() + "/destructor-releases-script.q"), ExecModeHarness::NativeCheck::Jit);
+        # some need the check of the stack
+        assertEq(Option::HAVE_MANAGE_STACK ? "591 checks\n" : "580 checks\n", out);
+    }
+
+    #! chains of Programs that an exit hook or the argument of a thread resource holds are deleted to their end
+    private programLinksTest(string mode) {
+        hash<ModeRunResult> h = ExecModeHarness::run_command(sprintf("'%s' --exec-mode=%s '%s'",
+            TestInterpreter::qore_interpreter(), mode, get_script_dir() + "/program-links.q"), NOTHING,
+            ExecModeHarness::TraceEnv);
+        assertEq(0, h.rc, h.stderr);
+        list<string> lines = h.stdout.split("\n");
+        assertEq("hook, 40 Programs: 0 deleted before, 40 deleted, all ran, error none", lines[0]);
+        assertEq("resource, 40 Programs: 0 deleted before, 40 deleted, all ran, error none", lines[1]);
+        if (Option::HAVE_MANAGE_STACK) {
+            # the code runs, or finds no stack, where the stack limit is reached; the data is released all the same
+            foreach string way in ("hook", "resource") {
+                assertRegex("^" + way + ", 300 Programs: 0 deleted before, 300 deleted, (all|some) ran, "
+                    "error (none|STACK-LIMIT-EXCEEDED)$", lines[$# * 2 + 2]);
+                assertEq(way + " at the stack limit: ran, error STACK-LIMIT-EXCEEDED", lines[$# * 2 + 3]);
+            }
+        }
+        # no other error than that of the refused code
+        assertEq((), (select h.stderr.split("\n"), $1 =~ /^[A-Z][A-Z0-9-]+: / && $1 !~ /^STACK-LIMIT-EXCEEDED: /));
+    }
+}
