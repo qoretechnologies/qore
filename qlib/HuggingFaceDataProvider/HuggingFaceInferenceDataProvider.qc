@@ -69,6 +69,21 @@ public class HuggingFaceInferenceDataProvider inherits HuggingFaceDataProviderCo
         createInferenceClient();
     }
 
+    #! Sets the logger of the data provider and of its two REST clients (Hub and inference)
+    /** Each client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
+        # give it to them, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, inference_rest));
+    }
+
     string getName() { return ProviderInfo.name; }
 
     *list<hash<DataProviderSummaryInfo>> getChildProviderSummaryInfo() {

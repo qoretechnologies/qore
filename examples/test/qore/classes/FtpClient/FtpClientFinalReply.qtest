@@ -216,6 +216,7 @@ class FtpClientFinalReplyTest inherits QUnit::Test {
         addTestCase("a successful final reply", \successTest());
         addTestCase("an error as the final reply", \errorTest());
         addTestCase("a reply after the timeout", \lateTest());
+        addTestCase("a data operation that cannot be started", \submitFailureTest());
         set_return_value(main());
     }
 
@@ -266,6 +267,26 @@ class FtpClientFinalReplyTest inherits QUnit::Test {
                 assertThrows(errorCode(i.key, mode), "^transfer completion failed: 451 failed", i.value, ftp, label);
                 assertEq("/1", ftp.pwd(), label + ": the same connection is usable");
                 assertEq(1, server.getConnections(), label);
+            });
+        }
+    }
+
+    #! the transfer fails, its data is released once, and the client can be used again
+    submitFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_ftp_data_submit() is only in debug builds of the library");
+        }
+        on_exit call_function("dbg_fail_ftp_data_submit", 0);
+        foreach hash<auto> i in (Transfers.pairIterator()) {
+            withClient("226 done", NOTHING, 20s, sub (FtpClient ftp, FinalReplyServer server, string mode) {
+                string label = i.key + ", " + mode;
+                call_function("dbg_fail_ftp_data_submit", 1);
+                assertThrows("FTP-DATA-ERROR", "fails for a test", i.value, ftp, label);
+                assertEq(0, call_function("dbg_fail_ftp_data_submit", 0), label + ": the submission was refused");
+                ftp.disconnect();
+                ftp.connect();
+                auto rv = i.value(ftp);
+                assertEq(i.key =~ /^put/ ? NOTHING : Data, rv, label + ": the next transfer");
             });
         }
     }

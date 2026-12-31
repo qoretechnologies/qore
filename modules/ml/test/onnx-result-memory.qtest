@@ -34,10 +34,15 @@ class OnnxResultMemoryTest inherits QUnit::Test {
         addTestCase("an output that is an input: session pool", \poolTest());
         addTestCase("an output that is an input: binding", \bindingInputTest());
         addTestCase("an output that is an input: binding with a preallocated Tensor", \bindingInputOutputTest());
+        addTestCase("an output that is an input: binding with a view of the input", \bindingInputViewTest());
         addTestCase("a preallocated output: after clearOutputs()", \clearOutputsTest());
         addTestCase("a preallocated output: after another Tensor is bound", \rebindTest());
         addTestCase("a preallocated output: after everything else is released", \releaseTest());
         addTestCase("a preallocated output: the result shares the memory of the Tensor", \sharedMemoryTest());
+        addTestCase("a second run: the first results do not change", \secondRunTest());
+        addTestCase("a second run: an output that is an input", \secondInputRunTest());
+        addTestCase("a second run: outputs bound again", \secondTargetTest());
+        addTestCase("a second run: after a run that failed", \failedRunTest());
         set_return_value(main());
     }
 
@@ -227,12 +232,65 @@ class OnnxResultMemoryTest inherits QUnit::Test {
         binding.bindOutputTensor("X", output);
         binding.bindOutputTensor("Y", other);
         hash<auto> result = binding.run(tensors: True);
+        assertEq(rows(Values), output.toList(), "the Tensor bound to the output that is the input");
+        assertEq(rows(Values), other.toList(), "the Tensor bound to the other output");
+        # the Tensor stays bound: the next run fills it again
+        binding.bindInputs({"X": makeTensor((5.0, 6.0, 7.0, 8.0))});
+        binding.run();
+        assertEq(rows((5.0, 6.0, 7.0, 8.0)), output.toList(), "second run");
+        # another shape than the bound Tensor
+        binding.bindInputs({"X": makeTensor((5.0, 6.0))});
+        binding.bindOutput("Y");
+        assertThrows("ML-ONNX-BINDING-ERROR", \binding.run());
+        assertEq(rows((5.0, 6.0, 7.0, 8.0)), output.toList(), "after the refused run");
+        # the input and the bound Tensor are overlapping views of the same memory
+        ML::Tensor all = makeTensor((1.0, 2.0, 3.0));
+        ML::OnnxIoBinding overlapping = model.createBinding();
+        overlapping.bindInput("X", all.sliceRows(1, 2));
+        overlapping.bindOutputTensor("X", all.sliceRows(0, 2));
+        assertEq(rows((2.0, 3.0)), overlapping.run(tensors: True).X.toList(), "overlapping views");
+        # a Tensor with fewer rows at the same address
+        overlapping.bindInputs({"X": all});
+        assertThrows("ML-ONNX-BINDING-ERROR", \overlapping.run());
         remove binding;
         remove output;
         remove other;
         churn();
-        assertEq(rows(Values), result.X.toList(), "the output that is the input");
-        assertEq(rows(Values), result.Y.toList(), "the other output");
+        # each result shares the memory of the Tensor bound to its output
+        assertEq(rows((5.0, 6.0, 7.0, 8.0)), result.X.toList(), "the output that is the input");
+        assertEq(rows((5.0, 6.0, 7.0, 8.0)), result.Y.toList(), "the other output");
+    }
+
+    bindingInputViewTest() {
+        # the model of passModel() with two free dimensions
+        hash<auto> x = {
+            "name": "X",
+            "type": {
+                "tensor_type": {
+                    "elem_type": QoreOnnxExport::ONNX_FLOAT,
+                    "shape": {"dim": ({"dim_param": "N"}, {"dim_param": "M"})},
+                },
+            },
+        };
+        ML::OnnxModel model(QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-pass-free",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("X",), ("Y",)),),
+                (x,), (x, x + {"name": "Y"}), ())), Config);
+        ML::Tensor input = makeTensor(Values);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", input);
+        # the same memory and the same number of elements in another shape
+        ML::Tensor view = input.reshape((2, 2));
+        binding.bindOutputTensor("X", view);
+        assertThrows("ML-ONNX-BINDING-ERROR", "another shape", \binding.run());
+        assertEq((2, 2), view.getShape());
+        assertEq(((1.0, 2.0), (3.0, 4.0)), view.toList(), "the view after the refused run");
+        # the same memory in the same shape
+        binding.bindOutputTensor("X", input.reshape((4, 1)));
+        hash<auto> result = binding.run(tensors: True);
+        assertEq((4, 1), result.X.getShape());
+        assertEq(rows(Values), result.X.toList(), "a view with the shape of the input");
+        assertEq(rows(Values), input.toList(), "the input");
     }
 
     clearOutputsTest() {
@@ -310,5 +368,86 @@ class OnnxResultMemoryTest inherits QUnit::Test {
         values[0] = 99.0;
         assertEq(rows((6.0, 7.0)), result.toList());
         assertEq(rows((6.0, 7.0)), output.toList());
+    }
+
+    secondRunTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputs();
+        ML::Tensor first = binding.run(tensors: True).Y;
+        auto kept = first.getBuffer();
+        binding.bindInputs({"X": makeTensor((10.0, 20.0, 30.0, 40.0))});
+        ML::Tensor second = model.runBound(binding, tensors: True).Y;
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), first.toList(), "first result after the second run");
+        assertEq(rows((11.0, 21.0, 31.0, 41.0)), second.toList(), "second result");
+        # another shape, and a result as lists, where a last dimension of 1 gives the element itself
+        binding.bindInputs({"X": makeTensor((7.0, 8.0))});
+        assertEq((8.0, 9.0), binding.run().Y, "third result");
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), first.toList(), "first result after the third run");
+        assertEq((2.0, 3.0, 4.0, 5.0), kept.toList(), "a buffer of the first result");
+        assertEq(rows((11.0, 21.0, 31.0, 41.0)), second.toList(), "second result after the third run");
+        assertEq(("Y",), binding.getBoundOutputNames(), "the output stays bound");
+    }
+
+    secondInputRunTest() {
+        ML::OnnxModel model(passModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputs();
+        hash<auto> first = binding.run(tensors: True);
+        binding.bindInputs({"X": makeTensor((7.0, 8.0))});
+        churn();
+        hash<auto> second = binding.run(tensors: True);
+        foreach string name in (("X", "Y")) {
+            assertEq(rows(Values), first{name}.toList(), name + ": first result");
+            assertEq(rows((7.0, 8.0)), second{name}.toList(), name + ": second result");
+        }
+    }
+
+    secondTargetTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        ML::Tensor one = makeTensor((0.0, 0.0));
+        ML::Tensor two = makeTensor((0.0, 0.0));
+        binding.bindInput("X", makeTensor((1.0, 2.0)));
+        # the last Tensor bound to a name counts, and the name is listed once
+        binding.bindOutputTensor("Y", one);
+        binding.bindOutputTensor("Y", two);
+        assertEq(("Y",), binding.getBoundOutputNames());
+        binding.run();
+        assertEq(rows((0.0, 0.0)), one.toList(), "the Tensor bound first");
+        assertEq(rows((2.0, 3.0)), two.toList(), "the Tensor bound last");
+        # the Tensor stays bound for the next run
+        binding.bindInputs({"X": makeTensor((3.0, 4.0))});
+        binding.run();
+        assertEq(rows((4.0, 5.0)), two.toList(), "the next run");
+        # memory of ONNX Runtime in place of the Tensor
+        binding.bindOutput("Y");
+        assertEq(("Y",), binding.getBoundOutputNames());
+        binding.bindInputs({"X": makeTensor((5.0, 6.0))});
+        ML::Tensor result = binding.run(tensors: True).Y;
+        assertEq(rows((6.0, 7.0)), result.toList(), "without the Tensor");
+        assertEq(rows((4.0, 5.0)), two.toList(), "the Tensor is not bound any more");
+        # and back
+        binding.bindOutputTensor("Y", two);
+        binding.bindInputs({"X": makeTensor((8.0, 9.0))});
+        binding.run();
+        assertEq(rows((9.0, 10.0)), two.toList(), "the Tensor is bound again");
+        assertEq(rows((6.0, 7.0)), result.toList(), "the earlier result");
+    }
+
+    failedRunTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputTensor("Y", makeTensor((0.0, 0.0)));
+        assertThrows("ML-ONNX-INFERENCE-ERROR", \binding.run());
+        assertEq(("Y",), binding.getBoundOutputNames(), "the output stays bound");
+        ML::Tensor output = makeTensor((0.0, 0.0, 0.0, 0.0));
+        binding.bindOutputTensor("Y", output);
+        ML::Tensor result = binding.run(tensors: True).Y;
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), output.toList(), "the Tensor bound after the failed run");
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), result.toList(), "the result");
     }
 }

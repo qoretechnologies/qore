@@ -205,19 +205,54 @@ public class BflJobs {
     }
 }
 
+#! Returns the options of a client for the download of an asset of one of its jobs
+/** @param client the BFL client
+    @return the proxy of the client (see
+    @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()") and the TLS trust
+    options of the client, if any
+*/
+hash<auto> sub getDownloadOptions(RestClientIo::RestClientIo client) {
+    hash<auto!> rv = client.getCredentialProxyOptions() ?? {};
+    *hash<auto> tls = client.getCredentialTlsOptions();
+    return rv + tls{RestClient::ServiceTlsTrustOptions};
+}
+
+#! Downloads an asset of a job of a client through the proxy of the client and with its TLS trust options
+/** The proxy and the trust options are those of the client when the download starts
+
+    @param client the BFL client that the asset is for; an \c http URL of it is the explicit loopback origin
+    @param url signed delivery URL; never included in diagnostics
+    @param budget total setup and download budget
+    @param max_bytes maximum accepted asset size
+    @param draft_bundle True for an opaque encrypted draft bundle; its MIME and size are checked
+    @return the hash that @ref downloadMedia() returns
+    @throw BFL-DOWNLOAD-ERROR as @ref downloadMedia()
+    @throw BFL-DOWNLOAD-TIMEOUT overall deadline expired
+*/
+public hash<auto> sub downloadClientMedia(RestClientIo::RestClientIo client, string url, timeout budget = 60s,
+        int max_bytes = 104857600, bool draft_bundle = False) {
+    return downloadMedia(url, budget, max_bytes, client.getUrl() =~ /^http:/ ? client.getUrl() : NOTHING,
+        draft_bundle, getDownloadOptions(client));
+}
+
 #! Downloads a temporary BFL delivery URL using a fresh client with no API credentials
 /** @param url signed delivery URL; never included in diagnostics
     @param budget total setup and download budget
     @param max_bytes maximum accepted asset size
     @param fixture_origin explicit loopback origin, allowed only for localhost fixture clients
     @param draft_bundle True for an opaque encrypted draft bundle; its MIME and size are checked
+    @param opts the options of the client that the asset is for: the request takes the \c proxy option and the options
+    that verify the server's TLS certificate (\c ssl_trust_store, \c ssl_ca_file, and \c ssl_ca_path) from them; all
+    others are ignored, and the server is always verified
     @return verified data, MIME type, and image dimensions when applicable
     @throw BFL-DOWNLOAD-ERROR untrusted URL, expiry, redirect, size violation, or invalid media
     @throw BFL-DOWNLOAD-TIMEOUT overall deadline expired
+    @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
 */
 public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_bytes = 104857600,
-        *string fixture_origin, bool draft_bundle = False) {
+        *string fixture_origin, bool draft_bundle = False, *hash<auto> opts) {
     date start = now_us();
+    *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
     if (budget <= 0 || max_bytes <= 0 || max_bytes > 536870912) {
         throw "BFL-DOWNLOAD-ERROR", "download timeout and maximum size must be positive; size cannot exceed 512 MiB";
     }
@@ -240,10 +275,13 @@ public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_by
     binary content;
     on_exit { if (stream) { stream.cancel(); } }
     try {
-        # tls-options: none - a job's delivery host, verified with the system's CAs
-        HttpClientIo::HttpClientConnectionManager manager(<HttpClientIo::HttpClientConnectionManagerOptions>{"request_timeout": budget,
-            "connect_timeout": min(10000, int(budget)), "ssl_verify_mode": SSL_VERIFY_PEER,
-            "accept_all_certs": False, "max_request_retries": 0});
+        auto manager_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{"request_timeout": budget,
+            "connect_timeout": min(10000, int(budget)), "max_request_retries": 0};
+        # a job's delivery host is another server than the client's: it gets only the trust options of the client
+        manager_opts += HttpClientIo::http_client_tls_manager_options((opts ?? {}){RestClient::ServiceTlsTrustOptions});
+        manager_opts += {"ssl_verify_mode": SSL_VERIFY_PEER, "accept_all_certs": False};
+        if (proxy) { manager_opts.proxy_url = proxy; }
+        HttpClientIo::HttpClientConnectionManager manager(manager_opts);
         stream = manager.acquireStream(origin);
         stream.startStreaming("GET", parsed.path, {"Accept": draft_bundle ? "application/octet-stream" : "image/*, video/mp4",
             "Accept-Encoding": "identity"});

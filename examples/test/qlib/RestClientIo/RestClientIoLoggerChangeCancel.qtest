@@ -1,0 +1,407 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A change of the logger of a RestClientIo client gives the logger to the connection manager and then stores it in the
+# client (qore#9655): a cancellation of the thread that arrives between the two does not leave the manager with the new
+# logger and the client with the old one.  The client stores its logger with the cancellation deferred, also when it
+# gets back a logger after a revocation (setLoggerForDelegation()), and the cancellation is raised at the next
+# cancellation point after the change.  The manager of the test has its thread cancelled once it has the logger, and
+# goes on when the cancellation is requested, so that it arrives exactly there.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpClientIo
+%requires RestClientIo
+%requires reflection
+
+%exec-class RestClientIoLoggerChangeCancelTest
+
+#! has the calling thread cancelled, by another thread as no thread can cancel itself, and returns when the cancellation
+#! is requested; the wait for that is deferred, so that the cancellation is still to be raised
+sub request_cancel() {
+    int tid = gettid();
+    defer_thread_cancel(sub () {
+        Counter requested(1);
+        background sub () {
+            on_exit requested.dec();
+            cancel_thread(tid);
+        }();
+        requested.waitForZero();
+    });
+}
+
+#! a connection manager that cancels the thread, raises an exception or runs code, once it has stored the logger
+class CancellingManager inherits HttpClientConnectionManager {
+    public {
+        #! what the next logger change does after the logger was stored: "cancel" or "throw"
+        *string action;
+        #! the code that the next logger change calls after the logger was stored
+        *code between;
+    }
+
+    constructor() : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"}) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        HttpClientConnectionManager::setLogger(logger);
+        switch (remove action) {
+            case "cancel":
+                request_cancel();
+                break;
+            case "throw":
+                throw "MANAGER-ERROR", "raised after the logger was stored";
+        }
+        if (*code c = remove between) {
+            c();
+        }
+    }
+}
+
+#! the lock of a client's logger, which calls code before it is released
+class ObservedMutex inherits Mutex {
+    public {
+        #! the errors of lock()
+        list<string> errors = ();
+        #! called with the lock held
+        *code<nothing()> held;
+        #! True if lock() raises an error without acquiring the lock
+        bool fail = False;
+    }
+
+    lock() {
+        try {
+            if (fail) {
+                throw "LOCK-ERROR", "raised by the test";
+            }
+            Mutex::lock();
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+            rethrow;
+        }
+    }
+
+    unlock() {
+        if (held) {
+            held();
+        }
+        Mutex::unlock();
+    }
+}
+
+#! a client whose logger is given back as after a revocation of a delegation, or removed if that fails
+class RestoringClient inherits RestClientIo {
+    constructor(HttpClientConnectionManager mgr) : RestClientIo({"url": "http://127.0.0.1:1"}, mgr) {
+    }
+
+    giveBack(*LoggerInterface logger) {
+        RestClientIo::setLoggerForDelegation(logger);
+    }
+
+    drop() {
+        RestClientIo::dropLoggerForDelegation();
+    }
+}
+
+public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
+    private {
+        Logger first("first");
+        Logger second("second");
+    }
+
+    constructor() : QUnit::Test("RestClientIoLoggerChangeCancel", "1.0", \ARGV) {
+        foreach bool mask in ((False, True)) {
+            string what = mask ? "a client with a URL path mask" : "a client";
+            addTestCase("setLogger() of " + what + ": a cancellation after the manager has the logger",
+                \cancelTest(), (mask, False));
+            addTestCase("setLoggerForDelegation() of " + what + ": a cancellation after the manager has the logger",
+                \cancelTest(), (mask, True));
+            addTestCase("setLogger() of " + what + " that clears the logger: a cancellation in between",
+                \cancelClearTest(), (mask,));
+            addTestCase("dropLoggerForDelegation() of " + what + " in a cancelled thread", \cancelDropTest(), (mask,));
+            addTestCase("dropLoggerForDelegation() of " + what + " whose lock cannot be acquired",
+                \failedLockDropTest(), (mask,));
+        }
+        addTestCase("dropLoggerForDelegation() of a client that cannot make a masking logger", \failedMaskerDropTest());
+        addTestCase("setLogger() of a client that has a mask but no masking logger", \missingMaskerTest());
+        addTestCase("a cancellation before the change changes nothing", \cancelBeforeTest());
+        addTestCase("an error of the manager's setLogger() leaves the client's logger", \managerErrorTest());
+        foreach bool mask in ((False, True)) {
+            addTestCase("two changes at the same time, " + (mask ? "with a URL path mask" : "without a mask"),
+                \concurrentTest(), (mask,));
+        }
+        set_return_value(main());
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger that the manager logs into
+    private static auto managerLogger(object mgr) {
+        return held(held(mgr, "HttpClientIo::HttpClientConnectionManager", "log_masker"), "Logger::LoggerWrapper",
+            "logger");
+    }
+
+    #! the logger of the client
+    private static auto clientLogger(object c) {
+        return held(c, "RestClientIo::RestClientIo", "logger");
+    }
+
+    #! the client and its masking logger, if it has a mask, log into the logger
+    private checkClient(string label, object c, *Logger log, bool mask) {
+        assertTrue(clientLogger(c) === log, label + ": the client's logger");
+        auto masker = held(c, "RestClientIo::RestClientIo", "log_masker");
+        assertEq(mask, exists masker, label + ": the client has a masking logger only with a mask");
+        if (masker) {
+            assertTrue(held(masker, "Logger::LoggerWrapper", "logger") === log,
+                label + ": the masking logger logs into the client's logger");
+        }
+    }
+
+    #! a client with the first logger, on a manager of the test
+    private RestoringClient client(CancellingManager mgr, bool mask) {
+        RestoringClient c(mgr);
+        if (mask) {
+            c.setUrlPathMask(string sub (string s) { return replace(s, "secret", "MASK"); });
+        }
+        c.setLogger(first);
+        checkClient("at first", c, first, mask);
+        assertTrue(managerLogger(mgr) === first, "at first: the manager's logger");
+        return c;
+    }
+
+    #! runs the change; returns the error, whether the cancellation was still requested after it, and the error of the
+    #! first cancellation point after it
+    private static hash<auto> change(code c) {
+        # the requested cancellation is for this test only
+        on_exit clear_thread_cancel();
+        hash<auto> rv;
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.err = ex.err;
+        }
+        rv.requested = thread_cancelled();
+        Mutex m();
+        try {
+            m.lock();
+            m.unlock();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.after = ex.err;
+        }
+        return rv;
+    }
+
+    #! the change is completed, and the cancellation arrives after it
+    private checkArrives(hash<auto> r) {
+        assertEq(NOTHING, r.err, "the change is not interrupted");
+        assertTrue(r.requested, "the cancellation is still requested after the change");
+        assertEq("THREAD-CANCELLED", r.after, "the cancellation is raised at the next cancellation point");
+        assertFalse(thread_cancelled(), "the test cleared the cancellation");
+    }
+
+    cancelTest(bool mask, bool restore) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        mgr.action = "cancel";
+        hash<auto> r = change(sub () {
+            if (restore) {
+                c.giveBack(second);
+            } else {
+                c.setLogger(second);
+            }
+        });
+        assertEq(NOTHING, mgr.action, "the manager cancelled the thread");
+        assertTrue(managerLogger(mgr) === second, "the manager has the new logger");
+        checkClient("after the change", c, second, mask);
+        checkArrives(r);
+    }
+
+    cancelClearTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        mgr.action = "cancel";
+        hash<auto> r = change(sub () {
+            c.setLogger();
+        });
+        assertEq(NOTHING, managerLogger(mgr), "the manager has no logger");
+        checkClient("after the change", c, NOTHING, mask);
+        checkArrives(r);
+    }
+
+    #! a thread that is cancelled already removes the logger with the lock held, so that no writer that holds it can
+    #! store what it built from the removed logger
+    cancelDropTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        ObservedMutex m = observeLock(c);
+        list<bool> removed = ();
+        m.held = sub () {
+            removed += m.lockOwner() && !exists clientLogger(c);
+        };
+        hash<auto> r = change(sub () {
+            request_cancel();
+            c.drop();
+        });
+        remove m.held;
+        assertEq((), m.errors, "the lock is acquired in the cancelled thread");
+        assertEq((True,), removed, "the logger is removed when the lock is released");
+        checkClient("after the removal", c, NOTHING, mask);
+        checkArrives(r);
+        # the lock is free: another thread changes the logger
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            c.setLogger(second);
+        }();
+        done.waitForZero();
+        checkClient("after the next change", c, second, mask);
+    }
+
+    #! the client does not keep the logger if its lock cannot be acquired: it is removed without the lock
+    failedLockDropTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        ObservedMutex m = observeLock(c);
+        m.fail = True;
+        c.drop();
+        m.fail = False;
+        assertEq(("LOCK-ERROR",), m.errors, "the lock was asked for once");
+        checkClient("after the removal", c, NOTHING, mask);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, mask);
+    }
+
+    #! the client does not keep the logger if an object that the removal could need cannot be made
+    /** A client whose mask is gone while it still has its masking logger cannot make another one: the error stands for
+        that of a client without memory
+    */
+    failedMaskerDropTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, True);
+        Reflection::NormalMember member = cast<Reflection::NormalMember>(
+            Reflection::Class::forName("RestClientIo::RestClientIo").getMember("url_path_mask"));
+        code<string(string)> mask = member.getValue(c);
+        member.setValue(c, NOTHING);
+        c.drop();
+        member.setValue(c, mask);
+        checkClient("after the removal", c, NOTHING, True);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, True);
+    }
+
+    #! a client that has a mask but no masking logger gets one with its next logger, so that it logs with its mask
+    /** The logger can be removed without the lock while the mask is set.  The test puts the client into that state, as
+        it does not stop the two threads between their assignments
+    */
+    missingMaskerTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, True);
+        c.drop();
+        checkClient("without a logger", c, NOTHING, True);
+        cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("log_masker")).setValue(c, NOTHING);
+        assertTrue(c.hasUrlPathMask(), "the client has its mask");
+        c.setLogger(second);
+        checkClient("after the change", c, second, True);
+        c.setLogger();
+        checkClient("after the removal", c, NOTHING, True);
+    }
+
+    #! gives the client a lock that the test observes
+    private static ObservedMutex observeLock(object c) {
+        ObservedMutex m();
+        cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("log_state_lock")).setValue(c, m);
+        return m;
+    }
+
+    #! only the store in the client is deferred: a thread that is cancelled already changes neither of the two
+    cancelBeforeTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, False);
+        hash<auto> r = change(sub () {
+            request_cancel();
+            c.setLogger(second);
+        });
+        assertEq("THREAD-CANCELLED", r.err, "the change is refused");
+        assertTrue(managerLogger(mgr) === first, "the manager keeps its logger");
+        checkClient("after the refused change", c, first, False);
+    }
+
+    #! an error that the manager raises after it stored the logger is raised to the caller: the client keeps its
+    #! logger, and the manager has the new one, as documented; the next change gives both the same logger
+    managerErrorTest() {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, False);
+        mgr.action = "throw";
+        assertThrows("MANAGER-ERROR", sub () { c.setLogger(second); });
+        checkClient("after the error", c, first, False);
+        assertTrue(managerLogger(mgr) === second, "the manager has the logger that it stored");
+        c.setLogger(second);
+        checkClient("after the next change", c, second, False);
+        assertTrue(managerLogger(mgr) === second, "the manager's logger after the next change");
+    }
+
+    #! a second thread changes the logger while the first is between the change of the manager and that of the client:
+    #! the changes run one after the other, and the client and the manager agree at the end
+    /** The first thread must go on only when the second either has made its change or waits for the first.  The second
+        holds a lock during its change, which the first asks for in between: with changes that run one after the other,
+        each thread then waits for the other, which the lock that is asked for last reports as a deadlock at once; the
+        thread that gets the error releases its lock, and the other goes on.
+    */
+    concurrentTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        Logger third("third");
+        Mutex m();
+        Counter locked(1);
+        Counter done(1);
+        *string first_err;
+        *string second_err;
+        mgr.between = sub () {
+            background sub () {
+                on_exit done.dec();
+                m.lock();
+                on_exit m.unlock();
+                locked.dec();
+                try {
+                    c.setLogger(third);
+                } catch (hash<ExceptionInfo> ex) {
+                    second_err = ex.err;
+                }
+            }();
+            locked.waitForZero();
+            try {
+                m.lock();
+                m.unlock();
+            } catch (hash<ExceptionInfo> ex) {
+                first_err = ex.err;
+            }
+        };
+        c.setLogger(second);
+        done.waitForZero();
+        assertEq(("THREAD-DEADLOCK",), (map $1, (first_err, second_err), exists $1), "one thread waited for the other");
+        # the change of the second thread is the last one, or was not made
+        *Logger expected = exists second_err ? second : third;
+        checkClient("at the end", c, expected, mask);
+        assertTrue(managerLogger(mgr) === expected, "at the end: the manager's logger");
+    }
+}

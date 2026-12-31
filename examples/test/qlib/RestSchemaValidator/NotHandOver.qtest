@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires AsyncApi
+
+%requires json
+
+%include NotSchemaRows.qc
+
+%exec-class NotHandOverTest
+
+#! An OpenAPI schema with a check of its own, which can leave out the check of its base class
+class OwnOpenApiSchema inherits OpenApi3::SchemaObject {
+    public {
+        #! What the check does: \c "base", \c "own", \c "own once" (then \c "base") or \c "error"
+        string how = "base";
+    }
+
+    constructor(hash<auto> desc, OpenApi3Schema doc)
+            : OpenApi3::SchemaObject("own", desc, doc, NOTHING, NOTHING, NOTHING, NOTHING, map {$1: True}, keys desc) {
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        if (how == "error") {
+            throw "SCHEMA-VALIDATION-ERROR", "own";
+        }
+        if (how == "own once") {
+            how = "base";
+            return;
+        }
+        if (how == "base") {
+            OpenApi3::SchemaObject::check(serialize, request, path, method, name, \value);
+        }
+    }
+
+    #! Uses the given schema for the first element of a list
+    setPosition(OpenApi3::SchemaObject schema) {
+        prefix_items = (schema,);
+    }
+}
+
+#! An OpenAPI schema with a check of the elements of its own, which does not take what is handed over
+class OwnListSchema inherits OwnOpenApiSchema {
+    constructor(hash<auto> desc, OpenApi3Schema doc) : OwnOpenApiSchema(desc, doc) {
+    }
+
+    private checkArrayParam(bool serialize, bool request, *RestSchemaValidator::AbstractSchemaObject items, string path,
+            string method, string name, reference<list<auto>> value) {
+    }
+}
+
+#! An AsyncAPI schema with a check of its own, which can leave out the check of its base class
+class OwnAsyncApiSchema inherits AsyncApi::SchemaObject {
+    public {
+        #! What the check does: \c "base", \c "own", \c "own once" (then \c "base") or \c "error"
+        string how = "base";
+    }
+
+    constructor(hash<auto> desc, AsyncApi3Schema doc) : AsyncApi::SchemaObject("own", desc, doc) {
+    }
+
+    check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
+        if (how == "error") {
+            throw "SCHEMA-VALIDATION-ERROR", "own";
+        }
+        if (how == "own once") {
+            how = "base";
+            return;
+        }
+        if (how == "base") {
+            AsyncApi::SchemaObject::check(serialize, request, channel, operation, pname, \value);
+        }
+    }
+}
+
+#! The value that a "not" is about belongs to one check, also if a derived schema class does not use it
+class NotHandOverTest inherits QUnit::Test {
+    private {
+        const Refused = "SCHEMA-VALIDATION-ERROR";
+
+        #! The schema with a check of its own: no text that starts with "x"
+        const Own = {"type": "string", "not": {"type": "string", "pattern": "^x"}};
+
+        #! Schemas that the own schema is put into as a member or as a property; the "not" matches no value here
+        const Outer = {
+            "member": {"allOf": ({"type": "string"},), "not": {"enum": ("never",)}},
+            "alternative": {"anyOf": ({"type": "string"},), "not": {"enum": ("never",)}},
+            "choice": {"oneOf": ({"type": "string"},), "not": {"enum": ("never",)}},
+            "property": {"type": "object", "properties": {"a": {"type": "string"}}, "not": {"required": ("never",)}},
+            "element": {"type": "array", "items": {"type": "string"}, "not": {"minItems": 5}},
+            "single element": {"type": "array", "items": {"type": "string"}, "not": {"minItems": 5}},
+            "plain property": {"type": "object", "properties": {"a": {"type": "string"}}},
+        };
+
+        #! An object with a schema of the above and the own schema; it has no "not", so it hands over nothing itself
+        const Pair = {
+            "pair": {"type": "object", "properties": {"first": {"type": "string"}, "second": {"type": "string"}}},
+        };
+
+        #! The same as Outer for OpenAPI only
+        const OpenApiOuter = {
+            "position": {"type": "array", "prefixItems": ({"type": "string"},), "not": {"minItems": 5}},
+        };
+
+        #! Schemas and a value that they accept; each kind of value has its own way through the check
+        const Ends = {
+            "text": ({"type": "string"}, "a"),
+            "object": ({"type": "object", "properties": {"a": {"type": "string"}}}, {"a": "b"}),
+            "list": ({"type": "array", "items": {"type": "string"}}, ("a", "b")),
+            # it is a list with one element
+            "single value for a list": ({"type": "array", "items": {"type": "string"}}, "a"),
+        };
+
+        #! The same for OpenAPI only
+        const OpenApiEnds = {
+            "positions": ({"type": "array", "prefixItems": ({"type": "string"},)}, ("a", "b")),
+        };
+    }
+
+    constructor() : Test("NotHandOver", "1.0", \ARGV) {
+        addTestCase("OpenAPI", sub () {
+            OpenApi3Schema doc = loadOpenApi(Outer + OpenApiOuter + Pair);
+            OwnOpenApiSchema own(Own, doc);
+            OwnListSchema position(OpenApiOuter."position", doc);
+            position.setPosition(own);
+            doc.components.schemas."position" = position;
+            handOverTest(doc.components.schemas, own, Outer + OpenApiOuter);
+        });
+        addTestCase("AsyncAPI", sub () {
+            AsyncApi3Schema doc = loadAsyncApi(Outer + Pair);
+            handOverTest(doc.components.schemas, new OwnAsyncApiSchema(Own, doc), Outer);
+        });
+        addTestCase("OpenAPI, not decided", sub () {
+            OpenApi3Schema doc = loadOpenApi(getEndSchemas(Ends + OpenApiEnds));
+            endTest(doc.components.schemas, Ends + OpenApiEnds);
+        });
+        addTestCase("AsyncAPI, not decided", sub () {
+            AsyncApi3Schema doc = loadAsyncApi(getEndSchemas(Ends));
+            endTest(doc.components.schemas, Ends);
+        });
+        set_return_value(main());
+    }
+
+    private static OpenApi3Schema loadOpenApi(hash<auto> schemas) {
+        return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+            "paths": {}, "components": {"schemas": schemas}}), True);
+    }
+
+    private static AsyncApi3Schema loadAsyncApi(hash<auto> schemas) {
+        return AsyncApi3Loader::fromString(make_json({"asyncapi": "3.0.0", "info": {"title": "t", "version": "1"},
+            "channels": {}, "operations": {}, "components": {"schemas": schemas}}), True);
+    }
+
+    #! Returns each schema as it is and with a "not" for which no result is known
+    private static hash<auto> getEndSchemas(hash<auto> ends) {
+        return NotSchemaRows::Schemas + (map {$1.key: $1.value[0]}, ends.pairIterator())
+            + (map {$1.key + " not": $1.value[0] + NotSchemaRows::UndecidedNot}, ends.pairIterator());
+    }
+
+    #! A "not" that is not decided refuses the value at the end of the check, whatever way the check takes
+    private endTest(hash<auto> schemas, hash<auto> ends) {
+        foreach hash<auto> i in (ends.pairIterator()) {
+            foreach bool send in (True, False) {
+                string label = sprintf("%s, send: %y", i.key, send);
+                assertEq(NotSchemaRows::Valid, getResult(schemas{i.key}, send, i.value[1]), label);
+                assertEq(NotSchemaRows::Undecided, getResult(schemas{i.key + " not"}, send, i.value[1]), label);
+            }
+        }
+    }
+
+    private static string getResult(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return NotSchemaRows::getResult(ex);
+        }
+        return NotSchemaRows::Valid;
+    }
+
+    private static auto check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return value;
+    }
+
+    #! Returns the value for an outer schema with the text for the own schema
+    private static auto getValue(string key, string text) {
+        return key =~ /property/ ? {"a": text} : (inlist(key, ("element", "position")) ? (text,) : text);
+    }
+
+    private handOverTest(hash<auto> schemas, object own, hash<auto> outer) {
+        schemas."member".allOf = (own,);
+        schemas."alternative".anyOf = (own,);
+        schemas."property".properties.a = own;
+        schemas."plain property".properties.a = own;
+        schemas."choice".oneOf = (own,);
+        schemas."element".items = own;
+        schemas."single element".items = own;
+        schemas."pair".properties.second = own;
+        foreach string key in (keys outer) {
+            schemas."pair".properties.first = schemas{key};
+            auto good = getValue(key, "abc");
+            auto bad = getValue(key, "xyz");
+            # a single value for a list is a list with one element after the check
+            bool single = key == "single element";
+            foreach bool send in (True, False) {
+                string label = sprintf("%s, send: %y", key, send);
+                own.how = "base";
+                assertEq(single ? (good,) : good, check(schemas{key}, send, good), label);
+                assertEq(Refused, check(schemas{key}, send, bad), label);
+                foreach string how in ("own", "error") {
+                    # the own check does not use the "not" of its base class
+                    own.how = how;
+                    assertEq(how == "error" ? Refused : (single ? (bad,) : bad), check(schemas{key}, send, bad),
+                        label + ", " + how);
+                    # the next check of the same schema is about its own value
+                    own.how = "base";
+                    assertEq("abc", check(own, send, "abc"), label + ", after " + how);
+                    assertEq(Refused, check(own, send, "xyz"), label + ", after " + how);
+                }
+                # nor does the own schema get the value that it did not use when the same check uses it again
+                own.how = "own once";
+                assertEq({"first": single ? (bad,) : bad, "second": "abc"},
+                    check(schemas."pair", send, {"first": bad, "second": "abc"}), label + ", then a good value");
+                own.how = "own once";
+                assertEq(Refused, check(schemas."pair", send, {"first": bad, "second": "xyz"}),
+                    label + ", then a bad value");
+            }
+        }
+    }
+}

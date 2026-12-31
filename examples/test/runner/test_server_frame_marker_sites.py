@@ -6,16 +6,18 @@ code of a server module, whatever code that module code serves (see design/http-
 The marker therefore means "the server's code entered a frame around a handler's code" only as long as the server
 modules call enter() in their handler frames alone: a closure or a call reference of a server module that calls it
 could be handed to other code, and a method outside the frames could enter a frame around code that is not a
-handler's.  This test pins the calls of enter() in qlib to the 7 calls in the 7 frame methods:
+handler's.  This test pins the calls of enter() in qlib to the 9 calls in the 9 frame methods:
 
 |!Source|!Class|!Method|!Calls
 |qlib/HttpServer.qm|HttpServer|dispatchHandlerRequest|1 (the request)
 |qlib/HttpServer.qm|HttpServer|handleRoutedRequest|1 (the reply)
 |qlib/HttpServer.qm|ResponseAfterSendNotifier|call|1 (the after_send callback)
 |qlib/HttpServer.qm|UpgradeHandoffGuard|fire|1 (the notification of an abandoned protocol upgrade)
-|qlib/WebSocketHandler.qm|WebSocketStreamProcessor|processFrames|1 (HTTP/2 and HTTP/3 WebSocket frames)
+|qlib/WebSocketHandler.qm|WebSocketStreamProcessor|processFrames|1 (HTTP/2 and HTTP/3 WebSocket messages)
+|qlib/WebSocketHandler.qm|WebSocketStreamProcessor|callGotRawMessageControl|1 (HTTP/2 and HTTP/3 control frames)
 |qlib/WebSocketHandler.qm|WebSocketHandler|endAsyncConnection|1 (the end of a connection)
-|qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc|HttpWebSocketPollOperation|processServerFrame|1 (HTTP/1.1 WebSocket frames)
+|qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc|HttpWebSocketPollOperation|processServerFrame|1 (HTTP/1.1 WebSocket messages)
+|qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc|HttpWebSocketPollOperation|callGotRawMessageControl|1 (HTTP/1.1 control)
 
 It fails on a call of enter() anywhere else, also on one inside a closure in a frame method, on a call reference to
 enter(), and on a dynamic reference to the class (a string that names ServerFrameMarker, as call_static_method() and
@@ -48,8 +50,9 @@ qlib/HttpServer.qm can also restore with HandlerCalls::restoreData(), which does
 that method has the only other call of restoreThreadLocalData(), and is itself called only with the marker of the frame
 in a frame method.  A call reference to any of them fails.
 A call by name (a string literal that is the method's name, as call_object_method() takes) is allowed only in
-HttpWebSocketPollOperation::processServerFrame(), once for each method: the bracket of a handler of another class,
-which only implements the methods and is called as before, without a marker; the names are also allowed once each in
+HttpWebSocketPollOperation::processServerFrame() and HttpWebSocketPollOperation::callGotRawMessageControl(), once in
+each for each method: the bracket of a handler of another class, which only implements the methods and is called as
+before, without a marker; the names are also allowed once each in
 ServerFrameMarker::needsFrame(), which looks for the declarations of the methods in a handler's class hierarchy and
 calls neither (qore#9323).
 
@@ -73,8 +76,11 @@ EXPECTED = {
     ("qlib/HttpServer.qm", "ResponseAfterSendNotifier", "call"): 1,
     ("qlib/HttpServer.qm", "UpgradeHandoffGuard", "fire"): 1,
     ("qlib/WebSocketHandler.qm", "WebSocketStreamProcessor", "processFrames"): 1,
+    ("qlib/WebSocketHandler.qm", "WebSocketStreamProcessor", "callGotRawMessageControl"): 1,
     ("qlib/WebSocketHandler.qm", "WebSocketHandler", "endAsyncConnection"): 1,
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame"): 1,
+    ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation",
+     "callGotRawMessageControl"): 1,
 }
 
 #! (source relative to the repository, class, method): entry methods that delegate to frame methods in EXPECTED
@@ -135,6 +141,10 @@ ALLOWED_BY_NAME = {
      "saveThreadLocalData"): 1,
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame",
      "restoreThreadLocalData"): 1,
+    ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation",
+     "callGotRawMessageControl", "saveThreadLocalData"): 1,
+    ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation",
+     "callGotRawMessageControl", "restoreThreadLocalData"): 1,
 }
 
 #! a call (or a call reference) of the handler's bracket methods; group 1: a call reference, group 2: the method
@@ -522,7 +532,7 @@ def expected_sources(extra_method="", extra_class=""):
     src = {}
     for (rel, cls, method), calls in EXPECTED.items():
         body = extra_method if cls == "HttpServer" and method == "handleRoutedRequest" else ""
-        if method == "processServerFrame":
+        if cls == "HttpWebSocketPollOperation":
             body += ("        *hash<auto> o = call_object_method(h, \"saveThreadLocalData\");\n"
                      "        on_exit call_object_method(h, \"restoreThreadLocalData\", o);\n")
         src[rel] = src.get(rel, "") + frame(cls, method, calls, body)
@@ -654,8 +664,9 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         src = expected_sources()
         del src["qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc"]
         problems = check_sources(src)
-        self.assertEqual(1, len(problems), problems)
-        self.assertIn("processServerFrame() has 0 calls", problems[0])
+        self.assertEqual(2, len(problems), problems)
+        self.assertIn("callGotRawMessageControl() has 0 calls", problems[0])
+        self.assertIn("processServerFrame() has 0 calls", problems[1])
 
     def test_flags_a_dynamic_reference(self):
         problems = check_sources(expected_sources(

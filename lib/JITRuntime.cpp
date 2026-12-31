@@ -29067,7 +29067,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_get_entry(uint64_t state_ptr, 
             "entry_type=%d\n",
             (void*)state, (const void*)(state ? state->l_tlist : nullptr),
             (long)index, (int)entry.getType());
-        fflush(stderr);
     }
     return toBits(entry);
 }

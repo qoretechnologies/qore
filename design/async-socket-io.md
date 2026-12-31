@@ -1213,8 +1213,11 @@ Therefore every such entry point takes a fast path when
 `qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()` holds: enqueue directly on
 the session, then
 
-- **on the I/O thread**: do nothing further — the surrounding `continuePoll()` cycle flushes to
-  the wire after action dispatch, and the controller cannot be woken from its own I/O thread;
+- **on the I/O thread**: queue a wake of the socket and return if the call can concern the socket of another operation
+  than the one whose step runs, as the end of a stream or a session can (a cancel, a reset, a cleanup, a GOAWAY): the
+  socket's own thread, which can be another I/O thread, sends the frame in its next round, and nothing waits.  Data
+  frames and requests are submitted by the operation of the socket itself or wake the controller themselves: the
+  surrounding `continuePoll()` cycle flushes them to the wire after action dispatch;
 - **in a continuePoll worker**: wake the controller and return.  The worker does **not** own the
   socket, so it must not call `sendPendingData()`; the next controller cycle flushes, because both
   `SocketHttp2ClientMultiplexPollOperation::continuePoll()` and the server-side HTTP/2 poll

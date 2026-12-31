@@ -86,6 +86,7 @@ class AwsTest inherits QUnit::Test {
     constructor() : Test("AwsTest", "1.0") {
         addTestCase("Aws.com REST", \AwsRestClientRestTests());
         addTestCase("negative tests", \negativeTest());
+        addTestCase("a URL with a login is refused before a connection", \urlLoginTest());
         addTestCase("connection tests", \connectionTest());
         addTestCase("env-var credential fallback", \envVarCredentialTest());
         addTestCase("STS XML response parse", \stsParseTest());
@@ -119,10 +120,10 @@ class AwsTest inherits QUnit::Test {
         m_http = new HttpServer(http_opts);
         m_http.setHandler("/api/v1/actionsteps", "/api/v1/actionsteps",
                         MimeTypeJson, new FakeAwsRestHandler(MimeTypeJson, VALUE_JSON.input));
-        port = m_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = m_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         try {
-            client = new AwsRestClient({"url": "http://localhost:" + port} + FakeAwsOptions);
+            client = new AwsRestClient({"url": "http://127.0.0.1:" + port} + FakeAwsOptions);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "RESTCLIENT-ERROR") {
                 printf("no REST client: %s: %s", ex.err, ex.desc);
@@ -443,10 +444,10 @@ class AwsTest inherits QUnit::Test {
             delete srv;
         }
         srv.setDefaultHandler("capture", new WireCaptureHandler(captured));
-        int wport = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int wport = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         srv.waitForAsyncIo();
 
-        string base_url = sprintf("http://localhost:%d", wport);
+        string base_url = sprintf("http://127.0.0.1:%d", wport);
         hash<auto> common_opts = {
             "url": base_url,
             "aws_keyid": FakeAwsOptions.aws_keyid,
@@ -651,10 +652,10 @@ class AwsTest inherits QUnit::Test {
             delete srv;
         }
         srv.setDefaultHandler("capture", new WireCaptureHandler(captured));
-        int sport = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int sport = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         srv.waitForAsyncIo();
 
-        string base_url = sprintf("http://localhost:%d", sport);
+        string base_url = sprintf("http://127.0.0.1:%d", sport);
         hash<auto> s3_opts = {
             "url": base_url,
             "aws_keyid": FakeAwsOptions.aws_keyid,
@@ -755,7 +756,7 @@ class AwsTest inherits QUnit::Test {
             }
             string u_canon_query = rebuildCanonicalQueryFromWire(unenc_url.substr(base_url.size()),
                 "X-Amz-Signature");
-            assertEq(compute_s3_sig("GET", "/b/my file.txt", u_canon_query, sprintf("localhost:%d", sport), u_date),
+            assertEq(compute_s3_sig("GET", "/b/my file.txt", u_canon_query, sprintf("127.0.0.1:%d", sport), u_date),
                 u_sig, client_info.name + ": unencoded S3 path is signed verbatim (not double-encoded)");
             assertThrows("URL-ENCODING-ERROR", \hc.get(), unenc_url.substr(base_url.size()));
         }
@@ -802,10 +803,10 @@ class AwsTest inherits QUnit::Test {
             delete srv;
         }
         srv.setDefaultHandler("capture", new WireCaptureHandler(captured));
-        int uport = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int uport = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         srv.waitForAsyncIo();
 
-        string base_url = sprintf("http://localhost:%d", uport);
+        string base_url = sprintf("http://127.0.0.1:%d", uport);
         hash<auto> opts = {
             "url": base_url,
             "aws_keyid": FakeAwsOptions.aws_keyid,
@@ -933,13 +934,72 @@ class AwsTest inherits QUnit::Test {
             testSkip("no client support");
         }
 
-        assertThrows("AWSRESTCLIENT-ERROR", sub () {new AwsRestClient({"url": "http://localhost:" + port});});
-        AwsRestClient new_client({"url": "http://localhost:" + port} + FakeAwsOptions);
+        assertThrows("AWSRESTCLIENT-ERROR", sub () {new AwsRestClient({"url": "http://127.0.0.1:" + port});});
+        AwsRestClient new_client({"url": "http://127.0.0.1:" + port} + FakeAwsOptions);
         assertThrows("REST-RESPONSE-ERROR", \new_client.get(), "/api_json");
     }
 
+    #! The URL is checked before the client connects
+    urlLoginTest() {
+        # each login with the part of it that the error does not show: a user name with a password is no secret
+        hash<string, string> logins = {
+            "user-7319:pw-5520@": "pw-5520",
+            "token-7319@": "token-7319",
+        };
+        foreach string login in (keys logins) {
+            # nothing listens on this port, and no other process can get it: a client that connects gets that error
+            Socket bound();
+            bound.bindINET("127.0.0.1", "0", True);
+            *hash<ExceptionInfo> ex = getLoginError(login, bound.getSocketInfo(False).port);
+            assertEq("AWSRESTCLIENT-ERROR", ex.err, "the error for a server that cannot be reached");
+            assertEq(-1, ex.desc.find(logins{login}), "the secret is masked");
+            assertGe(0, ex.desc.find("<masked>"), "the URL is shown without it");
+
+            # another process can connect to the port by chance, but not each time
+            int count = 1;
+            for (int i = 0; count && i < 3; ++i) {
+                count = countConnections(sub (int listen_port) {
+                    assertEq("AWSRESTCLIENT-ERROR", getLoginError(login, listen_port).err);
+                });
+            }
+            assertEq(0, count, "connections with a login in the URL");
+        }
+        # the same client connects with a URL that has none
+        assertGe(1, countConnections(sub (int listen_port) {
+            new AwsRestClient({"url": "http://127.0.0.1:" + listen_port} + FakeAwsOptions);
+        }), "connections without a login in the URL");
+    }
+
+    #! Creates a client for a URL with a login, and returns the error
+    private *hash<ExceptionInfo> getLoginError(string login, int server_port) {
+        try {
+            new AwsRestClient({"url": sprintf("http://%s127.0.0.1:%d", login, server_port)} + FakeAwsOptions);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Returns the number of connections made to a listener while the code runs
+    /** The connections are accepted in their order, up to one that is made here at the end
+    */
+    private int countConnections(code c) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        int listen_port = listener.getSocketInfo(False).port;
+        c(listen_port);
+        Socket last();
+        last.connectINET("127.0.0.1", listen_port, 10s);
+        int last_port = last.getSocketInfo(False).port;
+        int count = 0;
+        while (listener.accept(10s).getPeerInfo(False).port != last_port) {
+            ++count;
+        }
+        return count;
+    }
+
     connectionTest() {
-        string url = "http://localhost:" + port;
+        string url = "http://127.0.0.1:" + port;
         AwsRestConnection conn("test", "test", url, NOTHING, FakeAwsOptions);
         assertEq(True, conn instanceof AwsRestConnection);
 
@@ -988,7 +1048,7 @@ class AwsTest inherits QUnit::Test {
         unsetenv("AWS_DEFAULT_REGION");
         assertThrows("AWSRESTCLIENT-ERROR", sub () {
             new AwsRestClient({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "aws_service": "iam",
             });
         });
@@ -999,14 +1059,14 @@ class AwsTest inherits QUnit::Test {
         setenv("AWS_SESSION_TOKEN",     "envSESSION");
         setenv("AWS_REGION",            "us-east-1");
         AwsRestClient c = new AwsRestClient({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_service": "iam",
         });
         assertEq(True, c instanceof AwsRestClient);
 
         # explicit opts must win over env vars
         AwsRestClient c2 = new AwsRestClient({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIA-EXPLICIT",
             "aws_secret": "explicitSecret",
             "aws_region": "eu-west-1",
@@ -1018,7 +1078,7 @@ class AwsTest inherits QUnit::Test {
         unsetenv("AWS_REGION");
         setenv("AWS_DEFAULT_REGION", "ap-south-1");
         AwsRestClient c3 = new AwsRestClient({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_service": "iam",
         });
         assertEq(True, c3 instanceof AwsRestClient);
@@ -1068,7 +1128,7 @@ class AwsTest inherits QUnit::Test {
         FakeStsHandler sts_handler();
         sts_handler.child_client = True;
         sts_http.setDefaultHandler("sts", sts_handler);
-        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit delete sts_http;
 
         string script = get_script_dir() + "/assume-role-without-xml.q";
@@ -1077,7 +1137,7 @@ class AwsTest inherits QUnit::Test {
         *string module_dir = ENV.QORE_MODULE_DIR;
         string env = sprintf("QORE_MODULE_DIR=%s", shellQuote(qlib + (module_dir ? ":" + module_dir : "")));
         string cmd = sprintf("%s %s %s %s 2>&1", env, shellQuote(qore), shellQuote(script),
-            shellQuote("http://localhost:" + sts_port));
+            shellQuote("http://127.0.0.1:" + sts_port));
 
         int rc;
         string out = backquote(cmd, \rc);
@@ -1103,13 +1163,13 @@ class AwsTest inherits QUnit::Test {
         HttpServer sts_http(<HttpServerOptionInfo>{"logger": logger});
         FakeStsHandler sts_handler();
         sts_http.setDefaultHandler("sts", sts_handler);
-        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit delete sts_http;
         hash<auto> opts = {
             "aws_keyid": "AKIA-BASE",
             "aws_secret": "baseSecret",
             "aws_role_arn": "arn:aws:iam::123456789012:role/MyRole",
-            "aws_sts_endpoint": "http://localhost:" + sts_port,
+            "aws_sts_endpoint": "http://127.0.0.1:" + sts_port,
         };
 
         # a truncated reply: the xml module cannot parse it, and the regular expressions find no session token
@@ -1143,7 +1203,7 @@ class AwsTest inherits QUnit::Test {
         HttpServer sts_http(<HttpServerOptionInfo>{"logger": logger});
         FakeStsHandler sts_handler();
         sts_http.setDefaultHandler("sts", sts_handler);
-        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit delete sts_http;
 
         hash<auto> creds = AwsRestClientBase::assumeRole({
@@ -1153,7 +1213,7 @@ class AwsTest inherits QUnit::Test {
             "aws_role_arn": "arn:aws:iam::123456789012:role/MyRole",
             "aws_role_session_name": "test-session",
             "aws_external_id": "ext-id-42",
-            "aws_sts_endpoint": "http://localhost:" + sts_port,
+            "aws_sts_endpoint": "http://127.0.0.1:" + sts_port,
         });
         assertEq("FAKE-ASIA-KEY",   creds.aws_keyid);
         assertEq("fake-secret-456", creds.aws_secret);
@@ -1174,13 +1234,13 @@ class AwsTest inherits QUnit::Test {
         # the asynchronous client also assumes the role when it is created
         int requests = sts_handler.requests;
         AwsRestClientIo role_client_io({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIA-BASE",
             "aws_secret": "baseSecret",
             "aws_region": "us-east-1",
             "aws_service": "iam",
             "aws_role_arn": "arn:aws:iam::123456789012:role/MyRole",
-            "aws_sts_endpoint": "http://localhost:" + sts_port,
+            "aws_sts_endpoint": "http://127.0.0.1:" + sts_port,
         });
         assertEq(requests + 1, sts_handler.requests);
 
@@ -1192,7 +1252,7 @@ class AwsTest inherits QUnit::Test {
                 "aws_keyid": "AKIA-BASE",
                 "aws_secret": "baseSecret",
                 "aws_role_arn": "arn:aws:iam::123456789012:role/MyRole",
-                "aws_sts_endpoint": "http://localhost:" + sts_port,
+                "aws_sts_endpoint": "http://127.0.0.1:" + sts_port,
             });
         }
 
@@ -1200,13 +1260,13 @@ class AwsTest inherits QUnit::Test {
         # (no actual signed request is made in this test — we just verify the
         # client accepts the role-arn option without throwing)
         AwsRestClient role_client({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIA-BASE",
             "aws_secret": "baseSecret",
             "aws_region": "us-east-1",
             "aws_service": "iam",
             "aws_role_arn": "arn:aws:iam::123456789012:role/MyRole",
-            "aws_sts_endpoint": "http://localhost:" + sts_port,
+            "aws_sts_endpoint": "http://127.0.0.1:" + sts_port,
         });
         assertEq(True, role_client instanceof AwsRestClient);
     }
@@ -1270,7 +1330,7 @@ class AwsTest inherits QUnit::Test {
         HttpServer imds_http(<HttpServerOptionInfo>{"logger": logger});
         FakeImdsHandler imds_handler();
         imds_http.setDefaultHandler("imds", imds_handler);
-        int imds_port = imds_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int imds_port = imds_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit delete imds_http;
 
         # snapshot existing AWS env vars so the test sees a clean slate
@@ -1299,7 +1359,7 @@ class AwsTest inherits QUnit::Test {
 
         # direct invocation of the IMDS helper
         hash<auto> creds = AwsRestClientBase::getImdsCredentials({
-            "aws_imds_url": "http://localhost:" + imds_port,
+            "aws_imds_url": "http://127.0.0.1:" + imds_port,
         });
         assertEq("ASIA-IMDS-E2E", creds.aws_keyid);
         assertEq("imds-e2e-secret", creds.aws_secret);
@@ -1315,10 +1375,10 @@ class AwsTest inherits QUnit::Test {
 
         # constructor pulls IMDS automatically when no static creds are set
         AwsRestClient instance_client({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_region": "us-east-1",
             "aws_service": "iam",
-            "aws_imds_url": "http://localhost:" + imds_port,
+            "aws_imds_url": "http://127.0.0.1:" + imds_port,
         });
         assertEq(True, instance_client instanceof AwsRestClient);
     }
@@ -1340,7 +1400,7 @@ class AwsTest inherits QUnit::Test {
         int start = clock_get_monotonic_us();
         assertThrows("AWSRESTCLIENT-ERROR", sub () {
             new AwsRestClient({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "aws_imds_url": "http://192.0.2.1",
                 "aws_imds_timeout": 250,
             });
@@ -1366,7 +1426,7 @@ class AwsTest inherits QUnit::Test {
         # would otherwise time out
         assertThrows("AWSRESTCLIENT-ERROR", sub () {
             new AwsRestClient({
-                "url": "http://localhost:" + port,
+                "url": "http://127.0.0.1:" + port,
                 "aws_region": "us-east-1",
                 "aws_service": "iam",
                 "aws_imds_disabled": True,
@@ -1382,12 +1442,12 @@ class AwsTest inherits QUnit::Test {
     */
     s3ContentSha256Test() {
         HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
-        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit srv.stop();
         srv.setDefaultHandler("cap", new HeaderCaptureHandler());
 
         AwsRestClient rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIAEXAMPLE",
             "aws_secret": "secret",
             "aws_region": "us-east-1",
@@ -1416,7 +1476,7 @@ class AwsTest inherits QUnit::Test {
 
         # a non-S3 AWS service must be unaffected: the header is required by S3 only
         AwsRestClient other({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIAEXAMPLE",
             "aws_secret": "secret",
             "aws_region": "us-east-1",
@@ -1433,12 +1493,12 @@ class AwsTest inherits QUnit::Test {
     #! The I/O client must retain AWS credentials when copied and sign pre-serialized bodies
     ioRawCopyTest() {
         HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
-        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit srv.stop();
         srv.setDefaultHandler("cap", new HeaderCaptureHandler());
 
         AwsRestClientIo rest({
-            "url": "http://localhost:" + port,
+            "url": "http://127.0.0.1:" + port,
             "aws_keyid": "AKIAEXAMPLE",
             "aws_secret": "secret",
             "aws_region": "us-east-1",
@@ -1453,7 +1513,7 @@ class AwsTest inherits QUnit::Test {
         assertRegex("^AWS4-HMAC-SHA256 ", HeaderCaptureHandler::last_hdr.authorization,
             "the raw request carries a SigV4 authorization header");
 
-        AwsRestClientIo copy = cast<AwsRestClientIo>(rest.copyWithUrl("http://localhost:" + port));
+        AwsRestClientIo copy = cast<AwsRestClientIo>(rest.copyWithUrl("http://127.0.0.1:" + port));
         remove HeaderCaptureHandler::last_hdr;
         response = copy.restDoRawRequest("POST", "/copied-raw", "{}",
             {"Content-Type": "application/json"});

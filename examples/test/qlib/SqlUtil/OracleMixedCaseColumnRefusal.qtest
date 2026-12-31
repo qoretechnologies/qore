@@ -130,6 +130,7 @@ public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
         addTestCase("Naming a quoted mixed-case column raises COLUMN-ERROR in every operation", \quotedColumnRefusedTest());
         addTestCase("Quoted lowercase column raises COLUMN-ERROR when named", \quotedLowercaseRefusedTest());
         addTestCase("Ordinary column wins over same-folded quoted column in both orders", \ordinaryWinsOverSameFoldedQuotedTest());
+        addTestCase("A reserved word names the column that is stored with this name", \reservedWordTest());
         set_return_value(main());
     }
 
@@ -267,6 +268,61 @@ public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
             assertRegex("select id, fee from .* where fee = %v", sel);
             t.insert({"id": 1, "fee": 5});
             assertRegex("insert into .* \\(id,fee\\)", ds.getLastExecSql());
+        }
+    }
+
+    reservedWordTest() {
+        list<auto> args;
+        # this module quotes a reserved word with its case as given: the column that it creates is in lower case
+        {
+            MockOracleColDatasource ds({"NOTES": ("ID", "comment")});
+            OracleTable t(ds, "notes");
+            assertEq(("id", "comment"), t.describe().keys());
+            assertRegex("^select id, \"comment\" from .* where \"comment\" = %v order by \"comment\"",
+                t.getSelectSql({"columns": ("id", "comment"), "where": {"comment": 1}, "orderby": ("comment",)},
+                    \args));
+            assertRegex("set \"comment\" = %v where id = %v", t.getUpdateSql({"comment": 5}, {"id": 1}).sql);
+            t.insert({"id": 1, "comment": 5});
+            assertRegex("insert into .* \\(id,\"comment\"\\)", ds.getLastExecSql());
+            assertRegex("\\(\"comment\"\\)", t.getAddIndexSql("idx_comment", False, ("comment",)));
+            # the name in another case would not be found
+            assertThrows("COLUMN-ERROR", "\"comment\" is named with a reserved word.*in lower case", sub () {
+                t.getUpdateSql({"COMMENT": 5}, {"id": 1});
+            });
+        }
+        # with a column in upper case beside it, the one that the SQL names is described, in both orders
+        hash<auto> lower = {"name": "comment", "type": "VARCHAR2", "len": 7, "prec": NOTHING, "scale": NOTHING};
+        foreach list<auto> cols in ((("ID", lower, "COMMENT"), ("ID", "COMMENT", lower))) {
+            MockOracleColDatasource ds({"NOTES": cols});
+            OracleTable t(ds, "notes");
+            Columns desc = t.describe();
+            assertEq(("id", "comment"), desc.keys());
+            assertEq("varchar2", desc.comment.native_type);
+            assertRegex("^select \"comment\" from ", t.getSelectSql({"columns": ("comment",)}, \args));
+        }
+        # only a column in another case: the SQL would not find it
+        foreach string col in ("COMMENT", "Comment") {
+            MockOracleColDatasource ds({"NOTES": ("ID", col)});
+            OracleTable t(ds, "notes");
+            assertEq(("id", "comment"), t.describe().keys());
+            hash<ExceptionInfo> ex;
+            try {
+                t.getSelectSql({"columns": ("id", "comment")}, \args);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("COLUMN-ERROR", ex.err, col);
+            assertEq("QUOTED-MIXED-CASE", ex.arg, col);
+            assertRegex(sprintf("column \"%s\" is named with a reserved word.*\"native_case\" option", col), ex.desc);
+            # the other columns can be used
+            assertRegex("^select id from ", t.getSelectSql({"columns": ("id",)}, \args));
+        }
+        # with native_case each name is the stored one
+        foreach string col in ("COMMENT", "Comment", "comment") {
+            MockOracleColDatasource ds({"NOTES": ("ID", col)});
+            OracleTable t(ds, "NOTES", {"native_case": True});
+            assertEq(("ID", col), t.describe().keys());
+            assertRegex(sprintf("^select \"%s\" from ", col), t.getSelectSql({"columns": (col,)}, \args));
         }
     }
 }

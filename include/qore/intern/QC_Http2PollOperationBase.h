@@ -50,6 +50,7 @@
 class Queue;
 class QoreEventNotifier;
 class WebSocketStreamFrameState;
+class Http2SentResponses;
 class Http2Session;
 
 //! C++ private data for Http2PollOperationBase
@@ -497,9 +498,14 @@ public:
         @param stream_id the HTTP/2 stream ID
         @param xsink exception sink
     */
-    DLLLOCAL void watchResponseSend(int32_t stream_id, ExceptionSink* xsink) {
-        qore_socket_object_private(sock).watchHttp2ResponseSend(stream_id, xsink);
-    }
+    DLLLOCAL void watchResponseSend(int32_t stream_id, ExceptionSink* xsink);
+
+    //! Returns true if the watched response on the stream has been sent, and forgets the stream
+    /** Works also after the connection has been closed.
+
+        @param stream_id the HTTP/2 stream ID
+    */
+    DLLLOCAL bool takeResponseSent(int32_t stream_id);
 
     //! Drains all registered stream queues after a read poll cycle
     /** Reads all available data from each registered stream's per-stream buffer
@@ -680,6 +686,9 @@ private:
 
     //! Transmission results of watched responses taken from the session — I/O-thread-only
     std::vector<std::pair<int32_t, bool>> response_send_results;
+
+    //! The watched responses that have been sent, shared with the session; set under op_lock
+    std::shared_ptr<Http2SentResponses> sent_responses;
 
     //! Takes the transmission results of watched responses from the session (continuePoll(), under op_lock)
     DLLLOCAL void collectResponseSendResults();

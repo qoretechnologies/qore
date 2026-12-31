@@ -24,7 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 2.0
-%requires(reexport) DebugUtil
+%requires(reexport) DebugUtil >= 0.4.1
 %requires DebugCmdLine
 %requires Util
 %requires json
@@ -35,7 +35,7 @@
 %allow-weak-references
 
 module VscDebugAdapter {
-    version = "0.4.2";
+    version = "0.4.3";
     desc = "Implements Visual Studio Code Debug Adapter protocol";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,9 @@ module VscDebugAdapter {
       stops when it runs again; with \c stopAllThreads \c false, a breakpoint or a pause stops only the thread that
       reaches it
     - the client is not notified when another debugger client changes a breakpoint
+
+    @subsection vda_v0_4_3 VscDebugAdapter v0.4.3
+    - stdout and stderr are always restored at the end of the capture of the output of programs
 
     @subsection vda_v0_4_2 VscDebugAdapter v0.4.2
     - the exception that ends a launched program is sent to the IDE before the end of the session
@@ -466,7 +469,7 @@ vda.run();
             # a pipe's output before a flush mark has been queued; see sendVscEventAfterOutput()
             sub (string category) {
                 pushEvent({"type": "vsc_output_mark"});
-            });
+            }, False, self);
         try {
             if (!capture.start()) {
                 return False;
@@ -494,9 +497,11 @@ vda.run();
         if (!m_outputCapture) {
             return;
         }
+        on_exit {
+            m_out = stdout;
+            remove m_outputCapture;
+        }
         m_outputCapture.stop();
-        m_out = stdout;
-        remove m_outputCapture;
     }
 
     #! Sends an event to the IDE after all output that programs have written

@@ -25,6 +25,11 @@
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! describes a data type based on a hash
+/** @note If the element type is a @ref hashdecl "hashdecl" that only the caller's code declares, or one that has the
+    name of another hashdecl that this module knows, the %Qore type is an untyped list, so isAssignableFrom() is
+    @ref True for a list of any elements; the elements are checked with the value in
+    @ref DataProvider::ListDataType::acceptsValue() "acceptsValue()"
+*/
 public class ListDataType inherits QoreDataType {
     private {
         #! element type
@@ -58,7 +63,9 @@ public class ListDataType inherits QoreDataType {
             *hash<auto> tags, *list<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags,
                 default_value, attr) {
-        if (!name || !element_type.getValueType()) {
+        # a name that was given stays
+        if (!attr.name && (!name || !element_type.getValueType()
+                || Priv::has_no_list_type(type, element_type.getValueType()))) {
             name = sprintf("%slist<%s>", or_nothing ? "*" : "", element_type.getName());
         }
         self.element_type = element_type;
@@ -71,7 +78,7 @@ public class ListDataType inherits QoreDataType {
     constructor(Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags, default_value, attr) {
-        if (!name) {
+        if (!attr.name && (!name || Priv::has_no_list_type(type, element_type))) {
             name = sprintf("%slist<%s>", or_nothing ? "*" : "", element_type.getName());
         }
         self.element_type = Priv::get_data_type(element_type);
@@ -92,7 +99,7 @@ public class ListDataType inherits QoreDataType {
     #! creates the object
     constructor(string name, Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
-            : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags) {
+            : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags, default_value, attr) {
         self.name = name;
         self.element_type = Priv::get_data_type(element_type);
     }
@@ -254,7 +261,10 @@ public class ListDataType inherits QoreDataType {
             accept_type_hash_simple -= "null";
         }
         if (generated_name && !keep_name) {
-            name = qore_type_name ? type.getName() : getListTypeName(element_type);
+            *Type qtype = element_type.getValueType();
+            name = qore_type_name && !(qtype && Priv::has_no_list_type(type, qtype))
+                ? type.getName()
+                : getListTypeName(element_type);
             if (generated_display_name) {
                 display_name = AbstractDataField::getDisplayName(name);
             }
@@ -287,8 +297,12 @@ public class ListDataType inherits QoreDataType {
     }
 
     #! Returns the underlying %Qore type for this type
+    /** The name of a @ref hashdecl "hashdecl" that only the caller's code declares names no type here, or another one:
+        the type is then an untyped list, and the element type checks the elements
+    */
     private Type getQoreType(Type element_type, bool or_nothing) {
-        return new Type(sprintf("%slist<%s>", or_nothing ? "*" : "", element_type.getName()));
+        return Priv::get_list_type(sprintf("%slist<%s>", or_nothing ? "*" : "", element_type.getName()), element_type,
+            or_nothing ? AutoListOrNothingType : AutoListType);
     }
 
     #! Returns the underlying %Qore type for this type
@@ -308,5 +322,68 @@ public class ListDataType inherits QoreDataType {
     private freezeImpl() {
         element_type.freeze();
     }
+}
+}
+
+namespace Priv {
+#! Returns the %Qore type of a list
+/** @param name the name of the list type
+    @param element_type the type of the elements
+    @param untyped the type to return if there is no list type for the elements; see find_list_type()
+
+    @throw UNKNOWN-TYPE see find_list_type()
+*/
+Type sub get_list_type(string name, Type element_type, Type untyped) {
+    return find_list_type(name, element_type) ?? untyped;
+}
+
+#! Returns @ref True if the list type is untyped because there is no list type for the elements; see find_list_type()
+bool sub has_no_list_type(Type list_type, Type element_type) {
+    return list_type.getName() =~ /^\*?(soft)?list<auto>$/
+        && !find_list_type(sprintf("list<%s>", element_type.getName()), element_type);
+}
+
+#! Returns the %Qore type of a list by its name
+/** @param name the name of the list type
+    @param element_type the type of the elements
+
+    @return the list type; @ref nothing if the name of the element type names no type in this module, or another type
+    than the one given, as a @ref hashdecl "hashdecl" of the caller's code can have the name of one of this module
+
+    @throw UNKNOWN-TYPE the name of the list type cannot be used, although the name of the element type can, for example
+    because it is too long or nested too deeply; if the name of the element type names no type here, these limits are
+    not checked for the name of the list type
+*/
+*Type sub find_list_type(string name, Type element_type) {
+    try {
+        Type rv(name);
+        if (*Type found = rv.getElementType()) {
+            # a variable that always has a type; see assign_type_value()
+            Type named = found;
+            # types with different names are no other types of the same name: "any" is "auto" in the list type
+            if (!named.isEqual(element_type) && named.getName() == element_type.getName()) {
+                return;
+            }
+        }
+        return rv;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "UNKNOWN-TYPE" && !is_type_name(element_type.getName())) {
+            return;
+        }
+        rethrow;
+    }
+}
+
+#! Returns @ref True if the name names a type in this module
+bool sub is_type_name(string name) {
+    try {
+        new Type(name);
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "UNKNOWN-TYPE") {
+            rethrow;
+        }
+    }
+    return False;
 }
 }

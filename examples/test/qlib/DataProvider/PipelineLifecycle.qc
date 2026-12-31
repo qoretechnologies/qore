@@ -74,6 +74,13 @@ class PipelineLifecycleBase inherits QUnit::Test {
             "late-submit-window": "late-submit-window: the late submission was processed in 1 iteration\n",
             "hold-released": "run 0: processed 3 and 3; debug log called: True; destroyed: True\n"
                 "run 1: processed 3 and 3; debug log called: True; destroyed: True\n",
+            "destructor-call": "waitDone(): returned; destroyed in the queue thread: True\n"
+                "abort(): returned; destroyed in the queue thread: True\n",
+            "self-submit": "ending, 1: waitDone(): returned; submit(): PIPELINE-SUBMISSION-ABORTED; records: [1, 3]\n"
+                "ended, 1: waitDone(): THREAD-CANCELLED; submit(): PIPELINE-SUBMISSION-ABORTED; records: [1, 3]\n"
+                "ending, 2: waitDone(): returned; submit(): PIPELINE-SUBMISSION-ABORTED; records: [1, 1, 3, 3]\n"
+                "ended, 2: waitDone(): THREAD-CANCELLED; submit(): PIPELINE-SUBMISSION-ABORTED; "
+                    "records: [1, 1, 3, 3]\n",
             "sync-iterator": "submitData(): records: [1, 2, 3] record_count: 3\n"
                 "submit(record iterator): records: [{a: 1}, {a: 2}] record_count: 2 threads: 1\n",
             "sync-count": "submit(2): PIPELINE-SUBMISSION-ABORTED\n"
@@ -108,6 +115,10 @@ class PipelineLifecycleBase inherits QUnit::Test {
         addPartCase(9, "the queue threads release the pipeline when they end with the run", \testHoldReleased());
         addPartCase(2, "waiters return when another thread aborts the run", \testRace(), "race-abort");
         addPartCase(3, "waiters return when another thread ends the run", \testRace(), "race-waitdone");
+        addPartCase(3, "the destructor of a processor ends the run of a pipeline that a queue thread destroys",
+            \testDestructorCall());
+        addPartCase(9, "a processor's submission to its own pipeline is refused when the run is ending or has ended",
+            \testSelfSubmit());
         addPartCase(4, "runs of a fan-out pipeline that flushes end when several threads end them", \testRace(),
             "race-flush");
         addPartCase(4, "a run ends when it stops a queue whose thread has released the lock after its flush",
@@ -139,6 +150,18 @@ class PipelineLifecycleBase inherits QUnit::Test {
     #! the end of the run stops queue 0 while its thread has released the lock after its flush (debug-only hooks)
     testFlushWindow() {
         runCase("flush-window");
+    }
+
+    #! a queue thread that destroys the pipeline, whose processor then ends the run, does not wait for its own end
+    #! (debug-only hooks)
+    testDestructorCall() {
+        runCase("destructor-call");
+    }
+
+    #! a processor that submits data to its own pipeline while the run ends, or once it has ended, does not wait for its
+    #! own end (debug-only functions)
+    testSelfSubmit() {
+        runCase("self-submit");
     }
 
     #! qore#8488: a submission that waited for the full queue 0 while the run ended, and got the lock again only once

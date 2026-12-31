@@ -18,7 +18,7 @@
 
 %exec-class ExitBlockStackPart1
 
-#! runs part 1 of 5 of the cases of ExitBlockStackBase: the programs in the ast and ir modes
+#! runs part 1 of 6 of the cases of ExitBlockStackBase: the programs in the ast and ir modes
 class ExitBlockStackPart1 inherits ExitBlockStackBase {
     constructor() : ExitBlockStackBase("ExitBlockStackPart1", 1) {
     }

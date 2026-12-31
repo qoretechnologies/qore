@@ -40,6 +40,9 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "desc": "The location of the CSV file to profile, for example `file:///data/orders.csv` or an "
                     "`sftp://` location; conflicts with `data`",
                 "example_value": "file:///data/po-confirmations.csv",
+                "attr": {
+                    "exclusive_with": ("data",),
+                },
             },
             "data": {
                 "display_name": "CSV data",
@@ -47,6 +50,9 @@ public class CsvProfileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*data",
                 "desc": "The CSV content to profile, as text or bytes; conflicts with `path`",
                 "example_value": "PO,SKU,Qty\nPO-1001,A-100,5\n",
+                "attr": {
+                    "exclusive_with": ("path",),
+                },
             },
             "separator": {
                 "display_name": "Separator",

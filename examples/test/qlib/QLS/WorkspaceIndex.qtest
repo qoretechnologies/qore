@@ -1097,7 +1097,7 @@ class WorkspaceIndexTest inherits QUnit::Test {
         string root = makeHierarchyWorkspace();
         QLS::QLSServer server = startServer(root);
         string text = "int sub add_numbers2(int a) {\n    return a;\n}\n";
-        string uri = openDoc(server, root + "/main.q", text);
+        string uri = openDoc(server, root + "/lib/defs.ql", text);
         # make a function in the open file that is called from a closed file
         WorkspaceIndexTest::writeFile(root + "/lib/caller.ql", "int sub caller() {\n    return add_numbers2(1);\n}\n");
         notify(server, "workspace/didChangeWatchedFiles", {

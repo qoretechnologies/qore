@@ -6137,6 +6137,9 @@ public:
     */
     DLLLOCAL void addMortalParts(const QoreTypeInfo* ti);
 
+    //! References the mortal declarations across all parts of every type in \a types under one type lock
+    DLLLOCAL void addMortalParts(const QoreTypeInfo* const* types, size_t count);
+
     //! Returns true if the type is built on a mortal declaration, as addMortalParts() finds them, or is a mortal
     //! derived type; takes no lock and no reference
     /** The caller keeps the declarations that the type names

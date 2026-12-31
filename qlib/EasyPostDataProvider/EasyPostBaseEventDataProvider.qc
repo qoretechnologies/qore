@@ -165,6 +165,10 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
 
         notifyObservers(event_type, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_WEBHOOK;
+    }
 }
 
 #! Registers and deletes the webhook of a trigger at EasyPost

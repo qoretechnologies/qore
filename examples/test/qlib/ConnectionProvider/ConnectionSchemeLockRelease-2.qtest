@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%include ConnectionSchemeLockRelease.qc
+
+%exec-class ConnectionSchemeLockReleasePart2
+
+#! runs part 2 of 2 of the cases of ConnectionSchemeLockReleaseBase: reads of the whole registry, and all others
+class ConnectionSchemeLockReleasePart2 inherits ConnectionSchemeLockReleaseBase {
+    constructor() : ConnectionSchemeLockReleaseBase("ConnectionSchemeLockReleasePart2", 2) {
+    }
+}

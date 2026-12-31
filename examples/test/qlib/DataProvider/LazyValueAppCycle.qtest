@@ -413,11 +413,12 @@ class LazyValueAppCycleTest inherits QUnit::Test {
         });
         int worker_tid = worker_tids.get(Deadline);
         assertTrue(dbg_lazy_shared_wait_waiting(worker_tid, Deadline), "the worker waits for the value");
-        # S needs a worker now: the only one waits for S, so its wait is refused instead of a deadlock
+        # S needs a worker now: the only one waits for S, so a thread started for the job runs it (qore#10132)
         go.dec();
         hash<string, auto> r = LazyValueAppCycleTest::collect(results, 2);
-        assertEq("SHARED-INIT-CYCLE", r.s);
-        # the worker built the value then, and ran the registrations
+        # S reads the value with the getter of its own module, which registered the value
+        assertEq("private", r.s);
+        # the worker got the value that S built, and ran the registration
         assertEq(("read",), r.r);
         assertEq("private", read_value());
         assertEq(("needed",), map $1.action, DataProviderActionCatalog::getActions(needed, False));

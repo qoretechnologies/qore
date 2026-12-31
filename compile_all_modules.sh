@@ -44,6 +44,7 @@ MODULES=(
     "qlib/Diff.qm Diff"
     "qlib/Logger.qm Logger"
     "qlib/Mime.qm Mime"
+    "qlib/PropertyGen.qm PropertyGen"
     "qlib/QUnit.qm QUnit"
     "qlib/TextWrap.qm TextWrap"
     "qlib/CommandLineValues.qm CommandLineValues"

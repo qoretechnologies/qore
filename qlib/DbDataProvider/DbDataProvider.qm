@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.76
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -601,6 +601,11 @@ while (*hash<auto> block = search.getValue()) {
     transaction.
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_26 DbDataProvider v2.26
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client" for each data provider of the module
+    - a deserialized datasource connection takes only the members that its own class declares from the serialized data
 
     @subsection dbdataprovider_v2_25 DbDataProvider v2.25
     - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a

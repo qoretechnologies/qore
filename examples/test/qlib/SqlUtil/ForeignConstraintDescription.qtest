@@ -16,6 +16,9 @@
 %requires Sqlite3SqlUtil
 %requires XdbcFirebirdSqlUtilBase
 
+%try-module oracle
+%define NoOracle
+%endtry
 %try-module sqlite3
 %define NoSqlite3
 %endtry
@@ -634,6 +637,10 @@ class ForeignConstraintDescriptionTest inherits QUnit::Test {
     }
 
     private oracleMockTest() {
+%ifdef NoOracle
+        # OracleTable reads the catalog through the driver's module, also with a mock datasource
+        testSkip("oracle module unavailable");
+%endif
         # Test both native_case = False and native_case = True, plus hidden cross-schema referenced key
         code make_ds = MockCatalogDatasource sub () {
             return new MockCatalogDatasource("oracle", "23.0",

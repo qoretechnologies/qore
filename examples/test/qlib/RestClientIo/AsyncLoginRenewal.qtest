@@ -284,6 +284,59 @@ class ThenOperation inherits AbstractPollOperation {
     }
 }
 
+#! An operation that ends in its first step, as one can whose answer arrives at once
+class FirstStepOperation inherits AbstractPollOperation {
+    private {
+        AbstractPollOperation op;
+    }
+
+    constructor(AbstractPollOperation op) {
+        self.op = op;
+    }
+
+    string getGoal() {
+        return op.getGoal();
+    }
+
+    string getState() {
+        return op.getState();
+    }
+
+    bool goalReached() {
+        return op.goalReached();
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+    }
+
+    auto getOutput() {
+        return op.getOutput();
+    }
+}
+
+#! A client whose token requests end in their first step
+class FirstStepClient inherits RestClient::RestClient {
+    public {
+        static int started = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    AbstractPollOperation startPollSendRecv(string method, *string path, *data body, *hash<auto> hdr,
+            *softbool stream) {
+        ++started;
+        return new FirstStepOperation(RestClient::RestClient::startPollSendRecv(method, path, body, hdr));
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new FirstStepClient(opts);
+    }
+}
+
 #! A client that takes every refused response as one that a new login can answer
 class EagerClient inherits RestClientIo::RestClientIo {
     public {
@@ -306,6 +359,25 @@ class EagerClient inherits RestClientIo::RestClientIo {
     private refreshTokenForRequest(*hash<auto> hdr) {
         renewals.next();
         RestClientIo::refreshTokenForRequest(hdr);
+    }
+}
+
+#! A client that is deleted while an asynchronous request asks it if its login can be renewed
+class DeletedClient inherits RestClientIo::RestClientIo {
+    public {
+        Counter asked(1);
+        Counter deleted(1);
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        Counter gone = deleted;
+        asked.dec();
+        gone.waitForZero(60s);
+        # a deleted object is passed as no value
+        return SandboxManager::isFromRestrictedProgram(self);
     }
 }
 
@@ -448,6 +520,7 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             addTestCase("a client that is deleted while it renews its login, time limit " + limit, \deleteTest(),
                 limit);
         }
+        addTestCase("a client that is deleted while a request uses it", \deleteInUseTest());
         addTestCase("requests that wait do not wait for the update_options callback", \callbackTest());
         addTestCase("a login is reported when another thread renews it right after that", \nextRenewalTest());
         foreach string how in (("refused", "structured", "raised", "other", "repeated")) {
@@ -473,6 +546,7 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a subclass signs the request for the target of a redirect", \signedRedirectTest());
         addTestCase("the renewal of a shared login is reported to code that may not control threads",
             \sharedThreadRightsTest());
+        addTestCase("the renewal of a shared login ends in its first step", \firstStepTest());
         addTestCase("a callback that may not control threads is set while a poll operation renews the login",
             \lateCallbackTest());
         addTestCase("a new callback gets the logins that come while the old one runs", \replacedCallbackTest());
@@ -483,17 +557,17 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a borrower and the owner set token URLs in turn", \borrowedTurnsTest());
         addTestCase("a borrower sets another token URL and the one before", \borrowedOptionTest(),
             ({"oauth2_token_url": "http://127.0.0.1:1/token"}, True));
-        foreach list<auto> args in ((("before", True), ("before", False), ("after", True))) {
-            addTestCase(sprintf("code that was lent the client sets a token URL %s it is read%s", args[0],
-                args[1] ? "" : ", after a token"), \borrowedUrlTest(), args);
+        foreach list<auto> args in ((("before", True), ("before", False), ("after", True), ("before", True, True))) {
+            addTestCase(sprintf("code that was lent the client sets a token URL %s it is read%s%s", args[0],
+                args[1] ? "" : ", after a token", args[2] ? ", with a call reference that a module calls" : ""),
+                \borrowedUrlTest(), args);
         }
         addTestCase("the methods of the module take only its own calls", \accessTest());
         set_return_value(main());
     }
 
-    private static RestClientIo::RestClientIo getClient(string url, *hash<auto> opts,
-            string cls = "RestClientIo::RestClientIo") {
-        hash<auto> all = {
+    private static hash<auto> getOptions(string url) {
+        return {} + {
             "url": url,
             "data": "json",
             "oauth2_client_id": "client",
@@ -506,7 +580,11 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             "oauth2_redirect_url": url + "/redirect",
             "skip_login": True,
         };
-        return create_object(cls, all + opts);
+    }
+
+    private static RestClientIo::RestClientIo getClient(string url, *hash<auto> opts,
+            string cls = "RestClientIo::RestClientIo") {
+        return create_object(cls, getOptions(url) + opts);
     }
 
     private run(TokenServer server, code test, string node = "127.0.0.1") {
@@ -799,7 +877,8 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             RestClientIo::RestClientIo client = getClient(url, {"timeout": 1500});
             # the request ends with its own time limit, which includes the renewal
             assertEq("HTTPCLIENT-TIMEOUT", getResult(client.restGetAsync("/api")).err);
-            # the refresh token was not used up: the next request renews
+            # the refresh token was not used up: the next request renews; it is not to depend on the load of the host
+            client.setTimeout(60s);
             assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
         });
         assertEq(("refresh-0", "refresh-0"), server.getTokenRequests());
@@ -925,6 +1004,30 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             }
         });
         assertEq(1, server.getTokenRequests().size());
+    }
+
+    #! The caller gets the reason, and not the error that the deleted client causes in the request
+    deleteInUseTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            *DeletedClient client = cast<DeletedClient>(getClient(url, NOTHING, "DeletedClient"));
+            Counter deleted = client.deleted;
+            RestClientIo::RestFuture f = client.restGetAsync("/api");
+            assertEq(0, client.asked.waitForZero(30s));
+            delete client;
+            deleted.dec();
+            hash<ExceptionInfo> ex;
+            try {
+                f.get(30s);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("OBJECT-ALREADY-DELETED", ex.err);
+            # with the name of the error code of the first error, and nothing else of it
+            assertRegex("REST client was deleted before the request was completed \\(first error: [A-Z][A-Z0-9-]+\\)$",
+                ex.desc);
+        });
+        assertEq(0, server.getTokenRequests().size());
     }
 
     callbackTest() {
@@ -1297,6 +1400,41 @@ hash<auto> sub request(hash<auto> opts, bool async, string code) {
         });
     }
 
+    #! The callback runs in a thread of the controller also if the request ends in its first step
+    /** It is no thread for tasks: a task that waits for the renewal could keep the last one of them busy
+    */
+    firstStepTest() {
+        TokenServer server();
+        run(server, sub (string url) {
+            foreach bool fail in ((False, True)) {
+                server.reset();
+                server.on_token = bool sub (int n) { return fail; };
+                list<hash<auto>> calls = ();
+                AbstractRestClient a = new FirstStepClient(getOptions(url) + {
+                    "update_options": sub (hash<auto> opts) {
+                        calls += {} + {"tid": gettid(), "task": AsyncIoController::onTaskWorker()};
+                    },
+                });
+                # the two share the login
+                AbstractRestClient other = a.copyWithUrl(url);
+                on_exit delete other;
+                FirstStepClient::started = 0;
+                AbstractPollOperation op = a.startOAuth2PollRefreshToken();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                assertEq(fail ? 400 : 200, op.getOutput().code);
+                assertEq(1, FirstStepClient::started);
+                assertEq(("refresh-0",), server.getTokenRequests());
+                assertEq(fail ? 0 : 1, calls.size());
+                if (!fail) {
+                    assertNeq(gettid(), calls[0].tid);
+                    assertFalse(calls[0].task);
+                }
+            }
+        });
+    }
+
     #! The renewal of a shared login is reported to the callback of its owner, whichever client makes it
     sharedThreadRightsTest() {
         TokenServer server();
@@ -1633,7 +1771,7 @@ sub set_opts(object client, hash<auto> opts) {
         });
     }
 
-    borrowedUrlTest(string when, bool first) {
+    borrowedUrlTest(string when, bool first, *bool by_module) {
         TokenServer server();
         TokenServer other();
         run(server, sub (string url) {
@@ -1647,7 +1785,27 @@ sub set_opts(object client, hash<auto> opts) {
                 sm.setNetworkDefaultPolicy(True);
                 p.setSandboxManager(sm);
                 p.parse("%modern
+%requires QUnit
 %requires RestClientIo
+class Caller inherits QUnit::Test {
+    constructor() : Test('caller', '1.0', ('-q',)) {
+    }
+
+    # the module calls the reference, and reports with an exception that the call raised none
+    act(code reference_to_call, hash<auto> opts) {
+        try {
+            assertThrows('NONE', reference_to_call, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != 'TEST-EXCEPTION') {
+                rethrow;
+            }
+        }
+    }
+}
+sub set_url_by_module(object client, string url) {
+    Caller caller();
+    caller.act(\\client.setOAuth2Options(), {'oauth2_token_url': url});
+}
 sub set_token(object client) {
     client.setToken('Bearer', 'borrowed');
 }
@@ -1662,7 +1820,8 @@ sub set_url(object client, string url) {
                         if (!first) {
                             p.callFunction("set_token", client);
                         }
-                        p.callFunction("set_url", client, other_url + "/oauth/token");
+                        p.callFunction(by_module ? "set_url_by_module" : "set_url", client,
+                            other_url + "/oauth/token");
                     }();
                     q.get(30s);
                 };

@@ -121,15 +121,7 @@ public class QoreSeasonalityDetectionProcessor inherits AbstractAnalyticsProcess
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
         int n = values.lsize();
 
-        # determine max lag
-        int mp = max_period > 0 ? max_period : n / 3;
-        if (mp < 1) {
-            mp = 1;
-        }
-        if (mp >= n) {
-            mp = n - 1;
-        }
-
+        int mp = lagLimit(n);
         # compute mean
         float sum = 0.0;
         foreach float v in (values) {
@@ -160,6 +152,28 @@ public class QoreSeasonalityDetectionProcessor inherits AbstractAnalyticsProcess
             push acf, r;
         }
 
+        return seasonalityEvent(field, acf);
+    }
+
+    private:internal int lagLimit(int n) {
+        return min(n - 1, max(1, max_period > 0 ? max_period : n / 3));
+    }
+
+    private hash<auto> analyzeDenseWindow(string field, buffer<float64> values) {
+        int n = values.lsize();
+        int mp = lagLimit(n);
+        float mean = values.sum() / n;
+        buffer<float64> centered = values - mean;
+        float var_sum = (centered * centered).sum();
+        list<float> acf;
+        for (int lag = 1; lag <= mp; ++lag) {
+            float cov = (centered.view(0, n - lag) * centered.view(lag, n - lag)).sum();
+            push acf, var_sum > 0.0 ? cov / var_sum : 0.0;
+        }
+        return seasonalityEvent(field, acf);
+    }
+
+    private:internal hash<auto> seasonalityEvent(string field, list<float> acf) {
         # find peaks in ACF that exceed min_correlation
         list<hash<auto>> significant_periods = ();
         int dominant_period = 0;

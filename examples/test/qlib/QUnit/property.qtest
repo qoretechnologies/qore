@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the worker runs in every execution mode
+# test-platform: macos - child processes and native execution
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires xml
+%exec-class PropertyReportTest
+
+class PropertyReportTest inherits QUnit::Test {
+    constructor() : Test("Property reports", "1.0", \ARGV) {
+        addTestCase("infer without importing PropertyGen", \inferred());
+        addTestCase("repeated sequence and counts", \modes());
+        addTestCase("shrink and replay", \replayTest());
+        addTestCase("errors and skips", \errorsTest());
+        addTestCase("one JUnit result", \junitTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string text) {
+        return "'" + replace(text, "'", "'\"'\"'") + "'";
+    }
+
+    private static string command(string mode, string options) {
+        return quote(TestInterpreter::qore_interpreter()) + " --exec-mode=" + mode + " "
+            + quote(get_script_dir() + "/property-worker.q") + " " + options;
+    }
+
+    private string worker(string options, int status) {
+        auto result = ExecModeHarness::run_command(command("ast", options));
+        ExecModeHarness::check_loader_warnings(result);
+        ExecModeHarness::check_native(result);
+        assertEq(status, result.rc, result.out);
+        return result.stdout;
+    }
+
+    inferred() {
+        int calls = 0;
+        assertProperty("integer", bool sub (int i) {
+            ++calls;
+            return i.typeCode() == NT_INT;
+        });
+        assertTrue(calls > 0);
+    }
+
+    modes() {
+        string options = "--include=sequence --property-seed=3 --property-runs=5";
+        *string expected;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string output = ExecModeHarness::run_stdout(command(mode, options));
+            assertRegex("sequence=77,668,[0-9]+,[0-9]+,[0-9]+,[0-9]+\\n", output);
+            assertContains("1 assertion)", output);
+            if (!exists expected) { expected = output; }
+            assertEq(expected, output, mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier_stdout(command("tiered", options)));
+    }
+
+    replayTest() {
+        string token = "--property-replay=p1.7468726573686f6c64.626f756e6473.3.0";
+        foreach string args in (("--property-seed=3", token)) {
+            string output = worker("--include=threshold " + args, 1);
+            assertContains("FAILURE: threshold: 1 assertion, 0 succeeded", output);
+            assertContains(token, output);
+            assertRegex("Reduced: [^0-9]*500", output);
+            assertRegex("Original: [^0-9]*668", output);
+        }
+        string output = worker("--include=site --property-seed=3", 1);
+        assertContains("original site", output);
+        assertRegex("Reduced: [^0-9]*500", output);
+        foreach string value in (("bad", "p0.61.62.1.0", "p1.61.62.1.0")) {
+            auto result = ExecModeHarness::run_command(command("ast", "--property-replay=" + value));
+            ExecModeHarness::check_loader_warnings(result);
+            assertTrue(result.rc != 0);
+            assertContains("PROPERTY-REPLAY-ERROR", result.out);
+        }
+    }
+
+    errorsTest() {
+        assertContains("Inconsistent property on rerun", worker("--include=unstable", 1));
+        assertContains("ERROR: generator: 0 assertions", worker("--include=generator", 1));
+        assertContains("skipped inside property", worker("--include=skip", 0));
+    }
+
+    junitTest() {
+        hash<auto> report = parse_xml(worker("--format=junit --include=threshold --property-seed=3", 1));
+        auto suite = report.testsuites.testsuite;
+        assertEq("1", suite."^attributes^".failures);
+        assertEq("0", suite."^attributes^".errors);
+        assertTrue(exists suite.testcase[1].failure);
+        assertContains("--property-replay=p1.", sprintf("%y", suite.testcase[1].failure));
+    }
+}

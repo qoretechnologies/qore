@@ -31,9 +31,11 @@
 
 %requires json
 %requires Util >= 3.13
+%requires HttpUtil >= 1.3
+%requires HttpClientIo >= 1.53
 
 module GcpAuth {
-    version = "1.6";
+    version = "1.7";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -149,6 +151,10 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
     @endcode
 
     @section gcpauthrelnotes Release Notes
+
+    @subsection gcpauth_v1_7 GcpAuth v1.7
+    - the functions that exchange a credential for a token take a \c proxy option for the request to the token endpoint;
+      the metadata server is always reached directly
 
     @subsection gcpauth_v1_6 GcpAuth v1.6
     - if the compute metadata server answers a token request with an error, the argument of \c GCP-AUTH-ERROR has the
@@ -273,11 +279,26 @@ string sub tokenCacheKey(list<string> parts) {
     return SHA256(foldl $1 + $2, (map sprintf("%d:%s", $1.size(), $1), parts));
 }
 
+#! Returns the part of the cache key of a token that the proxy of its request gives, if any
+/** A token request over plain HTTP, or one whose endpoint is not verified, is answered by what the proxy reaches, so
+    a token is served only to a caller that gives the same proxy
+
+    @throw HTTPCLIENT-OPTION-ERROR the \c proxy option is not a string
+*/
+list<string> sub proxyKey(*hash<auto> opts) {
+    *string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts);
+    return proxy ? ("proxy:" + proxy,) : ();
+}
+
 #! Checks that the caller may connect to a token endpoint before a cached token is served
 /** A token cached for such an endpoint is served only to a caller whose sandbox would let it fetch the token itself:
-    the check raises what a connection to the endpoint would raise for the caller (qore#6745).
+    the check raises what a connection to the endpoint would raise for the caller (qore#6745).  A request through a
+    proxy needs access to both.
+
+    @param endpoint the URL of the token endpoint
+    @param opts the options of the request, with the \c proxy option, if any
 */
-sub checkEndpointAccess(string endpoint) {
+sub checkEndpointAccess(string endpoint, *hash<auto> opts) {
     hash<auto> url = parse_url(endpoint);
     if (!url.host.val()) {
         throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", mask_diagnostic_url(endpoint));
@@ -285,6 +306,10 @@ sub checkEndpointAccess(string endpoint) {
     # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
     SandboxManager::checkNetworkConnect(url.host, url.port
         ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
+    if (opts.proxy.val()) {
+        hash<auto> proxy = HttpClientIo::HttpClientConnectionManager::parseProxyUrl(opts.proxy);
+        SandboxManager::checkNetworkConnect(proxy.host, proxy.port);
+    }
 }
 
 #! Returns the TLS options of a token request and the parts of its cache key that they give
@@ -319,6 +344,8 @@ hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpo
         - \c lifetime_seconds (\c int): JWT lifetime (default 3600); GCP
           allows up to 3600 for service-account JWTs
         - \c force_refresh (\c bool): bypass the cache
+        - \c proxy (\c string): the HTTP proxy URL for the token request; one on another host is refused if the
+          endpoint is an address on this host without TLS
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
         without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
@@ -402,9 +429,9 @@ hash<GcpAccessTokenInfo> sub serviceAccountTextToken(string text, list<string> s
     string endpoint = sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val() ? sa.token_uri : TokenUrl;
     # the token is cached for the TLS settings of its request (qore#9028)
     hash<auto> req_tls = credentialRequestTls(endpoint, trust);
-    string key = tokenCacheKey(("sa", text, scope_str) + req_tls.key);
+    string key = tokenCacheKey(("sa", text, scope_str) + req_tls.key + proxyKey(opts));
     if (!opts.force_refresh) {
-        checkEndpointAccess(endpoint);
+        checkEndpointAccess(endpoint, opts);
         *hash<GcpAccessTokenInfo> cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -456,7 +483,7 @@ hash<GcpAccessTokenInfo> sub serviceAccountTextToken(string text, list<string> s
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, req_tls.tls);
+        resp = postTokenForm(token_uri, form, req_tls.tls, opts{("proxy",)});
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "service-account token exchange failed";
@@ -479,6 +506,8 @@ hash<GcpAccessTokenInfo> sub serviceAccountTextToken(string text, list<string> s
           \c http://metadata.google.internal (useful for tests with a fake
           IMDS server)
         - \c force_refresh (\c bool): bypass the cache
+
+        The \c proxy option of the token exchanges is ignored: the metadata server is local to the host
     @param trust the TLS options of an \c https \c metadata_endpoint (also one without a scheme, which is reached
         over \c https): of them, the options of
         @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the token
@@ -583,7 +612,8 @@ public hash<GcpAccessTokenInfo> sub getAccessTokenInfoFromMetadataServer(list<st
     @param sa_json_path optional explicit SA JSON file path
     @param scopes OAuth2 scopes
     @param opts forwarded to the underlying fetcher (\c metadata_endpoint,
-        \c force_refresh, \c lifetime_seconds, etc.)
+        \c force_refresh, \c lifetime_seconds, etc.); \c proxy is used for the token endpoint of a credential file,
+        not for the metadata server
     @param trust the trust options that verify the TLS certificate of the token endpoint of a credential file:
         \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
         @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"); without them, the system's default CA
@@ -741,6 +771,8 @@ public *string sub getQuotaProject(*string location, *string project) {
     @param path filesystem path to the \c authorized_user JSON file
     @param opts optional overrides:
         - \c force_refresh (\c bool): bypass the cache
+        - \c proxy (\c string): the HTTP proxy URL for the token request; one on another host is refused if the
+          endpoint is an address on this host without TLS
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
         without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
@@ -763,9 +795,9 @@ hash<GcpAccessTokenInfo> sub authorizedUserToken(string path, *hash<auto> opts, 
     string endpoint = cred.token_uri.typeCode() == NT_STRING && cred.token_uri.val() ? cred.token_uri : TokenUrl;
     # the token is cached for the TLS settings of its request (qore#9028)
     hash<auto> req_tls = credentialRequestTls(endpoint, trust);
-    string key = tokenCacheKey(("au", text) + req_tls.key);
+    string key = tokenCacheKey(("au", text) + req_tls.key + proxyKey(opts));
     if (!opts.force_refresh) {
-        checkEndpointAccess(endpoint);
+        checkEndpointAccess(endpoint, opts);
         *hash<GcpAccessTokenInfo> cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -788,7 +820,7 @@ hash<GcpAccessTokenInfo> sub authorizedUserToken(string path, *hash<auto> opts, 
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, req_tls.tls);
+        resp = postTokenForm(token_uri, form, req_tls.tls, opts{("proxy",)});
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "authorized_user token refresh failed";
@@ -847,14 +879,17 @@ hash<auto> sub parseCredentialText(string text) {
     @param form the form parameters to send url-encoded
     @param tls the TLS options of the request (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path and
     \c ssl_verify_cert @ref True "True"), if any
+    @param proxy a hash with the \c proxy option of the request, if any
 
     @return the @ref RestClientIo response hash
 */
-hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> tls) {
+hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> tls, *hash<auto> proxy) {
     hash<auto> url = parse_url(token_uri);
     if (!url.host.val() || url.username.val() || url.password.val() || token_uri =~ /[?#@\r\n\\]/
             || (url.protocol != "https"
-                && !(url.protocol == "http" && inlist(url.host, ("localhost", "127.0.0.1", "::1"))))) {
+                && !(url.protocol == "http" && inlist(url.host, ("localhost", "127.0.0.1", "::1"))
+                    # an address on this host is accepted, but not through a proxy on another host
+                    && !HttpUtil::HttpRedirectFollower::isRemoteProxy(proxy.proxy)))) {
         throw "GCP-AUTH-ERROR", "token endpoint must be HTTPS without embedded credentials";
     }
     # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
@@ -870,6 +905,7 @@ hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> tls)
     };
     # the trust options and a setting that turns verification on; an opt-out is never taken (qore#8724)
     opts += tls ?? {};
+    opts += proxy ?? {};
     RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",

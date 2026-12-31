@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ConnectionProvider
+%requires UnstructuredRestClient
+%requires Logger
+
+%exec-class UnstructuredConnectionDeserializedTest
+
+#! A logger that writes nothing and differs from a missing one only in the answer to isInfoEnabled()
+class MarkerLogger inherits LoggerWrapper {
+    bool isInfoEnabled() {
+        return True;
+    }
+}
+
+#! Verifies that an Unstructured connection takes nothing from the data of its class
+/** No connection is made
+*/
+class UnstructuredConnectionDeserializedTest inherits QUnit::Test {
+    private {
+        const Url = "http://127.0.0.1:1";
+        const Options = {"apikey": "key"};
+        #! The name of the class in the data
+        const ClassName = "UnstructuredRestClient::UnstructuredRestConnection";
+    }
+
+    constructor() : Test("UnstructuredConnectionDeserialized", "1.0", \ARGV) {
+        addTestCase("the connection is restored", \restoredTest());
+        addTestCase("the data of the class set no member of a base class", \inheritedTest());
+
+        set_return_value(main());
+    }
+
+    restoredTest() {
+        UnstructuredRestConnection conn("rest", "test", Url, {"monitor": False}, Options);
+        UnstructuredRestConnection copy = Serializable::deserialize(Serializable::serialize(conn));
+        assertEq(getValues(conn.getInfo({"with_passwords": True})), getValues(copy.getInfo({"with_passwords": True})));
+        assertEq(getValues(conn.getInfo()), getValues(copy.getInfo()));
+    }
+
+    #! Returns the hash without the keys that have no value: a member without a value is not serialized
+    private static hash<auto> getValues(hash<auto> h) {
+        return map {$1.key: $1.value}, h.pairIterator(), exists $1.value;
+    }
+
+    inheritedTest() {
+        # the connection and the values are written together, so that they have one index
+        hash<SerializationInfo> info = Serializable::serializeToData({
+            "conn": new UnstructuredRestConnection("rest", "test", Url, {"monitor": False}, Options),
+            "members": {
+                "logger": new MarkerLogger(),
+                "transient_info": {"marker": True},
+            },
+        });
+        hash<auto> data = info._index{info._data._index}._members;
+        # the class has no member to write; data under a name that is not a class of the object are refused
+        *hash<auto> own = info._index{data.conn._index}._class_data{ClassName};
+        assertEq({}, own ?? {});
+        info._index{data.conn._index}._class_data{ClassName} = info._index{data.members._index}._members;
+        if (m_options.verbose > 2) {
+            printf("%N\n", info);
+        }
+        hash<auto> written = info._index{data.conn._index}._class_data{ClassName};
+        hash<SerializationInfo> value = info;
+        value._data = written.logger;
+        assertTrue(Serializable::deserialize(value).isInfoEnabled(), "the marker logger is in the data");
+        value._data = written.transient_info;
+        assertEq({"marker": True}, Serializable::deserialize(value), "the value is in the data");
+
+        UnstructuredRestConnection conn = Serializable::deserialize(info).conn;
+        assertFalse(conn.isInfoEnabled(), "the connection has no logger");
+        assertEq({}, conn.transient_info);
+    }
+}

@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires json
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%exec-class DeserializedSchemaMembersTest
+
+#! Verifies that the objects of a schema that is read from serialized data make their transient members themselves
+class DeserializedSchemaMembersTest inherits QUnit::Test {
+    private {
+        #! the transient members of the classes, by the object that has them and the class that has the data
+        /** Each entry gives the class with the data, then the class that declares the members
+        */
+        const Common = {
+            "doc": {
+                "RestSchemaValidator::AbstractRestSchemaValidator": {
+                    "RestSchemaValidator::AbstractRestSchemaValidator": ("type_build_lock", "type_build_undo",
+                        "type_build_undoing", "opaque_type_caches", "opaque_type_cache_holders",
+                        "release_opaque_type_caches", "type_build_id", "type_build_cached", "type_build_committing",
+                        "type_build_commit_id", "in_type_build", "type_build_stage_hit"),
+                    "Logger::LoggerWrapper": ("logger",),
+                },
+            },
+            "schema": {
+                "RestSchemaValidator::AbstractSchemaBaseValidator": {
+                    "RestSchemaValidator::AbstractSchemaBase": ("pattern_cache",),
+                },
+                "RestSchemaValidator::AbstractRestSchemaObject": {
+                    "RestSchemaValidator::AbstractSchemaBase": ("pattern_cache",),
+                    "RestSchemaValidator::AbstractRestSchemaObject": ("shared_object",),
+                },
+            },
+        };
+
+        #! the classes that have no part in the data here, as no member of theirs that is serialized has a value
+        const NoPart = (
+            "RestSchemaValidator::AbstractRestSchemaValidator",
+            "RestSchemaValidator::AbstractSchemaBaseValidator",
+        );
+
+        const OpenApi3Members = {
+            "doc": {
+                "OpenApi3::OpenApi3Schema": {
+                    "OpenApi3::OpenApi3Schema": ("unresolved_mappings", "schema_depth", "pending_compositions"),
+                    "Logger::LoggerWrapper": ("logger",),
+                },
+            },
+            "schema": {
+                "OpenApi3::SchemaObject": {
+                    "OpenApi3::SchemaObject": ("mappings_restored", "pending_composition", "composing", "pending_copy"),
+                    "RestSchemaValidator::AbstractSchemaBase": ("pattern_cache",),
+                    # the caches of the base class are not transient, but they have their own part of the data
+                    "RestSchemaValidator::AbstractRestSchemaObject": ("shared_object", "dataType", "orNothingDataType",
+                        "fieldmap", "usemap", "holds_opaque_type_caches"),
+                },
+            },
+            "component": {
+                "OpenApi3::PathComponent": {"OpenApi3::PathComponent": ("template_res",)},
+            },
+            "operation": {
+                "OpenApi3::OperationObject": {"OpenApi3::OperationObject": ("path_template_re",)},
+            },
+        };
+
+        const SwaggerMembers = {
+            "doc": {
+                "Swagger::SwaggerSchema": {
+                    "Swagger::SwaggerSchema": ("response_types", "schema_depth", "pending_compositions"),
+                    "Logger::LoggerWrapper": ("logger",),
+                },
+            },
+            "schema": {
+                "Swagger::SchemaObject": {
+                    "Swagger::SchemaObject": ("pending_composition", "composing", "pending_copy"),
+                    "RestSchemaValidator::AbstractSchemaBase": ("pattern_cache",),
+                    # the caches of the base class are not transient, but they have their own part of the data
+                    "RestSchemaValidator::AbstractRestSchemaObject": ("shared_object", "dataType", "orNothingDataType",
+                        "fieldmap", "usemap", "holds_opaque_type_caches"),
+                },
+            },
+            "component": {
+                "Swagger::PathComponent": {"Swagger::PathComponent": ("template_res",)},
+            },
+            "operation": {
+                "Swagger::OperationObject": {"Swagger::OperationObject": ("path_template_re",)},
+            },
+        };
+    }
+
+    constructor() : Test("DeserializedSchemaMembers", "1.0", \ARGV) {
+        addTestCase("OpenApi3", \membersTest(), (True, OpenApi3Members));
+        addTestCase("Swagger", \membersTest(), (False, SwaggerMembers));
+
+        set_return_value(main());
+    }
+
+    #! Returns the value of a member of an object
+    private static auto get(string cls, string member, object obj) {
+        return new Class(cls).getNormalMember(member).getValue(obj);
+    }
+
+    #! Returns a document and one object of each class, with the names of their keys above
+    private static hash<string, object> make(bool openapi3) {
+        hash<auto> thing = {
+            "type": "object",
+            "properties": {"kind": {"type": "string", "pattern": "^[a-z]+$"}},
+        };
+        hash<auto> code_type = {"type": "string", "pattern": "^[a-z]+$"};
+        string ns = openapi3 ? "OpenApi3" : "Swagger";
+        object doc;
+        object schema;
+        object text;
+        if (openapi3) {
+            OpenApi3Schema o = OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "test", "version": "1"},
+                "servers": ({"url": "http://localhost/api"},),
+                "paths": {"/things/{id}.txt": {"get": {
+                    "parameters": ({"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},),
+                    "responses": {"200": {"description": "ok"}},
+                }}},
+                "components": {"schemas": {"Thing": thing, "Code": code_type}},
+            }), True);
+            doc = o;
+            schema = o.components.schemas.Thing;
+            text = o.components.schemas.Code;
+        } else {
+            SwaggerSchema s = SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "test", "version": "1"},
+                "host": "localhost",
+                "basePath": "/api",
+                "paths": {"/things/{id}.txt": {"get": {
+                    "parameters": ({"name": "id", "in": "path", "required": True, "type": "string"},),
+                    "responses": {"200": {"description": "ok"}},
+                }}},
+                "definitions": {"Thing": thing, "Code": code_type},
+            }), True);
+            doc = s;
+            schema = s.definitions.Thing;
+            text = s.definitions.Code;
+        }
+        # the component for "things" has the template of the last part of the path
+        string pc = ns + "::PathComponent";
+        object paths = get(ns + "::" + ns + "Schema", "paths", doc);
+        object component = get(pc, "paths", get(ns + "::PathsObject", "paths", paths)).things;
+        object item = get(pc, "pio", get(pc, "templates", component).firstValue());
+        object operation = get(ns + "::PathItemObject", "operations", item).firstValue();
+        return {"doc": doc, "schema": schema, "text": text, "component": component, "operation": operation};
+    }
+
+    #! Returns what a value is: objects are described by their class
+    private static auto describe(auto v) {
+        switch (v.typeCode()) {
+            case NT_OBJECT: return "object of class " + v.className();
+            case NT_LIST: return map DeserializedSchemaMembersTest::describe($1), v;
+            case NT_HASH: return map {$1.key: DeserializedSchemaMembersTest::describe($1.value)}, v.pairIterator();
+        }
+        return v;
+    }
+
+    #! The members have the same values after reading, with and without values for them in the data
+    membersTest(bool openapi3, hash<auto> own) {
+        hash<string, object> objects = make(openapi3);
+        hash<SerializationInfo> plain = Serializable::serializeToData(objects);
+        hash<SerializationInfo> info = plain;
+        hash<auto> index = info._index;
+        hash<auto> data = index{info._data._index}._members;
+        hash<string, hash<auto>> all = map {$1: (Common{$1} ?? {}) + (own{$1} ?? {})}, keys (objects - "text");
+        # the schema with a pattern has the members of the other one
+        all.text = all.schema;
+        foreach string key in (keys all) {
+            string entry = data{key}._index;
+            foreach string cls in (keys all{key}) {
+                list<string> names = select keys index{entry}._class_data, $1 == cls || $1 == "::" + cls;
+                if (!names) {
+                    assertTrue(inlist(cls, NoPart), sprintf("class %s has data in %s", cls, key));
+                    names = (cls,);
+                }
+                assertEq(1, names.size(), sprintf("class %s has one part in %s", cls, key));
+                foreach list<auto> members in (all{key}{cls}.iterator()) {
+                    foreach string member in (members) {
+                        # a text, which none of these members accepts
+                        index{entry}._class_data{names[0]}{member} = "text";
+                    }
+                }
+            }
+        }
+        info._index = index;
+
+        hash<string, object> expected = Serializable::deserialize(plain);
+        hash<string, object> actual = Serializable::deserialize(info);
+        foreach string key in (keys all) {
+            foreach hash<auto> by_class in (all{key}.iterator()) {
+                foreach string cls in (keys by_class) {
+                    foreach string member in (by_class{cls}) {
+                        auto value = describe(get(cls, member, actual{key}));
+                        if (m_options.verbose > 2) {
+                            printf("%s: %s::%s: %y\n", key, cls, member, value);
+                        }
+                        assertEq(describe(get(cls, member, expected{key})), value,
+                            sprintf("%s: %s::%s", key, cls, member));
+                    }
+                }
+            }
+        }
+        assertEq("object of class Regex", describe(get("RestSchemaValidator::AbstractSchemaBase", "pattern_cache",
+            actual.text)).re, "the pattern is compiled");
+        # the values that a new document has
+        string cls = (openapi3 ? "OpenApi3::OpenApi3" : "Swagger::Swagger") + "Schema";
+        assertEq(0, get(cls, "schema_depth", actual.doc));
+        assertEq((), get(cls, "pending_compositions", actual.doc));
+        hash<auto> hdr = {};
+        assertEq({"id": "a"}, actual.doc.parseRequest("GET", "/things/a.txt", NOTHING, \hdr).path_args);
+    }
+}

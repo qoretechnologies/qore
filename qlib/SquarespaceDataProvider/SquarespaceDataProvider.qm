@@ -30,9 +30,11 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.76
+
+%requires RestClientIo >= 1.43
 %requires(reexport) SquarespaceRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
@@ -42,7 +44,7 @@
 module SquarespaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Squarespace Commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -652,6 +654,12 @@ module SquarespaceDataProvider {
       the data provider factory for Squarespace
 
     @section squarespacedataproviderrelnotes Release Notes
+
+    @subsection squarespacedataproviderv1_9 SquarespaceDataProvider v1.9
+    - a running event source takes over a changed connection with
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" and keeps its
+      position, and a renewed token with @ref DataProvider::AbstractDataProvider::updateConnectionToken()
+      "updateConnectionToken()"
 
     @subsection squarespacedataproviderv1_7 SquarespaceDataProvider v1.7
     - the actions <tt>create-order</tt> and <tt>update-stock-quantities</tt> send the header

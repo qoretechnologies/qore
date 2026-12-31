@@ -222,7 +222,22 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   Program that is gone is not seen.
 - **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies and by
   the note for those that `QoreException::copyBounded()` leaves out) have no location in this view, as theirs is only
-  what the hash says.  An entry of the call stack given is copied if a weak reference can change it.
+  what the hash says.
+- **Limits and copies when an exception chain is set**: as for every builtin function, the call copies each hash and
+  list of the value that a weak reference designates, or did before, and the way down to it, before the function runs
+  (`QoreBuiltinArgs`, `qore_weak_read_args()`, qore#9670).  The copies are made in one hold of the lock of the changes
+  through such references, so the function reads the whole chain as it was at one time.  They include the levels above
+  the limit, which the function refuses only then, and the lists and hashes in `arg`, which do not change after the
+  call.  `qore_set_exception_chain()` holds each level with a reference of its own and reads the exception and the next
+  level from that one hash; `makeFromInfo()` holds the list of the call stack and each entry in the same way
+  (`q_exception_info_hold()`).  That function would make a flat copy of one that a weak reference can still change
+  (`qore_stable_view_needs_copy()`); it finds none after the copies of the call, so each costs one reference.  At most
+  `QORE_MAX_EXCEPTIONS` levels are read, and the function does not hold a level above the limit.  `err`, `desc` and
+  `arg` only get a reference, as with `throw`.
+- **The error that a constant keeps** (`ConstantInitFailure`) has the location of the constant if the error has none.
+  That location is a real one, also if the error was made from a hash.  This view shows it only if the Program that
+  declares the constant is seen as well (`entered_pid`), and never if the error was raised in code of another Program
+  that was entered; the view of restricted code does not test that Program.
 - **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
   and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
   whose source is named `<builtin>`.
@@ -332,7 +347,9 @@ it registers, with `qore_location_receiver_view_capture()`, and gives the locati
 (`LoggerAppenderWithLayout`) runs in the thread of the code that logs: the appender captures the view of the code that
 sets its layout, as it decides the host's values of `%h`, `%P` and `%E` for that code (qore#7586), and the location
 fields of a `LoggerLayoutPattern` that the appender's formatting formats itself give the location with that view, for
-the appender that gets the result: the appender passes it down to `QoreLoggerLayoutPattern::resolveField()`.  Qore code
+the appender that gets the result: the appender passes it down to `QoreLoggerLayoutPattern::resolveField()`.  A copy of
+an appender gives a location only as both the code that set the layout of the original and the code that makes the copy
+see it (`qore_location_receiver_view_combine()`).  Qore code
 that runs in the formatting (a layout's `format()`, a `LoggerEventParameter` that `%m` formats, code that calls
 `LoggerLayoutPattern::format()` itself, a `serializeImpl()` override that calls the builtin one) reads the location
 for the appender (`qore_get_location_for_caller_and_receiver()`, `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,

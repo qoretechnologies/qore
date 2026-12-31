@@ -32,16 +32,16 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
-%requires RestSchemaValidator >= 2.22
-%requires(reexport) Swagger >= 2.20
-%requires(reexport) RestClientIo >= 1.9
+%requires RestSchemaValidator >= 2.26
+%requires(reexport) Swagger >= 2.32
+%requires(reexport) RestClientIo >= 1.43
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.16";
+    version = "1.17";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -69,6 +69,14 @@ module SwaggerDataProvider {
       - results in a
         @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" object where the request and
         response messages can be queried and requests can be sent to the server
+    - a templated segment of a URI path (\c "{id}" in \c "/pets/{id}") is given as the wildcard \c "*" (as the
+      data provider lists it), as the template segment itself, or as a value:
+      - ex: <tt><b>pets/1/GET</b></tt>: a request for \c "/pets/1"
+      - ex: <tt><b>pets/&#42;/GET</b></tt> or <tt><b>pets/{id}/GET</b></tt>: the request gives the value of the
+        path parameter in its \c path field (ex: <tt>{"path": {"id": 1}}</tt>), or in the \c path_vars request
+        option. Each value is percent-encoded as a single URI path segment (arrays are joined with the separator of
+        their \c collectionFormat), and values that would produce an empty segment or resolve to a dot segment
+        (\c "." or \c "..") are rejected with \c INVALID-REQUEST
 
     The following classes are provided by this module:
     - @ref SwaggerDataProvider::SwaggerDataProvider "SwaggerDataProvider"
@@ -77,6 +85,16 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_17 SwaggerDataProvider v1.17
+    - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
+      \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "client"; a renewed token is taken over with
+      @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
+    - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider" now exposes open path
+      parameters in the \c path field of its request type (matching
+      @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"), serializing each value as
+      a single percent-encoded URI path segment and refusing missing values, empty segments, and dot segments with
+      \c INVALID-REQUEST
 
     @subsection swaggerdataprovider_v1_16 SwaggerDataProvider v1.16
     - accept native booleans and lists of booleans for the corresponding request headers (issue #10355).

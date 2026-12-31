@@ -108,6 +108,37 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         };
     }
 
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return UCUR_POSITION;
+    }
+
+    #! Identifies the Smartsheet account via /users/me (user ID) and watched sheet ID
+    private *string getWatchAccountIdentityImpl() {
+        hash<auto> me = doGet("users/me");
+        if (!exists me.id) {
+            throw "SMARTSHEET-ERROR", "Smartsheet /users/me did not return a user id";
+        }
+        return sprintf("smartsheet:%s:%s", string(me.id), sheet_id ?? "");
+    }
+
+    #! Resets the in-memory Smartsheet stream position so the next poll starts afresh
+    private resetWatchPositionImpl() {
+        remove stream_position;
+    }
+
+    #! Returns True if the error is a candidate refused-position status (HTTP 400, 404, or 410)
+    /** Smartsheet does not document a single error code for an expired or invalid streamPosition.
+        On 400/404/410 we probe a fresh start position via GET /events?since=...: if that succeeds,
+        the login is healthy and the old position was the problem; if the probe fails, the stored
+        position is left untouched.  Auth (401/403), rate-limit (429), 5xx, and network errors always
+        keep the position.
+    */
+    private static bool isCandidatePositionRefusal(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code ?? arg."response-code";
+        return status == 400 || status == 404 || status == 410;
+    }
+
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.stream_position.typeCode() != NT_STRING || !checkpoint.stream_position.val()) {
@@ -166,9 +197,37 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
             if (response.nextStreamPosition) {
                 commitCheckpoint(response.nextStreamPosition);
             }
+            noteWatchPositionSucceeded();
         } catch (hash<ExceptionInfo> ex) {
             if (isStopping()) {
                 return;
+            }
+            if (stream_position.val() && !isRefusedWatchResetPending()
+                    && SmartSheetWatchDataProviderBase::isCandidatePositionRefusal(ex)) {
+                # Probe a fresh stream position first: only reset if the login itself works
+                *string fresh_pos;
+                try {
+                    hash<auto> fresh_resp = doGet("events", {
+                        "since": format_date("YYYY-MM-DDTHH:mm:SS.000Z", now_us() - 5m),
+                    });
+                    if (fresh_resp.nextStreamPosition.typeCode() == NT_STRING
+                            && fresh_resp.nextStreamPosition.val()) {
+                        fresh_pos = fresh_resp.nextStreamPosition;
+                    }
+                } catch (hash<ExceptionInfo> probe_ex) {
+                    # Login/service is not healthy; keep the stored position and report the error below
+                }
+                if (fresh_pos.val()
+                        && handleRefusedWatchPosition("Smartsheet stream position expired or invalid")) {
+                    try {
+                        commitCheckpoint(fresh_pos);
+                        return;
+                    } catch (hash<ExceptionInfo> seed_ex) {
+                        log(LoggerLevel::ERROR, "Error persisting Smartsheet checkpoint after position reset: %s",
+                            log_get_masked_exception_summary(seed_ex));
+                        return;
+                    }
+                }
             }
             log(LoggerLevel::ERROR, "Error polling Smartsheet events: %s",
                 log_get_masked_exception_summary(ex));

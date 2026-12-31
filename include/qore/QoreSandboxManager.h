@@ -890,8 +890,8 @@ public:
         APIs are allowed only if every one of them allows them.
 
         A sandbox that allows them and whose filesystem or network policy restricts the code (filesystemRestricts(),
-        networkRestricts(); a new sandbox restricts both until its default policies allow access) still refuses the
-        uncontrolled APIs whose modules do not enforce that restriction class (see
+        networkRestricts(); a new sandbox restricts both until its default policies, with the one for binds, allow
+        access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class (see
         qore_sandbox_refuses_uncontrolled_api_classes() and @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS).
 
         @since %Qore 3.0

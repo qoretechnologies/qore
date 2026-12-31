@@ -157,6 +157,10 @@ public class ChargebeeWatchCustomersEventDataProvider inherits ChargebeeDataProv
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event %y", ChargebeeEventType, payload.id);
         notifyObservers(EVENT_WATCH_CUSTOMERS, payload);
     }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return NOTHING;
+    }
 }
 
 } # namespace ChargebeeDataProvider

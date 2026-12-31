@@ -1,0 +1,805 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - sandbox tenant-isolation policy and the owner rules are OS-independent library logic, but
+# the test also exercises AbstractDataProviderType::freeze() on host-owned types, which the macOS job covers for the
+# sandboxing and object-ownership C++ code paths
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+%exec-class TenantTypeStoreTest
+
+#! Tests the tenant-isolated data provider type store (qore#10127): tenant-isolated code sees only the per-tenant
+#! types a host callback returns and the types the host marks as built-in, never the host-owned unmarked entries of
+#! other tenants, and it cannot change any of them or mark types itself; code that is not tenant-isolated
+#! (unsandboxed, or sandboxed only for code safety) sees the process-wide cache unchanged
+public class TenantTypeStoreTest inherits QUnit::Test {
+    private {
+        # a per-process prefix so the test's type paths cannot collide with any other registration
+        const Prefix = "q10127-" + get_random_string(8);
+
+        # a type the host marks built-in explicitly: visible to tenant-isolated code (there is no automatic marking,
+        # qore#10127)
+        const BuiltinPath = Prefix + "/builtin";
+        # a type the host registers but never marks: hidden from tenant-isolated code, never shown
+        const HostOnlyPath = Prefix + "/hostonly";
+        # a type the host marks built-in only later (the on-demand-registration case)
+        const LatePath = Prefix + "/late";
+        # a type the host marks built-in, then replaces at its path: the replacement loses the mark (qore#10127)
+        const ReplacePath = Prefix + "/replace";
+        # a type that lives only in tenant A's per-tenant cache
+        const TenantAPath = Prefix + "/tenant-a";
+        # a type the host registers and marks built-in from inside a trusted deferred initializer (SHOULD 2/3,
+        # qore#10127)
+        const DeferredPath = Prefix + "/deferred";
+
+        # the isolation domain of tenant A, whose callback cache holds TenantAPath
+        const DomainA = Prefix + "-a";
+        # an isolation domain with no per-tenant cache: the callback returns nothing for it (fail closed to built-in)
+        const DomainUnknown = Prefix + "-unknown";
+        # an isolation domain for which the host callback raises: the view must fail closed to the built-in types,
+        # never fall back to the process-wide store (qore#10127)
+        const DomainThrow = Prefix + "-throw";
+        # an isolation domain whose host callback calls into sandboxed tenant code while it runs: that sandboxed
+        # code must still see the built-in types only, never the process-wide cache (qore#10127, MUST 1)
+        const DomainReenter = Prefix + "-reenter";
+
+        # the sandboxed, tenant-isolated probe the DomainReenter callback calls into, and what that probe saw when the
+        # host callback was on the stack (qore#10127, MUST 1)
+        Program reenterProbe;
+        *hash<auto> reenterSaw;
+
+        # the tenant source: it reads the process-wide type reads and tries to change the cache it sees
+        const TenantSource = "
+%requires DataProvider
+
+string sub read(string path) {
+    *AbstractDataProviderType t = DataProvider::getType(path);
+    return exists t ? 'yes' : 'no';
+}
+
+# returns the complete text (err: desc) of the exception thrown for an unknown path by the throwing read getTypeEx(),
+# so the host can assert that an error naming children of an intermediate node lists only the VISIBLE children and
+# never a hidden, host-owned sibling (qore#10127, MUST 1)
+string sub read_error(string path) {
+    try {
+        DataProvider::getTypeCache().getTypeEx(path);
+        return '';
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf('%s: %s', ex.err, ex.desc);
+    }
+}
+
+bool sub listed(string path) {
+    *list<string> l = DataProvider::listTypes();
+    # listTypes() returns canonical paths with a leading slash (the cache normalizes on registration)
+    string norm = path[0] == '/' ? path : '/' + path;
+    return exists l && inlist(norm, l);
+}
+
+# walks the visible-only type tree the tenant sees through getRoot(), by the path's segments, and returns True only
+# when the final entry carries a type: a hidden host type must not be reachable through the tree (qore#10127)
+bool sub root_sees(string path) {
+    DataProviderTypeEntry e = DataProvider::getTypeCache().getRoot();
+    string p = path[0] == '/' ? substr(path, 1) : path;
+    foreach string seg in (split('/', p)) {
+        *DataProviderTypeEntry c = e.getChild(seg);
+        if (!exists c) {
+            return False;
+        }
+        e = c;
+    }
+    return e.hasType();
+}
+
+string sub try_register(string path) {
+    try {
+        DataProvider::getTypeCache().registerType(path, new HashDataType());
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_get_lock() {
+    try {
+        DataProvider::getTypeCache().getLock();
+        return 'got';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_remove(string path) {
+    try {
+        DataProvider::getTypeCache().removeType(path);
+        return 'removed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_mutate(string path) {
+    try {
+        *AbstractDataProviderType t = DataProvider::getType(path);
+        if (!exists t) {
+            return 'no-type';
+        }
+        cast<HashDataType>(t).addField(new QoreDataField('tenant-probe', 'a field a tenant tries to add',
+            AbstractDataProviderType::get(StringType)));
+        return 'mutated';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_mark(string path) {
+    try {
+        DataProvider::markBuiltinTypes((path,));
+        return 'marked';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub try_set_tenant() {
+    try {
+        DataProvider::setTenantTypeCache(*DataProviderTypeCache sub () { return; });
+        return 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# captures the type-cache handle the tenant sees once, then reads a host-only path and a built-in path
+# through that same stored handle: a gated read view hides the host-only type but shows the built-in one,
+# so returning True proves the stored handle is the view and never the raw process-wide cache (qore#10127)
+bool sub stored_cache_hides(string hidden, string visible) {
+    DataProviderTypeCache c = DataProvider::getTypeCache();
+    return !exists c.getType(hidden) && exists c.getType(visible);
+}
+
+# a read of an on-demand type path: tenant-isolated code loads no type module on demand and the view passes
+# no type loader to the process cache, so this must return 'no' (NOTHING) and never raise (qore#10127, qore#9062)
+string sub read_on_demand(string path) {
+    try {
+        *AbstractDataProviderType t = DataProvider::getType(path);
+        return exists t ? 'yes' : 'no';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# MUST 2 (qore#10127): every public read of the type cache answers from the visible types only; the following each
+# exercise one read that the forwarding view must override, so that a host-owned unmarked type is reported unknown
+# and never returned as a process-wide tree entry (whose parent and children would lead to hidden types)
+
+string sub lookup_path(string path) {
+    *AbstractDataProviderType t = DataProvider::getTypeCache().lookupTypeFromPath(path);
+    return exists t ? 'yes' : 'no';
+}
+
+string sub lookup_entry(string path) {
+    *DataProviderTypeEntry e = DataProvider::getTypeCache().lookupTypeEntryFromPath(path);
+    return exists e ? 'yes' : 'no';
+}
+
+string sub lookup_path_ex(string path) {
+    try {
+        DataProvider::getTypeCache().lookupTypeFromPathEx(path);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub lookup_entry_ex(string path) {
+    try {
+        DataProvider::getTypeCache().lookupTypeEntryFromPathEx(path);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub info(string path) {
+    *hash<DataProviderTypeEntryInfo> h = DataProvider::getTypeCache().getTypeInfo(path);
+    return exists h ? 'yes' : 'no';
+}
+
+string sub info_ex(string path) {
+    try {
+        DataProvider::getTypeCache().getTypeInfoEx(path);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# whether the full path is listed by listBuiltinTypes() (paths are normalized with a leading slash)
+bool sub builtin_listed(string path) {
+    *list<string> l = DataProvider::getTypeCache().listBuiltinTypes();
+    string norm = path[0] == '/' ? path : '/' + path;
+    return exists l && inlist(norm, l);
+}
+
+# the leaf names of the registered type entries the tenant sees (listRegisteredTypeEntries() returns the info of each)
+list<string> sub reg_entry_names() {
+    *list<hash<DataProviderTypeEntryInfo>> l = DataProvider::getTypeCache().listRegisteredTypeEntries();
+    return exists l ? (map $1.name, l) : ();
+}
+
+# whether the full path is listed by listParentTypes() (used only for a negative: a hidden host type is never listed)
+bool sub parent_listed(string path) {
+    *list<string> l = DataProvider::getTypeCache().listParentTypes();
+    string norm = path[0] == '/' ? path : '/' + path;
+    return exists l && inlist(norm, l);
+}
+
+int sub type_count() {
+    return DataProvider::getTypeCache().size();
+}
+
+bool sub is_empty() {
+    return DataProvider::getTypeCache().empty();
+}
+
+# the ephemeral ID the view reports for a visible type, or -1 if the path is not visible
+int sub type_id(string path) {
+    *DataProviderTypeEntry e = DataProvider::getTypeCache().lookupTypeEntryFromPath(path);
+    return exists e ? (e.getEpheremalTypeId() ?? -1) : -1;
+}
+
+# whether the view resolves a type by its ephemeral ID
+string sub id_lookup(softint id) {
+    *AbstractDataProviderType t = DataProvider::getTypeCache().lookupTypeFromId(id);
+    return exists t ? 'yes' : 'no';
+}
+";
+    }
+
+    constructor() : Test("TenantTypeStoreTest", "1.0") {
+        # register the types the host owns
+        DataProvider::registerType(BuiltinPath, hashType("b"));
+        DataProvider::registerType(ReplacePath, hashType("r"));
+
+        # the host opts in: a callback that returns tenant A's per-tenant cache for tenant A's domain and nothing for
+        # any other domain (fail closed)
+        DataProviderTypeCache tenant_a();
+        tenant_a.registerType(TenantAPath, hashType("a"));
+        hash<string, DataProviderTypeCache> caches = {DomainA: tenant_a};
+        # a sandboxed, tenant-isolated probe the DomainReenter callback calls into (MUST 1): its reads run while the
+        # host callback is on the stack, which must not give it the process-wide cache (qore#10127)
+        reenterProbe = tenantProgram(DomainA);
+        DataProvider::setTenantTypeCache(*DataProviderTypeCache sub () {
+            *string domain = SandboxManager::getCallerIsolationDomain();
+            # a callback that raises for one domain: the view must fail closed to the built-in types (qore#10127)
+            if (domain == DomainThrow) {
+                throw "TENANT-CALLBACK-BOOM", "simulated host tenant-type-cache callback failure";
+            }
+            # a callback that calls into sandboxed tenant code while it runs (MUST 1): the sandboxed probe's reads,
+            # made with the host callback on the stack, must see the built-in types only and never the process-wide
+            # cache; isCallingCodeSandboxed() in getCallerTypeView() distinguishes the host callback's own reads
+            # (trusted, process-wide) from reads by sandboxed code it calls into (built-ins only) (qore#10127)
+            if (domain == DomainReenter) {
+                self.reenterSaw = {
+                    "hostonly": self.reenterProbe.callFunction("read", HostOnlyPath),
+                    "builtin": self.reenterProbe.callFunction("read", BuiltinPath),
+                    "stored_hidden": self.reenterProbe.callFunction("stored_cache_hides", HostOnlyPath, BuiltinPath),
+                };
+                return NOTHING;
+            }
+            return exists domain ? caches{domain} : NOTHING;
+        });
+
+        # the host marks its built-in types explicitly; there is no automatic marking (qore#10127)
+        DataProvider::markBuiltinTypes((BuiltinPath, ReplacePath));
+
+        # a type the host registers but never marks: hidden from tenant-isolated code
+        DataProvider::registerType(HostOnlyPath, hashType("h"));
+        # a type marked built-in only later (lateBuiltinTest)
+        DataProvider::registerType(LatePath, hashType("l"));
+
+        addTestCase("unsandboxed code sees the process-wide cache", \unsandboxedTest());
+        addTestCase("code sandboxed only for code safety sees the process-wide cache", \codeSafetyTest());
+        addTestCase("tenant-isolated code sees its own types and the built-in types", \tenantViewTest());
+        addTestCase("a domain with no per-tenant cache sees the built-in types only", \unknownDomainTest());
+        addTestCase("tenant-isolated code cannot change the type cache it sees", \readOnlyViewTest());
+        addTestCase("the per-tenant view is stable across reads", \viewStabilityTest());
+        addTestCase("tenant-isolated code cannot mark built-in types or set the callback", \tenantControlTest());
+        addTestCase("the host controls built-in types and the callback", \hostControlTest());
+        addTestCase("a type registered after the opt-in becomes visible once marked built-in", \lateBuiltinTest());
+        addTestCase("replacing a marked type loses the built-in mark", \replaceLosesMarkTest());
+        addTestCase("a tenant whose callback raises sees the built-in types only", \callbackRaisesTest());
+        addTestCase("the visible type tree reached through getRoot() holds no hidden host type", \getRootVisibleOnlyTest());
+        addTestCase("marking a type built-in freezes it against host mutation", \freezeAtMarkTest());
+        addTestCase("a tenant read of an on-demand type loads nothing and never re-enters the write lock",
+            \onDemandNoLockReentryTest());
+        addTestCase("a type-cache handle a tenant holds stays a gated view, never a passthrough",
+            \storedHandleStaysGatedViewTest());
+        addTestCase("sandboxed code the host callback calls into sees the built-in types only",
+            \callbackCallsSandboxedTest());
+        addTestCase("every public read of the view answers from the visible types only",
+            \allReadsVisibleOnlyTest());
+        addTestCase("the view lookupTypeFromPath answers exactly like the base, host and tenant alike",
+            \lookupTypeFromPathMatchesBaseTest());
+        addTestCase("a not-found error names only the visible children, never a hidden host type",
+            \notFoundErrorVisibleOnlyTest());
+        addTestCase("a module deferred initializer run as trusted deferred init can mark types built-in",
+            \deferredInitCanMarkTest());
+        addTestCase("reads in trusted deferred init see the process-wide cache, not a per-tenant view",
+            \deferredInitSeesProcessWideTest());
+        addTestCase("snapshot() hands out plain captured values and never a cache entry",
+            \snapshotReturnsPlainValuesTest());
+        set_return_value(main());
+    }
+
+    #! a trusted system-policy capability a sandboxed tenant calls to drive a structural read of an app, which runs
+    #! the app's deferred initializer as trusted deferred init (qore#10127)
+    static auto triggerAppRead(string app) {
+        return DataProviderActionCatalog::getActions(app, False);
+    }
+
+    #! registers a dynamic app whose deferred initializer runs init(), then drives it from sandboxed, tenant-isolated
+    #! code through a trusted system-policy capability, so init() runs as trusted deferred init (qore#10127)
+    private runAsTrustedDeferredInit(string app, code init) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "tenant type store trusted deferred init test",
+            "desc": "tenant type store trusted deferred init test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, init);
+        code cap = SandboxManager::createSystemPolicyCall(\TenantTypeStoreTest::triggerAppRead());
+        SandboxManager sm();
+        sm.setIsolationDomain(DomainA);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE);
+        tenant.loadModule("DataProvider");
+        tenant.parse("auto sub run(code cap, string app) { return cap(app); }", "deferred-init-tenant");
+        tenant.setSandboxManager(sm);
+        tenant.callFunction("run", cap, app);
+    }
+
+    deferredInitCanMarkTest() {
+        # SHOULD 2: a module's deferred initializer, run as trusted deferred init even though a sandboxed,
+        # tenant-isolated reader drove it, can register a type and mark it built-in; the restricted-caller gate that
+        # refuses marking for tenant-isolated code (tenantControlTest) does not apply to trusted deferred init
+        # (qore#10127)
+        string app = Prefix + "-deferred-mark_" + get_random_string(8);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> saw;
+        runAsTrustedDeferredInit(app, sub () {
+            DataProvider::registerType(DeferredPath, TenantTypeStoreTest::hashType("d"));
+            DataProvider::markBuiltinTypes((DeferredPath,));
+            saw.marked = True;
+        });
+        assertTrue(saw.marked, "marking a type built-in in trusted deferred init did not raise");
+        # the type the trusted deferred init marked is now visible to a tenant-isolated reader
+        Program p = tenantProgram(DomainA);
+        assertEq("yes", p.callFunction("read", DeferredPath));
+    }
+
+    deferredInitSeesProcessWideTest() {
+        # SHOULD 3: reads made in trusted deferred init use the process-wide cache, not a per-tenant view, so a
+        # host-owned type hidden from tenant-isolated code is visible to the deferred initializer, and the handle it
+        # gets from getTypeCache() is the real process-wide cache, not a forwarding read view (qore#10127)
+        string app = Prefix + "-deferred-read_" + get_random_string(8);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> saw;
+        runAsTrustedDeferredInit(app, sub () {
+            saw.hostonly = exists DataProvider::getType(HostOnlyPath);
+            saw.real_cache = !(DataProvider::getTypeCache() instanceof DataProviderTypeReadView);
+        });
+        assertTrue(saw.hostonly,
+            "trusted deferred init sees the hidden host-owned type through the process-wide cache");
+        assertTrue(saw.real_cache,
+            "trusted deferred init gets the process-wide cache, not a forwarding read view");
+    }
+
+    #! a frozen, host-owned hash type with one field, suitable for process-wide registration
+    private static HashDataType hashType(string field) {
+        HashDataType h();
+        h.addField(new QoreDataField(field, "a field", AbstractDataProviderType::get(StringType)));
+        return h;
+    }
+
+    #! a Program governed by a sandbox manager that trusts its code, with an optional isolation domain and level
+    private Program tenantProgram(*string domain, *int level) {
+        SandboxManager mgr();
+        if (exists level) {
+            mgr.setEnforcementLevel(level);
+        }
+        mgr.setFilesystemDefaultPolicy(True);
+        mgr.setNetworkDefaultPolicy(True);
+        mgr.setUncontrolledApiPolicy(True);
+        if (exists domain) {
+            mgr.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.setSandboxManager(mgr);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    # host-side (unsandboxed) read of the process-wide cache, mirroring the tenant source read()
+    string hostRead(string path) {
+        *AbstractDataProviderType t = DataProvider::getType(path);
+        return exists t ? "yes" : "no";
+    }
+
+    # host-side (unsandboxed) exact registered-path lookup, mirroring the tenant source lookup_path() (qore#10127)
+    string hostLookupPath(string path) {
+        *AbstractDataProviderType t = DataProvider::getTypeCache().lookupTypeFromPath(path);
+        return exists t ? "yes" : "no";
+    }
+
+    #! qore#10127: the per-tenant view's lookupTypeFromPath() answers exactly like the base
+    #! DataProviderTypeCache::lookupTypeFromPath() -- an exact registered-path lookup with no descent into a type's
+    #! fields -- so tenant-isolated code and host code give the same answer for the same path
+    lookupTypeFromPathMatchesBaseTest() {
+        # BuiltinPath is visible to both the host (process-wide cache) and tenant-isolated code (host-marked
+        # built-in), so it is the shared discriminator.  Its type has a field "b", so these three forms are NOT
+        # registered type paths and the base answers nothing for each: a path into the type's field, a trailing
+        # slash, and a doubled leading slash (qore#10127)
+        hash<string, string> forms = {
+            "field path": BuiltinPath + "/b",
+            "trailing slash": BuiltinPath + "/",
+            "doubled leading slash": "//" + BuiltinPath,
+        };
+
+        # the host (base cache) finds the exact registered path and nothing for the three non-type forms
+        assertEq("yes", hostLookupPath(BuiltinPath), "host: lookupTypeFromPath resolves the exact registered path");
+        foreach hash<auto> f in (forms.pairIterator()) {
+            assertEq("no", hostLookupPath(f.value), sprintf("host: lookupTypeFromPath does not resolve the %s", f.key));
+        }
+        # the host CAN still reach the field through a descending read (getType), proving the difference is only in
+        # lookupTypeFromPath, not in getType
+        assertEq("yes", hostRead(BuiltinPath + "/b"), "host: getType still descends to the field");
+
+        # every tenant view answers identically to the host: the exact registered path resolves, the three non-type
+        # forms do not, and a descending read still reaches the field (qore#10127)
+        foreach string domain in ((DomainA, DomainUnknown)) {
+            Program p = tenantProgram(domain);
+            string who = sprintf("tenant %y", domain);
+            assertEq("yes", p.callFunction("lookup_path", BuiltinPath),
+                who + ": lookupTypeFromPath resolves the exact registered path");
+            foreach hash<auto> f in (forms.pairIterator()) {
+                assertEq("no", p.callFunction("lookup_path", f.value),
+                    sprintf("%s: lookupTypeFromPath does not resolve the %s (same as the base)", who, f.key));
+            }
+        }
+    }
+
+    unsandboxedTest() {
+        # the host (unsandboxed) sees the process-wide cache: both the built-in type and the host-only type, and not
+        # the per-tenant type, which lives only in tenant A's callback cache
+        assertEq("yes", hostRead(BuiltinPath));
+        assertEq("yes", hostRead(HostOnlyPath));
+        assertEq("no", hostRead(TenantAPath));
+        # getTypeCache() returns the real process-wide cache, not a view
+        assertFalse(DataProvider::getTypeCache() instanceof DataProviderTypeReadView);
+    }
+
+    codeSafetyTest() {
+        # a sandbox at the code-safety level is not tenant-isolated: it sees the process-wide cache unchanged
+        Program p = tenantProgram(DomainA, QSEL_CODE_SAFETY);
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("yes", p.callFunction("read", HostOnlyPath));
+        assertEq("no", p.callFunction("read", TenantAPath));
+    }
+
+    tenantViewTest() {
+        # tenant A sees the built-in type and its own per-tenant type, and never the host-only type of the process
+        Program p = tenantProgram(DomainA);
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("yes", p.callFunction("read", TenantAPath));
+        assertEq("no", p.callFunction("read", HostOnlyPath));
+        # the same through listTypes(): the built-in and the tenant's types are listed, the host-only type is not
+        assertTrue(p.callFunction("listed", BuiltinPath));
+        assertTrue(p.callFunction("listed", TenantAPath));
+        assertFalse(p.callFunction("listed", HostOnlyPath));
+    }
+
+    unknownDomainTest() {
+        # a domain for which the callback returns nothing sees only the built-in types (fail closed): not the
+        # host-only type and not tenant A's type
+        Program p = tenantProgram(DomainUnknown);
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("no", p.callFunction("read", TenantAPath));
+        assertEq("no", p.callFunction("read", HostOnlyPath));
+    }
+
+    readOnlyViewTest() {
+        # tenant-isolated code cannot change the per-tenant view it sees through getTypeCache()
+        Program p = tenantProgram(DomainA);
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("try_register", Prefix + "/x"));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("try_get_lock"));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("try_remove", BuiltinPath));
+        # the built-in type is unchanged and still visible
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+    }
+
+    viewStabilityTest() {
+        # getTypeCache() returns a fresh forwarding view on each access that copies nothing and forwards each read to
+        # the per-tenant cache first, then the process store taking only built-in-marked entries; interleaved reads of
+        # the tenant type, a built-in type and a host-only type stay isolated every time, so the view never leaks a
+        # host-only entry nor drops the tenant's own type
+        Program p = tenantProgram(DomainA);
+        assertEq("yes", p.callFunction("read", TenantAPath));
+        assertEq("no", p.callFunction("read", HostOnlyPath));
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        # reading the tenant type again after the intervening reads still resolves it, and the host-only type is still
+        # hidden: each view re-applies the isolation
+        assertEq("yes", p.callFunction("read", TenantAPath));
+        assertEq("no", p.callFunction("read", HostOnlyPath));
+    }
+
+    tenantControlTest() {
+        # tenant-isolated code cannot mark built-in types: marking is a process-wide control operation, refused for
+        # restricted callers (tenant-isolated code is restricted) by the same check that guards setTenantTypeCache(),
+        # before the cache is reached, so the error is DATA-PROVIDER-CALLBACK-ERROR, not the view's refusal (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertEq("DATA-PROVIDER-CALLBACK-ERROR", p.callFunction("try_mark", LatePath));
+        # nor set the tenant callback (it is refused, and nothing changes)
+        assertNeq("set", p.callFunction("try_set_tenant"));
+        # the late type is still hidden from the tenant after the refused attempt
+        assertEq("no", p.callFunction("read", LatePath));
+    }
+
+    hostControlTest() {
+        # the callback can be set only once
+        assertThrows("DATA-PROVIDER-TENANT-TYPE-CACHE-ERROR", \DataProvider::setTenantTypeCache(),
+            (*DataProviderTypeCache sub () { return; },));
+        # marking a path with no registered type is refused and nothing is remembered
+        assertThrows("PROVIDER-ERROR", \DataProvider::markBuiltinTypes(), ((Prefix + "/nosuch",),));
+    }
+
+    lateBuiltinTest() {
+        # a type registered after the opt-in is hidden from tenant-isolated code; once the host marks it built-in
+        # (as a type-registering module does for the types it registers), the tenant's next read sees it
+        Program p = tenantProgram(DomainA);
+        assertEq("no", p.callFunction("read", LatePath));
+        DataProvider::markBuiltinTypes((LatePath,));
+        Program p2 = tenantProgram(DomainA);
+        assertEq("yes", p2.callFunction("read", LatePath));
+        # the unsandboxed host saw it all along
+        assertEq("yes", hostRead(LatePath));
+    }
+
+    replaceLosesMarkTest() {
+        # a marked type is visible to the tenant; replacing the type at its path loses the mark, so the tenant no
+        # longer sees it until the host marks the new type again (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertEq("yes", p.callFunction("read", ReplacePath));
+        # the host replaces the type at the path (a different type): the built-in mark is cleared
+        DataProvider::getTypeCache().registerOrReplaceType(ReplacePath, hashType("r2"));
+        Program p2 = tenantProgram(DomainA);
+        assertEq("no", p2.callFunction("read", ReplacePath));
+        # the host re-marks the new type and the tenant sees it again
+        DataProvider::markBuiltinTypes((ReplacePath,));
+        Program p3 = tenantProgram(DomainA);
+        assertEq("yes", p3.callFunction("read", ReplacePath));
+        # the unsandboxed host saw the type at the path throughout
+        assertEq("yes", hostRead(ReplacePath));
+    }
+
+    callbackRaisesTest() {
+        # a tenant whose domain makes the host callback raise must fail closed: it sees the built-in types but neither
+        # the host-only type nor any other tenant's type; a throwing callback never falls back to the process store
+        # (qore#10127)
+        Program p = tenantProgram(DomainThrow);
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("no", p.callFunction("read", HostOnlyPath));
+        assertEq("no", p.callFunction("read", TenantAPath));
+        # the same closed view through listTypes(): the built-in type is listed, the host-only type is not
+        assertTrue(p.callFunction("listed", BuiltinPath));
+        assertFalse(p.callFunction("listed", HostOnlyPath));
+    }
+
+    getRootVisibleOnlyTest() {
+        # the visible-only type tree the tenant reaches through getTypeCache().getRoot() holds the built-in type and
+        # the tenant's own type, and never the host-only type: a tree walk cannot reach a hidden host entry (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertTrue(p.callFunction("root_sees", BuiltinPath));
+        assertTrue(p.callFunction("root_sees", TenantAPath));
+        assertFalse(p.callFunction("root_sees", HostOnlyPath));
+        # the unknown-domain tenant reaches only the built-in type through the root, not the tenant-A type
+        Program p2 = tenantProgram(DomainUnknown);
+        assertTrue(p2.callFunction("root_sees", BuiltinPath));
+        assertFalse(p2.callFunction("root_sees", TenantAPath));
+        assertFalse(p2.callFunction("root_sees", HostOnlyPath));
+    }
+
+    freezeAtMarkTest() {
+        # marking a type built-in freezes it as a shared object: a tenant that sees the built-in type cannot mutate it
+        # (e.g. add a field), so one tenant cannot change the type that every tenant and the host share (qore#10127)
+        Program p = tenantProgram(DomainA);
+        # the tenant sees the built-in type
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        # but a mutation attempt on it is refused, not applied
+        assertNeq("mutated", p.callFunction("try_mutate", BuiltinPath));
+        # the host still sees the built-in type unchanged, without the tenant's probe field
+        *AbstractDataProviderType t = DataProvider::getType(BuiltinPath);
+        assertTrue(exists t);
+        assertTrue(t instanceof HashDataType);
+        assertFalse(cast<HashDataType>(t).getFields().hasKey("tenant-probe"),
+            "a tenant's refused mutation does not reach the shared type");
+    }
+
+    onDemandNoLockReentryTest() {
+        # tenant-isolated code loads no type module on demand (qore#9062), and the forwarding read view asks the
+        # process-wide cache with no type loader (DataProviderTypeReadView.qc getTypeImpl()), so a getType() of a
+        # path the host would otherwise resolve by loading a type module must not raise - an earlier copying form
+        # of the view raised LOCK-ERROR "write lock twice" by taking the cache write lock while holding its read
+        # lock - and must return NOTHING, because the tenant cannot drive a process-wide on-demand registration
+        # (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertEq("no", p.callFunction("read_on_demand", "qore/ftp/event"));
+        assertEq("no", p.callFunction("read_on_demand", "qore/sftp/event"));
+        # the view is still live: the marked built-in type and the tenant's own type resolve, so the result above
+        # is the on-demand path being closed, not a dead view
+        assertEq("yes", p.callFunction("read", BuiltinPath));
+        assertEq("yes", p.callFunction("read", TenantAPath));
+    }
+
+    storedHandleStaysGatedViewTest() {
+        # a DataProviderTypeCache handle the tenant captures AFTER the host has opted in is the gated read view, never
+        # the raw process-wide cache: DataProvider::getTypeCache() returns getCallerTypeView() for tenant-isolated
+        # code, a fresh view each call, so a stored handle cannot become a passthrough to the host's unmarked types.
+        # Reading a host-only path and a built-in path through the one stored handle proves it hides the first and
+        # shows the second (the raw cache would show both) (qore#10127).
+        # Note: gating is applied when getTypeCache() is called, so a handle captured BEFORE the host opts in (before
+        # setTenantTypeCache()) is the raw process-wide cache and stays so; a host opts in once at start-up, before any
+        # tenant-isolated code runs, so a tenant never holds such a pre-opt-in handle (qore#10127)
+        Program p = tenantProgram(DomainA);
+        assertTrue(p.callFunction("stored_cache_hides", HostOnlyPath, BuiltinPath),
+            "a stored type-cache handle stays a gated view: hides the host-only type, shows the built-in one");
+        # a fail-closed tenant (no tenant cache: the callback returns nothing for an unknown domain) still gets a
+        # gated view, not the raw cache: its stored handle hides the host's unmarked type (HostOnlyPath, which the
+        # raw cache holds) and shows only the host-marked built-in one -- HostOnlyPath is the discriminator (a
+        # leaked raw cache would show it), the tenant-A type would not be (it is not in the process-wide cache)
+        Program p2 = tenantProgram(DomainUnknown);
+        assertTrue(p2.callFunction("stored_cache_hides", HostOnlyPath, BuiltinPath),
+            "a fail-closed tenant's stored handle hides the host's unmarked types, showing only the built-in one");
+    }
+
+    callbackCallsSandboxedTest() {
+        # MUST 1 (qore#10127): the host tenant-type-cache callback is host-owned trusted code, so its OWN reads of the
+        # process cache return the whole process-wide store; but if the callback calls into sandboxed, tenant-isolated
+        # code while it runs, that sandboxed code must still see the built-in types only, never the process-wide cache.
+        # The DomainReenter callback (set up in the constructor) calls into a sandboxed probe and records what the probe
+        # saw.  Reading as DomainReenter triggers the callback, which drives the probe; the probe's reads run with the
+        # host callback on the stack, so an earlier fail-open form (getCallerTypeView() returned the process cache for
+        # ANY caller while the callback ran) would have let the probe see the host-only type.
+        Program trigger = tenantProgram(DomainReenter);
+        # reading any path as DomainReenter runs the callback; the result for the outer read is the built-in view (the
+        # callback returns NOTHING for this domain), which is beside the point -- the point is what the probe saw
+        trigger.callFunction("read", BuiltinPath);
+        assertTrue(exists reenterSaw, "the DomainReenter callback ran and recorded what the sandboxed probe saw");
+        # the sandboxed probe, called BY the host callback, saw the built-in type ...
+        assertEq("yes", reenterSaw.builtin,
+            "sandboxed code the host callback calls into still sees the host-marked built-in type");
+        # ... but NOT the host-only type: the callback being on the stack does not open the process-wide cache to the
+        # sandboxed code it calls into (this is the MUST 1 fix: isCallingCodeSandboxed() in getCallerTypeView())
+        assertEq("no", reenterSaw.hostonly,
+            "sandboxed code the host callback calls into never sees the host's unmarked process-wide types");
+        # and a type-cache handle the sandboxed probe captured while the callback ran is itself a gated view
+        assertTrue(reenterSaw.stored_hidden,
+            "a type-cache handle taken by sandboxed code while the host callback runs is a gated view, not the raw cache");
+    }
+
+    allReadsVisibleOnlyTest() {
+        # MUST 2 (qore#10127): every public read of the type cache must answer from the visible types only.  The host
+        # keeps a process-wide type (HostOnlyPath) that it never marks built-in and that belongs to no tenant, so it is
+        # the discriminator: a read that leaks the process-wide tree would show it.  Each assertion below drives one
+        # read the forwarding view overrides, for a tenant with a cache (DomainA) and a fail-closed tenant (DomainUnknown).
+        string builtin_leaf = (BuiltinPath =~ x/([^\/]+)$/)[0];
+        string hostonly_leaf = (HostOnlyPath =~ x/([^\/]+)$/)[0];
+
+        foreach string domain in ((DomainA, DomainUnknown)) {
+            Program p = tenantProgram(domain);
+            string who = sprintf("tenant %y", domain);
+
+            # lookupTypeFromPath / lookupTypeEntryFromPath: the host-only type is unknown, the built-in type is found
+            assertEq("no", p.callFunction("lookup_path", HostOnlyPath), who + ": lookupTypeFromPath hides host-only");
+            assertEq("yes", p.callFunction("lookup_path", BuiltinPath), who + ": lookupTypeFromPath shows built-in");
+            assertEq("no", p.callFunction("lookup_entry", HostOnlyPath), who + ": lookupTypeEntryFromPath hides host-only");
+            assertEq("yes", p.callFunction("lookup_entry", BuiltinPath), who + ": lookupTypeEntryFromPath shows built-in");
+
+            # the Ex forms raise for the host-only type (not found) and succeed for the built-in type
+            assertNeq("ok", p.callFunction("lookup_path_ex", HostOnlyPath), who + ": lookupTypeFromPathEx raises on host-only");
+            assertEq("ok", p.callFunction("lookup_path_ex", BuiltinPath), who + ": lookupTypeFromPathEx resolves built-in");
+            assertNeq("ok", p.callFunction("lookup_entry_ex", HostOnlyPath), who + ": lookupTypeEntryFromPathEx raises on host-only");
+            assertEq("ok", p.callFunction("lookup_entry_ex", BuiltinPath), who + ": lookupTypeEntryFromPathEx resolves built-in");
+
+            # getTypeInfo / getTypeInfoEx answer from the visible tree
+            assertEq("no", p.callFunction("info", HostOnlyPath), who + ": getTypeInfo hides host-only");
+            assertEq("yes", p.callFunction("info", BuiltinPath), who + ": getTypeInfo shows built-in");
+            assertNeq("ok", p.callFunction("info_ex", HostOnlyPath), who + ": getTypeInfoEx raises on host-only");
+            assertEq("ok", p.callFunction("info_ex", BuiltinPath), who + ": getTypeInfoEx resolves built-in");
+
+            # listBuiltinTypes shows the built-in type, never the host-only one
+            assertTrue(p.callFunction("builtin_listed", BuiltinPath), who + ": listBuiltinTypes shows built-in");
+            assertFalse(p.callFunction("builtin_listed", HostOnlyPath), who + ": listBuiltinTypes hides host-only");
+
+            # listRegisteredTypeEntries: the visible tree's entries include the built-in leaf, never the host-only leaf
+            list<string> names = p.callFunction("reg_entry_names");
+            assertTrue(inlist(builtin_leaf, names), who + ": listRegisteredTypeEntries includes the built-in entry");
+            assertFalse(inlist(hostonly_leaf, names), who + ": listRegisteredTypeEntries never includes the host-only entry");
+
+            # listParentTypes never lists the hidden host-only type
+            assertFalse(p.callFunction("parent_listed", HostOnlyPath), who + ": listParentTypes hides host-only");
+
+            # size / empty come from the visible tree, not the forwarding view's own (empty) base state: without the
+            # overrides empty() would be True and size() 0 (no type is ever registered into the view object itself),
+            # so a non-empty view with a positive size proves the reads forward to the visible tree (qore#10127)
+            assertFalse(p.callFunction("is_empty"), who + ": the view is not empty");
+            assertGt(0, p.callFunction("type_count"), who + ": the view has a positive size");
+
+            # ID lookups: a visible type round-trips by its ephemeral ID; a host-only type's process ID resolves to
+            # nothing in the view (lookupTypeFromId / lookupTypeEntryFromId answer from the visible tree)
+            int builtin_id = p.callFunction("type_id", BuiltinPath);
+            assertGt(0, builtin_id, who + ": the built-in type has an ephemeral ID in the view");
+            assertEq("yes", p.callFunction("id_lookup", builtin_id), who + ": the built-in type resolves by its ID in the view");
+            *int hostonly_id = DataProvider::getTypeCache().lookupTypeEntryFromPath(HostOnlyPath).getEpheremalTypeId();
+            assertTrue(exists hostonly_id, who + ": the host-only type has a process-wide ephemeral ID");
+            assertEq("no", p.callFunction("id_lookup", hostonly_id),
+                who + ": the host-only type's process ID resolves to nothing in the view");
+        }
+    }
+
+    notFoundErrorVisibleOnlyTest() {
+        # MUST 1 (qore#10127): the text of a not-found error must be built from the VISIBLE types only.  A
+        # tenant-isolated caller whose intermediate node has hidden host types beside its visible ones must never
+        # learn a hidden type's name from the error for an unknown sibling.  The throwing read getTypeEx() must throw
+        # from the visible-only tree, which lists only the visible children.
+        Program p = tenantProgram(DomainA);
+        # register a sibling the test controls: registered into the process-wide cache but never marked built-in,
+        # so it is hidden from this tenant regardless of what other tests mark (LatePath is marked built-in by
+        # lateBuiltinTest and is legitimately a visible sibling by the time this test runs) (qore#10127)
+        DataProvider::registerType(Prefix + "/nf-hidden", hashType("x"));
+
+        # the shared intermediate node (Prefix) has visible children (builtin, replace, tenant-a, and late once
+        # lateBuiltinTest marks it built-in) beside hidden ones (hostonly and the just-registered nf-hidden): the
+        # error for an unknown child of it names the visible children, never the hidden ones
+        string mid = p.callFunction("read_error", Prefix + "/nosuch");
+        assertNeq("", mid, "getTypeEx() of an unknown intermediate child throws");
+        assertEq(-1, index(mid, "hostonly"), "the not-found error never names the hidden host-only sibling");
+        assertEq(-1, index(mid, "nf-hidden"), "the not-found error never names a registered but unmarked sibling");
+        assertTrue(index(mid, "builtin") != -1 || index(mid, "tenant-a") != -1 || index(mid, "replace") != -1,
+            "the not-found error still names a visible child");
+
+        # an unknown name at the top level: the error (built from the visible root) must not leak a hidden type name
+        string top = p.callFunction("read_error", Prefix + "-nosuch-top");
+        assertNeq("", top, "getTypeEx() of an unknown top-level name throws");
+        assertEq(-1, index(top, "hostonly"), "the top-level not-found error never names the hidden host-only type");
+    }
+
+    snapshotReturnsPlainValuesTest() {
+        # Structural guard (qore#10127): snapshot() must hand out plain captured values, never cache entries, so that
+        # no caller can re-read an entry's type after the source cache's read lock is released and pair the built-in
+        # mark read under the lock with a type an in-place registerOrReplaceType() wrote afterwards.  This checks the
+        # declared return type by reflection: if a change ever reverts it to a list of DataProviderTypeEntry -- which
+        # reopens the race closed here -- this fails, and nobody has to provoke the race.
+        Class c = Class::forName("DataProvider::DataProviderTypeReadView");
+        AbstractMethod m = c.getStaticMethod("snapshot");
+        list<AbstractMethodVariant> variants = m.getVariants();
+        assertEq(1, variants.size(), "snapshot() has a single variant");
+        string rt = variants[0].getReturnType().getName();
+        assertEq("list<hash<auto>>", rt, "snapshot() returns plain captured values");
+        assertEq(-1, index(rt, "DataProviderTypeEntry"),
+            "snapshot() never returns a cache entry, so no entry can be re-read after the lock is released");
+    }
+}

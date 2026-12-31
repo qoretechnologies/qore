@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HashDeclInitCrossProgramTest
+
+public class HashDeclInitCrossProgramTest inherits QUnit::Test {
+    constructor() : Test("HashDeclInitCrossProgramTest", "1.0", \ARGV) {
+        addTestCase("imported cross-Program hashdecl and 20-member override skip", \importedCrossProgramTest());
+        addTestCase("generic hashdecl instantiated across Programs", \genericCrossProgramTest());
+        addTestCase("parent-child initializer order and exception order", \parentChildOrderAndExceptionsTest());
+        addTestCase("deleted child Program fails before parent init and is skipped when overridden",
+            \deletedChildProgramTest());
+        set_return_value(main());
+    }
+
+    importedCrossProgramTest() {
+        Program decl(PO_NEW_STYLE);
+        decl.parse("
+            our int calls = 0;
+            int sub next_val() {
+                return ++calls;
+            }
+            public hashdecl BigCross {
+                int m01 = 1; int m02 = 2; int m03 = 3; int m04 = 4; int m05 = 5;
+                int m06 = 6; int m07 = 7; int m08 = 8; int m09 = 9; int m10 = 10;
+                int m11 = 11; int m12 = 12; int m13 = 13; int m14 = 14; int m15 = 15;
+                int m16 = 16; int m17 = 17; int m18 = 18; int m19 = 19;
+                int m20 = next_val();
+            }
+            public int sub get_calls() { return calls; }
+            public sub export_to(Program dst) { dst.importHashDecl('BigCross'); }
+        ", "decl_big");
+        decl.run();
+
+        Program caller(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        decl.callFunction("export_to", caller);
+        caller.parse("
+            public hash<auto> sub make_default() {
+                hash<BigCross> h = <BigCross>{};
+                return h;
+            }
+            public hash<auto> sub make_partial() {
+                hash<BigCross> h = <BigCross>{'m01': 101};
+                return h;
+            }
+            public hash<auto> sub make_override_code() {
+                hash<BigCross> h = <BigCross>{'m20': 999};
+                return h;
+            }
+        ", "caller_big");
+        caller.run();
+
+        # Default creation: runs next_val() in declaring Program
+        hash<auto> h1 = caller.callFunction("make_default");
+        assertEq(1, h1.m01);
+        assertEq(1, h1.m20);
+        assertEq(1, decl.callFunction("get_calls"));
+
+        # Partial creation omitting m20: runs next_val() in declaring Program
+        hash<auto> h2 = caller.callFunction("make_partial");
+        assertEq(101, h2.m01);
+        assertEq(2, h2.m20);
+        assertEq(2, decl.callFunction("get_calls"));
+
+        # Creation supplying m20: must NOT run next_val()
+        hash<auto> h3 = caller.callFunction("make_override_code");
+        assertEq(1, h3.m01);
+        assertEq(999, h3.m20);
+        assertEq(2, decl.callFunction("get_calls"));
+
+        # Repeat across multiple calls to exercise cached code_init_members list
+        for (int i = 0; i < 5; ++i) {
+            hash<auto> h4 = caller.callFunction("make_override_code");
+            assertEq(999, h4.m20);
+        }
+        assertEq(2, decl.callFunction("get_calls"));
+
+        hash<auto> h5 = caller.callFunction("make_default");
+        assertEq(3, h5.m20);
+        assertEq(3, decl.callFunction("get_calls"));
+    }
+
+    genericCrossProgramTest() {
+        Program decl(PO_NEW_STYLE);
+        decl.parse("
+            our int gen_calls = 0;
+            int sub gen_default() {
+                return 100 + (++gen_calls);
+            }
+            public hashdecl Box<T> {
+                string label = 'box';
+                int seq = gen_default();
+                *T payload;
+            }
+            public int sub get_gen_calls() { return gen_calls; }
+            public sub export_to(Program dst) { dst.importHashDecl('Box'); }
+        ", "decl_gen");
+        decl.run();
+
+        Program caller(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        decl.callFunction("export_to", caller);
+        caller.parse("
+            public hash<auto> sub make_str_box(*string s) {
+                hash<Box<string>> b({'payload': s});
+                return b;
+            }
+            public hash<auto> sub make_str_box_override() {
+                hash<Box<string>> b({'seq': 55, 'payload': 'hi'});
+                return b;
+            }
+        ", "caller_gen");
+        caller.run();
+
+        hash<auto> b1 = caller.callFunction("make_str_box", "hello");
+        assertEq("box", b1.label);
+        assertEq(101, b1.seq);
+        assertEq("hello", b1.payload);
+        assertEq(1, decl.callFunction("get_gen_calls"));
+
+        hash<auto> b2 = caller.callFunction("make_str_box_override");
+        assertEq(55, b2.seq);
+        assertEq("hi", b2.payload);
+        assertEq(1, decl.callFunction("get_gen_calls"));
+    }
+
+    parentChildOrderAndExceptionsTest() {
+        Program pgm_p(PO_NEW_STYLE);
+        pgm_p.parse("
+            our list<string> trace = ();
+            our bool parent_should_throw = False;
+            int sub init_p1() {
+                push trace, 'p1';
+                if (parent_should_throw) {
+                    throw 'PARENT-INIT-ERR', 'parent failed';
+                }
+                return 10;
+            }
+            int sub init_p2() {
+                push trace, 'p2';
+                return 20;
+            }
+            public hashdecl ParentHd {
+                int p1 = init_p1();
+                int p2 = init_p2();
+            }
+            public list<string> sub take_trace() {
+                list<string> rv = trace;
+                trace = ();
+                return rv;
+            }
+            public sub set_parent_throw(bool v) { parent_should_throw = v; }
+            public sub record_step(string s) { push trace, s; }
+            public sub export_to(Program dst) {
+                dst.importHashDecl('ParentHd');
+                dst.importFunction('record_step');
+            }
+        ", "pgm_parent");
+        pgm_p.run();
+
+        Program pgm_c(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        pgm_p.callFunction("export_to", pgm_c);
+        pgm_c.parse("
+            our bool child_should_throw = False;
+            int sub init_c1() {
+                record_step('c1');
+                if (child_should_throw) {
+                    throw 'CHILD-INIT-ERR', 'child failed';
+                }
+                return 30;
+            }
+            int sub init_c2() {
+                record_step('c2');
+                return 40;
+            }
+            public hashdecl ChildHd inherits ParentHd {
+                int c1 = init_c1();
+                int c2 = init_c2();
+            }
+            public sub set_child_throw(bool v) { child_should_throw = v; }
+            public sub export_to(Program dst) { dst.importHashDecl('ChildHd'); }
+        ", "pgm_child");
+        pgm_c.run();
+
+        Program caller(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        pgm_c.callFunction("export_to", caller);
+        caller.parse("
+            public hash<auto> sub make_child(*hash<auto> h) {
+                hash<ChildHd> rv = h ? cast<hash<ChildHd>>(h) : <ChildHd>{};
+                return rv;
+            }
+        ", "caller_pc");
+        caller.run();
+
+        # Normal order: p1, p2, c1, c2
+        hash<auto> r1 = caller.callFunction("make_child");
+        assertEq({"p1": 10, "p2": 20, "c1": 30, "c2": 40}, r1);
+        assertEq(("p1", "p2", "c1", "c2"), pgm_p.callFunction("take_trace"));
+
+        # Parent throws: child initializers must not run
+        pgm_p.callFunction("set_parent_throw", True);
+        assertThrows("PARENT-INIT-ERR", "parent failed", \caller.callFunction(), ("make_child",));
+        assertEq(("p1",), pgm_p.callFunction("take_trace"));
+
+        # Override replaces throwing parent member: succeeds without running init_p1
+        hash<auto> r2 = caller.callFunction("make_child", {"p1": 99});
+        assertEq({"p1": 99, "p2": 20, "c1": 30, "c2": 40}, r2);
+        assertEq(("p2", "c1", "c2"), pgm_p.callFunction("take_trace"));
+        pgm_p.callFunction("set_parent_throw", False);
+
+        # Child throws: parent ran first, c2 does not run
+        pgm_c.callFunction("set_child_throw", True);
+        assertThrows("CHILD-INIT-ERR", "child failed", \caller.callFunction(), ("make_child",));
+        assertEq(("p1", "p2", "c1"), pgm_p.callFunction("take_trace"));
+
+        # Override replaces throwing child member: succeeds without running init_c1
+        hash<auto> r3 = caller.callFunction("make_child", {"c1": 88});
+        assertEq({"p1": 10, "p2": 20, "c1": 88, "c2": 40}, r3);
+        assertEq(("p1", "p2", "c2"), pgm_p.callFunction("take_trace"));
+    }
+
+    deletedChildProgramTest() {
+        Program pgm_p(PO_NEW_STYLE);
+        pgm_p.parse("
+            our int parent_runs = 0;
+            int sub parent_init() {
+                return ++parent_runs;
+            }
+            public hashdecl LiveParent {
+                int pval = parent_init();
+            }
+            public int sub get_parent_runs() { return parent_runs; }
+            public sub export_to(Program dst) { dst.importHashDecl('LiveParent'); }
+        ", "pgm_live_parent");
+        pgm_p.run();
+
+        *Program pgm_c = new Program(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        pgm_p.callFunction("export_to", pgm_c);
+        pgm_c.parse("
+            int sub child_init() {
+                return 77;
+            }
+            public hashdecl EphemeralChild inherits LiveParent {
+                int cval = child_init();
+                string tag = 'ok';
+            }
+            public sub export_to(Program dst) { dst.importHashDecl('EphemeralChild'); }
+        ", "pgm_ephemeral_child");
+        pgm_c.run();
+
+        Program caller(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        pgm_c.callFunction("export_to", caller);
+        caller.parse("
+            public hash<auto> sub make_default() {
+                hash<EphemeralChild> h = <EphemeralChild>{};
+                return h;
+            }
+            public hash<auto> sub make_override_child() {
+                hash<EphemeralChild> h = <EphemeralChild>{'cval': 555};
+                return h;
+            }
+        ", "caller_del");
+        caller.run();
+
+        # Delete child Program before creating any hash
+        delete pgm_c;
+
+        # Creating default hash must fail with PROGRAM-ERROR BEFORE LiveParent's initializer runs
+        assertThrows("PROGRAM-ERROR", \caller.callFunction(), ("make_default",));
+        assertEq(0, pgm_p.callFunction("get_parent_runs"),
+            "deleted child Program must fail before parent initializer runs");
+
+        # Supplying child's code-init member skips entering deleted child Program and runs LiveParent's initializer
+        hash<auto> h = caller.callFunction("make_override_child");
+        assertEq({"pval": 1, "cval": 555, "tag": "ok"}, h);
+        assertEq(1, pgm_p.callFunction("get_parent_runs"));
+    }
+}

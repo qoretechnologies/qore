@@ -70,12 +70,13 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
             "ir_analysis", "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_enforcement",
             "module_options", "namespace_locations", "node_watches", "opaque_target_shards", "owned_descriptors",
-            "parse_options_values", "private_data_rules", "program_cache_create", "program_caches", "program_cleanup",
+            "parse_options_values", "private_data_rules", "process_end_callbacks", "program_cache_create",
+            "program_caches", "program_cleanup",
             "program_registry", "program_thread_containers", "quic_test_settings", "quic_ticket_cache",
             "registered_store_pins", "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks",
             "sandbox_enforcement_level", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
             "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
-            "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
+            "tpd_live_count", "u_tld_seq", "url_parse_warnings", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses

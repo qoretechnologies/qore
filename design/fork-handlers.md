@@ -91,7 +91,7 @@ cannot deadlock with a thread that keeps to the order.
 | 950 | the lock that serializes the member additions of classes with their publication (`qore_class_private::addMemberApi()`) | ACQUIRE | leaf locks, the type registries |
 | 960 | the lock that serializes the first setting of the location of a namespace (`namespace_locations`): the paths of the declarations of the namespace are updated with it held | ACQUIRE | leaf locks and the locks below |
 | 970 | the lock that serializes the creation of the per-Program cache of library classes (`program_cache_create`) | ACQUIRE | leaf locks (the registry of the caches, the stripe locks of the records of Programs) |
-| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the registry of the records of the fast entries of threads into Programs (`fast_program_entries`, taken with a Program's lock held while the records are checked; the child keeps only the forking thread's records), the count of thread data of debug builds (`tpd_live_count`), the table of the records of the frames that were running when a debugger attached (`debug_attach_frames`: held only while a record is made, dropped or looked up), the keys of AOT code converted at run time (`aot_keys`), the list of thread cleanup functions (`thread_cleanup_list`), the binary modules loaded with isolated dependencies (`isolated_modules`), the shared certificate stores (`ssl_trust_stores`), the registry of the per-Program caches (`program_caches`), the enforcement levels of sandbox managers and the thread pools that wait for a slot of one (`sandbox_enforcement_level`, `sandbox_slot_waiters`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the record of the URLs reported in the URL parse mode `Warn` (`url_parse_warnings`), the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the registry of the records of the fast entries of threads into Programs (`fast_program_entries`, taken with a Program's lock held while the records are checked; the child keeps only the forking thread's records), the count of thread data of debug builds (`tpd_live_count`), the table of the records of the frames that were running when a debugger attached (`debug_attach_frames`: held only while a record is made, dropped or looked up), the keys of AOT code converted at run time (`aot_keys`), the list of thread cleanup functions (`thread_cleanup_list`), the binary modules loaded with isolated dependencies (`isolated_modules`), the shared certificate stores (`ssl_trust_stores`), the registry of the per-Program caches (`program_caches`), the enforcement levels of sandbox managers and the thread pools that wait for a slot of one (`sandbox_enforcement_level`, `sandbox_slot_waiters`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1005 | the queue of the JIT's background compiler (`bg_queue_mutex`), taken with the program registry's lock held when a compile is queued for Programs that are still registered (`runWithRegisteredPrograms()`, qore#7814) | ACQUIRE | the type epoch holds (1030) |
 | 1010 | the class data locks (`qore_class_data_locks`, which every construction of an object through a copied class handle takes, qore#6732), taken with the complex types lock held when a class is referenced under it (`QoreTypeDeclRefs::addMortalDecls()`, qore#7812) | ACQUIRE | nothing registered |
 | 1015 | the registry of the pending classes (`QorePendingClassRegistry`, qore#7703), taken with the complex types lock held when a union or a wildcard type made from the types of a pending class registers its copies of their specs (`qore_pending_class_track_copied_specs()`) | ACQUIRE | nothing registered |
@@ -105,6 +105,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1070 | the registry of the provenance of call references and closures (`call_reference_provenance`, a `std::shared_mutex`), used when one is created, called or destroyed where a sandbox is involved | ACQUIRE | the registry below |
 | 1080 | the registry of the sandbox managers that untrusted code created (`sandbox_untrusted_creators`), taken when a manager is destroyed, which can be under any lock above | ACQUIRE | — |
 | 1085 | the registry of the cancel callbacks that are registered at the sandboxes of enclosing calls (`sandbox_enclosing_cancel_callbacks`), taken when a driver starts or ends an operation that an interrupt cancels | ACQUIRE | — |
+| 1090 | the process-end callbacks of the modules (`process_end_callbacks`, `qore_register_process_end_callback()`), which every process takes when it ends, also a child; a module can deregister a callback with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
@@ -113,6 +114,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
+| 1925 | the locks of `stdout` and `stderr` (`std_streams`, `QoreStdStreamLocker`), which belong to the C library, and the locks that take their place in a child that lost a stream; see "The standard streams" | none before `fork()`; a handler of its own in the child | a holder can wait for room in a pipe, and then checks for cancellation (thread list, condition waker): `fork()` never waits for it |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
 
 The environment lock ranks near the top: its holders only copy variables and change the environment, so it is a
@@ -325,9 +327,9 @@ is left without effect for the modules that make it.
   first in the child handler of the registry) is not 0, so in every child and in the children of a child. It takes no
   lock and allocates nothing. `exec()` replaces the process memory, so the program that it starts is no child.
 - **The streams:** `qore_flush_streams_at_exit()` writes the buffers. glibc initializes the lock of every stream again
-  in the child, so `fflush(nullptr)` cannot wait there. musl (1.2.5) and macOS do not: only `stdout` and `stderr` are
-  written, each after `ftrylockfile()`, and one that a lost thread was using is left out. Streams that a library opened
-  itself are not written there.
+  in the child, so `fflush(nullptr)` cannot wait there. musl and macOS do not: only `stdout` and `stderr` are
+  written, each after `ftrylockfile()`, and one that is lost (see "The standard streams") is left out. Streams that a
+  library opened itself are not written there.
 - **The exits:** `qore_fork_child_quick_exit(rc)` flushes the standard I/O streams and calls `_exit(rc)` in a child
   (or if the library cannot be destroyed safely, see its documentation), and returns otherwise.
   - `qore_main_intern()` calls it after `qore_cleanup()`, so programs, threads and module delete functions are torn
@@ -346,11 +348,16 @@ is left without effect for the modules that make it.
   `QoreJIT::instance()` does not register it in a child, as `atexit()` could wait there, see below).
   So a leak checker or a coverage tool that reports at exit says nothing about a child. ThreadSanitizer sets the exit
   status in `_exit()` too.
-- **What stays:** a child that loads a library or reaches a function-local static object for the first time takes the
-  lock of the `atexit()` handlers in `__cxa_atexit()`, and can wait there as before. No code of Qore can prevent this;
-  see "What is not covered".  The library's own function-local statics are `QoreNeverDestroyed` objects, whose
-  destructor is `constexpr` so that clang registers no handler for them in a debug build either (gcc leaves it out at
-  `-Og`): `qore_cleanup()` uses one (`url_parse_warning_record()`) that a child can be the first to reach.
+- **What stays:** a child that loads a library or is the first to reach a function-local static object with a
+  destructor (of the C++ library or of another library, for example) takes the lock of the `atexit()` handlers in
+  `__cxa_atexit()`, and can wait there as before. No code of Qore can prevent this; see "What is not covered". The
+  library's own function-local statics are `QoreNeverDestroyedLocal` objects, whose type has no destructor (a
+  compile-time assertion), so that no compiler registers a handler at their first use: `qore_cleanup()` uses one
+  (`url_parse_warning_record()`) that a child can be the first to reach. An empty destructor is not enough: whether it
+  is registered depends on the compiler, its version and its options. `QoreNeverDestroyed`, whose destructor is empty
+  and which can be constant-initialized, is for objects at namespace scope and static data members: they are
+  initialized when the library is loaded, not at their first use. `examples/test/runner/test_teardown_statics.py`
+  checks that no function has one.
   LLVM's `report_fatal_error()` calls `exit(1)` itself: a child in which LLVM finds an error that it cannot handle runs
   the exit-time handlers.
 
@@ -361,6 +368,47 @@ time: it must not run in a child, whether or not the module calls `qore_fork_chi
 parent. The scenario also runs compiled with `qcc` as an AOT executable, and `ForkExitEntryLib.qr` and
 `ForkExitEntry.qr` are linked into one executable from script objects, whose children end their main program.
 
+## The standard streams
+
+`stdout` and `stderr` of the C library have a lock each. The library takes it with `QoreStdStreamLocker`
+(`lib/QoreForkHandlers.cpp`) for all output that is not named under "What is not covered": the print functions and the
+reports of exceptions (`qore_stdio_write()`), warnings, error messages and diagnostic lines, among them the traces of
+native compilation (`qore_stderr_write()`, `qore_stderr_vprintf()`), and the flushes of `flush()` and
+`File::redirect()` (`qore_stdio_flush()`). A thread can hold such a lock for any time, as it waits for the reader of a
+full pipe with it held.
+
+**Nothing happens before `fork()`.** The locks are not taken: `fork()` would wait for the reader of the pipe. They are
+not tried and kept either: `fflush(nullptr)` holds the C library's lock of the list of its streams while it waits for the
+lock of a stream, and the `fork()` of glibc and of musl takes the lock of the list after the prepare handlers, so the two
+threads would wait for each other. A lock that is tried and released at once says nothing about the moment of the copy.
+
+**The child handler** (rank 1925, `std_streams`) runs while the child has one thread, before the handlers of all locks
+whose holders print, so that these can print:
+
+| C library | The lock in the child | How the child sees that a thread was using the stream | What it does |
+|---|---|---|---|
+| musl | inherited; the owner is a thread ID | `ftrylockfile()` fails | the stream is *lost* |
+| macOS | inherited | `ftrylockfile()` fails | the stream is *lost* |
+| glibc | created again by `fork()` before the child handlers run | the count of `QoreStdStreamLocker` is not 0 | `__fpurge()` empties the buffer; the stream is used as before |
+
+- **glibc:** a free lock proves nothing, as it is always free. The holder can be in `fflush()` with text of the buffer
+  that it has not written completely; the buffer of the child has the same text, and the child would write it a second
+  time. The library therefore counts, with the lock held, how often `QoreStdStreamLocker` holds it; the count is stored
+  before the stream is changed, so a copy of the process that has the change has the count too.
+- **A lost stream** is not used any more: each call for it, `fileno()` as well in musl and macOS, waits for the lock.
+  The text is written directly to the descriptor (1 or 2, which `File::redirect()` keeps, as it uses `dup2()`), with a
+  recursive lock of the library held in place of the stream's, so that the texts of the threads of the child stay whole.
+  `flush()` has nothing to write then. The text in the buffer is the parent's, and is never written by the child. The
+  stream stays lost for the life of the process and in the processes that it creates with `fork()`, whose child handler
+  creates the library's lock again; a program that is started with `exec()` has new streams.
+- **`fork()` must not be called with a `QoreStdStreamLocker`** (debug builds assert it). No code of the library does:
+  the text is made before the lock is taken, and no Qore code runs with it held.
+- **Text in the buffer of a stream that no thread uses** is copied, and both processes write it, as after any `fork()`.
+  The library leaves no text in the buffers; only other code that uses stdio does.
+
+Tests: `examples/test/module-cpp-api/fork-exit/fork-streams.qtest`. The behavior on macOS follows from the
+documentation of its functions and has not been observed there.
+
 ## One-time initialization
 
 A function-local static is initialized under a guard of the C++ runtime (and `std::call_once()` under its once
@@ -368,6 +416,11 @@ flag). A child created with `fork()` while another thread was initializing it wa
 and macOS, and with libstdc++'s static guards also on glibc. The fork handlers make the window wide for every static
 that reads the environment: the environment lock is held exclusively while the process is copied, so a thread that
 starts such an initialization then blocks inside the guard.
+
+A `QoreNeverDestroyedLocal` always has such a guard, as its constructor is not `constexpr`, so a child can wait for it
+as for any other. An object at namespace scope is a `QoreNeverDestroyed`, which is constant-initialized if its type
+allows it. The object of this kind that every child uses when it ends is created when the library is loaded
+(`url_parse_warning_record()`).
 
 - Settings read from the environment are `constinit` objects without a guard: `QoreEnvFlag` (whether a variable is
   set) and `QoreLazyValue<T>` (a value computed from the environment), both in `QoreLibIntern.h`. Threads that read
@@ -708,6 +761,11 @@ Besides the locks:
   diagnostics.
 - The lock of the C library's `atexit()` handlers, when the child itself registers one (`__cxa_atexit()`: the first use
   of a function-local static object with a destructor, or loading a library); the end of a child does not take it.
+- The standard streams, when code uses them without `QoreStdStreamLocker`: modules, and the diagnostics of the library
+  that are still written with `fprintf()`: those that an environment variable or a debug build enables, the messages
+  about invalid settings at startup, and those of the AOT compiler and of the loading of AOT modules. In a child on
+  musl and macOS such a call waits forever for a lost stream. On glibc it never waits, but if it was such code that
+  used the stream in the parent, the child can write the text in its buffer again.
 - Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
   static that another thread was initializing, for the statics that do not read the environment).
 - Process-wide locks of modules that do not register fork handlers (the in-tree modules do; see "Module locks").

@@ -4,12 +4,14 @@
 
 # set_exception_chain() in the process of the test, in its execution mode (qore#8755): the paths of a chain given by
 # code restricted from external information, and the failure to allocate the memory of a new chain, which leaves the
-# chain unchanged and every value released (the allocation failure hooks need a debug build); the other checks of the
-# function run in each execution mode in set-exception-chain.qtest
+# chain unchanged and every value released (the allocation failure hooks need a debug build); and the limits and copies
+# when an exception chain is set.  The other checks of the function run in each execution mode in
+# set-exception-chain.qtest
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%allow-weak-references
 %exec-class SetExceptionChainInProcessTest
 
 #! a value given to a chained exception, which counts its destruction
@@ -70,11 +72,19 @@ sub rewrite() {
 
         #! the most failures that one case makes before none fails
         const MaxFailures = 200;
+
+        #! the parts of a chain that can be designated by a weak reference
+        const Parts = ("list", "entry", "next", "next list", "next entry");
     }
 
     constructor() : QUnit::Test("SetExceptionChainInProcess", "1.0", \ARGV) {
         addTestCase("code restricted from external information", \noExternalInfoTest());
         addTestCase("allocation failures", \allocFailureTest());
+        addTestCase("a part of a chain that a weak reference designates is copied by the call only", \copiesTest());
+        addTestCase("a chain is not changed after it was given", \changedLaterTest());
+        addTestCase("an invalid value at each level", \invalidLevelTest());
+        addTestCase("the most levels", \levelsTest());
+        addTestCase("one level more than the most is an error", \aboveLimitTest());
         set_return_value(main());
     }
 
@@ -186,6 +196,269 @@ sub rewrite() {
             }
         }
 %endif
+    }
+
+    #! returns a chain of two exceptions, each with a call stack of one entry; no two calls share a hash or a list
+    private static hash<auto> newChain() {
+        code entry = hash<CallStackInfo> sub (string name) {
+            return <CallStackInfo>{"function": name, "line": 1, "type": "user", "typecode": CT_User};
+        };
+        hash<auto> next = {"err": "N2", "desc": "second", "callstack": (entry("f2"),)};
+        return {"err": "N1", "desc": "first", "callstack": (entry("f1"),), "next": next};
+    }
+
+    #! makes a weak reference to a part of the chain
+    private static designate(reference<hash<auto>> weak, reference<hash<auto>> h, string part) {
+        switch (part) {
+            case "list": weak.v := h.callstack; break;
+            case "entry": weak.v := h.callstack[0]; break;
+            case "next": weak.v := h.next; break;
+            case "next list": weak.v := h.next.callstack; break;
+            case "next entry": weak.v := h.next.callstack[0]; break;
+            default: throw "PART-ERROR", part;
+        }
+    }
+
+%ifdef QoreDebug
+    #! returns the number of containers that the call of a builtin function that reads none of them copies for the value
+    /** What a weak reference designates, or did before, and the way down to it are copied before any builtin function
+        runs (qore#9670).  Compiled code makes no call for some functions, such as typename()
+    */
+    private static int callCopies(hash<auto> h) {
+        int before = dbg_get_container_copy_count();
+        string number = sprintf("%d", h);
+        int copies = dbg_get_container_copy_count() - before;
+        # a hash has no number
+        if (number != "0") {
+            throw "FORMAT-ERROR", number;
+        }
+        return copies;
+    }
+%endif
+
+    #! sets the chain; returns the exception chained as the outer catch block gets it
+    /** @param h the chain
+        @param after called after the chain is set, before the exception is rethrown
+        @param copies the number of containers that were copied while the chain was set, in a debug build
+    */
+    private static hash<ExceptionInfo> setChain(reference<hash<auto>> h, *code after, *reference<int> copies) {
+        try {
+            try {
+                throw "A", "a";
+            } catch () {
+%ifdef QoreDebug
+                int before = dbg_get_container_copy_count();
+%endif
+                set_exception_chain(h);
+%ifdef QoreDebug
+                copies = dbg_get_container_copy_count() - before;
+%endif
+                if (after) {
+                    after();
+                }
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.next;
+        }
+    }
+
+    #! returns the texts of the chain with the functions of the call stacks
+    private static list<string> texts(hash<ExceptionInfo> ex) {
+        list<string> rv = ();
+        *hash<ExceptionInfo> h = ex;
+        while (h) {
+            push rv, sprintf("%s: %s %y", h.err, h.desc, (map $1.function, h.callstack));
+            h = h.next;
+        }
+        return rv;
+    }
+
+    #! INVARIANT: a part that a weak reference designates, or did before, is copied by the call as for every builtin
+    #! function; the function makes no copy of its own, and no other part is copied
+    copiesTest() {
+%ifndef QoreDebug
+        testSkip("only a debug build of the library counts the copies");
+%else
+        hash<auto> plain = SetExceptionChainInProcessTest::newChain();
+        int plain_copies;
+        list<string> expected = SetExceptionChainInProcessTest::texts(
+            SetExceptionChainInProcessTest::setChain(\plain, NOTHING, \plain_copies));
+        assertEq(("N1: first [\"f1\"]", "N2: second [\"f2\"]"), expected);
+        assertEq(0, plain_copies, "never designated");
+        foreach string part in (Parts) {
+            foreach bool before in (False, True) {
+                string label = part + (before ? " designated before" : " designated");
+                hash<auto> h = SetExceptionChainInProcessTest::newChain();
+                hash<auto> weak = {};
+                SetExceptionChainInProcessTest::designate(\weak, \h, part);
+                if (before) {
+                    remove weak.v;
+                }
+                int call_copies = SetExceptionChainInProcessTest::callCopies(h);
+                # the premise: there is something to copy
+                assertGt(0, call_copies, label);
+                int copies;
+                hash<ExceptionInfo> ex = SetExceptionChainInProcessTest::setChain(\h, NOTHING, \copies);
+                assertEq(call_copies, copies, label);
+                assertEq(expected, SetExceptionChainInProcessTest::texts(ex), label);
+            }
+        }
+%endif
+    }
+
+    #! INVARIANT: a change after the call, through a weak reference made before or after it, does not change the chain
+    /** copiesTest() shows that the call copies each part
+    */
+    changedLaterTest() {
+        list<string> expected = ("N1: first [\"f1\"]", "N2: second [\"f2\"]");
+        foreach string part in (Parts) {
+            foreach bool before in (False, True) {
+                string label = part + (before ? " designated before" : " designated");
+                hash<auto> h = SetExceptionChainInProcessTest::newChain();
+                hash<auto> weak = {};
+                SetExceptionChainInProcessTest::designate(\weak, \h, part);
+                if (before) {
+                    remove weak.v;
+                }
+                hash<ExceptionInfo> ex = SetExceptionChainInProcessTest::setChain(\h, sub () {
+                    if (before) {
+                        SetExceptionChainInProcessTest::designate(\weak, \h, part);
+                    }
+                    switch (part) {
+                        case "list":
+                        case "next list":
+                            weak.v[0] = <CallStackInfo>{"function": "changed"};
+                            break;
+                        case "next":
+                            weak.v.desc = "changed";
+                            break;
+                        default:
+                            weak.v.function = "changed";
+                            break;
+                    }
+                });
+                assertEq(expected, SetExceptionChainInProcessTest::texts(ex), label);
+                # the premise: the change is one of the hash that was given
+                assertRegex("changed", sprintf("%y", h), label);
+            }
+        }
+    }
+
+    #! INVARIANT: an invalid value is an error that names its level, and the chain is unchanged
+    invalidLevelTest() {
+        hash<string, hash<auto>> invalid = {
+            "type is integer; expecting a string": {"type": 1},
+            "file is integer; expecting a string": {"file": 1},
+            "line is string; expecting an integer": {"line": "one"},
+            "callstack is string; expecting a list of CallStackInfo hashes": {"callstack": "none"},
+            "callstack[1] is integer; expecting a CallStackInfo hash": {"callstack": ({"function": "f"}, 1)},
+            "next is list; expecting an ExceptionInfo hash": {"next": (1,)},
+        };
+        foreach int level in (1, 2, 3) {
+            foreach hash<auto> i in (invalid.pairIterator()) {
+                foreach bool designated in (False, True) {
+                    hash<auto> weak = {};
+                    hash<auto> h = {"err": "BAD", "desc": "d"} + i.value;
+                    for (int n = 1; n < level; ++n) {
+                        h = {"err": "N", "desc": "d", "next": h};
+                        if (designated) {
+                            weak{"w" + n} := h.next;
+                        }
+                    }
+                    string path = (map "next", xrange(level)).join(".");
+                    string label = sprintf("level %d %s designated: %y", level, i.key, designated);
+                    try {
+                        try {
+                            on_exit throw "OLD", "old";
+                            throw "A", "a";
+                        } catch () {
+                            assertThrows("SET-EXCEPTION-CHAIN-ERROR",
+                                "^\\Qset_exception_chain(): " + path + "." + i.key,
+                                sub () { set_exception_chain(h); }, NOTHING, label);
+                            rethrow;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq(("A", "OLD"), (ex.err, ex.next.err), label);
+                        assertNothing(ex.next.next, label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! INVARIANT: the most levels that a chain can have are set, and copied by the call only
+    levelsTest() {
+        const int Levels = 20;
+        foreach bool designated in (False, True) {
+            string label = designated ? "designated" : "never designated";
+            hash<auto> weak = {};
+            hash<auto> h = {"err": "N" + Levels, "desc": "d"};
+            for (int n = Levels - 1; n > 0; --n) {
+                h = {"err": "N" + n, "desc": "d", "next": h};
+                if (designated) {
+                    weak{"w" + n} := h.next;
+                }
+            }
+%ifdef QoreDebug
+            int call_copies = SetExceptionChainInProcessTest::callCopies(h);
+            assertEq(designated, call_copies > 0, label);
+%endif
+            int copies;
+            *hash<ExceptionInfo> ex = SetExceptionChainInProcessTest::setChain(\h, NOTHING, \copies);
+            list<string> errs = ();
+            while (ex) {
+                push errs, ex.err;
+                ex = ex.next;
+            }
+            assertEq((map "N" + ($1 + 1), xrange(Levels)), errs, label);
+%ifdef QoreDebug
+            assertEq(call_copies, copies, label);
+%endif
+        }
+    }
+
+    #! INVARIANT: a level above the limit is an error, for which the function makes no copy, and the chain is unchanged
+    /** The call copies the whole value before the function runs, also the level above the limit; the function then
+        refuses that level before it holds it, which nothing here can show
+    */
+    aboveLimitTest() {
+        const int Levels = 21;
+        hash<auto> weak = {};
+        hash<auto> h = {"err": "N" + Levels, "desc": "d"};
+        for (int n = Levels - 1; n > 0; --n) {
+            h = {"err": "N" + n, "desc": "d", "next": h};
+            weak{"w" + n} := h.next;
+        }
+%ifdef QoreDebug
+        int call_copies = SetExceptionChainInProcessTest::callCopies(h);
+        assertGt(0, call_copies);
+%endif
+        try {
+            try {
+                on_exit throw "OLD", "old";
+                throw "A", "a";
+            } catch () {
+%ifdef QoreDebug
+                int before = dbg_get_container_copy_count();
+%endif
+                *string err;
+                try {
+                    set_exception_chain(h);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+%ifdef QoreDebug
+                int copies = dbg_get_container_copy_count() - before;
+                assertEq(call_copies, copies);
+%endif
+                assertEq("SET-EXCEPTION-CHAIN-ERROR", err);
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("A", "OLD"), (ex.err, ex.next.err));
+            assertNothing(ex.next.next);
+        }
     }
 
 %ifdef QoreDebug

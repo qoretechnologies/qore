@@ -18,7 +18,7 @@
 
 %exec-class ExitBlockStackPart2
 
-#! runs part 2 of 5 of the cases of ExitBlockStackBase: the programs as executables that qcc -O0 compiled
+#! runs part 2 of 6 of the cases of ExitBlockStackBase: the programs as executables that qcc -O0 compiled
 class ExitBlockStackPart2 inherits ExitBlockStackBase {
     constructor() : ExitBlockStackBase("ExitBlockStackPart2", 2) {
     }

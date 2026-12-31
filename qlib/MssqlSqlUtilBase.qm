@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,10 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev111 MssqlSqlUtilBase v1.11
+    - an object given as a value is refused with \c VALUE-ERROR, or with
+      \c INDEX-OPTION-ERROR for an index option
 
     @subsection MssqlSqlUtilBasev110 MssqlSqlUtilBase v1.10
     - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MssqlTable::describeForeignConstraints()"
@@ -4064,7 +4068,7 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         # the index name, and below the option names, as an error writes them: a name that is not valid in its
         # encoding is described (qore#9006)
         string name = DataProvider::AbstractDataProvider::getErrorName(iname);
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+        if (exists opt.method && (Qore::type(opt.method) != Type::String
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !MssqlIndexMethods{opt.method.lwr()})) {
             throw "INDEX-OPTION-ERROR", sprintf("index %s: %s is not an index method; expecting one of: %y", name,
@@ -4076,7 +4080,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                 throw "INDEX-OPTION-ERROR", sprintf("index %s: the index option %s is not a name", name,
                     DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
-            switch (i.value.typeCode()) {
+            # an object is refused, also if its class has a typeCode() method of its own
+            switch (Qore::type(i.value) == Type::Object ? NT_OBJECT : i.value.typeCode()) {
                 case NT_INT:
                 case NT_FLOAT:
                 case NT_NUMBER:
@@ -4170,7 +4175,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
     /** returns NOTHING if the type cannot be converted to an SQL string
     */
     private *string getSqlValueImpl(auto v) {
-        switch (v.typeCode()) {
+        # an object has no literal, also if its class has a typeCode() method of its own
+        switch (Qore::type(v) == Type::Object ? NT_OBJECT : v.typeCode()) {
             case NT_FLOAT:
             case NT_INT: return v.toString();
 

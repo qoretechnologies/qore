@@ -1278,11 +1278,19 @@ static const FunctionEntry* resolveAOTFunctionEntryForSlot(QoreProgram* pgm, con
 }
 
 const FunctionEntry* qore_aot_resolve_function_entry_for_slot(QoreProgram* pgm, const char* name) {
-    return resolveAOTFunctionEntryForSlot(pgm, name, false);
+    const FunctionEntry* fe = resolveAOTFunctionEntryForSlot(pgm, name, false);
+    if (fe && fe->getFunction()) {
+        qore_aot_trace_member_owner(fe->getFunction()->getModuleName(), "resolved function slot");
+    }
+    return fe;
 }
 
 const FunctionEntry* qore_aot_resolve_deferred_source_function_entry(QoreProgram* pgm, const char* name) {
-    return resolveAOTFunctionEntryForSlot(pgm, name, true);
+    const FunctionEntry* fe = resolveAOTFunctionEntryForSlot(pgm, name, true);
+    if (fe && fe->getFunction()) {
+        qore_aot_trace_member_owner(fe->getFunction()->getModuleName(), "resolved function slot");
+    }
+    return fe;
 }
 
 QoreValue qore_aot_make_deferred_function_call(QoreProgram* pgm, const char* name, QoreParseListNode* args) {
@@ -2473,6 +2481,7 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         cache_key.append(class_ref);
         auto i = cache->classes.find(cache_key);
         if (i != cache->classes.end()) {
+            qore_aot_trace_member_owner(i->second->getModuleName(), "resolved class slot");
             return i->second;
         }
     }
@@ -2507,6 +2516,9 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
     }
     if (qc && cache && cache->pgm == pgm) {
         cache->classes.emplace(std::move(cache_key), qc);
+    }
+    if (qc) {
+        qore_aot_trace_member_owner(qc->getModuleName(), "resolved class slot");
     }
     return qc;
 }
@@ -15658,7 +15670,9 @@ static int executeInitFunctions(
             initialized_constants.push_back(ce);
         }
     };
-    auto materialize_initialized_constants = [&initialized_constants]() {
+    // returns false if memory was missing for a value, which is an error of the load (a safeguard: no known module
+    // reaches it, as the compiler converts the values before it writes them)
+    auto materialize_initialized_constants = [&initialized_constants, failure_sink]() -> bool {
         ExceptionSink mxs;
         for (ConstantEntry* ce : initialized_constants) {
             if (!ce) {
@@ -15666,9 +15680,18 @@ static int executeInitFunctions(
             }
             ce->materializeRuntimeRefs(&mxs);
             if (mxs) {
+                if (qore_list_private::isAllocationError(&mxs)) {
+                    if (failure_sink && !*failure_sink) {
+                        failure_sink->assimilate(mxs);
+                    } else {
+                        mxs.clear();
+                    }
+                    return false;
+                }
                 mxs.clear();
             }
         }
+        return true;
     };
     bool pass0_aborted = false;
     for (int pass = 0; pass < 2; ++pass) {
@@ -16240,7 +16263,12 @@ static int executeInitFunctions(
         }
     }
     if (!run_module_init) {
-        materialize_initialized_constants();
+        if (!materialize_initialized_constants()) {
+            // all initializers have run, so that no other place counts this failure; the module is initialized again,
+            // with its init closure, at the next load
+            ++failed;
+            pass0_aborted = true;
+        }
     }
     // If no descriptor advanced this round, a real dep cycle or unresolvable
     // pending constant exists; stop retrying — the next round would do the

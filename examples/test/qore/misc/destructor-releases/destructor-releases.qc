@@ -1,27 +1,41 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# Copyright 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
 
-%modern
+/*  destructor-releases.qc Copyright 2026 Qore Technologies, s.r.o.
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
-%requires ../../../TestInterpreter.qm
-%requires ../../../ExecModeHarness.qm
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
 
-%exec-class DestructorReleasesTest
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+*/
+
+# The cases of the destructor-releases-<n>.qtest tests: each runs the cases of one execution mode, and together they
+# run every case
 
 #! Tests that what the code of a destructor releases is deleted before the code goes on (qore#10306)
 /** Deletions nested more than 16 deep are made by a loop, so that data of any depth is deleted; a destructor's code
     releases objects in the same order at every depth.  See design/dgc.md, "Deleting long chains".
 */
-class DestructorReleasesTest inherits QUnit::Test {
-    constructor() : Test("DestructorReleasesTest", "1.0") {
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            addTestCase(mode, \releasesTest(), mode);
-            addTestCase(mode + ": chains of Programs", \programLinksTest(), mode);
-        }
+class DestructorReleasesBase inherits QUnit::Test {
+    #! @param part 1 - 4: the position in ExecModeHarness::ExecModes of the execution mode that the test runs
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        # each execution mode has its test
+        @assert(ExecModeHarness::ExecModes.size() == 4);
+        string mode = ExecModeHarness::ExecModes[part - 1];
+        addTestCase(mode, \releasesTest(), mode);
+        addTestCase(mode + ": chains of Programs", \programLinksTest(), mode);
         set_return_value(main());
     }
 

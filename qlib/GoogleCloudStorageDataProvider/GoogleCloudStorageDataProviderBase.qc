@@ -299,9 +299,19 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         }
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
+        # to it, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the reference data types supported by this provider
@@ -381,7 +391,14 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             return auth.access_token;
         }
         return GcpAuth::getAccessToken(auth.sa_json_path,
-            GoogleCloudStorageRestClient::gcsScopes(auth.access), NOTHING, auth.tls_trust);
+            GoogleCloudStorageRestClient::gcsScopes(auth.access), getProxyOption(), auth.tls_trust);
+    }
+
+    #! Returns a hash with the proxy of the REST client, if any, for the requests to other Google servers
+    /** The proxy is that of the client when the request is made, so it is not a part of the credential context
+    */
+    private *hash<auto> getProxyOption() {
+        return rest ? rest.getCredentialProxyOptions() : NOTHING;
     }
 
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project

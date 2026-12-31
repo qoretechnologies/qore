@@ -102,7 +102,9 @@ public:
 
         It is also called if the destructor of the class was called and could not be entered, which raises an exception.
         It is not called if the destructor was run, which takes the private data from the object.  Private data that
-        several objects share is told once for each of them that is deleted without its destructor.
+        several objects share is told once for each of them that is deleted without its destructor.  It is called at
+        every deletion for a class set up with QoreClass::setReleasePrivateDataAfterDestructors(), which has no
+        destructor.
 
         @param xsink for the exceptions of the values that are released; it has no exception at the start, also if the
         object is deleted because of one, whose place at the head of the chain it keeps

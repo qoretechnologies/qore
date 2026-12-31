@@ -40,6 +40,7 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 // a change of a pool that every Program shares, such as the worker pool of the queue of a published logger, which the
 // publication freezes (qore#8245): refused to restricted code; a pool that a process-wide registration accepted is
@@ -438,15 +439,14 @@ void ThreadPool::reportWorkerStartFailure(ExceptionSink* xsink, size_t queued) {
     xsink->clear();
     // the message is written with the lock held, so that the reports of the pool are not interleaved
     if (queued) {
-        fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be started for %zu queued task%s, "
+        qore_stderr_printf("WARNING: ThreadPool %p: a worker thread could not be started for %zu queued task%s, "
             "which wait%s; the start is retried within %d ms: %s%s: %s\n", this, queued, queued == 1 ? "" : "s",
             queued == 1 ? "s" : "", retry_ms, mark.c_str(), err.c_str(),
             desc.c_str());
     } else {
-        fprintf(stderr, "WARNING: ThreadPool %p: an idle worker thread could not be started; the start is retried "
+        qore_stderr_printf("WARNING: ThreadPool %p: an idle worker thread could not be started; the start is retried "
             "when the pool is next woken: %s%s: %s\n", this, mark.c_str(), err.c_str(), desc.c_str());
     }
-    fflush(stderr);
 }
 
 bool ThreadPool::detachCurrentThread() {
@@ -1166,6 +1166,16 @@ tp.submit(task: sub () { call_function(arg); });
     use the thread classes, so a task cancel callback must not call a callable that it gets as cancel data unless it
     knows its origin, as such a callable would run in the pool's threads
 
+    @note The task runs with the context of its submission: the sandbox of the code that submitted it (see
+    @ref sandbox_resources), its run-time parse options and its caller @ref Qore::Program "Program".  A task that
+    code acting for the application of a callback of the @ref Qore::AsyncIoController "async I/O controller" submits
+    there (the callback of an operation or the code of a timer, which runs for the application of its operation or
+    timer) also continues for that application on the worker: an operation or a timer that the task adds belongs to
+    the application, which can cancel it (see
+    @ref Qore::AsyncIoController::cancelTimer() "AsyncIoController::cancelTimer()").  A task that code acting for
+    another application or for none submits in the callback, and a later task of the same worker that no such
+    callback submitted, do not run for the callback's application (since %Qore 3.0)
+
     @throw THREAD-CREATION-FAILURE the pool was created by a Program with a sandbox, the pool has no worker, and the
     thread limit of the sandbox is reached (see @ref sandbox_resources)
     @throw THREADPOOL-ERROR the pool is being destroyed
@@ -1248,10 +1258,11 @@ tp.submit(sub () { queued.dec(); doWork(); });
       @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()", if any, also when that callback raises an
       exception
     - with the context of the task's submission, as the task and its own \a cancel_callback would run: the sandbox
-      of the code that submitted the task (see @ref sandbox_resources), its run-time parse options and its caller
-      @ref Qore::Program "Program"; after an exceeded limit or an interrupt of that sandbox, a callback that code
-      that is not sandboxed set has calls of its own for each task, so that it can clean up (see
-      @ref sandbox_resource_limits)
+      of the code that submitted the task (see @ref sandbox_resources), its run-time parse options, its caller
+      @ref Qore::Program "Program" and the application of the async I/O callback that submitted it, if one did (see
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"); after an exceeded limit or an interrupt of that
+      sandbox, a callback that code that is not sandboxed set has calls of its own for each task, so that it can clean
+      up (see @ref sandbox_resource_limits)
 
     In the callback, @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()" and this method raise
     \c THREADPOOL-ERROR, as the pool has stopped, and @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()",
@@ -1345,7 +1356,9 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
     - in the worker thread that ran the task, after the task's code has returned and before the pool releases the
       task's callable and its cancel data (so that the callback can still use them), with the context of the task's
       submission, as the task would run: the sandbox of the code that submitted the task (see
-      @ref sandbox_resources), its run-time parse options and its caller @ref Qore::Program "Program"; a request of
+      @ref sandbox_resources), its run-time parse options, its caller @ref Qore::Program "Program" and the
+      application of the async I/O callback that submitted it, if one did (see
+      @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"); a request of
       @ref Qore::cancel_thread() "cancel_thread()" aimed at the task ends with the task, and does not interrupt the
       callback; after an exceeded limit or an interrupt of that sandbox, the callback has the calls that a task cancel
       callback has

@@ -101,6 +101,26 @@ bool Http2PollOperationPriv::goalReached() const {
         || h2_state == H2ServerState::SENT;
 }
 
+void Http2PollOperationPriv::watchResponseSend(int32_t stream_id, ExceptionSink* xsink) {
+    // taken before the watch, so that every response that is sent is recorded; without op_lock, as the session's lock
+    // is taken
+    std::shared_ptr<Http2SentResponses> sent = qore_socket_object_private(sock).getHttp2SentResponses();
+    if (sent) {
+        AutoLocker al(op_lock);
+        sent_responses.swap(sent);
+    }
+    qore_socket_object_private(sock).watchHttp2ResponseSend(stream_id, xsink);
+}
+
+bool Http2PollOperationPriv::takeResponseSent(int32_t stream_id) {
+    std::shared_ptr<Http2SentResponses> sent;
+    {
+        AutoLocker al(op_lock);
+        sent = sent_responses;
+    }
+    return sent && sent->take(stream_id);
+}
+
 void Http2PollOperationPriv::collectResponseSendResults() {
     std::vector<std::pair<int32_t, bool>> results = qore_socket_object_private(sock).takeHttp2ResponseSendResultsForAsyncPoll();
     response_send_results.insert(response_send_results.end(), results.begin(), results.end());
@@ -1880,7 +1900,8 @@ nothing Http2PollOperationBase::startDrain() {
 /** Must be called before the response is submitted.  One result is then reported for the stream with
     @ref onStreamSendResult(): @ref True "True" once the frame carrying the response's \c END_STREAM flag has been
     written to the socket, or @ref False "False" if the stream is closed first (for example reset by the peer) or is
-    already closed.  No result is reported if the connection closes first.
+    already closed.  No result is reported if the connection closes first; as it can also close after the response has
+    been written, but before its result has been delivered, see @ref takeResponseSent().
 
     @param stream_id the HTTP/2 stream ID
 
@@ -1890,6 +1911,25 @@ nothing Http2PollOperationBase::startDrain() {
 */
 nothing Http2PollOperationBase::registerResponseSendWatch(int stream_id) {
     priv->watchResponseSend((int32_t)stream_id, xsink);
+}
+
+//! Returns @ref True "True" if the response watched on a stream has been sent, and forgets the stream
+/** The result of a response is recorded when the response has been written, and delivered later with
+    @ref onStreamSendResult() on a worker thread; the connection can close in between.  With this method, a subclass
+    that reports the responses left when the connection has closed reports such a response as sent.
+
+    The method also works after the connection has been closed.  Each stream is reported as sent only once.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @return @ref True "True" if the frame carrying the response's \c END_STREAM flag has been written to the socket;
+    @ref False "False" if not, if the response is not watched with @ref registerResponseSendWatch(), or if this method
+    has been called for the stream before
+
+    @since %Qore 3.0
+*/
+bool Http2PollOperationBase::takeResponseSent(int stream_id) {
+    return priv->takeResponseSent((int32_t)stream_id);
 }
 
 //! Called on a worker thread with the transmission result of a response watched with @ref registerResponseSendWatch()

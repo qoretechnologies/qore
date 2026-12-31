@@ -207,6 +207,11 @@ pointer): it holds a Program against its deletion without entering it, so that t
 values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
 the previous headers does not use it.
 
+`qore_location_receiver_view_combine()` (with the feature macro `_QORE_HAS_LOCATION_RECEIVER_VIEW_COMBINE`,
+qore/qore_thread.h) adds an exported function under API 2.4: logger_bin makes the location view of the copy of an
+appender with it.  No existing declaration or layout changes, and a module built with the
+previous headers does not use it.
+
 `QoreCallerCodeMark` (with the feature macro `QORE_HAVE_CALLER_CODE_MARK`, qore/QoreSandboxManager.h) and
 `qore_get_location_for_caller_and_receiver()` (with the feature macro `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,
 qore/qore_thread.h) add an exported class and an exported function under API 2.4 (#9613): library code marks the code

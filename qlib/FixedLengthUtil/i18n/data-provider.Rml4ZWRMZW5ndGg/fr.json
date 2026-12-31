@@ -51,18 +51,6 @@
           "source": "The fixed-length record specification hash",
           "message": "Le hash de spécification des enregistrements à longueur fixe"
         },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.display_name": {
-          "source": "Input stream",
-          "message": "Flux d'entrée"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.short_desc": {
-          "source": "An input stream object for fixed-length data",
-          "message": "Un objet de flux d'entrée pour les données à longueur fixe"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3RyZWFt.desc": {
-          "source": "The input stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "Le flux d'entrée pour les données à longueur fixe ; mutuellement exclusif avec « path »"
-        },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",
           "message": "Format de date"
@@ -206,18 +194,6 @@
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.desc": {
           "source": "The fixed-length record specification hash",
           "message": "Le hash de spécification des enregistrements à longueur fixe"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.display_name": {
-          "source": "Output stream",
-          "message": "Flux de sortie"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.short_desc": {
-          "source": "An output stream object for the fixed-length data",
-          "message": "Un objet de flux de sortie pour les données à longueur fixe"
-        },
-        "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3RyZWFt.desc": {
-          "source": "an output stream for fixed-length data; mutually exclusive with \"path\"",
-          "message": "un flux de sortie pour les données à longueur fixe ; mutuellement exclusif avec « path »"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
           "source": "Date format",

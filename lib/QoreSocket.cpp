@@ -65,6 +65,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreNetInternal.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
@@ -1064,6 +1065,9 @@ std::string qore_socket_async_io_route_key(const qore_socket_private* priv) {
 
 static void qore_socket_wake_async_controller(qore_socket_private* priv) {
     if (qore_on_async_io_thread()) {
+        // the socket can be the one of another operation than the one whose step runs: the wake is queued for the
+        // next round of the thread that has the socket; no controller is created here
+        qore_http_stream_wake_socket(qore_socket_async_io_route_key(priv));
         return;
     }
 
@@ -15549,8 +15553,7 @@ void QoreSocket::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
     // Fast path off the blocking controller facade; Http2Session::submitRstStream() is a pure,
     // mutex-protected nghttp2 enqueue with no socket I/O, so it is safe from the I/O thread and
     // from a controller-owned continuePoll worker, while the facade is not
-    bool on_io_thread = qore_on_async_io_thread();
-    if (on_io_thread || qore_in_async_io_continue_poll_worker()) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
         Http2SessionPtr h2 = qore_socket_get_h2_session(this);
         if (!h2) {
             xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
@@ -15559,9 +15562,7 @@ void QoreSocket::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
         if (h2->submitRstStream(stream_id, NGHTTP2_CANCEL, xsink) < 0 || *xsink) {
             return;
         }
-        if (!on_io_thread) {
-            qore_socket_wake_async_controller(priv);
-        }
+        qore_socket_wake_async_controller(priv);
         return;
     }
 
@@ -19629,8 +19630,8 @@ struct QoreDbgPollStepHolds {
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
     // never destroyed: code run at exit can still poll (qore#8450)
-    static QoreNeverDestroyed<QoreDbgPollStepHolds> holds;
-    return holds.value;
+    static QoreNeverDestroyedLocal<QoreDbgPollStepHolds> holds;
+    return holds.get();
 }
 }
 
@@ -24544,8 +24545,8 @@ struct QoreDbgHttpIdleEntries {
 
     static QoreDbgHttpIdleEntries& get() {
         // never destroyed: code run at exit can still use an HTTP connection (qore#8450)
-        static QoreNeverDestroyed<QoreDbgHttpIdleEntries> state;
-        return state.value;
+        static QoreNeverDestroyedLocal<QoreDbgHttpIdleEntries> state;
+        return state.get();
     }
 };
 }
@@ -27052,11 +27053,9 @@ void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t 
         hdr_resp = new QoreHashNode(autoTypeInfo);
         hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
         hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
-        if (!hdr_stream->headers.empty()) {
-            hdr_resp->setKeyValue("headers", hdr_stream->is_connect
-                ? h2_connect_response_headers(*hdr_stream, xsink)
-                : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
-        }
+        hdr_resp->setKeyValue("headers", hdr_stream->is_connect
+            ? h2_connect_response_headers(*hdr_stream, xsink)
+            : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
     }
     ReferenceHolder<QoreHashNode> body_resp(xsink);
     if (!body.empty()) {
@@ -27157,9 +27156,8 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     response->setKeyValue("status_code", stream->status_code, xsink);
 
     // Convert headers map to Qore hash (handle duplicate headers per RFC 7540)
-    if (!stream->headers.empty()) {
-        response->setKeyValue("headers", httpMultiHeadersToQoreHash(stream->headers), xsink);
-    }
+    // a response with only a status has an empty hash of headers, as with HTTP/1.1 and HTTP/3
+    response->setKeyValue("headers", httpMultiHeadersToQoreHash(stream->headers), xsink);
 
     // Convert body vector to Qore binary or string based on content-type
     if (!stream->body.empty()) {
@@ -27394,9 +27392,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
                         // Copy response headers
-                        if (!hdr_stream->headers.empty()) {
-                            resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
-                        }
+                        resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
                         // NOT end_stream — the CONNECT tunnel is still open
                         // Mark the stream as streaming for subsequent data delivery
                         h2_session->setStreamStreaming(hdr_stream->stream_id);
@@ -27428,10 +27424,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                     ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                     resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                     resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
-                    if (!hdr_stream->headers.empty()) {
-                        resp->setKeyValue("headers",
-                            httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
-                    }
+                    resp->setKeyValue("headers", httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
                     // Intentionally NOT setting end_stream — the stream is still open,
                     // body chunks and end marker will follow via subsequent events.
                     {

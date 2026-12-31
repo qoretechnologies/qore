@@ -405,9 +405,9 @@ public class DpqlParser {
 
         @return the names of the expressions by lower-case symbol
 
-        @since DataProvider 3.4
+        @since %DataProvider 3.4; public since %DataProvider 3.76
     */
-    private static hash<string, string> getSymbolToNameMap(
+    static hash<string, string> getSymbolToNameMap(
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
         hash<string, string> rv();
         foreach string ename in (keys expressions) {
@@ -423,6 +423,42 @@ public class DpqlParser {
             rv{sym.lwr()} = ename;
         }
         return rv;
+    }
+
+    #! Returns True if \a candidate can be written as a DPQL function call name that parses back to \a ename
+    /** Uses @ref DpqlTokenizer and the parser's own identifier and resolution rules so the serializer and parser
+        share one definition of a valid call name.
+
+        @param candidate the candidate identifier (an expression's symbol or internal name)
+        @param ename the internal expression name that the call must resolve back to
+        @param symbol_to_name the lowercase-symbol-to-name map from @ref getSymbolToNameMap()
+
+        @return \c True if <tt>candidate(...)</tt> tokenizes as a single identifier and parses as a function call
+        whose expression name is \a ename
+
+        @since %DataProvider 3.76
+    */
+    static bool isCallNameFor(string candidate, string ename, *hash<string, string> symbol_to_name) {
+        if (!candidate.val()) {
+            return False;
+        }
+        DpqlTokenizer tok(candidate);
+        hash<DpqlTokenInfo> first = tok.next();
+        if (first.type != DPQL_TOK_IDENTIFIER || first.value != candidate || tok.next().type != DPQL_TOK_EOF) {
+            return False;
+        }
+        string lwr = candidate.lwr();
+        if (lwr == DP_OP_EXISTS) {
+            return False;
+        }
+        string resolved = symbol_to_name{lwr} ?? candidate;
+        if (resolved != ename) {
+            return False;
+        }
+        if (DpqlPrefixOperatorSpecs{resolved}.val() || exists DpqlWildcardAccessors{resolved}) {
+            return False;
+        }
+        return True;
     }
 
     #! Returns the operators that are words

@@ -1944,8 +1944,14 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     types for every caller, for example), a callback that runs as the code of another %Program or a frame that
     cannot be identified is between, and what the
     code of another module that the build calls has built (also by calling these modules again) is classified as
-    before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the tenant's code,
-    and one that trusted code shares, is not the tenant's: a type build of the tenant there opens no scope and fails
+    before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the code of a trusted
+    sandbox (one that allows uncontrolled APIs, whose code creates shared objects; see
+    @ref Qore::SandboxManager::createsSharedObjects() "SandboxManager::createsSharedObjects()"),
+    one that trusted code shares, and one that a loader creates for library code that the tenant's code called, is not
+    the tenant's (one that restricted code of a tenant loads itself at the enforcement level of tenant isolation is
+    the tenant's, unless it cannot be handed over; see
+    @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()"): a type
+    build of the tenant there opens no scope and fails
     closed (\c SANDBOX-REGISTRATION-ERROR) unless the schema is published process-wide (see
     @ref sandbox_published_objects): the types that a type build of a published schema creates for the tenant belong
     to nobody.
@@ -5859,11 +5865,12 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @ref Qore::SandboxManager::networkRestricts() "networkRestricts()") refuses an uncontrolled API whose module does
     not enforce that class, at run time, with \c INVALID-FUNCTION-ACCESS, and the module commands of such a module:
     its policy would not apply to the foreign runtime (the \c v8, \c python and \c jni modules and the device methods
-    of the \c ml module enforce neither class).  A new sandbox restricts files and the network, so a host that trusts
-    code with uncontrolled APIs opens both (@ref Qore::SandboxManager::setFilesystemDefaultPolicy()
-    "setFilesystemDefaultPolicy(True)", @ref Qore::SandboxManager::setNetworkDefaultPolicy()
-    "setNetworkDefaultPolicy(True)").  The sandbox is resolved as for the refusal of uncontrolled
-    APIs (see @ref sandbox_uncontrolled_api): a system-policy capability of trusted code
+    of the \c ml module enforce neither class).  A new sandbox restricts files and the network, and binds have a
+    policy of their own, which also counts as a network restriction, so a host that trusts code with uncontrolled APIs
+    opens all three (@ref Qore::SandboxManager::setFilesystemDefaultPolicy() "setFilesystemDefaultPolicy(True)",
+    @ref Qore::SandboxManager::setNetworkDefaultPolicy() "setNetworkDefaultPolicy(True)",
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy(True)").  The sandbox is
+    resolved as for the refusal of uncontrolled APIs (see @ref sandbox_uncontrolled_api): a system-policy capability of trusted code
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed.
     A module command sees \c PO_NO_UNCONTROLLED_APIS in its restrictions as above, also a command that a module
     issues from a command that a sandbox restricts (\c QoreModuleCommandContext::getSandboxRestrictedClasses()); a
@@ -5998,11 +6005,19 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     a policy check, honouring them; module code in C++ uses \c qore_sandbox_allows_uncontrolled_apis().  When more
     than one sandbox governs the code, the uncontrolled APIs are allowed only if every one of them allows them.
 
+    The trust lifts no I/O policy.  A new sandbox denies the file system, the network and binds, and the runtimes of
+    uncontrolled APIs apply none of these policies themselves, so a sandbox that restricts any of the three still
+    refuses such a call with \c INVALID-FUNCTION-ACCESS, and the module refuses its module commands with an error of
+    its own (see @ref uncontrolled-api-restriction-classes).  A host whose trusted code uses these runtimes therefore
+    opens all three:
+
     @code{.py}
 # trusted code, governed by a sandbox only so that it can be interrupted
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+# binds have a policy of their own, which also counts as a network restriction
+sm.setNetworkBindDefaultPolicy(True);
 sm.setUncontrolledApiPolicy(True);
 pgm.setSandboxManager(sm);
     @endcode

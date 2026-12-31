@@ -4954,27 +4954,49 @@ private:
     bool resume_module_own_access = false;
 };
 
-void QoreMemberInitProgramDeleter::operator()(QoreImplicitConstructorProgramHelper* h) const {
-    delete h;
+static_assert(sizeof(QoreImplicitConstructorProgramHelper) <= QoreMemberInitProgramHolder::StorageSize,
+    "QoreMemberInitProgramHolder::StorageSize is too small for QoreImplicitConstructorProgramHelper");
+static_assert(alignof(QoreImplicitConstructorProgramHelper) <= QoreMemberInitProgramHolder::StorageAlign,
+    "QoreMemberInitProgramHolder::StorageAlign is too small for QoreImplicitConstructorProgramHelper");
+
+void QoreMemberInitProgramHolder::destroy() {
+    assert(active);
+    active = false;
+    reinterpret_cast<QoreImplicitConstructorProgramHelper*>(storage)->~QoreImplicitConstructorProgramHelper();
+}
+
+int qore_enter_program_for_member_init_checked(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink) {
+    assert(pgm);
+    assert(xsink);
+    h.reset();
+    RuntimeConfig& rc = rc_get_tls_ref();
+    new (h.storage) QoreImplicitConstructorProgramHelper(pgm, rc, xsink);
+    h.active = true;
+    return *xsink ? -1 : 0;
 }
 
 int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm, ExceptionSink* xsink) {
     assert(pgm);
     assert(xsink);
+    h.reset();
     RuntimeConfig& rc = rc_get_tls_ref();
     if (runtime_get_program_with_current_options(rc) == pgm) {
         return 0;
     }
-    h.reset(new QoreImplicitConstructorProgramHelper(pgm, rc, xsink));
+    new (h.storage) QoreImplicitConstructorProgramHelper(pgm, rc, xsink);
+    h.active = true;
     return *xsink ? -1 : 0;
 }
 
 int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const {
+    h.reset();
     RuntimeConfig& rc = rc_get_tls_ref();
     if (QoreImplicitConstructorProgramHelper::inProgram(*cls, rc)) {
         return 0;
     }
-    h.reset(new QoreImplicitConstructorProgramHelper(*cls, rc, xsink));
+    new (h.storage) QoreImplicitConstructorProgramHelper(*cls, rc, xsink);
+    h.active = true;
     return *xsink ? -1 : 0;
 }
 

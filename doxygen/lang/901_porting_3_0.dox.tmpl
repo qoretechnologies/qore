@@ -1716,6 +1716,18 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par A Statement Whose Bind Failed Is Not Executed
+    After an error of a bind, also of placeholder specifications alone, an
+    @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see
+    @ref sqlstatement_failed_bind "A Bind That Fails".  The output and the rows are those of the last execution:
+    reading the output after a new bind or a failed execution, or anything after a lost connection, raises an error.
+
+    @par SQLStatement::prepareRaw() Does Not Parse the Text
+    @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" now leaves value and placeholder
+    specifications such as \c %%v in the text, as documented; use
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()" for a text with such specifications.  The \c odbc,
+    \c sqlite3 and \c jdbc drivers parse the text until their next version.
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
@@ -2436,6 +2448,12 @@
     An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
     \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
 
+    @par Objects in Query Parameters
+    Data providers of OpenAPI 3 schemas leave out a property of an object with the value @ref null and raise
+    \c INVALID-REQUEST for a value without a clear form. Objects with \c spaceDelimited or \c pipeDelimited are sent
+    with the delimiter of the style, as in <tt>p=x%7C1%7Cy%7C2</tt>. See
+    @ref OpenApi3::ParameterObject::writeQueryObject() "ParameterObject::writeQueryObject()".
+
     @par Data Provider Path Parameters
     OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it
     previously raised \c INVALID-REQUEST. Object properties must be non-null scalars. Empty arrays and objects in
@@ -2885,5 +2903,17 @@
     \c qpp exits with an error status and removes its output files when it has reported an error, such as a function
     with functional domains or code flags but no long comment, so such a binary module source must be fixed for the
     build to succeed; see the \c qpp(1) manual page.
+
+    @par AbstractDataProvider::updateConnectionObjects() Refuses Event Sources by Default
+    @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "AbstractDataProvider::updateConnectionObjects()"
+    now verifies caller ownership and raises \c UPDATE-CONNECTION-UNSUPPORTED for event sources that do not opt in,
+    instead of silently doing nothing as in %Qore 2.2; for same-sign-in token renewals, use
+    @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()".
+
+    @par RestClient::setToken() Preserves an Explicit Constructor Authorization Header
+    @ref RestClient::RestClient::setToken() "RestClient::setToken()" now preserves an explicit \c Authorization
+    header given to the constructor (while updating token state and placing tokens in \c token_api_key_header when
+    configured), instead of replacing that header as in %RestClient 2.x; a live OAuth2 login response still replaces
+    the header (see @ref restclientv2_57 "RestClient v2.57").
 
 */
