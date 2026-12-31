@@ -163,6 +163,17 @@ So the drain counts with deterministic objects instead:
   connection that has a token.
 - **Long-lived connections need no exclusion.** WebSocket, SSE and CONNECT connections are closed at drain start
   with their protocol's close (WebSocket 1001), and their tokens are released when they close.
+- **Event streams** are ended by the controller (qore#9937): `startDrain()` and `startListenerDrain()` call `close()`
+  on each stream outside the lock, so that the data queued before is still sent, for which the drain waits at most its
+  timeout. An HTTP/1.x stream is the operation of its connection's entry (or the pending one, while its header is
+  sent). The streams of HTTP/2 and HTTP/3 connections are in `sse_streams` by connection (weak references), from
+  `register_sse_close_notify` until their end is reported. A stream that was accepted before the drain started and is
+  registered after it is closed when it is registered.  An event stream that a handler sends as the chunks of a
+  response (`send_callback`) is not among them: it is a request in progress, which the drain waits for.
+  A stream takes no events after its `close()` (`SSE-CLOSED`): an event source that is still sending is cut off.
+- **WebSocket connections** are closed with their closing handshake before the drain waits. The stop of a listener does
+  it for its paired QUIC listener too (`closeDrainedHandlers()`), as the drains of both run together: all handshakes
+  start before the first wait.
 - **HTTP/1.1 close:**
   - while draining, `handleHeaderComplete`/`handleBodyComplete` set `info.close`, giving `Connection: close`;
   - `handleRequestResult` forces `result.close` for requests already past the header;

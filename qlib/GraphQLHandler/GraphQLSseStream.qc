@@ -77,6 +77,13 @@ public class GraphQLSseStream {
         context_for_event = n_context;
     }
 
+    #! returns @ref True if the stream has a result already: @ref nextChunk() then returns it without waiting
+    /** @since GraphQLHandler 1.3
+    */
+    bool hasResult() {
+        return exists envelope;
+    }
+
     #! returns the next SSE chunk, or @ref nothing to signal end-of-stream to the HTTP server
     *string nextChunk() {
         if (finished) {

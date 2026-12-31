@@ -417,6 +417,11 @@ public class HttpAsyncSocketIoController {
         #! WebSocket connections, whose member is the listener's view for its handlers): connection key -> state
         hash<string, HttpListenerDrainState> conn_states = {};
 
+        #! The open event streams of the HTTP/2 and HTTP/3 connections: connection key (for HTTP/3: the listener's
+        #! entry) -> stream object's hash -> weak reference to the stream; an HTTP/1.x stream is its connection's
+        #! operation (qore#9937)
+        hash<string, hash<string, *AbstractSseConnection>> sse_streams = {};
+
         #! The number of HTTP/3 listeners that stopped accepting and whose operation has not ended yet (see
         #! HttpListenerDrainState::h3_token)
         int h3_stop_tokens = 0;
@@ -1787,8 +1792,10 @@ public class HttpAsyncSocketIoController {
         - HTTP/2: a \c GOAWAY frame tells the client the last stream that the server processed; the connection is
           closed when its open streams have ended
 
-        Long-lived connections (WebSocket, SSE) are closed by the server after the drain starts, with their
-        protocol's close; a CONNECT tunnel is ended.  Use waitDrain() to wait for the drain to end, and stop()
+        The event streams end here, after the data that they have queued, as they have no end that the drain could
+        wait for (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>).  The other
+        long-lived connections (WebSocket) are closed by the server after the drain starts, with their protocol's
+        close; a CONNECT tunnel is ended.  Use waitDrain() to wait for the drain to end, and stop()
         afterwards to stop the controller, which closes whatever is left.
 
         Does nothing if a drain was started already or the controller is stopping.
@@ -1802,6 +1809,7 @@ public class HttpAsyncSocketIoController {
         list<*Socket> accept_socks = ();
         list<Socket> h3_socks = ();
         hash<auto> snap;
+        list<AbstractSseConnection> sse_list = ();
         {
             AutoWriteLock al(m_pin);
             if (server_draining || stopping) {
@@ -1828,6 +1836,7 @@ public class HttpAsyncSocketIoController {
                 }
             }
             snap = takeDrainSnapshotUnlocked(NOTHING, drain_conns);
+            sse_list = getSseStreamsUnlocked();
         }
         # test hook (a debug build of the library only): between the snapshot of the connections and the cancel of the
         # accept operations (qore#7438)
@@ -1880,6 +1889,7 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
+        endDrainingSseStreams(remove sse_list);
     }
 
     #! Counts the connections of a drain and marks them as draining; the write lock (m) must be held
@@ -1893,12 +1903,14 @@ public class HttpAsyncSocketIoController {
 
         @return a hash with the connections that the caller drains outside the lock: \c h2ops (the operations of the
         HTTP/2 connections), \c idle_socks (the idle connections to close), \c fused_socks (the operations that wait
-        for a request, to wake), and \c keys (the keys of the connections)
+        for a request, to wake), \c sse_ops (the event streams of HTTP/1.x connections, to end), and \c keys (the keys
+        of the connections)
     */
     private hash<auto> takeDrainSnapshotUnlocked(*HttpListenerDrainState lds, Counter c) {
         list<Http2PollOperation> h2ops = ();
         list<Socket> idle_socks = ();
         list<Socket> fused_socks = ();
+        list<HttpSseStreamPollOperation> sse_ops = ();
         list<string> conn_keys = ();
         foreach string uh in (keys connections) {
             hash<HttpActiveConnectionInfo> ci = connections{uh};
@@ -1918,6 +1930,10 @@ public class HttpAsyncSocketIoController {
             }
             if (ci.stream_op instanceof Http2PollOperation) {
                 push h2ops, cast<Http2PollOperation>(ci.stream_op);
+                continue;
+            }
+            if (*HttpSseStreamPollOperation sse_op = getSseOperation(ci)) {
+                push sse_ops, sse_op;
                 continue;
             }
             # an HTTP/1.1 keep-alive operation of a connection that carries requests ends after the response that
@@ -1953,13 +1969,101 @@ public class HttpAsyncSocketIoController {
             "h2ops": h2ops,
             "idle_socks": idle_socks,
             "fused_socks": fused_socks,
+            "sse_ops": sse_ops,
             "keys": conn_keys,
         };
+    }
+
+    #! Returns the event stream of an HTTP/1.x connection: its operation, or the one that starts after its header
+    private static *HttpSseStreamPollOperation getSseOperation(hash<HttpActiveConnectionInfo> ci) {
+        if (ci.stream_op instanceof HttpSseStreamPollOperation) {
+            return cast<HttpSseStreamPollOperation>(ci.stream_op);
+        }
+        if (ci.pending_stream_op instanceof HttpSseStreamPollOperation) {
+            return cast<HttpSseStreamPollOperation>(ci.pending_stream_op);
+        }
+    }
+
+    #! Ends the event streams of connections that drain, as they have no end that the drain could wait for (qore#9937)
+    /** The data that was queued before is still sent, for which the drain waits; called without the lock
+
+        @param streams the streams
+    */
+    private endDrainingSseStreams(*list<auto> streams) {
+        foreach object sse in (streams) {
+            try {
+                sse.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream can also be deleted by another thread during the call, which ends it
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    logShutdownException("ending an event stream", ex);
+                }
+            }
+        }
+    }
+
+    #! Ends the event stream of an HTTP/1.x connection that was registered after the drain started (qore#9937)
+    /** The drain's snapshot of the connections did not have it
+
+        @param ci the entry as it was written, which has a drain token if the connection drains
+    */
+    private endNewSseStream(hash<HttpActiveConnectionInfo> ci) {
+        if (ci.drain_token && (*HttpSseStreamPollOperation sse_op = getSseOperation(ci))) {
+            endDrainingSseStreams((sse_op,));
+        }
+    }
+
+    #! Registers an event stream of an HTTP/2 or HTTP/3 connection, which a drain of the connection ends (qore#9937)
+    /** @param uh the key of the connection
+        @param listener the listener of the connection
+        @param sse the stream
+
+        @return @ref True if the connection drains already: the caller ends the stream
+    */
+    private:internal bool registerSseStream(string uh, *HttpServer::HttpListenerInterface listener,
+            AbstractSseConnection sse) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AutoWriteLock al(m_pin);
+        sse_streams{uh}{get_object_unique_hash(sse)} := sse;
+        return draining && drainsConnUnlocked(conn_states{uh} ?? lookupListenerStateUnlocked(listener));
+    }
+
+    #! Removes an event stream of an HTTP/2 or HTTP/3 connection that has ended; see registerSseStream()
+    private:internal deregisterSseStream(string uh, string id) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        # nothing removes the entry later if the thread is canceled here
+        defer_thread_cancel(sub () {
+            AutoWriteLock al(m_pin);
+            remove sse_streams{uh}{id};
+            if (!sse_streams{uh}) {
+                remove sse_streams{uh};
+            }
+        });
+    }
+
+    #! Returns the open event streams of HTTP/2 and HTTP/3 connections; the lock (m) must be held
+    /** @param conn_keys the keys of the connections; no value for every connection
+    */
+    private list<AbstractSseConnection> getSseStreamsUnlocked(*list<string> conn_keys) {
+        list<AbstractSseConnection> rv = ();
+        foreach string uh in (conn_keys ?? (keys sse_streams)) {
+            foreach string id in (keys sse_streams{uh}) {
+                # the assignment takes a strong reference; a stream that was deleted is left out
+                *AbstractSseConnection sse = sse_streams{uh}{id};
+                if (sse) {
+                    push rv, sse;
+                }
+            }
+        }
+        return rv;
     }
 
     #! Starts the drain of the connections taken by takeDrainSnapshotUnlocked(); called without the lock
     private startSnapshotDrain(hash<auto> snap) {
         map startH2Drain($1), snap.h2ops;
+        endDrainingSseStreams(snap.sse_ops);
         foreach Socket sock in (snap.fused_socks) {
             wakeSocketIfPresent(sock, get_object_unique_hash(sock), "drain");
         }
@@ -5082,7 +5186,8 @@ public class HttpAsyncSocketIoController {
         - HTTP/3: each session is sent a \c GOAWAY notice and is closed when its requests have ended; the listener's
           operation ends after its last session
 
-        The persistent handler sessions of the listener's connections are told to end.  The connections of the other
+        The event streams of the listener's connections end after the data that they have queued, and the persistent
+        handler sessions of its connections are told to end.  The connections of the other
         listeners are not affected.  Use waitListenerDrain() to wait for the drain to end, and
         closeListenerConnections() afterwards to close the connections that are left.
 
@@ -5103,6 +5208,7 @@ public class HttpAsyncSocketIoController {
         stopAccepting(listener);
         string lhash;
         hash<auto> snap;
+        list<AbstractSseConnection> sse_list = ();
         bool h3 = False;
         {
             AutoWriteLock al(m_pin);
@@ -5124,12 +5230,15 @@ public class HttpAsyncSocketIoController {
             if (!h3) {
                 snap = takeDrainSnapshotUnlocked(lds, lds.drain_conns);
             }
+            # the event streams of an HTTP/3 listener are registered with the listener's entry
+            sse_list = getSseStreamsUnlocked(h3 ? (lhash + ":quic",) : snap.keys);
         }
         logIntern(LoggerLevel::INFO, "Async HTTP drain of listener %y started: %d connection(s) to drain", lhash,
             h3 ? 1 : snap.keys.size());
         if (snap) {
             startSnapshotDrain(snap);
         }
+        endDrainingSseStreams(remove sse_list);
         # the persistent handler sessions of the listener's connections end, as they have no end that a drain could
         # wait for
         if (h3) {
@@ -5330,6 +5439,7 @@ public class HttpAsyncSocketIoController {
                 }
                 remove connections{uh};
                 remove conn_states{uh};
+                remove sse_streams{uh};
             }
         }
         logIntern(LoggerLevel::INFO, "Async HTTP listener %y: closing %d connection(s)", lhash, conns.size());
@@ -7984,13 +8094,18 @@ public class HttpAsyncSocketIoController {
                         bool sub () {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
-                        sub () {
+                        getSseDeregistration(uh, sse, sub () {
                             h3op.deregisterStreamListener(session_id, stream_id);
-                        });
+                        }));
+                    bool drains = registerSseStream(uh, linfo.http_listener, sse);
+                    on_error deregisterSseStream(uh, get_object_unique_hash(sse));
                     h3op.registerStreamListener(session_id, stream_id, notifier);
                     watchSseServerEnd(new_cinfo.target, sse, notifier);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(new_cinfo.target, listener,
                         new_cinfo.listener, session_id));
+                    if (drains) {
+                        endDrainingSseStreams((sse,));
+                    }
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -9863,6 +9978,7 @@ public class HttpAsyncSocketIoController {
                         {
                             AutoWriteLock al(m_pin);
                             remove connections{uh};
+                            remove sse_streams{uh};
                         }
                         # the operation of a draining listener ends when its sessions are drained (qore#5899); for
                         # HTTP/3, cinfo.sock is the listener's UDP socket
@@ -9902,6 +10018,7 @@ public class HttpAsyncSocketIoController {
                         {
                             AutoWriteLock al(m_pin);
                             remove connections{uh};
+                            remove sse_streams{uh};
                         }
                         # the operation of a draining listener has ended (qore#5899)
                         endH3Operation(get_object_unique_hash(cinfo.sock));
@@ -11866,6 +11983,9 @@ public class HttpAsyncSocketIoController {
                         };
                         cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry5) : new_entry5));
                     }
+                    if (draining) {
+                        endNewSseStream(cinfo);
+                    }
                     submitConnectionOp(uh, cinfo);
                 } catch (hash<ExceptionInfo> ex) {
                     logIntern(LoggerLevel::ERROR, "Error sending SSE response for %y: %s",
@@ -11889,6 +12009,9 @@ public class HttpAsyncSocketIoController {
                         "ssl": linfo.ssl,
                     };
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry6) : new_entry6));
+                }
+                if (draining) {
+                    endNewSseStream(cinfo);
                 }
                 submitConnectionOp(uh, cinfo);
             }
@@ -12192,6 +12315,19 @@ public class HttpAsyncSocketIoController {
                 return False;
             }
         });
+    }
+
+    #! Returns the code that removes the registrations of an SSE stream that has ended: its listener's and the
+    #! controller's (see registerSseStream())
+    /** Created by a method of its own, so that the code refers to the stream only by its ID
+    */
+    private:internal code<nothing()> getSseDeregistration(string uh, AbstractSseConnection sse,
+            code<nothing()> deregister) {
+        string id = get_object_unique_hash(sse);
+        return sub () {
+            on_exit deregisterSseStream(uh, id);
+            deregister();
+        };
     }
 
     #! Returns the server-end callback of an SSE stream for watchSseServerEnd()
@@ -12656,13 +12792,18 @@ public class HttpAsyncSocketIoController {
                         bool sub () {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
-                        sub () {
+                        getSseDeregistration(dispatch_uh, sse, sub () {
                             dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
-                        });
+                        }));
+                    bool drains = registerSseStream(dispatch_uh, dispatch_listener, sse);
+                    on_error deregisterSseStream(dispatch_uh, get_object_unique_hash(sse));
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
                     watchSseServerEnd(dispatch_target, sse, notifier);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(dispatch_target, dispatch_sock,
                         dispatch_listener));
+                    if (drains) {
+                        endDrainingSseStreams((sse,));
+                    }
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -13919,6 +14060,9 @@ public class HttpAsyncSocketIoController {
             {
                 AutoWriteLock al(m_pin);
                 remove connections{uh};
+                # each stream is removed when its end is reported: this is for a stream whose end is not, as this
+                # thread was cancelled before
+                remove sse_streams{uh};
             }
 
             # Cancel the poll operation from the I/O controller cache to release socket reference

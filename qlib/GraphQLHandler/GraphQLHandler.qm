@@ -39,7 +39,7 @@
 %requires json >= 3.0
 
 module GraphQLHandler {
-    version = "1.2";
+    version = "1.3";
     desc = "User module exposing the GraphQL engine over HTTP and WebSocket";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -131,6 +131,11 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     restricted while the subscription runs gets the request without its credentials from the next event on.
 
     @section graphqlhandlerrelnotes Release Notes
+
+    @subsection graphqlhandlerv1_3 GraphQLHandler v1.3
+    - the result of a query or mutation over Server-Sent Events is sent completely when the server is stopped after the
+      operation was executed; the stop ends the stream of a subscription
+      (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
 
     @subsection graphqlhandlerv1_2 GraphQLHandler v1.2
     - a message over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays

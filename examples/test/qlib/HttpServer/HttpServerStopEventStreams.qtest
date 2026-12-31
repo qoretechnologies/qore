@@ -1,0 +1,819 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - event streams over HTTP/1.1, HTTP/2 (TLS) and HTTP/3 (QUIC) connections ended by stops
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  qore#9937: a stop of a server or a listener ends the event streams that are open, after the data that they have
+    queued; it waited the whole drain timeout for them, as nothing ended them before.  The stop of a listener also
+    closes the WebSocket connections of its paired HTTP/3 listener before the drain waits, not after it.
+
+    The drain timeout of the servers is longer than the time that the tests wait for a stop (HangTimeout), so that a
+    stop that waits for it fails the test; no test depends on a time otherwise.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ServerSentEventHandler
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerStopEventStreamsTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! A drain timeout that a stop never reaches when it ends the streams
+const LongDrain = 120s;
+
+#! The data of an event that shows that a stream is open: the client gets it before the stop
+const FirstEvent = "first";
+
+#! The stream of an event source, which sends only the first event
+const FirstEventText = "data: first\n\n";
+
+#! The log message of a stop whose drain timed out
+const DrainTimeoutMessage = "did not finish in the drain timeout";
+
+#! Records the server's log messages
+class StopLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Counter drain_started(1);
+    }
+
+    private {
+        Mutex lm();
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("stop-event-streams", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lm);
+            push lines, params;
+            if (drain_started.getCount() && params =~ /drain.* started/) {
+                drain_started.dec();
+            }
+        }
+    }
+
+    bool hasMessage(string text) {
+        AutoLock al(lm);
+        foreach string line in (lines) {
+            if (line.find(text) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+#! An event stream handler that reports its streams, and can hold the setup of a stream until the drain has started
+class StreamHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue opened();
+        Queue closed();
+        Queue in_setup();
+        #! If set, the setup of a stream waits for it
+        *Counter hold;
+    }
+
+    /** @param socket_view the handler gets a socket of its request: the server sends the header of an HTTP/1.x stream
+        itself then, and the controller gets the stream without it
+    */
+    constructor(bool socket_view = False) : ServerSentEventHandler() {
+        if (socket_view) {
+            setHandlerSocketView();
+        }
+    }
+
+    ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        if (hold) {
+            in_setup.push(cid);
+            hold.waitForZero(HangTimeout);
+        }
+        return ServerSentEventHandler::getConnectionImpl(sock, cx, hdr, cid);
+    }
+
+    #! Ends a stream after its queued events
+    closeOne(string cid) {
+        getStream(cid).close();
+    }
+
+    #! Returns the stream of a connection
+    HttpServerAsyncIo::AbstractSseConnection getStream(string cid) {
+        RWLock rwl_pin = rwl;
+        *ServerSentEventConnection conn;
+        {
+            AutoReadLock al(rwl_pin);
+            conn = ch{cid};
+        }
+        return conn.getAsyncSseConnection();
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        opened.push(conn.cid);
+    }
+
+    deregisterConnectionImpl(ServerSentEventConnection conn) {
+        closed.push(conn.cid);
+    }
+}
+
+#! An event source that sends only a first event
+class IdleSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        Counter started(1);
+        Counter stopped(1);
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        conn.queueEvent(NOTHING, FirstEvent);
+        started.dec();
+    }
+
+    stop() {
+        if (stopped.getCount()) {
+            stopped.dec();
+        }
+    }
+}
+
+#! Returns the event source as its response
+class SourceHandler inherits AbstractHttpRequestHandler {
+    public {
+        IdleSource source();
+        Queue in_setup();
+        #! If set, the response waits for it
+        *Counter hold;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hold) {
+            in_setup.push(True);
+            hold.waitForZero(HangTimeout);
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+            "sse_source": source,
+        };
+    }
+}
+
+#! An event source that sends its next event when the client got one, until the stream refuses one
+class BusySource inherits IdleSource {
+    public {
+        #! gets the error that ended the source
+        Queue error();
+        #! an entry for each event that may be sent: the client gives one for all data that it gets, and one at the
+        #! end of its stream
+        Queue credits();
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        IdleSource::start(conn);
+        # some events are always on their way
+        map credits.push(True), xrange(0, 4);
+        background run(conn);
+    }
+
+    private run(HttpServerAsyncIo::AbstractSseConnection conn) {
+        try {
+            while (True) {
+                credits.get(HangTimeout);
+                conn.queueEvent(NOTHING, "next");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            error.push(ex.err);
+        }
+    }
+}
+
+#! Returns a source that goes on sending as its response
+class BusySourceHandler inherits SourceHandler {
+    constructor() {
+        source = new BusySource();
+    }
+}
+
+#! A handler whose response, or the end of its response, waits
+class SlowHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue called();
+        Counter hold(1);
+    }
+
+    private {
+        bool chunked;
+    }
+
+    constructor(bool chunked) {
+        self.chunked = chunked;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (!chunked) {
+            called.push(True);
+            hold.waitForZero(HangTimeout);
+            return <HttpResponseInfo>{"code": 200, "body": "slow"};
+        }
+        int calls = 0;
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+            "send_callback": *string sub () {
+                if (calls++) {
+                    return;
+                }
+                called.push(True);
+                hold.waitForZero(HangTimeout);
+                return FirstEventText;
+            },
+        };
+    }
+}
+
+#! A WebSocket handler that reports its connections
+class StopWsHandler inherits WebSocketHandler {
+    public {
+        Queue opened();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        opened.push(cid);
+        return new WebSocketConnection(self);
+    }
+}
+
+#! Gives the number of the event streams of HTTP/2 and HTTP/3 connections that the controller knows
+class StreamCountController inherits HttpAsyncSocketIoController {
+    constructor(*LoggerInterface logger)
+            : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), logger) {
+    }
+
+    int countConnections() {
+        AutoReadLock al(m);
+        return sse_streams.size();
+    }
+
+    int countStreams() {
+        AutoReadLock al(m);
+        int rv = 0;
+        foreach string key in (keys sse_streams) {
+            rv += sse_streams{key}.size();
+        }
+        return rv;
+    }
+}
+
+#! A server whose controller gives the number of its event streams
+class StreamCountServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new StreamCountController(opts.logger);
+        asyncIo.start();
+    }
+}
+
+class HttpServerStopEventStreamsTest inherits QUnit::Test {
+    private {
+        const Protocols = ("h1", "h2", "h3");
+        const Stops = ("server", "listener");
+
+        #! the phases of the stop of a listener that runs, in a debug build of the library
+        *Queue phases;
+    }
+
+    constructor() : QUnit::Test("HttpServerStopEventStreamsTest", "1.0", \ARGV) {
+        foreach string proto in (Protocols) {
+            foreach string what in (Stops) {
+                addTestCase(sprintf("%s: a stop of the %s ends an idle event stream", proto, what), \idleTest(),
+                    (proto, what));
+                addTestCase(sprintf("%s: a stop of the %s sends the queued events first", proto, what),
+                    \queuedTest(), (proto, what));
+                addTestCase(sprintf("%s: a stop of the %s ends the stream of an event source", proto, what),
+                    \sourceTest(), (proto, what));
+                addTestCase(sprintf("%s: a stop of the %s ends a stream whose source goes on sending", proto, what),
+                    \busySourceTest(), (proto, what));
+                addTestCase(sprintf("%s: a stop of the %s closes a WebSocket connection", proto, what),
+                    \webSocketTest(), (proto, what));
+                addTestCase(sprintf("%s: a stream that is set up during the stop of the %s ends", proto, what),
+                    \duringDrainTest(), (proto, what));
+                addTestCase(sprintf("%s: an event source that is returned during the stop of the %s is not started",
+                    proto, what), \sourceDuringDrainTest(), (proto, what));
+                if (proto == "h1") {
+                    addTestCase(sprintf("h1: a stop of the %s ends an idle stream whose header the server sent", what),
+                        \idleTest(), (proto, what, True));
+                    addTestCase(sprintf("h1: a stream whose header the server sends during the stop of the %s ends",
+                        what), \duringDrainTest(), (proto, what, True));
+                }
+            }
+            foreach bool chunked in ((False, True)) {
+                addTestCase(sprintf("%s: a stop waits for a response %s, but not for an event stream", proto,
+                    chunked ? "whose data a callback gives" : "in progress"), \slowResponseTest(), (proto, chunked));
+            }
+            if (proto != "h1") {
+                addTestCase(proto + ": a stop ends every event stream of a connection", \sameConnectionTest(), proto);
+            }
+            addTestCase(sprintf("%s: an event is refused after the end of its stream", proto), \refusedTest(), proto);
+            addTestCase(sprintf("%s: a stop of a listener leaves the streams of another one open", proto),
+                \otherListenerTest(), proto);
+            foreach bool aborted in ((False, True)) {
+                addTestCase(sprintf("%s: a stream that the server %s before the stop is not kept", proto,
+                    aborted ? "aborted" : "closed"), \endedTest(), (proto, aborted));
+            }
+        }
+        addTestCase("a stop of a listener ends the event streams of its HTTP/3 connections", \pairedTest());
+        addTestCase("h1: a client that does not read holds the stop until the drain timeout", \notReadingTest());
+        set_return_value(main());
+    }
+
+    #! Starts a server with a listener of the protocol
+    private hash<auto> startServer(string proto, AbstractHttpRequestHandler h, timeout drain_timeout = LongDrain) {
+        StopLogAppender log();
+        Logger logger("stop-event-streams", LoggerLevel::getLevelInfo());
+        logger.addAppender(log);
+        StreamCountServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": drain_timeout});
+        srv.setHandler("sse", "", NOTHING, h);
+        srv.setDefaultHandler("sse", h);
+        hash<auto> rv = {"srv": srv, "log": log, "li": addListener(srv, proto)};
+        srv.waitForAsyncIo();
+        return rv;
+    }
+
+    private hash<auto> addListener(HttpServer srv, string proto) {
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        return proto == "h3" ? srv.addQuicListener(opts) : srv.addListener(opts);
+    }
+
+    #! Requests an event stream in the background: the response, whose body is everything until the end of the stream,
+    #! or the exception is pushed to the queue
+    /** @param proto the protocol
+        @param port the port of the listener
+        @param first is decremented when the client has got the first data
+        @param credits gets an entry for all data that the client gets, and one when the stream has ended
+        @param path the path of the request
+        @param shared the connection manager to use, which the caller closes; without it, the request has its own
+    */
+    private Queue openStream(string proto, int port, *Counter first, *Queue credits, string path = "/sse",
+            *HttpClientIo::HttpClientConnectionManager shared) {
+        Queue rv();
+        HttpClientIo::HttpClientConnectionManager mgr = shared ?? getManager(proto);
+        string url = sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https", port);
+        background sub () {
+            on_exit {
+                if (!shared) {
+                    mgr.closeAll();
+                }
+                if (credits) {
+                    credits.push(True);
+                }
+            }
+            try {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.startStreaming("GET", path, {"Accept": MimeTypeSse});
+                *int code;
+                binary body = binary();
+                while (True) {
+                    auto data = stream.readData(LongDrain);
+                    if (!exists data) {
+                        throw "TEST-ERROR", "the response did not end";
+                    }
+                    if (data.typeCode() == NT_HASH) {
+                        if (data.error) {
+                            throw data.error.err, data.error.desc;
+                        }
+                        code = data.status_code ?? code;
+                        if (data.end_stream) {
+                            break;
+                        }
+                        data = data.body;
+                    }
+                    if (data) {
+                        body += binary(data);
+                        if (credits) {
+                            credits.push(True);
+                        }
+                    }
+                    if (body && first && first.getCount()) {
+                        first.dec();
+                    }
+                }
+                rv.push({"code": code, "body": body.toString("utf8")});
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        return rv;
+    }
+
+    private HttpClientIo::HttpClientConnectionManager getManager(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "logger": new Logger("stop-event-streams-client", LoggerLevel::getLevelError()),
+            "request_timeout": LongDrain,
+            "connect_timeout": 10s,
+            "max_request_retries": 0,
+        });
+    }
+
+    #! Stops the server or its first listener in the background
+    /** In a debug build of the library, the phases of the stop of a listener are recorded (see checkDrained())
+    */
+    private Counter stop(hash<auto> s, string what) {
+        Counter done(1);
+%ifdef QoreDebug
+        if (what == "listener") {
+            Queue q = phases = new Queue();
+            HttpListener::dbgSetStopPhaseHook(sub (HttpListener l, string phase) {
+                q.push(phase);
+            });
+        }
+%endif
+        HttpServer srv = s.srv;
+        int lid = s.li.id;
+        background sub () {
+            on_exit done.dec();
+            if (what == "server") {
+                srv.stop();
+            } else {
+                srv.stopListenerID(lid);
+            }
+        }();
+        return done;
+    }
+
+    #! Checks that the drain of the stop ended, and that it did not end with its timeout
+    private checkDrained(hash<auto> s, Counter done) {
+        assertEq(0, done.waitForZero(HangTimeout), "the stop returns before the drain timeout");
+        assertFalse(s.log.hasMessage(DrainTimeoutMessage), "the drain ended");
+%ifdef QoreDebug
+        if (*Queue q = remove phases) {
+            HttpListener::dbgSetStopPhaseHook();
+            list<string> l = ();
+            while (!q.empty()) {
+                l += q.get();
+            }
+            assertTrue(inlist("drain-ended", l), sprintf("the phases of the stop: %y", l));
+            assertFalse(inlist("drain-timeout", l));
+        }
+%endif
+    }
+
+    #! Checks that the stop returns before its drain timeout and that the client got a complete stream
+    private string checkStopped(hash<auto> s, Counter done, Queue client) {
+        checkDrained(s, done);
+        hash<auto> resp = client.get(HangTimeout);
+        assertEq(200, resp.code, sprintf("the client got the end of the stream: %y", resp));
+        return resp.body;
+    }
+
+    #! an event stream without data that waits ends when the server stops
+    /** On an HTTP/2 or HTTP/3 connection the controller can still be registering the stream when the client has the
+        first event: the stream then ends when it is registered, which duringDrainTest() checks alone; sourceTest()
+        has a stream that is registered in any case
+    */
+    idleTest(string proto, string what, bool socket_view = False) {
+        StreamHandler h(socket_view);
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Counter first(1);
+        Queue client = openStream(proto, s.li.port, first);
+        string cid = h.opened.get(HangTimeout);
+        hash<SseMessageInfo> msg = <SseMessageInfo>{"data": FirstEvent};
+        h.sendOne(cid, msg);
+        assertEq(0, first.waitForZero(HangTimeout), "the client got the first event");
+
+        Counter done = stop(s, what);
+        assertEq(h.encodeMessage(msg), checkStopped(s, done, client));
+        assertEq(cid, h.closed.get(HangTimeout), "the handler's connection is closed");
+        assertEq(0, h.closed.size(), "once");
+        assertEq((), h.getConnectionIds() ?? ());
+    }
+
+    queuedTest(string proto, string what) {
+        StreamHandler h();
+        # the client can be slower than this thread: its stream is not dropped for the data that waits
+        h.setMaxQueueSize(0);
+        h.setSseMaxBufferSize(100000000);
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Counter first(1);
+        Queue client = openStream(proto, s.li.port, first);
+        string cid = h.opened.get(HangTimeout);
+        hash<SseMessageInfo> first_msg = <SseMessageInfo>{"data": FirstEvent};
+        h.sendOne(cid, first_msg);
+        assertEq(0, first.waitForZero(HangTimeout), "the client got the first event");
+
+        # more than the socket and the flow control windows of a stream take at once
+        string text = strmul("x", 10000);
+        string expected = h.encodeMessage(first_msg);
+        for (int i = 0; i < 200; ++i) {
+            hash<SseMessageInfo> msg = <SseMessageInfo>{"id": i.toString(), "data": text};
+            expected += h.encodeMessage(msg);
+            h.sendOne(cid, msg);
+        }
+        Counter done = stop(s, what);
+        string body = checkStopped(s, done, client);
+        assertEq(expected.size(), body.size(), "every event was sent");
+        assertTrue(expected == body, "the events are complete");
+    }
+
+    sourceTest(string proto, string what) {
+        SourceHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Counter first(1);
+        Queue client = openStream(proto, s.li.port, first);
+        assertEq(0, h.source.started.waitForZero(HangTimeout), "the event source is started");
+        assertEq(0, first.waitForZero(HangTimeout), "the client got the first event");
+
+        Counter done = stop(s, what);
+        assertEq(FirstEventText, checkStopped(s, done, client));
+        assertEq(0, h.source.stopped.waitForZero(HangTimeout), "the event source is stopped");
+    }
+
+    #! The events that a source sends after the start of the drain are refused, so that the stream ends
+    busySourceTest(string proto, string what) {
+        BusySourceHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Counter first(1);
+        Queue client = openStream(proto, s.li.port, first, cast<BusySource>(h.source).credits);
+        assertEq(0, h.source.started.waitForZero(HangTimeout), "the event source is started");
+        assertEq(0, first.waitForZero(HangTimeout), "the client got the first event");
+
+        Counter done = stop(s, what);
+        assertEq(0, checkStopped(s, done, client).find(FirstEventText));
+        assertEq("SSE-CLOSED", cast<BusySource>(h.source).error.get(HangTimeout), "the source is told");
+        assertEq(0, h.source.stopped.waitForZero(HangTimeout), "the event source is stopped");
+    }
+
+    #! An ended stream takes no more events; those before its end are sent
+    refusedTest(string proto) {
+        StreamHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Queue client = openStream(proto, s.li.port);
+        string cid = h.opened.get(HangTimeout);
+        HttpServerAsyncIo::AbstractSseConnection conn = h.getStream(cid);
+        conn.queueEvent(NOTHING, FirstEvent);
+        conn.close();
+        assertThrows("SSE-CLOSED", \conn.queueEvent(), (NOTHING, "late"));
+        assertThrows("SSE-CLOSED", \conn.queueRawString(), "data: late\n\n");
+        hash<auto> resp = client.get(HangTimeout);
+        assertEq({"code": 200, "body": FirstEventText}, resp);
+    }
+
+    #! A WebSocket connection is closed with its closing handshake before the drain waits for it
+    /** The HTTP/3 connection belongs to the QUIC listener that is paired with the listener that is stopped
+    */
+    webSocketTest(string proto, string what) {
+        StopWsHandler h();
+        StopLogAppender log();
+        Logger logger("stop-event-streams", LoggerLevel::getLevelInfo());
+        logger.addAppender(log);
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": LongDrain});
+        on_exit srv.stopImmediate();
+        srv.setDefaultHandler("ws", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        });
+        srv.waitForAsyncIo();
+
+        Queue ended();
+        hash<auto> opts = proto == "h3" ? {"http3_mode": "required"}
+            : {"http_version": proto == "h1" ? "1.1" : "2.0"};
+        WebSocketClient wsc(sub (*data msg) {
+            if (!exists msg) {
+                ended.push(True);
+            }
+        }, opts + {
+            "url": "wss://127.0.0.1:" + li.port,
+            "ssl_verify_cert": False,
+            "logger": new Logger("stop-event-streams-client", LoggerLevel::getLevelFatal()),
+        });
+        on_exit wsc.disconnect();
+        wsc.connect();
+        assertEq(proto, wsc.isHttp3() ? "h3" : wsc.isHttp2() ? "h2" : "h1", "the protocol of the connection");
+        h.opened.get(HangTimeout);
+        object op = wsc.getPollOperation();
+
+        Counter done = stop({"srv": srv, "li": li}, what);
+        checkDrained({"log": log}, done);
+        assertTrue(ended.get(HangTimeout), "the client is told");
+        assertEq(WSCC_GoingAway, op.getCloseCode(), "with the closing handshake");
+    }
+
+    #! The server accepted the stream before the stop, and the controller gets it after the drain has started
+    duringDrainTest(string proto, string what, bool socket_view = False) {
+        StreamHandler h(socket_view);
+        h.hold = new Counter(1);
+        hash<auto> s = startServer(proto, h);
+        on_exit {
+            if (h.hold.getCount()) {
+                h.hold.dec();
+            }
+            s.srv.stopImmediate();
+        }
+        Queue client = openStream(proto, s.li.port);
+        string cid = h.in_setup.get(HangTimeout);
+
+        Counter done = stop(s, what);
+        assertEq(0, s.log.drain_started.waitForZero(HangTimeout), "the drain started");
+        h.hold.dec();
+        assertEq("", checkStopped(s, done, client));
+        assertEq(cid, h.closed.get(HangTimeout), "the handler's connection is closed");
+    }
+
+    #! A handler returns an event source after the drain has started: the request is refused
+    sourceDuringDrainTest(string proto, string what) {
+        SourceHandler h();
+        h.hold = new Counter(1);
+        hash<auto> s = startServer(proto, h);
+        on_exit {
+            if (h.hold.getCount()) {
+                h.hold.dec();
+            }
+            s.srv.stopImmediate();
+        }
+        Queue client = openStream(proto, s.li.port);
+        h.in_setup.get(HangTimeout);
+
+        Counter done = stop(s, what);
+        assertEq(0, s.log.drain_started.waitForZero(HangTimeout), "the drain started");
+        h.hold.dec();
+        checkDrained(s, done);
+        assertEq({"code": 503, "body": "the server is stopping"}, client.get(HangTimeout));
+        assertEq(1, h.source.started.getCount(), "the event source is not started");
+        assertEq(0, h.source.stopped.waitForZero(HangTimeout), "the event source is stopped");
+        assertFalse(s.log.hasMessage("failed to start"), "nothing failed");
+    }
+
+    #! The drain time stays for the requests in progress
+    slowResponseTest(string proto, bool chunked) {
+        StreamHandler h();
+        SlowHandler slow(chunked);
+        hash<auto> s = startServer(proto, h);
+        s.srv.setHandler("slow", "slow", NOTHING, slow);
+        on_exit {
+            if (slow.hold.getCount()) {
+                slow.hold.dec();
+            }
+            s.srv.stopImmediate();
+        }
+        Queue client = openStream(proto, s.li.port);
+        h.opened.get(HangTimeout);
+        Queue slow_client = openStream(proto, s.li.port, NOTHING, NOTHING, "/slow");
+        slow.called.get(HangTimeout);
+
+        Counter done = stop(s, "listener");
+        assertEq(200, client.get(HangTimeout).code, "the event stream ends");
+        assertEq(1, done.getCount(), "the stop waits");
+        assertEq(0, slow_client.size());
+        slow.hold.dec();
+        assertEq(chunked ? FirstEventText : "slow", checkStopped(s, done, slow_client));
+    }
+
+    sameConnectionTest(string proto) {
+        StreamHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        HttpClientIo::HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        list<Queue> clients = ();
+        for (int i = 0; i < 3; ++i) {
+            Counter first(1);
+            push clients, openStream(proto, s.li.port, first, NOTHING, "/sse", mgr);
+            h.sendOne(h.opened.get(HangTimeout), <SseMessageInfo>{"data": FirstEvent});
+            assertEq(0, first.waitForZero(HangTimeout), "the client got the first event");
+        }
+        assertEq(1, cast<StreamCountController>(s.srv.getHttpAsyncIo()).countConnections());
+
+        Counter done = stop(s, "listener");
+        checkDrained(s, done);
+        map assertEq(200, $1.get(HangTimeout).code), clients;
+        map h.closed.get(HangTimeout), xrange(0, 3);
+        assertEq((), h.getConnectionIds() ?? ());
+    }
+
+    #! The QUIC listener of a listener that also serves HTTP/3 has connections of its own
+    pairedTest() {
+        StreamHandler h();
+        hash<auto> s = startServer("h1", h);
+        on_exit s.srv.stopImmediate();
+        s.li = s.srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        });
+        s.srv.waitForAsyncIo();
+        Queue h2_client = openStream("h2", s.li.port);
+        h.opened.get(HangTimeout);
+        Queue h3_client = openStream("h3", s.li.port);
+        h.opened.get(HangTimeout);
+
+        Counter done = stop(s, "listener");
+        checkStopped(s, done, h2_client);
+        assertEq(200, h3_client.get(HangTimeout).code, "the client got the end of the stream");
+        map h.closed.get(HangTimeout), xrange(0, 2);
+    }
+
+    otherListenerTest(string proto) {
+        StreamHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        hash<auto> other = addListener(s.srv, proto);
+        Queue other_client = openStream(proto, other.port);
+        string other_cid = h.opened.get(HangTimeout);
+        Queue client = openStream(proto, s.li.port);
+        string cid = h.opened.get(HangTimeout);
+
+        Counter done = stop(s, "listener");
+        checkStopped(s, done, client);
+        assertEq(cid, h.closed.get(HangTimeout));
+        assertEq((other_cid,), h.getConnectionIds(), "the stream of the other listener is open");
+        hash<SseMessageInfo> msg = <SseMessageInfo>{"data": "after"};
+        h.sendOne(other_cid, msg);
+
+        done = stop(s, "server");
+        assertEq(h.encodeMessage(msg), checkStopped(s, done, other_client), "the other stream went on");
+    }
+
+    #! The controller keeps no stream that has ended
+    endedTest(string proto, bool aborted) {
+        StreamHandler h();
+        hash<auto> s = startServer(proto, h);
+        on_exit s.srv.stopImmediate();
+        Queue client = openStream(proto, s.li.port);
+        string cid = h.opened.get(HangTimeout);
+        if (aborted) {
+            h.stopOne(cid);
+        } else {
+            h.closeOne(cid);
+        }
+        hash<auto> resp = client.get(HangTimeout);
+        if (!aborted) {
+            assertEq(200, resp.code, sprintf("the client got the end of the stream: %y", resp));
+        }
+        assertEq(cid, h.closed.get(HangTimeout));
+        if (proto != "h1") {
+            # the registration is removed before the end is reported to the handler; the controller finds a stream of
+            # an HTTP/1.x connection by its connection and does not register it
+            assertEq(0, cast<StreamCountController>(s.srv.getHttpAsyncIo()).countStreams());
+        }
+
+        Counter done = stop(s, "server");
+        checkDrained(s, done);
+    }
+
+    #! The queued data of a client that reads nothing is given up when the drain timeout expires
+    notReadingTest() {
+        StreamHandler h();
+        h.setMaxQueueSize(0);
+        h.setSseMaxBufferSize(100000000);
+        hash<auto> s = startServer("h1", h, 1s);
+        on_exit s.srv.stopImmediate();
+        Socket c();
+        on_exit c.close();
+        c.connect("127.0.0.1:" + s.li.port, HangTimeout);
+        c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+        string cid = h.opened.get(HangTimeout);
+        # more than the buffers of the two sockets take
+        string text = strmul("x", 1000000);
+        for (int i = 0; i < 40; ++i) {
+            h.sendOne(cid, <SseMessageInfo>{"data": text});
+        }
+        Counter done = stop(s, "server");
+        assertEq(0, done.waitForZero(HangTimeout), "the stop returns");
+        assertTrue(s.log.hasMessage(DrainTimeoutMessage), "the drain timed out");
+        assertEq(cid, h.closed.get(HangTimeout), "the handler's connection is closed");
+    }
+}

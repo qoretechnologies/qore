@@ -311,6 +311,17 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         @param stream the classified GraphQL SSE stream
     */
     private startSsePump(object sse_stream, GraphQLSseStream stream) {
+        if (stream.hasResult()) {
+            # the result of an operation that was executed: a stop of the server, which ends the event streams, sends
+            # it, as it is queued before the server has the stream
+            try {
+                while (*string chunk = stream.nextChunk()) {
+                    sse_stream.queueRawString(chunk);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client may have disconnected
+            }
+        }
         background sub () {
             try {
                 *string chunk = stream.nextChunk();

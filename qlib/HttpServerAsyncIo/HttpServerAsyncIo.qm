@@ -307,6 +307,11 @@ module HttpServerAsyncIo {
       for a response
     - a controller that still exists when the program ends (one that a module holds) is stopped before the modules are
       released, so that the stop does not wait for a request that arrives meanwhile
+    - a drain of the server or of a listener ends the event streams that are open, after the events that they have
+      queued, also when their event sources are still sending; before, it waited the whole drain timeout for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
+    - an HTTP/1.1 event stream refuses an event that is queued after its end with \c SSE-CLOSED, as HTTP/2 and HTTP/3
+      streams do (<a href="https://github.com/qoretechnologies/qore/issues/9937">issue 9937</a>)
 
     @subsection httpserverasyncio_v1_26 Version 1.26
     - HTTP/1.1 WebSocket frame processing now enters the handler's per-frame thread-local context

@@ -187,10 +187,17 @@ public class Http2SseStream inherits AbstractSseConnection {
         try {
             queued = sendRawStringIntern(data);
         } catch (hash<ExceptionInfo> ex) {
-            markStreamClosed();
+            if (!markStreamClosed()) {
+                # the stream was closed after the check above
+                throw "SSE-CLOSED", "SSE stream is closed";
+            }
             rethrow;
         }
         if (!queued) {
+            if (!isStreamOpen()) {
+                # the stream was closed after the check above: what it has is still sent
+                throw "SSE-CLOSED", "SSE stream is closed";
+            }
             dropOverflowingClient(data.size());
         }
         # the data waits for the client until the client has taken it (qore#7280)

@@ -148,6 +148,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         #! Set when the client was dropped because its queued data would have exceeded the bound
         bool overflowed = False;
 
+        #! Set when the producer ended the stream with @ref close(): data that is queued later is refused, as on an
+        #! HTTP/2 or HTTP/3 stream, so that a source that goes on sending cannot keep the stream open (qore#9937);
+        #! protected by @ref qm
+        bool producer_closed = False;
+
         #! The measurement of the minimum rate of the stream, if any, unless it is the floor's (qore#7280)
         /** The rate set with @ref setSendMinRate() if it is stricter than the floor, or the floor before the stream's
             first measurement, or a floor made stricter after it; a change of that rate replaces it, so that a lowered
@@ -460,7 +465,12 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         # async controller, and sync close/cancel would wait for this same
         # worker to return.  The controller closes the socket from
         # handleSseDisconnect() after this result is delivered.
-        if (state == STATE_DRAINING) {
+        if (state == STATE_STREAMING && producer_closed) {
+            # close() did not get the state lock; no data was queued after it, but some can have been since the check
+            # of the queue above: the next pass sends it
+            state = STATE_DRAINING;
+            notifier.notify();
+        } else if (state == STATE_DRAINING) {
             state = STATE_DISCONNECTED;
             return NOTHING;
         }
@@ -927,7 +937,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
         @throw SSE-EVENT-ERROR the event cannot be written; see @ref queueRawEvent()
         @throw SSE-CLIENT-OVERFLOW the event would take the queued data over its bound; see @ref queueRawString()
-        @throw SSE-CLOSED the client was dropped because its queued data would have exceeded the bound
+        @throw SSE-CLOSED the stream was ended with @ref close(), or the client was dropped because its queued data
+        would have exceeded the bound
     */
     queueEvent(*string event_type, string data, *string id, *int retry) {
         queueRawEvent({
@@ -948,7 +959,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         non-negative integer, or the event cannot be converted to UTF-8; see
         @ref HttpServerAsyncIo::SseEventFormat "SseEventFormat"
         @throw SSE-CLIENT-OVERFLOW the event would take the queued data over its bound; see @ref queueRawString()
-        @throw SSE-CLOSED the client was dropped because its queued data would have exceeded the bound
+        @throw SSE-CLOSED the stream was ended with @ref close(), or the client was dropped because its queued data
+        would have exceeded the bound
     */
     queueRawEvent(hash<auto> event) {
         queueIntern(formatSseEvent(event));
@@ -967,7 +979,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         @ref SseEventFormat::toUtf8())
         @throw SSE-CLIENT-OVERFLOW the data would take the queued data over its bound; it is not queued, and the
         client has been dropped
-        @throw SSE-CLOSED the client was dropped because its queued data would have exceeded the bound
+        @throw SSE-CLOSED the stream was ended with @ref close(), or the client was dropped because its queued data
+        would have exceeded the bound
     */
     queueRawString(string data) {
         queueIntern(data);
@@ -1051,6 +1064,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             if (overflowed) {
                 throw "SSE-CLOSED", "SSE stream is closed: the client was dropped when its queued data would have "
                     "exceeded the bound";
+            }
+            if (producer_closed) {
+                throw "SSE-CLOSED", "SSE stream is closed";
             }
             limit = max_buffer_size ?? DefaultSseMaxBufferSize;
             if (!queued_bytes || (queued_bytes + len) <= limit) {
@@ -1223,6 +1239,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         headers are out and the SSE state machine is installed),
         eliminating that race.
 
+        Events that are queued after the call are refused with \c SSE-CLOSED (qore#9937).
+
         Idempotent against itself; @ref abort() called after
         @ref close() still wins (transitions to @ref STATE_DISCONNECTED
         and closes the socket immediately for error paths).
@@ -1232,6 +1250,14 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
     close() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex m_pin = m;
+        Mutex qm_pin = qm;
+        # before the state changes: data that was queued is still sent, and no more is taken
+        {
+            AutoLock al(qm);
+            producer_closed = True;
+        }
+        # also if the state lock is not free in time: the next pass of continuePoll() then ends the stream
+        on_error notifier.notify();
         lockState("close");
         on_exit m_pin.unlock();
         if (state == STATE_STREAMING) {
