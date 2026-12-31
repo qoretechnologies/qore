@@ -2700,6 +2700,12 @@ public:
         return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
+    //! Returns true if initForRead() would run the initializer
+    DLLLOCAL bool isInitPending() const {
+        return exp && !get_cb && !eval_init.load(std::memory_order_acquire) && isParseInitDone()
+            && !isOwnerReleasedForCaller();
+    }
+
     //! Runs the initializer if no access to the variable has run it yet, for a read that does not know its name
     /** The initializer of a variable is run when its class is committed or loaded, but it can be left to the first
         access: if it uses a symbol that is linked later, or if the loader of a compiled class finds a constant whose
@@ -2712,8 +2718,7 @@ public:
         @return 0 for OK, -1 if the initializer raised an exception; the variable is not initialized then
     */
     DLLLOCAL int initForRead(ExceptionSink* xsink) {
-        return !exp || get_cb || eval_init.load(std::memory_order_acquire) || !isParseInitDone()
-            || isOwnerReleasedForCaller() ? 0 : initForReadIntern(xsink);
+        return isInitPending() ? initForReadIntern(xsink) : 0;
     }
 
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable

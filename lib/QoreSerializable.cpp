@@ -495,18 +495,25 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
     QoreClassStaticMemberIterator mi(cls);
     while (mi.next()) {
         const QoreExternalStaticMember& m = mi.getMember();
+        // a non-public static variable of a class that trusted code declared that is withheld from the calling code
+        // (qore#7146)
+        const bool withheld = m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr);
+        // refused before its initializer runs, so that the calling code gets no exception of the initializer
+        if (withheld && reinterpret_cast<const QoreVarInfo&>(m).isInitPending()) {
+            QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
+            return -1;
+        }
         // this can be the first access to the variable, which runs its initializer
         ValueHolder v(qore_reflection_static_member_value(m, xsink), xsink);
         if (*xsink) {
             xsink->appendLastDescription(" (while serializing static var '%s::%s')", cls.getName(), mi.getName());
             return -1;
         }
+        // a withheld variable without a value is left out as any other one
         if (!v) {
             continue;
         }
-        // a non-public static variable of a class that trusted code declared that is withheld from the calling code
-        // (qore#7146)
-        if (m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr)) {
+        if (withheld) {
             QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
             return -1;
         }

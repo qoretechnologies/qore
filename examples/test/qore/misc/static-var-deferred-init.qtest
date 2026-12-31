@@ -31,6 +31,7 @@ class StaticVarDeferredInitTest inherits QUnit::Test {
         addTestCase("an initializer reading its own variable does not recurse", \selfReference());
         addTestCase("the first read by reflection or serialization runs the initializer", \indirectFirstRead());
         addTestCase("reflection and serialization report a failed initializer", \indirectReadFails());
+        addTestCase("a withheld variable is refused before its initializer runs", \withheldNotRun());
         set_return_value(main());
     }
 
@@ -265,5 +266,92 @@ int sub calls() { return C::calls; }
             assertEq("INIT-FAILED", outcome(p, func), func + ": and so does the next one");
             assertEq(3, p.callFunction("calls"), func + ": each read runs the initializer once");
         }
+    }
+
+    withheldNotRun() {
+        Program p = parse("
+class C {
+    public {
+        static int calls = 0;
+        static int nothing_calls = 0;
+    }
+}
+class Pending inherits Serializable {
+    private {
+        static int k = Pending::f();
+    }
+    static int f() {
+        throw ++C::calls == 1 ? \"AOT-PENDING-CLASS\" : \"INIT-FAILED\", \"initializer failed\";
+    }
+}
+class PendingNothing inherits Serializable {
+    private {
+        static *int k = PendingNothing::f();
+    }
+    static *int f() {
+        if (++C::nothing_calls == 1) {
+            throw \"AOT-PENDING-CLASS\", \"still pending\";
+        }
+        return NOTHING;
+    }
+}
+class WithValue inherits Serializable {
+    private {
+        static int k = 5;
+    }
+}
+class WithoutValue inherits Serializable {
+    private {
+        static *int k;
+    }
+}
+# returns what trusted code, or code in a sandbox, gets when it serializes an object with its static variables
+hash<auto> sub serialize(string cls, bool sandboxed) {
+    object o = create_object(cls);
+    try {
+        hash<SerializationInfo> info;
+        if (sandboxed) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            p.setSandboxManager(new SandboxManager());
+            p.importClass(cls);
+            p.parse(\"hash<SerializationInfo> sub ser(object o) {
+                return Serializable::serializeToData(o, QSF_INCLUDE_STATIC_CLASS_VARS);
+            }\", \"sandboxed\");
+            info = p.callFunction(\"ser\", o);
+        } else {
+            info = Serializable::serializeToData(o, QSF_INCLUDE_STATIC_CLASS_VARS);
+        }
+        *hash<auto> svars = info._sdata;
+        return {\"value\": svars ? svars.firstValue().k : NOTHING};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+int sub calls() { return C::calls; }
+int sub nothing_calls() { return C::nothing_calls; }
+");
+        assertEq(1, p.callFunction("calls"), "parse commit ran the initializer and left it pending");
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> h = p.callFunction("serialize", "Pending", True);
+            assertEq("SERIALIZATION-ERROR", h.err, "the variable is refused");
+            assertRegex("Pending::k", h.desc, "the refusal names the variable");
+            assertNRegex("initializer failed", h.desc, "the refusal has nothing of the initializer");
+            assertEq(1, p.callFunction("calls"), "the initializer did not run");
+        }
+        # trusted code runs it and gets its exception
+        assertEq("INIT-FAILED", p.callFunction("serialize", "Pending", False).err, "trusted code gets the exception");
+        assertEq(2, p.callFunction("calls"), "trusted code runs the initializer");
+
+        # it is not known yet that the variable gets no value: it is refused, and left out once it is initialized
+        assertEq("SERIALIZATION-ERROR", p.callFunction("serialize", "PendingNothing", True).err, "pending, no value");
+        assertEq(1, p.callFunction("nothing_calls"), "the initializer did not run");
+        assertEq({"value": NOTHING}, p.callFunction("serialize", "PendingNothing", False), "initialized, no value");
+        assertEq({"value": NOTHING}, p.callFunction("serialize", "PendingNothing", True), "left out for a sandbox");
+        assertEq(2, p.callFunction("nothing_calls"), "the initializer ran once more");
+
+        # an initialized variable is refused only if it has a value
+        assertEq("SERIALIZATION-ERROR", p.callFunction("serialize", "WithValue", True).err, "a value is refused");
+        assertEq({"value": NOTHING}, p.callFunction("serialize", "WithoutValue", True), "no value is left out");
+        assertEq({"value": 5}, p.callFunction("serialize", "WithValue", False), "trusted code gets the value");
     }
 }
