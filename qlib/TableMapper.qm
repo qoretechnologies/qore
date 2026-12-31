@@ -1038,7 +1038,8 @@ table_mapper.setRowCode(rowcode);
 
             @return if batch data was inserted then a hash (columns) of lists (row data) of all data inserted and
             potentially returned (in case of sequences) from the database server is returned; if constant mappings are
-            used with batch data, then they are returned as single values assigned to the hash keys; always returns a
+            used with batch data, then they are returned as single values assigned to the hash keys (a constant or
+            runtime value that is a list: as a list with this value for each row); always returns a
             batch (hash of lists)
 
             @note
@@ -1190,7 +1191,7 @@ on_error table_mapper.rollback();
             @param iter iterator over the record set (list of hashes)
             @param crec an optional simple hash of data to be added to each input row before mapping
 
-            @return if batch data was inserted then a hash (columns) of lists (row data) of all data inserted and potentially returned (in case of sequences) from the database server is returned; if constant mappings are used with batch data, then they are returned as single values assigned to the hash keys
+            @return if batch data was inserted then a hash (columns) of lists (row data) of all data inserted and potentially returned (in case of sequences) from the database server is returned; if constant mappings are used with batch data, then they are returned as single values assigned to the hash keys (a constant or runtime value that is a list: as a list with this value for each row)
 
             @note
             - make sure to call flush() before committing the transaction or discard() before rolling back the transaction or destroying the object when using this method
@@ -1279,7 +1280,8 @@ on_error table_mapper.rollback();
 
             @return if batch data was inserted (flushed) then a hash (columns) of lists (row data) of all data
             inserted and potentially returned (in case of sequences) from the database server is returned; if constant
-            mappings are used with batch data, then they are returned as single values assigned to the hash keys; if
+            mappings are used with batch data, then they are returned as single values assigned to the hash keys (a
+            constant or runtime value that is a list: as a list with this value for each row); if
             nothing was flushed to the database in the call, Qore::NOTHING is returned
 
             @note this function does not process hashes of lists (bulk format), it expects always single input record on the input; it returns a batch, though.
@@ -1479,7 +1481,7 @@ on_error table_mapper.rollback();
 }
             @endcode
 
-            @return if batch data was inserted then a hash (columns) of lists (row data) of all data inserted and potentially returned (in case of sequences) from the database server is returned; if constant mappings are used with batch data, then they are returned as single values assigned to the hash keys
+            @return if batch data was inserted then a hash (columns) of lists (row data) of all data inserted and potentially returned (in case of sequences) from the database server is returned; if constant mappings are used with batch data, then they are returned as single values assigned to the hash keys (a constant or runtime value that is a list: as a list with this value for each row)
 
             @note
             - flush() or discard() needs to be executed for each mapper used in the block when using multiple mappers whereas the DB transaction needs to be committed or rolled back once per datasource
