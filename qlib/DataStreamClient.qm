@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.14
+%requires(reexport) DataStreamUtil >= 1.15
 %requires RestClient >= 2.56
 %requires yaml
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.24";
+    version = "1.26";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -1720,7 +1720,7 @@ rest.setContentEncoding("gzip");
                 ? connect_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, max_message_size,
                     max_decoded_size, 0, True, \RestDiagnostics::noteRemoteError())
                 : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, \RestDiagnostics::noteRemoteError(),
-                    max_decoded_size);
+                    max_decoded_size, 0, !getEncodingPassthru());
         });
     }
 
@@ -1834,7 +1834,7 @@ rest.setContentEncoding("gzip");
         # the client sends DataStream v1 headers, the server may return Connect-framed responses.
         code ds_callback = getResponseReceiver(code sub () {
             return ds_get_recv(recv_data_callback, eod_callback, body_callback, True, noteRemote, max_decoded_size,
-                limit ?? 0);
+                limit ?? 0, !getEncodingPassthru());
         });
         code connect_callback = getResponseReceiver(code sub () {
             return connect_get_recv(recv_data_callback, eod_callback, body_callback, True, max_message_size,

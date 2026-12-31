@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.14";
+    version = "1.15";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,10 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_15 DataStreamUtil v1.15
+    - added the \a content_decoded argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" for data whose
+      \c Content-Encoding is already decoded, as @ref Qore::HTTPClient "HTTPClient" gives them to a receive callback
 
     @section datastreamutil_v1_14 DataStreamUtil v1.14
     - an error that the server reports with a text that has not the form of an error code raises
@@ -986,7 +990,9 @@ httpclient.sendWithSendCallback(ds_get_send(scb, enc_func), method, path, hdr, t
 
         @par Example:
         @code{.py}
-httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, NOTHING, max_size), body, method, path, hdr, timeout_ms, False, \info);
+code recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, NOTHING, max_size, 0,
+    !httpclient.getEncodingPassthru());
+httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False, \info);
         @endcode
 
         @param recv_callback the data callback; this is called once for each deserialized chunked transfer from the
@@ -1011,6 +1017,10 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         while a message is decompressed and while it arrives in several buffers; messages that the sender compressed
         together in one compressed stream are limited together, as for \a max_decoded_size; 0 or a negative value means
         no such limit
+        @param content_decoded @ref True if the data come from @ref Qore::HTTPClient "HTTPClient" without its
+        \c encoding_passthru option: it decodes the \c Content-Encoding of a body, but gives the header unchanged, so
+        the data are not decoded again; an encoding that it does not know, and the \c DataStream-Content-Encoding of
+        each message, are handled as without this argument.  \a max_decoded_size applies to the decoded data
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
@@ -1033,14 +1043,21 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
 
         @note a message that is larger than \a max_record_size raises \c DATASTREAM-RECORD-SIZE-ERROR
 
-        @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
+        @since
+        - DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
+        - DataStreamUtil 1.15 the argument \a content_decoded
     */
     public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             *code<nothing(string, string)> body_callback, *bool extern_decode,
             *code<nothing(auto)> remote_error_callback, int max_decoded_size = DataStreamDefaultMaxDecodedSize,
-            int max_record_size = 0) {
+            int max_record_size = 0, bool content_decoded = False) {
         # decode content encoding call reference
         *code dce;
+        # if the content encoding of the body is decoded before the data are given: their parts are then those of the
+        # decoder, and not those that the sender made
+        bool body_decoded = False;
+        # what has arrived of such a body if it is one message
+        *binary body_parts;
         # "header parsed" flag
         bool hp;
         # chunked flag
@@ -1113,7 +1130,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
 
         # checks the size of a message or of the start of one that was decompressed
         code check_size = sub (int size) {
-            if (dce && !record_limit && max_decoded_size > 0 && size > max_decoded_size) {
+            if ((dce || body_decoded) && !record_limit && max_decoded_size > 0 && size > max_decoded_size) {
                 throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of a decompressed message exceeds the limit "
                     "of %d bytes", max_decoded_size);
             }
@@ -1142,7 +1159,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             # (H2/H3), DATA frames are arbitrary byte ranges: one frame can
             # contain a partial YAML document or multiple documents. Buffer
             # the trailing partial document and only parse complete records.
-            if (ddc."code" == "yaml" && datastream && !chunked) {
+            # The same applies to the parts of a body that was decoded as a whole.
+            if (ddc."code" == "yaml" && datastream && (!chunked || body_decoded)) {
                 foreach auto item in (items) {
                     # a message can be decompressed from several buffers, so its size is checked here as well
                     foreach string doc in (yaml_doc_buf.add(item, is_final)) {
@@ -1200,6 +1218,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             if (h.hasKey("hdr")) {
                 #printf("hp: %y hdr: %y\n", hp, h.hdr);
                 if (hp) {
+                    if (body_parts) {
+                        process_items((binary_to_string(remove body_parts, "utf8"),), True);
+                    }
                     if (yaml_doc_buf.size()) {
                         *hash<auto> ddc = DataStreamDeserializationSupport{ct};
                         if (ddc && ddc."code" == "yaml") {
@@ -1232,8 +1253,12 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
                 # regardless of the transfer-encoding
                 ct = fields{DataStreamContentType.lwr()} ?? fields."content-type";
                 # list fields: the values of several field lines are joined
-                ce = http_get_list_field(fields, DataStreamContentEncoding.lwr())
-                    ?? http_get_list_field(fields, "content-encoding");
+                ce = http_get_list_field(fields, DataStreamContentEncoding.lwr());
+                body_decoded = content_decoded
+                    && DataStreamUtilPrivate::ds_is_decoded_by_client(fields."content-encoding");
+                if (!body_decoded) {
+                    ce = ce ?? http_get_list_field(fields, "content-encoding");
+                }
 
                 # remove any ";charset=utf-8" from the end of the content-type header
                 ct =~ s/; *charset=utf-?8$//i;
@@ -1257,10 +1282,24 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             }
             if (exists h."data") {
                 # nothing of a message that is refused is delivered at the end of the data
-                on_error yaml_doc_buf.clear();
+                on_error {
+                    yaml_doc_buf.clear();
+                    remove body_parts;
+                }
                 if (h.deserialized) {
                     # Caller already deserialized; just hand through.
                     recv_callback(h."data");
+                    return;
+                }
+                if (body_decoded && !chunked && !datastream
+                    && (h."data".typeCode() == NT_BINARY || h."data".typeCode() == NT_STRING)) {
+                    # one message, which can arrive in several parts
+                    body_parts = body_parts ? body_parts + binary(h."data") : binary(h."data");
+                    check_size(body_parts.size());
+                    DataStreamUtilPrivate::ds_check_record_size(body_parts.size(), max_record_size);
+                    if (h.final) {
+                        process_items((binary_to_string(remove body_parts, "utf8"),), True);
+                    }
                     return;
                 }
                 # Decode content-encoding. May produce multiple items when
@@ -2243,6 +2282,31 @@ namespace DataStreamUtilPrivate {
             "end": size,
             "searched": size,
         };
+    }
+
+    # the content encodings that HTTPClient decodes unless its encoding_passthru option is set
+    const ClientDecodedEncodings = {
+        "deflate": True,
+        "x-deflate": True,
+        "gzip": True,
+        "x-gzip": True,
+        "bzip2": True,
+        "x-bzip2": True,
+        "br": True,
+        "zstd": True,
+    };
+
+    # private function
+    # returns True if HTTPClient decodes a body with the given Content-Encoding header: it takes the first encoding of a
+    # single field; "identity", an unknown encoding, a character encoding and repeated fields leave the body as it is
+    bool sub ds_is_decoded_by_client(auto content_encoding) {
+        if (content_encoding.typeCode() != NT_STRING) {
+            return False;
+        }
+        string token = content_encoding;
+        token =~ s/^[ \t]+//;
+        token =~ s/[,; ].*$//;
+        return ClientDecodedEncodings{token.lwr()} ?? False;
     }
 
     # private function

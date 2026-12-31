@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The argument content_decoded of ds_get_recv(): the data come from HTTPClient, which has decoded their Content-Encoding
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires yaml
+%requires Mime
+%requires DataStreamUtil
+%requires QUnit
+
+%exec-class DataStreamDecodedContentTest
+
+class DataStreamDecodedContentTest inherits QUnit::Test {
+    private {
+        const Value = {"n": 1, "text": "accepted"};
+    }
+
+    constructor() : Test("DataStreamDecodedContent", "1.0", \ARGV) {
+        addTestCase("encodings", \encodingsTest());
+        addTestCase("the size of decoded data", \sizeTest());
+        set_return_value(main());
+    }
+
+    #! With decoded data, only an encoding that HTTPClient decodes is not decoded again
+    encodingsTest() {
+        string text = make_json(Value);
+        foreach string encoding in (("gzip", "X-GZIP", "deflate", "x-deflate", "bzip2", "x-bzip2", "br", "zstd",
+                " gzip", "gzip;q=1", "gzip, identity")) {
+            assertEq((Value,), receive({"content-encoding": encoding}, binary(text), True), encoding);
+        }
+        # not decoded by HTTPClient, and unknown to the receiver
+        foreach auto encoding in (("x-unknown", "identity, gzip", ("gzip", "gzip"))) {
+            assertThrows("DESERIALIZATION-ERROR", "unknown content-encoding", \receive(),
+                ({"content-encoding": encoding}, binary(text), True));
+        }
+        assertEq((Value,), receive({"content-encoding": "identity"}, binary(text), True));
+        # data as sent
+        assertEq((Value,), receive({"content-encoding": "gzip"}, gzip(text), False));
+        assertThrows("ZLIB-ERROR", \receive(), ({"content-encoding": "gzip"}, binary(text), False));
+    }
+
+    #! The maximum applies to all parts of the decoded data together
+    sizeTest() {
+        binary data = binary(make_json(Value));
+        hash<auto> hdr = {"content-encoding": "gzip"};
+        assertEq((Value,), receive(hdr, data, True, data.size()));
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \receive(), (hdr, data, True, data.size() - 1));
+        assertEq((Value,), receive(hdr, data, True, 0, data.size()));
+        assertThrows("DATASTREAM-RECORD-SIZE-ERROR", \receive(), (hdr, data, True, 0, data.size() - 1));
+    }
+
+    #! Gives the data in two parts to the receiver; returns what it gives to its callback
+    private static list<auto> receive(hash<auto> hdr, binary data, bool content_decoded,
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0) {
+        list<auto> items = ();
+        code recv = ds_get_recv(nothing sub (auto item) {
+            push items, item;
+        }, nothing sub (*string err) {}, NOTHING, NOTHING, NOTHING, max_decoded_size, max_record_size,
+            content_decoded);
+        recv({"hdr": {"status_code": 200, "headers": {"content-type": MimeTypeJson} + hdr}, "obj": new HTTPClient()});
+        if (content_decoded && hdr."content-encoding" != "identity") {
+            recv({"data": data.substr(0, 5), "chunked": True});
+            recv({"data": data.substr(5), "chunked": True});
+        } else {
+            recv({"data": data, "chunked": True});
+        }
+        recv({"hdr": NOTHING});
+        return items;
+    }
+}

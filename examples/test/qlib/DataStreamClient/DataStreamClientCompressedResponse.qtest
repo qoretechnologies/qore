@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+/*  The body of a response is decompressed exactly once, by HTTPClient or by the receiver of the data stream, for each
+    kind of request of DataStreamClient, and the request is made once
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires yaml
+%requires Mime
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires QUnit
+
+%requires ../../RawAnswerServer.qm
+
+%exec-class DataStreamClientCompressedResponseTest
+
+class DataStreamClientCompressedResponseTest inherits QUnit::Test {
+    private {
+        const Ways = ("sendDataStream", "recvDataStream", "sendRecvDataStream", "restDoRequest");
+
+        const Json = {"Content-Type": MimeTypeJson};
+        const Messages = {"Content-Type": MimeTypeOctetStream, DataStreamContentType: MimeTypeYaml};
+
+        const Value = {"n": 1, "text": "accepted"};
+
+        #! All encodings that ds_get_content_encode() knows; every build of Qore has them
+        const Encodings = ("gzip", "deflate", "bzip2", "br", "zstd");
+    }
+
+    constructor() : Test("DataStreamClientCompressedResponse", "1.0", \ARGV) {
+        foreach string way in (Ways) {
+            addTestCase(way + ": not compressed", \wholeTest(), (way, NOTHING, Value));
+            addTestCase(way + ": not compressed, messages", \messagesTest(), (way, "X-Test", NOTHING));
+            if (way != "restDoRequest") {
+                addTestCase(way + ": not compressed, in chunks", \chunkedTest(), (way, NOTHING));
+            }
+            foreach string encoding in (Encodings) {
+                addTestCase(sprintf("%s: %s", way, encoding), \wholeTest(), (way, encoding, Value));
+                if (way != "restDoRequest") {
+                    addTestCase(sprintf("%s: %s in chunks", way, encoding), \chunkedTest(), (way, encoding));
+                }
+                addTestCase(sprintf("%s: messages compressed together with %s", way, encoding), \messagesTest(),
+                    (way, "Content-Encoding", encoding));
+                addTestCase(sprintf("%s: messages compressed with %s", way, encoding), \messagesTest(),
+                    (way, DataStreamContentEncoding, encoding));
+            }
+            # HTTPClient gives the data in several parts
+            addTestCase(way + ": a large value", \wholeTest(),
+                (way, "gzip", Value + {"text": strmul("abcdefg ", 50000)}));
+            addTestCase(way + ": encoding_passthru", \wholeTest(), (way, "gzip", Value, {"encoding_passthru": True}));
+            if (way != "restDoRequest") {
+                addTestCase(way + ": encoding_passthru, in chunks", \chunkedTest(),
+                    (way, "gzip", {"encoding_passthru": True}));
+            }
+            addTestCase(way + ": encoding_passthru, messages", \messagesTest(),
+                (way, DataStreamContentEncoding, "gzip", {"encoding_passthru": True}));
+            addTestCase(way + ": identity", \wholeTest(), (way, "identity", Value));
+            addTestCase(way + ": an unknown encoding", \unknownTest(), way);
+        }
+        set_return_value(main());
+    }
+
+    #! A body that is one value
+    wholeTest(string way, *string encoding, auto value, *hash<auto> opts) {
+        hash<auto> rv = request(way, RawAnswerServer::Server::answer(200, Json + getEncodingHeader(encoding),
+            compress(encoding, make_json(value))), opts);
+        checkOneRequest(rv);
+        if (isCallback(way)) {
+            assertEq(((value,), 1), (rv.items, rv.ends));
+        } else {
+            assertEq((200, value), (rv.response.status_code, rv.response.body));
+        }
+    }
+
+    #! The text of each chunk is given if a chunked body is no stream of messages
+    chunkedTest(string way, *string encoding, *hash<auto> opts) {
+        string text = make_json(Value);
+        hash<auto> rv = request(way, RawAnswerServer::Server::chunkedAnswer(200, Json + getEncodingHeader(encoding),
+            (compress(encoding, text),)), opts);
+        checkOneRequest(rv);
+        if (isCallback(way)) {
+            assertEq(((text,), 1), (rv.items, rv.ends));
+        } else {
+            assertEq((200, (text,)), (rv.response.status_code, rv.response.body));
+        }
+    }
+
+    #! A stream of messages, compressed as a whole or each on its own
+    messagesTest(string way, string field, *string encoding, *hash<auto> opts) {
+        list<string> texts = (make_yaml({"n": 1}), make_yaml({"n": 2}));
+        list<data> chunks;
+        if (field == "Content-Encoding") {
+            # the parts have nothing to do with the messages
+            binary body = compress(encoding, foldl $1 + $2, texts);
+            chunks = (body.substr(0, 12), body.substr(12));
+        } else {
+            chunks = map compress(encoding, $1), texts;
+        }
+        hash<auto> rv = request(way, RawAnswerServer::Server::chunkedAnswer(200,
+            Messages + {field: encoding ?? "none"}, chunks), opts);
+        checkOneRequest(rv);
+        list<auto> values = ({"n": 1}, {"n": 2});
+        if (isCallback(way)) {
+            assertEq((values, 1), (rv.items, rv.ends));
+        } else {
+            assertEq((200, values), (rv.response.status_code, rv.response.body));
+        }
+    }
+
+    #! HTTPClient leaves the body as it is, and the error names the encoding
+    unknownTest(string way) {
+        hash<auto> rv = request(way, RawAnswerServer::Server::answer(200, Json + {"Content-Encoding": "x-unknown"},
+            make_json(Value)));
+        assertEq("DESERIALIZATION-ERROR", rv.error.err, rv.error.desc);
+        assertRegex("x-unknown", rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+        assertEq(((), 0), (rv.items, rv.ends), "the callbacks");
+    }
+
+    private static bool isCallback(string way) {
+        return way == "recvDataStream" || way == "sendRecvDataStream";
+    }
+
+    private static *hash<auto> getEncodingHeader(*string encoding) {
+        return encoding ? {"Content-Encoding": encoding} : NOTHING;
+    }
+
+    private static binary compress(*string encoding, string text) {
+        *code encode = ds_get_content_encode(encoding);
+        return encode ? encode(text) : binary(text);
+    }
+
+    private checkOneRequest(hash<auto> rv) {
+        assertNothing(rv.error, rv.error.err + ": " + rv.error.desc);
+        assertEq(("POST /orders",), rv.requests);
+    }
+
+    #! Makes a request in the given way to a server with the given answer
+    /** @return a hash with \c error: the exception, if any, \c response: the response, if one is returned, \c items:
+        the data that the callback got, \c ends: how many times the end of the data was given, and \c requests: the
+        requests that the server got
+    */
+    private static hash<auto> request(string way, binary answer, *hash<auto> opts) {
+        RawAnswerServer::Server server((answer,));
+        DataStreamClient client({
+            "url": server.getUrl(),
+            "timeout": 20000,
+            "protocol": "datastream",
+        } + opts, True);
+        list<auto> data = ({"id": 1},);
+        code source = auto sub () {
+            return data ? shift data : NOTHING;
+        };
+        list<auto> items = ();
+        int ends = 0;
+        code item = nothing sub (auto record) {
+            push items, record;
+        };
+        code end = nothing sub (*string err) {
+            ++ends;
+        };
+        *hash<auto> response;
+        *hash<ExceptionInfo> error;
+        {
+            on_exit client.disconnect();
+            try {
+                switch (way) {
+                    case "sendDataStream":
+                        response = client.sendDataStream(source, "POST", "orders");
+                        break;
+                    case "recvDataStream":
+                        client.recvDataStream(item, end, "POST", "orders", {"id": 1});
+                        break;
+                    case "sendRecvDataStream":
+                        client.sendRecvDataStream(source, item, end, "POST", "orders");
+                        break;
+                    case "restDoRequest":
+                        response = client.restDoRequest("POST", "orders", {"id": 1});
+                        break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }
+        return {
+            "error": error,
+            "response": response,
+            "items": items,
+            "ends": ends,
+            "requests": server.getRequests(),
+        };
+    }
+}
