@@ -5015,7 +5015,7 @@ DLLLOCAL QoreListNode* split_regex_intern(QoreRegex& regex, const char* str, siz
 //! splits text by a separator in the same encoding
 /** Text in a stateful encoding (ex: ISO-2022-JP) is split in UTF-8, and the pieces are converted back; if the text is
     not valid in its encoding, nullptr is returned with an exception if \a xsink is given, otherwise the text is split
-    byte by byte
+    byte by byte.  With \a xsink, nullptr is also returned with an exception if a limit of the sandbox is reached
 */
 DLLLOCAL QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size_t sl,
     const QoreEncoding* enc, bool with_separator = false, bool keep_trailing_empty = false,

@@ -926,6 +926,10 @@ with, likewise after 10000 entries. An operation that stores several values, suc
 one such object for all of them until it finds an iterator. The faster look before it (`storeMayReadIterator()`) gives
 up after 1000000 entries inside the value and leaves the answer to it.
 
+A text or a binary value that is split at a separator (`split_intern()`, `split_with_quote()`, `"split"`) is checked
+after every 4096 fields, and in a quoted field after every 4096 quotes (`SplitLimit`). A caller without an exception
+sink gets all fields without a check.
+
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
 a text that is split, and calls `memmem(3)` after them.

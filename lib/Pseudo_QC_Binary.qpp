@@ -231,7 +231,8 @@ list<binary> <binary>::split(data separator, bool keep_trailing_empty = False) [
     size_t bin_len;
     q_get_data(separator, bin_ptr, bin_len);
 
-    return split_intern(bin_ptr, bin_len, (const char*)b->getPtr(), b->size(), nullptr, false, keep_trailing_empty);
+    return split_intern(bin_ptr, bin_len, (const char*)b->getPtr(), b->size(), nullptr, false, keep_trailing_empty,
+        xsink);
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MD5">MD5 message digest</a> of the binary data as a hex string

@@ -355,6 +355,22 @@ static void split_add_element(QoreListNode* l, const char* str, unsigned len, co
     }
 }
 
+namespace {
+// checks the limits after so many fields of a text that is split
+class SplitLimit {
+public:
+    // counts a step; returns true if an exception was raised; there is no check without an exception sink
+    bool check(ExceptionSink* xsink) {
+        return !(++steps % CheckFields) && xsink && qore_check_walk_limits(xsink, "split", CheckFields);
+    }
+
+private:
+    static constexpr size_t CheckFields = 4096;
+
+    size_t steps = 0;
+};
+}
+
 // returns a list of the strings in the given list converted to the given encoding, or nullptr if an exception was
 // raised
 static QoreListNode* convert_list_encoding(const QoreListNode* l, const QoreEncoding* enc, ExceptionSink* xsink) {
@@ -390,8 +406,9 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
                 && (!pl || !qore_string_private::convert_encoding_intern(pattern, pl, enc, utf8_pattern, QCS_UTF8,
                     xs))) {
             ReferenceHolder<QoreListNode> l(split_intern(utf8_pattern.c_str(), utf8_pattern.size(), utf8_str.c_str(),
-                utf8_str.size(), QCS_UTF8, with_separator, keep_trailing_empty), xs);
-            QoreListNode* rv = convert_list_encoding(*l, enc, xs);
+                utf8_str.size(), QCS_UTF8, with_separator, keep_trailing_empty, xsink), xs);
+            // no list is returned only with an exception in xsink
+            QoreListNode* rv = l ? convert_list_encoding(*l, enc, xs) : nullptr;
             if (rv) {
                 return rv;
             }
@@ -406,7 +423,11 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
     const bool generic = ep && ep->isGenericUnicode();
     const qore_char_boundary align = qore_string_private::get_char_alignment(enc);
+    SplitLimit limit;
     while (const char* p = memstr(str, pattern, pl, sl - (str - ostr), align, str - ostr)) {
+        if (limit.check(xsink)) {
+            return nullptr;
+        }
         size_t plen = p - str + (with_separator ? pl : 0);
         const QoreEncoding* pe = generic
             ? ep->getPartEncoding(enc, nullptr, 0, str, plen, !bom_stripped && str == ostr) : enc;
@@ -535,7 +556,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
     if (!quotelen || quotelen > patlen) {
         return split_intern(pat, patlen, str->c_str(), str->strlen(), str->getEncoding(), false,
-            keep_trailing_empty);
+            keep_trailing_empty, xsink);
     }
 
     // RFC 4180: a quote in a quoted field is only escaped by doubling it; otherwise a quote preceded by the escape
@@ -564,7 +585,11 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
     //printd(5, "split_with_quote() '%s' len: " QSD "\n", ststr, len);
 
+    SplitLimit limit;
     while (len) {
+        if (limit.check(xsink)) {
+            return nullptr;
+        }
         ended_on_separator = false;
 
         // make sure len is always calculated correctly
@@ -616,6 +641,10 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                 // make sure len is always calculated correctly
                 assert(len == (str->size() - (ststr - ostr)));
                 assert(searched <= len);
+                // a field can have many quotes
+                if (limit.check(xsink)) {
+                    return nullptr;
+                }
 
                 p = len > searched
                     ? memstr(ststr + searched, quote, quotelen, len - searched,
@@ -1927,7 +1956,7 @@ list<binary> split(data separator, binary data, bool keep_trailing_empty = False
     size_t bin_len;
     q_get_data(separator, bin_ptr, bin_len);
     return split_intern(bin_ptr, bin_len, (const char*)data->getPtr(), data->size(), nullptr, false,
-        keep_trailing_empty);
+        keep_trailing_empty, xsink);
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments

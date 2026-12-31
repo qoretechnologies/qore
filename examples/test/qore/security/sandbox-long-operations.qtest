@@ -439,6 +439,7 @@ class C { public { auto a; auto b; } }
     constructor() : Test("SandboxLongOperationsTest", "1.0", \ARGV) {
         addTestCase("functions", \functionsTest());
         addTestCase("compression is stopped in the operation itself", \compressionTest());
+        addTestCase("a split is stopped in the operation itself", \splitTest());
         addTestCase("pseudo-methods", \pseudoMethodsTest());
         addTestCase("operators and statements", \operatorsTest());
         addTestCase("an operation with a list of indexes is stopped in the operation itself", \indexListTest());
@@ -525,6 +526,42 @@ class C { public { auto a; auto b; } }
                     i.key + " " + data.type());
             }
         }
+    }
+
+    #! The other cases have texts that are split in less time than the limit
+    splitTest() {
+        # the host makes the texts
+        string text = strmul("a,", 2000000);
+        list<string> others = ();
+        foreach hash<auto> i in ({
+            "return split(\",\", a).size();": text,
+            "return a.split(\",\").size();": text,
+            "return split(binary(\",\"), a).size();": binary(text),
+            "return a.split(binary(\",\")).size();": binary(text),
+            "return split(\",\", a, \"'\").size();": text,
+            "return a.split(\",\", \"'\").size();": text,
+            # one field with many quotes that an escape precedes
+            "return a.split(\",\", \"'\")[0].size();": "'" + strmul("\\'", 2000000) + "'",
+            # an encoding with states is split in UTF-8
+            "return split(a[0], a[1]).size();": (convert_encoding(",", "ISO-2022-JP"),
+                convert_encoding(text, "ISO-2022-JP")),
+        }.pairIterator()) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(1);
+            Program p(SandboxPo);
+            p.setSandboxManager(sm);
+            p.parse("auto sub run(auto a) { " + i.key + " }", "split");
+            string err;
+            try {
+                p.callFunction("run", i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + " " + ex.desc;
+            }
+            if (err !~ /^SANDBOX-TIMEOUT split: /) {
+                others += i.key + ": " + (err ?? "not stopped");
+            }
+        }
+        assertEq((), others);
     }
 
     #! In the other cases, the limit can be reached while the list of indexes is made
