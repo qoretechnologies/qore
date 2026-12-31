@@ -46,6 +46,7 @@ printf("Status: %d\n", response.status_code);
 
     @par Streaming Usage (SSE, gRPC, etc.)
     @code{.py}
+%requires json
 HttpClientStreamHandle stream = manager.acquireStream("https://example.com");
 if (stream.supportsStreaming()) {
     string body = make_json({"jsonrpc": "2.0", "method": "message/stream", "id": 1,
@@ -2911,6 +2912,7 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
 
         A consumer reads the Queue until \c NOTHING and checks each hash for an \c err key, ex:
         @code{.py}
+%requires Mime
 Queue q = stream.startSseStreaming("GET", "/events", {"Accept": MimeTypeSse});
 while (exists (auto item = q.get())) {
     if (item.err) {

@@ -95,6 +95,7 @@ const OwnedValueCallerErrors = HttpClientHandOutStopErrors + {
 
     @par Example:
     @code{.py}
+%requires RestClientIo
 class MyService inherits HttpClientIo::AbstractOwnedObjects {
     private {
         *RestClientIo::RestClientIo rest;

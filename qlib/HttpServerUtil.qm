@@ -2991,6 +2991,7 @@ public *hash<auto> sub http_canonicalize_reply_header_names(*hash<auto> hdr) {
 
     @par Example:
     @code{.py}
+%requires Mime
 # label an XML response with the charset that the client asked for, or UTF-8
 string content_type = MimeTypeXml + ";charset=" + http_get_charset_label(cx."response-encoding" ?? "utf8");
     @endcode
@@ -11260,6 +11261,8 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
 
         @par Example:
         @code{.py}
+%requires Mime
+%requires json
 class HealthHandler inherits AbstractHttpRequestHandler {
     # every request for this handler's path is answered inline: the response is built from nothing but constants
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
@@ -13142,6 +13145,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @par Example:
         @code{.py}
+%requires WebSocketHandler
 class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
     private {
         Counter pending();
