@@ -50401,39 +50401,82 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     obe_handler_fns.emplace(sinst->handler_ir.get(), handler_fn);
                 }
             }
-            if (aot_mode && !sinst->checks_stack) {
-                auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler_aot",
-                        llvm::FunctionType::get(void_type, {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type}, false));
-                builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn});
-            } else if (aot_mode) {
-                // the handler runs with this function's AOT context
-                auto helper = module.getOrInsertFunction("qore_rt_register_exit_block_aot",
-                        llvm::FunctionType::get(void_type,
-                            {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type}, false));
-                // referenced weakly, so that a libqore without it can load the image and refuse it with its message
-                // for the AOT runtime identity, before any of its code runs; strongly in an executable linked
-                // statically with libqore, where a weak reference does not take the object out of the archive
-                if (!qore_aot_compile_static_link()) {
-                    llvm::cast<llvm::Function>(helper.getCallee())->setLinkage(
-                        llvm::GlobalValue::ExternalWeakLinkage);
+            auto emit_push = [&](bool with_stack_check) {
+                if (aot_mode && !with_stack_check) {
+                    auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler_aot",
+                            llvm::FunctionType::get(void_type, {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type}, false));
+                    builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn});
+                } else if (aot_mode) {
+                    // the handler runs with this function's AOT context
+                    auto helper = module.getOrInsertFunction("qore_rt_register_exit_block_aot",
+                            llvm::FunctionType::get(void_type,
+                                {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type}, false));
+                    // referenced weakly, so that a libqore without it can load the image and refuse it with its message
+                    // for the AOT runtime identity, before any of its code runs; strongly in an executable linked
+                    // statically with libqore, where a weak reference does not take the object out of the archive
+                    if (!qore_aot_compile_static_link()) {
+                        llvm::cast<llvm::Function>(helper.getCallee())->setLinkage(
+                            llvm::GlobalValue::ExternalWeakLinkage);
+                    }
+                    builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn, xsink_arg});
+                } else {
+                    llvm::Value* handler_func_ptr = llvm::ConstantInt::get(i64_type,
+                            reinterpret_cast<uint64_t>(sinst->handler_ir.get()));
+                    llvm::Value* handler_func_as_ptr = builder->CreateIntToPtr(
+                            handler_func_ptr, ptr_type);
+                    auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler",
+                            llvm::FunctionType::get(void_type,
+                                {llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type, ptr_type}, false));
+                    builder->CreateCall(helper, {type_val, handler_fn, handler_func_as_ptr,
+                        with_stack_check ? xsink_arg : llvm::Constant::getNullValue(ptr_type)});
                 }
-                builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn, xsink_arg});
-            } else {
-                llvm::Value* handler_func_ptr = llvm::ConstantInt::get(i64_type,
-                        reinterpret_cast<uint64_t>(sinst->handler_ir.get()));
-                llvm::Value* handler_func_as_ptr = builder->CreateIntToPtr(
-                        handler_func_ptr, ptr_type);
-                auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler",
-                        llvm::FunctionType::get(void_type,
-                            {llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type, ptr_type}, false));
-                builder->CreateCall(helper, {type_val, handler_fn, handler_func_as_ptr,
-                    sinst->checks_stack ? xsink_arg : llvm::Constant::getNullValue(ptr_type)});
-            }
+            };
             // OnBlockExit produces NOTHING as its result
             values[inst->result.id] = llvm::ConstantInt::get(i64_type, VAL_NOTHING);
             nanboxed_values.insert(inst->result.id);
-            if (sinst->checks_stack) {
+            if (!sinst->checks_stack) {
+                emit_push(false);
+            } else {
+                // Check the exit-block stack reserve at most once per native function frame (#10397):
+                // the frame's stack pointer is fixed across loop iterations, and the flag is set only
+                // AFTER a check passes so a caught STACK-LIMIT-EXCEEDED re-checks on the next reach.
+                llvm::Type* i1_ty = llvm::Type::getInt1Ty(ctx);
+                llvm::AllocaInst* obe_stack_checked_alloca = nullptr;
+                llvm::BasicBlock& entry_bb = llvm_func->getEntryBlock();
+                for (llvm::Instruction& ei : entry_bb) {
+                    auto* ai = llvm::dyn_cast<llvm::AllocaInst>(&ei);
+                    if (!ai) {
+                        break;
+                    }
+                    if (ai->getName() == "obe_stack_checked") {
+                        obe_stack_checked_alloca = ai;
+                        break;
+                    }
+                }
+                if (!obe_stack_checked_alloca) {
+                    llvm::IRBuilder<> alloca_builder(&entry_bb, entry_bb.begin());
+                    obe_stack_checked_alloca = alloca_builder.CreateAlloca(i1_ty, nullptr, "obe_stack_checked");
+                    llvm::IRBuilder<> init_builder(&entry_bb, entry_bb.getFirstNonPHIOrDbgOrAlloca());
+                    init_builder.CreateStore(llvm::ConstantInt::getFalse(ctx), obe_stack_checked_alloca);
+                }
+                llvm::Value* already_checked = builder->CreateLoad(i1_ty, obe_stack_checked_alloca, "obe_checked");
+                llvm::BasicBlock* checked_bb = llvm::BasicBlock::Create(ctx, "obe.stack_ok", llvm_func);
+                llvm::BasicBlock* unchecked_bb = llvm::BasicBlock::Create(ctx, "obe.stack_check", llvm_func);
+                llvm::BasicBlock* after_bb = llvm::BasicBlock::Create(ctx, "obe.after_push", llvm_func);
+                builder->CreateCondBr(already_checked, checked_bb, unchecked_bb,
+                    llvm::MDBuilder(ctx).createBranchWeights(1 << 20, 1));
+
+                builder->SetInsertPoint(checked_bb);
+                emit_push(false);
+                builder->CreateBr(after_bb);
+
+                builder->SetInsertPoint(unchecked_bb);
+                emit_push(true);
                 emitExceptionCheck(module, llvm_func, inst);
+                builder->CreateStore(llvm::ConstantInt::getTrue(ctx), obe_stack_checked_alloca);
+                builder->CreateBr(after_bb);
+
+                builder->SetInsertPoint(after_bb);
             }
             return true;
         }
