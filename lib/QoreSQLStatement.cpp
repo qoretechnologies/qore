@@ -596,7 +596,9 @@ int QoreSQLStatement::prepareIntern(ExceptionSink* xsink) {
     rebound = false;
     output_ready = false;
     result_lost = false;
-    int rc = qore_dbi_private::get(*priv->ds->getDriver())->stmt_prepare(this, str, prepare_args, xsink);
+    const qore_dbi_private* drv = qore_dbi_private::get(*priv->ds->getDriver());
+    // the driver does not parse the text given to prepareRaw() for value and placeholder specifications
+    int rc = raw ? drv->stmt_prepare_raw(this, str, xsink) : drv->stmt_prepare(this, str, prepare_args, xsink);
     if (!rc) {
         status = STMT_PREPARED;
         data_generation.store(qore_fork_get_generation(), std::memory_order_release);

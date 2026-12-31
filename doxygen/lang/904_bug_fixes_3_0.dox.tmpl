@@ -2154,6 +2154,9 @@
       statement with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them (<a
       href="https://github.com/qoretechnologies/qore/issues/6690">issue 6690</a>)
+    - @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" gives the driver the text without
+      parsing it for value and placeholder specifications, as documented; it was prepared as with
+      @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"
     - @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" without arguments uses the bound values again also
       after rows of the last execution were read; the driver was given no values then
     - SqlUtil driver modules: the names of types, their attributes, functions, procedures, packages and materialized

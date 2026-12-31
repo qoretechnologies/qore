@@ -1224,8 +1224,9 @@ static DbiTestStmt* get_stmt(SQLStatement* stmt) {
     return s;
 }
 
-static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
-        ExceptionSink* xsink) {
+//! @param parse if the text is searched for "%v" markers
+static int dbitest_stmt_prepare_intern(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
+        bool parse, ExceptionSink* xsink) {
     DbiTestStmt* s = get_stmt(stmt);
     if (!s) {
         s = new DbiTestStmt;
@@ -1238,7 +1239,7 @@ static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const
     DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
     s->fail_close = conn && conn->faultIs("stmt-close");
     s->positions.clear();
-    for (const char* p = strstr(str.c_str(), "%v"); p; p = strstr(p + 2, "%v")) {
+    for (const char* p = parse ? strstr(str.c_str(), "%v") : nullptr; p; p = strstr(p + 2, "%v")) {
         s->positions.push_back("unset");
     }
     s->placeholders.clear();
@@ -1253,8 +1254,13 @@ static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const
     return 0;
 }
 
+static int dbitest_stmt_prepare(SQLStatement* stmt, const QoreString& str, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    return dbitest_stmt_prepare_intern(stmt, str, args, true, xsink);
+}
+
 static int dbitest_stmt_prepare_raw(SQLStatement* stmt, const QoreString& str, ExceptionSink* xsink) {
-    return dbitest_stmt_prepare(stmt, str, nullptr, xsink);
+    return dbitest_stmt_prepare_intern(stmt, str, nullptr, false, xsink);
 }
 
 static int dbitest_stmt_bind(SQLStatement* stmt, const QoreListNode& l, ExceptionSink* xsink) {

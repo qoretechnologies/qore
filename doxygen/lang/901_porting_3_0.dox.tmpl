@@ -1722,6 +1722,12 @@
     @ref sqlstatement_failed_bind "A Bind That Fails".  The output and the rows are those of the last execution:
     reading the output after a new bind or a failed execution, or anything after a lost connection, raises an error.
 
+    @par SQLStatement::prepareRaw() Does Not Parse the Text
+    @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" now leaves value and placeholder
+    specifications such as \c %%v in the text, as documented; use
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()" for a text with such specifications.  The \c odbc,
+    \c sqlite3 and \c jdbc drivers parse the text until their next version.
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
