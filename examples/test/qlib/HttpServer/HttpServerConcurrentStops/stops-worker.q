@@ -28,6 +28,9 @@
 #       request that calls the server; "wait": waitStop() in a notification raises an exception, and a thread that the
 #       notification starts can wait; "mark": a notification raised an exception in a stop in the main thread, which
 #       waits for the next stop; "mark-error": the stop itself raised one
+#   stops-worker.q reserved-delete
+#       the server is deleted when a call is about to wait for the stop of a listener that stopListenerIDNoWait()
+#       began: the call returns
 #   stops-worker.q cancelled
 #       the thread that stops a listener for stopListenerID() is cancelled before it begins: it stops the
 #       listener all the same
@@ -317,6 +320,9 @@ class StopsWorker {
                 break;
             case "stop-code":
                 stopCodeTest(ARGV[1]);
+                break;
+            case "reserved-delete":
+                reservedDeleteTest();
                 break;
             case "cancelled":
                 cancelledTest();
@@ -813,6 +819,51 @@ class StopsWorker {
             client.waitForZero(HangGuard);
         }
         server.on_started = NOTHING;
+    }
+
+    private reservedDeleteTest() {
+        HeldServer server(<HttpServerOptionInfo>{"drain_timeout": 100ms});
+        int id = server.listen().id;
+        HeldListener l = server.held{id};
+        server.clearHeld();
+        Counter go(1);
+        l.before_stop = sub (int n) {
+            if (!n) {
+                go.waitForZero(HangGuard);
+            }
+        };
+        server.stopListenerIDNoWait(id);
+        if (l.begun.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the stop of the listener is not called";
+        }
+        Counter waiting(1);
+        # the wait begins when the server has been deleted
+        Counter resume(1);
+        call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook", bool sub (HttpServer s, int lid) {
+            waiting.dec();
+            resume.waitForZero(HangGuard);
+            return False;
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook");
+        Queue results();
+        background sub () {
+            results.push(StopsWorker::getResult(sub () { server.stopListenerID(id); }));
+        }();
+        if (waiting.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the call does not wait";
+        }
+        Counter deleting = server.deleting;
+        Queue deleted();
+        background sub () {
+            deleted.push(StopsWorker::getResult(sub () { delete server; }));
+        }();
+        if (deleting.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the server is not deleted";
+        }
+        go.dec();
+        report("delete", deleted);
+        resume.dec();
+        report("stopListenerID", results);
     }
 
     private workerTest(string stop) {

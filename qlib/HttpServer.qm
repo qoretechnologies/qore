@@ -599,6 +599,9 @@ log("started listener on %s", lh.desc);
     - stop(), stopImmediate(), stopListener(), stopListenerID() and removeHandlerFromListenerID() no longer wait for the
       stop when they are called in code that a stop calls, such as a stop notification, or in listenerStarted(): they
       start it and return (see @ref HttpServer::HttpServer::stop() "stop()"); waitStop() raises an exception there
+    - a call that waits for a stop in a thread that no stop waits for returns when the stop has ended also if the
+      server is deleted meanwhile; before, it could raise \c OBJECT-ALREADY-DELETED, which a request can still get, and
+      a request could wait without end for the stop of a deleted server
     - a request that stops the server no longer waits without end if its listener was deleted while the listener stopped
 
     @section http1_44 HttpServer 1.44
@@ -4995,6 +4998,31 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
+    #! Waits for a stop of a listener that is known only by its reservation, also if the server is deleted meanwhile
+    /** As waitForStopThread(): the destructor of the server stops the listeners, which ends the reservation
+
+        @param wait waits for the stop with the server
+        @param in_progress the reservation of the stop
+    */
+    private:internal static waitForReservedStop(code<nothing()> wait, Counter in_progress) {
+        try {
+            wait();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+            if (!in_progress.getCount()) {
+                return;
+            }
+            if (Priv::current_request || HttpServerAsyncIo::HttpAsyncSocketIoController::canStopWaitForThread()) {
+                rethrow;
+            }
+            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                in_progress.waitForZero();
+            });
+        }
+    }
+
     #! Raises any pending sandbox interruption or thread cancellation immediately without blocking (qore#10345)
     private:internal static checkPendingInterrupt() {
         Counter c(0);
@@ -5604,9 +5632,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the listeners of the request of this call while it waits for the stop
         *list<string> waiting;
         on_exit if (waiting) {
-            endListenerStopWait(id, waiting);
+            try {
+                endListenerStopWait(id, waiting);
+            } catch (hash<ExceptionInfo> ex) {
+                # the record is gone with a server that was deleted meanwhile
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
         }
-        bool wait_for_stop = (waiter || in_progress) && beginListenerStopWait(id, \waiting);
+        bool wait_for_stop = waiter || in_progress;
+        # a thread that a stop cannot wait for just waits, also if the server is deleted meanwhile
+        if (wait_for_stop && (Priv::current_request
+                || HttpServerAsyncIo::HttpAsyncSocketIoController::canStopWaitForThread())) {
+            wait_for_stop = beginListenerStopWait(id, \waiting);
+        }
         if (waiter) {
             # test hooks are not called for a call that does not wait
             bool hooked = !wait_for_stop;
@@ -5621,7 +5661,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         } else if (in_progress) {
             if (wait_for_stop) {
-                waitListenerStop(id, in_progress);
+                HttpServer::waitForReservedStop(sub () { waitListenerStop(id, in_progress); }, in_progress);
             }
         } else if (run_inline && l) {
             # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
@@ -5775,9 +5815,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the listeners of the request of this call while it waits for the stop
         *list<string> waiting;
         on_exit if (waiting) {
-            endListenerStopWait(id, waiting);
+            try {
+                endListenerStopWait(id, waiting);
+            } catch (hash<ExceptionInfo> ex) {
+                # the record is gone with a server that was deleted meanwhile
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
         }
-        bool wait_for_stop = (waiter || in_progress) && beginListenerStopWait(id, \waiting);
+        bool wait_for_stop = waiter || in_progress;
+        # a thread that a stop cannot wait for just waits, also if the server is deleted meanwhile
+        if (wait_for_stop && (Priv::current_request
+                || HttpServerAsyncIo::HttpAsyncSocketIoController::canStopWaitForThread())) {
+            wait_for_stop = beginListenerStopWait(id, \waiting);
+        }
         if (waiter) {
             # test hooks are not called for a call that does not wait
             bool hooked = !wait_for_stop;
@@ -5792,7 +5844,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         } else if (in_progress) {
             if (wait_for_stop) {
-                waitListenerStop(id, in_progress);
+                HttpServer::waitForReservedStop(sub () { waitListenerStop(id, in_progress); }, in_progress);
             }
         } else if (run_inline && l) {
             # the stop runs without lm: it waits for the requests of the listener, whose handlers can call the server
