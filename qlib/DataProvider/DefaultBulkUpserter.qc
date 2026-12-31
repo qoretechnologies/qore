@@ -38,7 +38,7 @@ public class DefaultBulkUpserter inherits AbstractDataProviderBulkOperation {
 
     #! Upserts records with no fields that were buffered when the buffer had no columns
     /** Upserts them with
-        @ref AbstractDataProvider::upsertRecordsBulk(list<auto>, *hash<auto>) "AbstractDataProvider::upsertRecordsBulk()"
+        @ref dataprovider_upsert_records_bulk_list "AbstractDataProvider::upsertRecordsBulk()"
         given a list of empty hashes, which upserts each of them as
         @ref AbstractDataProvider::upsertRecord() "AbstractDataProvider::upsertRecord()" does
 

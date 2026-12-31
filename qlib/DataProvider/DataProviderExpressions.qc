@@ -511,7 +511,8 @@ string sub dp_get_like_regex(string pattern) {
 
 #! Evaluates a locale-sensitive string predicate with an on-demand i18n dependency
 #! Returns an operand of a binary operation for arithmetic or comparison with the other operand
-/** A float operand is converted to a number with @ref DataProvider::floatToNumber() when the other operand is a
+/** A float operand is converted to a number with
+    @ref DataProvider::DataProvider::floatToNumber() "DataProvider::floatToNumber()" when the other operand is a
     number, so the float is the number that its decimal digits (up to 15 significant digits) give; otherwise the
     operand is returned unchanged.
 
@@ -1702,8 +1703,9 @@ string sub dp_describe_non_literal_arg(auto arg) {
     return sprintf("a value of type %s", arg.fullType());
 }
 
-#! Returns the number of values that a format string takes with the rules of @ref sprintf()
-/** The conversions are found as @ref sprintf() finds them: \c "%%" is a percent sign; a percent sign followed by
+#! Returns the number of values that a format string takes with the rules of @ref Qore::sprintf() "sprintf()"
+/** The conversions are found as
+    @ref Qore::sprintf() "sprintf()" finds them: \c "%%" is a percent sign; a percent sign followed by
     flags (\c "-", \c "+", a space, \c "0"), a field width, a precision (\c "." and digits) and a conversion character
     that formats a value (\c s, \c w, \c p, \c d, \c o, \c x, \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G,
     \c n, \c N, \c y or \c Y) takes one value; a percent sign followed by anything else is output as it is
@@ -1714,7 +1716,7 @@ int sub dp_format_value_count(string fmt) {
     return dp_format_value_conversions(fmt).size();
 }
 
-#! Returns the conversions of a format string that take a value, with the rules of @ref sprintf()
+#! Returns the conversions of a format string that take a value, with the rules of @ref Qore::sprintf() "sprintf()"
 /** See @ref dp_format_value_count() for the rules
 
     @since DataProvider 3.18
@@ -2197,7 +2199,8 @@ bool sub dp_is_type(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto
 
 #! Returns a duration as an integer number of milliseconds (@ref DP_FUNC_DURATION_MS)
 /** The value must be a relative date (a duration) without years or months, which have no fixed length; a part of a
-    millisecond is truncated toward zero, as with @ref get_duration_milliseconds(); no value gives @ref nothing
+    millisecond is truncated toward zero, as with
+    @ref Qore::get_duration_milliseconds() "get_duration_milliseconds()"; no value gives @ref nothing
 
     @throw DATA-PROVIDER-EXPRESSION-ERROR the value is not a date, is an absolute date, has years or months, or is
     outside the range of an integer in milliseconds
@@ -2269,12 +2272,14 @@ bool sub dp_is_type(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto
 }
 
 #! Formats values with the literal format string of the expression (@ref DP_FUNC_FORMAT)
-/** The values are formatted with @ref vsprintf(), so the result is the same as that of @ref sprintf() with the same
+/** The values are formatted with @ref Qore::vsprintf() "vsprintf()", so the result is the
+    same as that of @ref Qore::sprintf() "sprintf()" with the same
     format string and values
 
     @throw DATA-PROVIDER-EXPRESSION-ERROR the format string is not a string literal, has a conversion with a field
     width or precision larger than DpFormatMaxField, or takes another number of values than are given; a value
-    cannot be formatted (a \c SPRINTF-ERROR or an \c ENCODING-CONVERSION-ERROR of @ref vsprintf(), such as for a
+    cannot be formatted (a \c SPRINTF-ERROR or an \c ENCODING-CONVERSION-ERROR of
+    @ref Qore::vsprintf() "vsprintf()", such as for a
     value with characters that the encoding of the format string does not have)
 
     @since DataProvider 3.18
@@ -2304,7 +2309,7 @@ const DpStringListSignatureType = <DataProviderSignatureTypeInfo>{
     "type_code": ST_Any,
 };
 
-#! The signature type of the mask of @ref DP_OP_TO_DATE: one mask or a list of masks
+#! The signature type of the mask of @ref DP_OP_TO_DATE, one mask or a list of masks
 /** @since DataProvider 3.17 a list of masks
 */
 const DpDateMaskSignatureType = <DataProviderSignatureTypeInfo>{

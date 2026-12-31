@@ -614,7 +614,7 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
         implements this method instead: it calls @ref DataProvider::WatchCheckpointCommit::commit() "commit()" once,
         <b>before</b> it changes its in-memory cursor, so that a persistence failure retries the item; the object is
         valid only while this call runs, on the polling thread (see
-        @ref AbstractWatchDataProviderBase::watch_checkpoint_commit "watch_checkpoint_commit").
+        @ref watch_checkpoint_commit).
 
         @param item the item whose cursor is advanced
         @param commit the object that stores the provider's checkpoint for this item; it must not be given to code that

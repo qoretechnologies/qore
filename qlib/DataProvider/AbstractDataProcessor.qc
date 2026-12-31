@@ -990,7 +990,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     }
 
     #! Splits a list of record hashes into neighbouring groups with the same set of fields, in order
-    /** Unlike alignedRecordsToHashList(), missing fields are never padded with @ref nothing: each group contains
+    /** Unlike alignedRecordsToHashList(), missing fields are never padded with @ref nothing. Each group contains
         only the fields present on its records.  Each non-empty group is returned as a hash-of-lists block; each
         contiguous run of empty hashes (\c {}) is returned as a list of empty hashes.
 

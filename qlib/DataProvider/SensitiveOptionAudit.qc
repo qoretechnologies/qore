@@ -55,7 +55,7 @@ public hashdecl SensitiveOptionFinding {
       of camel case (\c sharedAccessSignature: \c shared, \c access, \c signature), and the option holds a
       credential if a word is one of @ref CredentialWords, or if consecutive words joined are one of
       @ref CredentialCompounds (\c connection_string, \c apiKey), unless the last word is one of
-      @ref DescriptiveLastWords: a word that makes the name describe something about a credential rather than hold
+      @ref DescriptiveLastWords, a word that makes the name describe something about a credential rather than hold
       one (\c token_url, \c ssl_key_location, \c auth_method, \c token_type, \c key_id); words are matched whole,
       so \c keyspace, \c author, \c passive and \c master_keyspace do not match (see qore#8811 for the false
       positives of matching substrings), but without the digits at their ends too (\c password2, \c apiKey1)

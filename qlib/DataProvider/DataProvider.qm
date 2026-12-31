@@ -1571,19 +1571,23 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
       is validated.
     - \c duration_ms (@ref DataProvider::DP_FUNC_DURATION_MS "DP_FUNC_DURATION_MS", since DataProvider 3.18) gives a
       duration (a relative date) as an integer number of milliseconds; a part of a millisecond is truncated toward
-      zero, as with @ref get_duration_milliseconds().  An absolute date, a value of another type, and a duration with
-      years or months, which have no fixed length (@ref get_duration_milliseconds() counts a month as 31 days), are
+      zero, as with @ref Qore::get_duration_milliseconds() "get_duration_milliseconds()".
+      An absolute date, a value of another type, and a duration with
+      years or months, which have no fixed length
+      (@ref Qore::get_duration_milliseconds() "get_duration_milliseconds()" counts a month as 31 days), are
       errors.
     - \c parse_bool (@ref DataProvider::DP_FUNC_PARSE_BOOL "DP_FUNC_PARSE_BOOL", since DataProvider 3.18) accepts
       \c true and \c false in any case of their ASCII letters (\c TRUE, \c False), \c 1 and \c 0, and nothing else:
       no space or line break before or after them, no \c yes, \c on or \c t.  A boolean is returned as it is; a
       value of any other type is an error, and invalid text never gives \c False.
     - \c format (@ref DataProvider::DP_FUNC_FORMAT "DP_FUNC_FORMAT", since DataProvider 3.18) formats its values with
-      @ref vsprintf(), so the result is the one of @ref sprintf() with the same format string and values, including
+      @ref Qore::vsprintf() "vsprintf()", so the result is the one of
+      @ref Qore::sprintf() "sprintf()" with the same format string and values, including
       \c %y.  The format string must be written as a string literal (see below), and the number of values given must
       be the number that it takes: a conversion with one of the characters \c s, \c w, \c p, \c d, \c o, \c x,
       \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G, \c n, \c N, \c y and \c Y takes one value, and
-      \c %% (a percent sign) none.  @ref sprintf() itself formats a missing value as no value and ignores values
+      \c %% (a percent sign) none.
+      @ref Qore::sprintf() "sprintf()" itself formats a missing value as no value and ignores values
       that are left over; \c format refuses both.  A field width or precision can be at most 1024, as with a larger
       one the format string alone could make output of any size (\c "%2000000000s" is two billion characters, and
       the field width of \c %N is the indentation of every nested level of the value); the output still grows with
@@ -3782,11 +3786,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
     - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n,
       <tt>\\&quot;</tt>, \c \\' and the others), so that a value in a list that
-      @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
+      @ref DataProvider::DataProvider::serializeDpqlExpression() "serializeDpqlExpression()"
+      wrote is read back unchanged and a
       quote can be written in it; a backslash in such a string was doubled on every round trip
       (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
     - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
-      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
+      expression with \c "===" or \c "!==" serialized by @ref DataProvider::DataProvider::serializeDpqlExpression()
       "serializeDpqlExpression()" is read back unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
     - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
@@ -4391,7 +4396,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::DpqlSerializer::fieldReference() "DpqlSerializer::fieldReference()" and
       @ref DataProvider::DpqlSerializer::accessorForm() "DpqlSerializer::accessorForm()", which give the forms in
       which @ref DataProvider::DataProvider::renderExpression() "DataProvider::renderExpression()" and the DPQL
-      serializer write a field reference and the accessors and wildcards on it: \c @pos,
+      serializer write a field reference and the accessors and wildcards on it: <tt>\@pos</tt>,
       <tt>\@&quot;create.order-id&quot;</tt>, <tt>\@&quot;Unit\\.Price&quot;</tt>, <tt>\@orders[*].id</tt>
     - added @ref DataProvider::AbstractDataProvider::getFieldListOption() "AbstractDataProvider::getFieldListOption()",
       with which the processors read a list option of fields: each element of a list is one field, as it is given,
@@ -4423,7 +4428,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       it is set for @ref DataProvider::DP_FUNC_WILDCARD_ITEM "DP_FUNC_WILDCARD_ITEM", the item of a list
       wildcard, so that user interfaces can leave it out of their lists of expressions; DPQL completion does not
       offer internal expressions
-    - added the DPQL operator @ref dpql_exists "exists" (@ref DP_OP_EXISTS): <tt>exists \@field</tt> is \c true
+    - added the DPQL operator @ref dpql_exists "exists" (@ref DataProvider::DP_OP_EXISTS "DP_OP_EXISTS"):
+      <tt>exists \@field</tt> is \c true
       when the record has the field, also with no value, and \c false when it does not, without the error that a
       field reference to a missing field raises, so records of different shapes can be tested, as with
       <tt>exists \@type && \@type == &quot;return&quot;</tt>; the field reference can have accessors that read one key or
@@ -4574,7 +4580,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       <tt>(1,234.00)</tt> or <tt>1.234,56-</tt>) as numbers, and reports how a column writes them in
       \c amount_format (@ref DataProvider::TabularAmountFormat "TabularAmountFormat")
     - the tabular profile reports, per column, the cells whose text stands for a missing value, such as \c n/a,
-      \c - or \c #N/A, with their counts in \c empty_markers; the markers come from the fixed
+      \c - or <tt>\#N/A</tt>, with their counts in \c empty_markers; the markers come from the fixed
       @ref DataProvider::TabularProfiler::EmptyMarkers "TabularProfiler::EmptyMarkers" vocabulary and are matched
       exactly as written, so they are reported unredacted
     - added @ref DataProvider::DataProviderOptionInteraction "DataProviderOptionInteraction" and
