@@ -108,9 +108,39 @@ public class RestSchemaPrunerTest inherits QUnit::Test {
         addTestCase("json pointer resolution", \pointerTest());
         addTestCase("swagger 2 definitions", \swaggerTest());
         addTestCase("escaped member names", \escapedNameTest());
+        addTestCase("percent-encoded names", \encodedNameTest());
         addTestCase("negative cases", \negativeTest());
         addTestCase("an operation naming its own host", \ownServersTest());
         set_return_value(main());
+    }
+
+    #! A reference is decoded as the schema modules do it, whichever way it writes a name
+    private encodedNameTest() {
+        hash<auto> source = Schema;
+        source.components.schemas.A = source.components.schemas.A + {
+            "discriminator": {"propertyName": "kind", "mapping": {"bare": "a%b"}},
+            "allOf": (
+                {"\$ref": "#/components/schemas/a%20b"},
+                {"\$ref": "#/components/schemas/a b"},
+                {"\$ref": "#/components/schemas/c%7E1d%25"},
+            ),
+        };
+        source.components.schemas = source.components.schemas + {
+            "a%b": {"type": "string"},
+            "a b": {"type": "integer"},
+            "c/d%": {"type": "boolean"},
+            "a%20b": {"type": "number"},
+        };
+        hash<auto> schemas = RestSchemaPruner::prune(source, (GetA,)).schema.components.schemas;
+        foreach string name in ("a%b", "a b", "c/d%") {
+            assertEq(source.components.schemas{name}, schemas{name}, name);
+        }
+        # no reference names it: it would be written "a%2520b"
+        assertFalse(schemas.hasKey("a%20b"));
+        assertEq({"type": "number"}, RestSchemaPruner::resolveRef(source, "#/components/schemas/a%2520b"));
+        assertThrows("INVALID-REFERENCE", "a%FFb", sub () {
+            RestSchemaPruner::resolveRef(source, "#/components/schemas/a%FFb");
+        });
     }
 
     private discriminatorTest() {

@@ -62,6 +62,13 @@ class EncodedReferencesTest inherits QUnit::Test {
         assertThrows("INVALID-REFERENCE", "a%FFb", sub () {
             AbstractRestSchemaValidator::decodeReferenceToken(Bad);
         });
+        # no name has a NUL character; "%2500" is the text "%00"
+        foreach string ref in ("%00", "a%00b", "%%00") {
+            assertThrows("INVALID-REFERENCE", "%00", sub () {
+                AbstractRestSchemaValidator::decodeReferenceToken(ref);
+            }, NOTHING, ref);
+        }
+        assertEq("%00", AbstractRestSchemaValidator::decodeReferenceToken("%2500"));
     }
 
     openApi3Test() {

@@ -1346,6 +1346,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
+
+        #! the names of the schema objects for external references, by reference, so that each has one object
+        transient *hash<string, string> external_names;
     }
 
     private:internal {
@@ -1360,9 +1363,6 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
-
-        #! the names of the schema objects for external references, by reference, so that each has one object
-        transient *hash<string, string> external_names;
 
         #! the schema objects for external references, by reference, while the document is read
         transient *hash<string, SchemaObject> external_schemas;
@@ -1642,12 +1642,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
-        # a published document is immutable, except in its type builds, which cache the schema objects that they
-        # create (qore#6947)
+        checkCanCache();
+        so_map{name}{hash_str} := so;
+    }
+
+    #! Raises an exception if the document takes no more schema objects
+    /** A published document is immutable, except in its type builds, which cache the schema objects that they create
+        (qore#6947)
+
+        @throw SCHEMA-PUBLISHED-ERROR the document is published
+    */
+    private:internal checkCanCache() {
         if (!isTypeBuildActive()) {
             RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
         }
-        so_map{name}{hash_str} := so;
     }
 
     #! resolves a reference to a schema object
@@ -1710,7 +1718,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             string key = external_names{refstr} ?? name;
             string hash_str;
             bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            bool named = external_names.hasKey(refstr);
+            on_error if (!named) {
+                remove external_names{refstr};
+            }
             if (created) {
+                checkCanCache();
                 # set before the schema is read, as it can refer back to itself
                 external_names{refstr} = key;
             }
