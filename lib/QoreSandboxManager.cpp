@@ -13739,9 +13739,10 @@ int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool foll
     if (pin.alias) {
         return q_fd_has_acl(pin.dirfd, has_acl);
     }
-    // O_EVTONLY queries metadata without requiring read permission or blocking on FIFOs;
-    // O_NOFOLLOW refuses a link swap when follow is true, O_SYMLINK opens a link itself when follow is false
-    int flags = O_EVTONLY | O_CLOEXEC | (follow ? O_NOFOLLOW : O_SYMLINK);
+    // O_EVTONLY queries metadata without requiring read permission; O_NONBLOCK prevents blocking on FIFOs
+    // (on macOS O_EVTONLY alone still blocks in fifo_open() until a writer appears); O_NOCTTY avoids acquiring
+    // a controlling terminal; O_NOFOLLOW refuses a link swap when follow is true, O_SYMLINK opens a link itself
+    int flags = O_EVTONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (follow ? O_NOFOLLOW : O_SYMLINK);
     int fd;
     do {
         fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), flags));

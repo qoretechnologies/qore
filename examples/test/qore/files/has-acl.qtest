@@ -492,6 +492,8 @@ bool sub check_acl(string p, bool follow = True) {
             assertTrue(prog.callFunction("check_acl", allowed_acl, True));
             assertTrue(prog.callFunction("check_acl", allowed_acl, False));
             assertTrue(prog.callFunction("check_acl", allowed_fifo, True), "sandboxed FIFO ACL check does not block");
+            assertTrue(prog.callFunction("check_acl", allowed_fifo, False),
+                "sandboxed FIFO ACL check (follow=False) does not block");
             assertTrue(prog.callFunction("check_acl", allowed_zero, True), "sandboxed mode 0000 ACL check works");
             assertTrue(prog.callFunction("check_acl", link_in, True));
             if (PlatformOS == "Linux") {
@@ -499,7 +501,10 @@ bool sub check_acl(string p, bool follow = True) {
                 assertTrue(prog.callFunction("check_acl", allowed_defdir, True));
             }
         } else {
-            assertFalse(prog.callFunction("check_acl", allowed_fifo, True));
+            assertFalse(prog.callFunction("check_acl", allowed_fifo, True),
+                "sandboxed FIFO ACL check without ACL does not block");
+            assertFalse(prog.callFunction("check_acl", allowed_fifo, False),
+                "sandboxed FIFO ACL check (follow=False) without ACL does not block");
             assertFalse(prog.callFunction("check_acl", allowed_zero, True));
         }
 
