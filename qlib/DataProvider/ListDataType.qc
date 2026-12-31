@@ -99,7 +99,7 @@ public class ListDataType inherits QoreDataType {
     #! creates the object
     constructor(string name, Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
-            : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags) {
+            : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags, default_value, attr) {
         self.name = name;
         self.element_type = Priv::get_data_type(element_type);
     }
