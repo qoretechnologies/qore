@@ -35,7 +35,7 @@
 module UnstructuredDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Unstructured.io services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -480,6 +480,10 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     connection created with the default URL keeps working on either deployment.
 
     @section UnstructuredDataProviderRelnotes Release Notes
+
+    @subsection UnstructuredDataProviderv1_8 UnstructuredDataProvider v1.8
+    - declared mutual \c exclusive_with between input source fields on the \c partition-file, \c extract, and
+      \c parse request types
 
     @subsection UnstructuredDataProviderv1_7 UnstructuredDataProvider v1.7
     - the choices of the options of an event action come from the listing actions of the application, with the

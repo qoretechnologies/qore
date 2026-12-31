@@ -90,12 +90,14 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "class_file_location_handler_1_1_file_location_handler.html"
                     "#a9d1ca411ea23126280b9d2e4b4b3ede9)",
                 "example_value": "/tmp/output.json",
+                "exclusive_with": ("stream",),
             },
             "stream": <DataProviderOptionInfo>{
                 "display_name": "Output stream",
                 "short_desc": "An output stream object for the JSON data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "An output stream to write JSON data to; mutually exclusive with `path`",
+                "exclusive_with": ("path",),
             },
             "encoding": <DataProviderOptionInfo>{
                 "display_name": "Encoding",
