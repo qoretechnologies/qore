@@ -32,14 +32,14 @@
 
 %requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.77
 %requires mongodb
 %requires QoreRagTypes
 
 module MongoDbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for MongoDB servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -322,6 +322,14 @@ while (iter.next()) {
     @endcode
 
     @section mongodbdataprovider_relnotes Release Notes
+
+    @subsection mongodbdataprovider_v1_5 MongoDbDataProvider v1.5
+    - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "MongoDbCollectionDataProvider" now translates
+      read-only DPQL conditions (\c hash<DataProviderExpression>) to native MongoDB filters and implements
+      @ref DataProvider::AbstractDataProvider::getQueryCapabilities() "getQueryCapabilities()" and
+      @ref DataProvider::AbstractDataProvider::searchQuery() "searchQuery()" with exact three-valued logic
+      pushdown (values are passed as typed BSON values; updates and deletes with DPQL conditions remain refused;
+      <a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
 
     @subsection mongodbdataprovider_v1_4 MongoDbDataProvider v1.4
     - @ref MongoDbDataProvider::MongoDbCollectionDataProvider "Collection searches" now report an unsupported
