@@ -112,6 +112,19 @@ class DurationObject inherits TypeCodeObject {
     int microseconds() { ++calls; return 0; }
 }
 
+#! an object with a member that has another value each time it is read
+class ChangingMember {
+    public {
+        int reads = 0;
+    }
+
+    private {
+        auto v;
+    }
+
+    auto memberGate(string name) { return ++reads == 1 ? 5 : "changed"; }
+}
+
 #! Tests the text of the SQL that SqlUtil generates from the values and names that a select is given
 /** - a numeric \c groupby or \c orderby reference stands for the expression of the column of the select list in its
       position, without the alias of the column: the SQL of the expression is generated without its alias, so a
@@ -321,6 +334,19 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         assertEq(Sqlite3Table::getInValue(d), Sqlite3Table::getInValue(\d));
 %ifndef NoOracle
         assertEq(OracleTable::getInlineSqlValue(d), OracleTable::getInlineSqlValue(\d));
+%endif
+
+        # the value is read once: the type that is checked is the type of the value that is written
+        ChangingMember c();
+        list<auto> twice = (auto sub (auto v) { return (v, v); })(\c.v);
+        assertEq((5, "changed"), twice, "a reference is read each time it is used");
+        c = new ChangingMember();
+        assertEq("5", Sqlite3Table::getInValue(\c.v));
+        assertEq(1, c.reads);
+%ifndef NoOracle
+        c = new ChangingMember();
+        assertEq("5", OracleTable::getInlineSqlValue(\c.v));
+        assertEq(1, c.reads);
 %endif
     }
 
