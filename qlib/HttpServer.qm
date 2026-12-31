@@ -4889,7 +4889,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! Waits for a stop that runs in another thread, also if the server is deleted meanwhile
     /** The destructor waits for the stop as well, and can delete the server before the calling thread has returned from
         its wait, or has started it, which raises \c OBJECT-ALREADY-DELETED then: only the end of the stop, which needs
-        no server, is left to wait for
+        no server, is left to wait for.  The exception is raised if the end of the stop is not known, or if the stop
+        can wait for what the calling thread runs (a request, a task of a handler pool or a callback of the async I/O
+        controller), as only the server could tell the stop not to
 
         @param wait waits for the stop with the server
         @param waiter the end of the stop, if it is known
@@ -4903,9 +4905,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             if (ex.err != "OBJECT-ALREADY-DELETED") {
                 rethrow;
             }
-            remove ticket;
-            if (waiter) {
-                waiter.wait(True);
+            bool can_wait = waiter && !Priv::current_request
+                && !HttpServerAsyncIo::HttpAsyncSocketIoController::canStopWaitForThread();
+            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                # the stop runs here if its thread has not run it
+                remove ticket;
+                if (can_wait) {
+                    waiter.wait(True);
+                }
+            });
+            if (!can_wait) {
+                rethrow;
             }
         }
     }

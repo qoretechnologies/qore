@@ -1528,6 +1528,22 @@ public class HttpAsyncSocketIoController {
         }
         stop();
     }
+
+    #! Returns @ref True if a stop of an HTTP server can wait for what the calling thread runs
+    /** For HttpServer, for a thread that can no longer tell the server what it runs, as the server was deleted: a
+        callback of the async I/O controller, a task of a handler pool or a dispatch, of any controller
+    */
+    static bool canStopWaitForThread() {
+        if (running_handler_pool || handler_task_count || running_dispatch) {
+            return True;
+        }
+        try {
+            return AsyncIoController::inCallback();
+        } catch (hash<ExceptionInfo> ex) {
+            # not known
+            return True;
+        }
+    }
     #! @endcond
 
     #! Destructor stops the controller

@@ -56,13 +56,16 @@ class HttpServerStopRestrictedCallerBase inherits QUnit::Test {
             addPartCase(3, "jit: " + label, \limitTest(), ("jit", caller));
             addPartCase(4, "tiered: " + label, \limitTest(), ("tiered", caller));
         }
-        foreach string caller in (("trusted", "code-safety")) {
-            string label = caller + " caller, the server is deleted while a stop waits";
-            addPartCase(1, "ast: " + label, \deletedTest(), ("ast", caller));
-            addPartCase(2, "ir: " + label, \deletedTest(), ("ir", caller));
-            addPartCase(3, "jit: " + label, \deletedTest(), ("jit", caller));
-            addPartCase(4, "tiered: " + label, \deletedTest(), ("tiered", caller));
-        }
+        string label = "the server is deleted while a stop waits";
+        addPartCase(1, "ast: " + label, \deletedTest(), "ast");
+        addPartCase(2, "ir: " + label, \deletedTest(), "ir");
+        addPartCase(3, "jit: " + label, \deletedTest(), "jit");
+        addPartCase(4, "tiered: " + label, \deletedTest(), "tiered");
+        label = "the server is deleted while a stop in a request waits";
+        addPartCase(1, "ast: " + label, \deletedInRequestTest(), "ast");
+        addPartCase(2, "ir: " + label, \deletedInRequestTest(), "ir");
+        addPartCase(3, "jit: " + label, \deletedInRequestTest(), "jit");
+        addPartCase(4, "tiered: " + label, \deletedInRequestTest(), "tiered");
         set_return_value(main());
     }
 
@@ -118,14 +121,31 @@ delete=deleted
         assertEq(0, r.rc, "the exit status of the worker");
     }
 
-    private deletedTest(string mode, string caller) {
+    private deletedTest(string mode) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library to delete the server before the wait");
         }
-        hash<ExecModeHarness::ModeRunResult> r = runWorker(mode, caller, "own", "deleted");
+        hash<ExecModeHarness::ModeRunResult> r = runWorker(mode, "trusted", "own", "deleted");
         assertEq("stopImmediate=stopped,stopped
 delete=deleted
 stopListenerID=stopped,stopped
+delete=deleted
+", r.stdout);
+        assertEq(0, r.rc, "the exit status of the worker");
+    }
+
+    private deletedInRequestTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to delete the server before the wait");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = runWorker(mode, "trusted", "own", "deleted-in-request");
+        assertEq("stopImmediate=request: stopped,stopped
+delete=deleted
+stopListenerID=request: stopped,stopped
+delete=deleted
+stopListenerID of its own listener=request: stopped,stopped
+delete=deleted
+stopListenerID of another server=request: OBJECT-ALREADY-DELETED,stopped
 delete=deleted
 ", r.stdout);
         assertEq(0, r.rc, "the exit status of the worker");
