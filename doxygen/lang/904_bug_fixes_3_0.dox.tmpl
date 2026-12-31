@@ -2461,6 +2461,10 @@
       that was still open or whose object was kept: the end of the search commits them; see
       @ref dbdataprovider_search_transactions "Searches and Transactions"
       (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - the data providers of Aftership, Anthropic, AWS S3, Azure OpenAI, Dropbox, EasyPost, Firecrawl, Google (also Drive
+      and Cloud Storage), Grok, Hugging Face, LinkedIn, OneDrive, OpenAI, SendCloud, SharePoint, Tally, Unbounce and
+      Vertex AI give their logger to their REST client: @ref Logger::LoggerWrapper::setLoggerAndGiveTo()
+      "setLoggerAndGiveTo()" (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2483,6 +2487,10 @@
     - a percent sign in a text that the library modules log, such as the error of a remote service, is no longer taken
       for a format specifier: the messages of the clients of A2A and MCP, of the data providers and of the connections
       were formatted twice
+    - @ref discordwebsocketclientintro "DiscordWebSocketClient": the request for the gateway URL uses the \c proxy option
+      and the CA certificate options of the client; it connected directly
+    - @ref googledataproviderintro "GoogleDataProvider": a data provider loads the Discovery document of its API with
+      the \c proxy option of its client; it connected directly
     - @ref googledataproviderintro "GoogleDataProvider": updating or patching a calendar event or calendar list entry
       changes only the values in the request; before, values that were not given were reset to their defaults
       (<a href="https://github.com/qoretechnologies/qore/issues/10158">issue 10158</a>); default values of fields have

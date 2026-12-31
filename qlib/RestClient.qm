@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.56";
+    version = "2.57";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -510,6 +510,12 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_57 RestClient v2.57
+    - @ref RestClient::RestClient::setLogger() "RestClient::setLogger()" releases the old logger, and
+      @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()" the old mask, after the lock of the
+      client, so that the destructor of an object that they hold can use the client
+    - a client logs with its URL path mask also if the mask and the logger are changed at the same time
 
     @section restclientv2_56 RestClient v2.56
     - a connect error after a redirected write, or after a write that the server answered and that is sent again
@@ -9027,10 +9033,22 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is the client's logger
         transient *MaskingLoggerWrapper log_masker;
+        #! A masking logger without a logger, made with the URL path mask: it replaces log_masker when the logger is
+        #! removed (see dropLoggerForDelegation()), so that nothing has to be made then
+        /** No code sets a logger on it, also not through the logger that the client hands on: a later removal would
+            bring that logger back
+        */
+        transient *MaskingLoggerWrapper empty_masker;
+
         #! @c True if the validator was set by code that may not receive the logger of the client itself
         transient bool validator_logger_restricted = False;
 
         #! Serializes changes of the logger and of the URL path mask
+        /** Held only while these members are read or written, also by the owner check of LoggerWrapper::setLogger(),
+            never while code that a sandbox supplies runs: what a change replaces is released after the lock, so that a
+            logger can be removed with thread cancellation deferred without waiting for such code (such as the
+            destructor of an object that a logger or a mask holds)
+        */
         transient Mutex log_mask_lock();
 
         #! Guards validator, validator_base_path and validator_logger_restricted, which are read and changed together
@@ -9800,9 +9818,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     /** Lock order: the Gate of the client's logger changes (see
-        Logger::LoggerOwnerDelegation::enterLoggerChange()), then \c log_mask_lock; no path waits for the Gate with
-        \c log_mask_lock held, and a revocation of a delegation of the client only tries the Gate (it leaves the
-        restore to the change that holds it)
+        Logger::LoggerOwnerDelegation::enterLoggerChange()), then \c log_mask_lock, then the lock of
+        Logger::LoggerOwnerDelegation (\c logger_owner_lock), which LoggerWrapper::setLogger() takes when its part of
+        the change ends; no path waits for the Gate with \c log_mask_lock held, and a revocation of a delegation of
+        the client only tries the Gate (it leaves the restore to the change that holds it)
     */
     setLogger(*LoggerInterface logger) {
         # the change runs with no other change of the client's logger at the same time, entered before the lock is
@@ -9810,11 +9829,23 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         # back after the lock is released (see Logger::LoggerOwnerDelegation::enterLoggerChange(), qore#9623)
         Logger::LoggerOwnerDelegation::enterLoggerChange(self, logger);
         on_exit Logger::LoggerOwnerDelegation::exitLoggerChange(self);
-        # the lock is released before the change ends: on_exit statements run in reverse order
+        # what the client held is released after the lock and before the change ends (on_exit statements run in reverse
+        # order), so that code of a sandbox that runs then is a part of the change (see
+        # Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
+        hash<auto> old;
+        on_exit remove old;
         log_mask_lock.lock();
         on_exit log_mask_lock.unlock();
+        old = {"logger": self.logger, "log_masker": log_masker};
+        # made before anything is assigned, so that an error leaves the client as it was
+        *MaskingLoggerWrapper masker = makeLogMasker(logger);
+        if (masker && !log_masker) {
+            # before the logger, which other threads read without the lock (see makeLogMasker())
+            log_masker = empty_masker;
+        }
+        on_error self.logger = old.logger;
         LoggerWrapper::setLogger(logger);
-        replaceLogMasker(logger);
+        log_masker = masker;
         # the validator logs into the client's logger in the client's view of it (runInValidatorView(); qore#6947)
     }
 
@@ -9822,46 +9853,65 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     /** Nobody else has the copy yet
     */
     private:internal setLoggerOfCopy(*LoggerInterface logger) {
-        AutoLock al(log_mask_lock);
-        self.logger = logger;
-        replaceLogMasker(logger);
+        # what the copy held is released when this method returns, after the lock
+        hash<auto> old;
+        {
+            AutoLock al(log_mask_lock);
+            old = {"logger": self.logger, "log_masker": log_masker};
+            *MaskingLoggerWrapper masker = makeLogMasker(logger);
+            self.logger = logger;
+            log_masker = masker;
+        }
     }
 
-    #! Replaces the masking logger, if any, with one that logs into the given logger; called with the lock held
-    private:internal replaceLogMasker(*LoggerInterface logger) {
-        # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that this
-        # does not depend on the owner of the old one (its owner is the owner of the client, whose logger only its
-        # owner changes, or the copy code of the client for a new copy)
-        if (log_masker) {
-            log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-        }
+    #! Returns a masking logger that logs into the given logger, if the client has one; called with the lock held
+    /** A new object, so that this does not depend on the owner of the old one (its owner is the owner of the client,
+        whose logger only its owner changes, or the copy code of the client for a new copy).  The mask counts, also if
+        the client has no masking logger, as the logger can be removed without the lock while the mask is set (see
+        dropLoggerForDelegation())
+    */
+    private:internal *MaskingLoggerWrapper makeLogMasker(*LoggerInterface logger) {
+        return url_path_mask || log_masker
+            ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),))
+            : NOTHING;
     }
 
     #! Removes the logger of this client and of its masking logger without any check (see
     #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
-    /** The logger is removed also if the lock cannot be acquired (such as in a thread that is being cancelled), as the
-        client must not keep it; the masking logger, which logs into it, is then replaced as well.  Without the lock,
-        this can race a writer that holds it (setUrlPathMask(), which reads the logger and then rebuilds the masking
-        logger with it): the masking logger can then log into the logger that was removed (a residual, see
-        Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
-    */
     private dropLoggerForDelegation() {
-        bool locked;
-        if (!log_mask_lock.lockOwner()) {
-            try {
-                log_mask_lock.lock();
-                locked = True;
-            } catch (hash<ExceptionInfo> ex) {
-                # removed without the lock
+        # what the client held is released when this method returns, after the lock and the deferral
+        hash<auto> old;
+        *LoggerInterface old_logger;
+        *MaskingLoggerWrapper old_masker;
+        try {
+            # the cancellation of the thread is deferred, so that a thread that is being cancelled takes the lock too,
+            # and no writer can rebuild the masking logger with the removed logger; no code that a sandbox supplies
+            # runs with the lock
+            old = defer_thread_cancel(\dropLoggerIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # removed also if that fails, such as when the lock cannot be acquired, as the client must not keep the
+            # logger; no object is made here, so that this does not fail for want of memory
+            old_logger = remove logger;
+            old_masker = log_masker;
+            *MaskingLoggerWrapper empty = empty_masker;
+            log_masker = empty;
+            # a mask that is set or removed at the same time (see storeUrlPathMaskIntern()) counts
+            *MaskingLoggerWrapper current = empty_masker;
+            if (current !== empty) {
+                log_masker = current;
             }
         }
-        on_exit if (locked) {
-            log_mask_lock.unlock();
-        }
-        LoggerWrapper::dropLoggerForDelegation();
-        if (log_masker) {
-            log_masker = new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-        }
+    }
+
+    #! Removes the logger with \c log_mask_lock held; returns what the client held, for the caller to release
+    private:internal hash<auto> dropLoggerIntern() {
+        log_mask_lock.lock();
+        on_exit log_mask_lock.unlock();
+        # made before anything is removed, so that an error leaves the client as it was
+        hash<auto> old = {"logger": logger, "log_masker": log_masker};
+        remove logger;
+        log_masker = empty_masker;
+        return old;
     }
 
     #! Returns True if the object needs to have deserialized bodies check for authentication errors
@@ -10289,12 +10339,37 @@ rest.addSensitiveHeaders("Qorus-Token");
 
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
     private:internal setUrlPathMaskIntern(*code<string(string)> mask) {
-        AutoLock al(log_mask_lock);
-        log_masker = mask
-            ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
-            : NOTHING;
-        url_path_mask = mask;
+        # what the client held is released when this method returns, after the lock
+        hash<auto> old = storeUrlPathMaskIntern(mask);
         # the validator logs into the masking logger in the client's view of it (runInValidatorView(); qore#6947)
+    }
+
+    #! Stores the mask and the masking logger with \c log_mask_lock held; returns what the client held
+    private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
+        AutoLock al(log_mask_lock);
+        hash<auto> old = {
+            "logger": logger,
+            "mask": url_path_mask,
+            "log_masker": log_masker,
+            "empty_masker": empty_masker,
+        };
+        # made before anything is assigned, so that an error leaves the client as it was
+        *MaskingLoggerWrapper masker = mask
+            ? new MaskingLoggerWrapper(old.logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+            : NOTHING;
+        *MaskingLoggerWrapper empty = mask
+            ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(mask),))
+            : NOTHING;
+        # in this order, as dropLoggerForDelegation() removes the logger first and then puts empty_masker in the
+        # place of log_masker, without the lock if it cannot get it: either the logger is gone here, or log_masker
+        # is replaced there, so that the client keeps no masking logger with the removed logger
+        url_path_mask = mask;
+        empty_masker = empty;
+        log_masker = masker;
+        if (masker && old.logger && !logger) {
+            log_masker = empty;
+        }
+        return old;
     }
 
     #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())

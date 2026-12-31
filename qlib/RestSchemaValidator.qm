@@ -6321,15 +6321,18 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             such code calls)
             and the code owns this schema (by the owner rule of
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
-            that its own code constructs).  The caches of the schema, which every caller of the schema reads, never
-            keep the tenant's types: the tenant's build undoes its cache writes when it ends, and the types are kept in
-            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types
+            that its own code constructs, or that a loader handed over to it; see
+            @ref AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()").  The caches of the
+            schema, which every caller of the schema reads, never keep the tenant's types: the tenant's build undoes
+            its cache writes when it ends, and the types are kept in the per-%Program cache under a key of the tenant
+            (see runTypeBuild() and getTenantCacheKey()).  The types
             that such code builds in a type build of any other schema that is published process-wide belong to nobody:
             the build completes them, and neither the tenant nor any other code changes them afterwards (see
             @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
             Those of a schema that is not published, such as one that a
             loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
-            \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
+            \c SwaggerLoader) created for library code that the code called, or that trusted code shares, are
+            classified as before, and a build of
             such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
             such a schema that the tenant's build in a schema that it owns reaches (through a schema object of such a
             schema that the tenant put into its own schema) runs outside of the tenant's build scope

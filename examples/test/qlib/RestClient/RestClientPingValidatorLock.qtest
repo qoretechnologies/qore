@@ -14,6 +14,7 @@
 %requires OpenApi3
 %requires json
 %requires FsUtil
+%requires reflection
 
 %exec-class RestClientPingValidatorLockTest
 
@@ -75,28 +76,6 @@ class DestructorProbeSwaggerValidator inherits SwaggerSchema {
             state.view_ok = client.runInValidatorView(bool sub () { return True; });
         } catch (hash<ExceptionInfo> ex) {
             state.err = ex.err + ": " + ex.desc;
-        }
-    }
-}
-
-#! Helper object whose destructor parks while RestClient::setUrlPathMask() holds log_mask_lock
-class BlockingDtorGuard {
-    private {
-        Queue entered;
-        Queue release;
-    }
-
-    constructor(Queue entered, Queue release) {
-        self.entered = entered;
-        self.release = release;
-    }
-
-    destructor() {
-        entered.push(True);
-        # longer than the waits of the test, so that a fault shows as a failed wait, also on a slow host
-        try {
-            release.get(180s);
-        } catch (hash<ExceptionInfo> ex) {
         }
     }
 }
@@ -369,81 +348,36 @@ class RestClientPingValidatorLockTest inherits QUnit::Test {
     }
 
     noLogMaskLockContentionTest() {
-        Queue entered();
-        Queue release();
         RestClient rc({"url": base_url}, True);
-        {
-            # Capture guard in the URL path mask closure so setUrlPathMask(NOTHING) drops it while holding
-            # log_mask_lock (inside AutoLock al(log_mask_lock) in setUrlPathMaskIntern())
-            BlockingDtorGuard guard(entered, release);
-            rc.setUrlPathMask(string sub (string p) {
-                # keep guard referenced by this closure
-                return guard ? p : p;
-            });
-        }
-
-        Queue mask_done();
-        bool mask_joined = False;
-        background sub () {
-            try {
-                rc.setUrlPathMask(NOTHING);
-                mask_done.push({"ok": True});
-            } catch (hash<ExceptionInfo> ex) {
-                mask_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
-            }
-        }();
-
-        on_exit {
-            if (!mask_joined) {
-                release.push(True);
-                mask_done.get(120s);
-            }
-        }
-
-        # Confirm the background thread is now inside BlockingDtorGuard::destructor() holding log_mask_lock
-        entered.get(120s);
-
+        Mutex lck = cast<Reflection::NormalMember>(Reflection::Class::forName("RestClient::RestClient")
+            .getMember("log_mask_lock")).getValue(rc);
         Queue ping_done();
-        bool ping_joined = False;
-        background sub () {
-            try {
-                hash<auto> opts = {
-                    "swagger": "file://" + swagger_file,
-                    "swagger_base_path": "/nolock",
-                    "ping_method": "GET",
-                    "ping_path": "/nolock/ping",
-                };
-                RestConnection conn("c-nolock", "desc", rest_url, {}, opts);
-                RestPingPollOperation op(conn, rc, opts);
-                drivePollOp(op);
-                ping_done.push({"ok": True, "bp": rc.getValidatorBasePath(rc.getValidator())});
-            } catch (hash<ExceptionInfo> ex) {
-                ping_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
-            }
-        }();
-
-        on_exit {
-            if (!mask_joined) {
-                release.push(True);
-                mask_done.get(120s);
-                mask_joined = True;
-            }
-            if (!ping_joined) {
-                ping_done.get(120s);
-            }
+        hash<auto> pres;
+        {
+            # held by this thread while another one sets the validator
+            AutoLock al(lck);
+            background sub () {
+                try {
+                    hash<auto> opts = {
+                        "swagger": "file://" + swagger_file,
+                        "swagger_base_path": "/nolock",
+                        "ping_method": "GET",
+                        "ping_path": "/nolock/ping",
+                    };
+                    RestConnection conn("c-nolock", "desc", rest_url, {}, opts);
+                    RestPingPollOperation op(conn, rc, opts);
+                    drivePollOp(op);
+                    ping_done.push({"ok": True, "bp": rc.getValidatorBasePath(rc.getValidator())});
+                } catch (hash<ExceptionInfo> ex) {
+                    ping_done.push({"ok": False, "err": ex.err + ": " + ex.desc});
+                }
+            }();
+            # setPingValidatorFor() must acquire validator_state_lock, NOT log_mask_lock, so it finishes while this
+            # thread holds log_mask_lock
+            pres = ping_done.get(120s);
         }
-
-        # setPingValidatorFor() must acquire validator_state_lock, NOT log_mask_lock, so it finishes without
-        # waiting for setUrlPathMask(NOTHING) to release log_mask_lock
-        hash<auto> pres = ping_done.get(120s);
-        ping_joined = True;
         assertTrue(pres.ok, sprintf("setPingValidatorFor completed while log_mask_lock was held: %y", pres));
         assertEq("/nolock", pres.bp, "new ping validator base path installed while log_mask_lock was held");
-
-        release.push(True);
-        hash<auto> mres = mask_done.get(120s);
-        mask_joined = True;
-        assertTrue(mres.ok, sprintf("setUrlPathMask completed cleanly: %y", mres));
     }
 
     concurrentConsistencyTest() {

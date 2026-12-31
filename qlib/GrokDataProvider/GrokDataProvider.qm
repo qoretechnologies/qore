@@ -41,7 +41,7 @@ module GrokDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for xAI Grok services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -326,6 +326,13 @@ stream.doRequest({
     @endcode
 
     @section grokdataprovider_relnotes Release Notes
+
+    @subsection grokdataprovider_v1_5 GrokDataProvider v1.5
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection grokdataprovider_v1_4 GrokDataProvider v1.4
     - fixed the thread that delivers the events of a streamed response (\c GrokResponseStreamDataProvider):

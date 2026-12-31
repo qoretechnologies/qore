@@ -183,10 +183,23 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         }
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider and of its REST clients (also those of the v3 API and the service points)
+    /** Each client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        # RestClientIo does not support setLogger()
-        LoggerWrapper::setLogger(logger);
+        # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
+        # give it to them, and the logger of the provider, which its child providers get: all or nothing
+        *hash<string, RestClientIo::RestClientIo> clients = base_url_clients;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,) + clients.values());
+        # a client that getBaseUrlClient() stored meanwhile can have the previous logger
+        map syncLazyClientLogger($1.value, NOTHING, True), (base_url_clients ?? {}).pairIterator(),
+            $1.value !== clients{$1.key};
     }
 
     #! Makes a GET request to the SendCloud API
@@ -416,8 +429,16 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             };
         }
         c = new RestClientIo::RestClientIo(copts);
-        base_url_clients{base_url} = c;
+        # the client is created on first use: once it is stored, where setLogger() reaches it, it gets the logger that
+        # the provider has, or that of the provider's client, unless the calling code may not give it to the client
+        storeBaseUrlClient(base_url, c);
+        syncLazyClientLogger(c, rest, True);
         return c;
+    }
+
+    #! Stores the client of a base URL, which setLogger() gives a new logger from then on
+    private storeBaseUrlClient(string base_url, RestClientIo::RestClientIo client) {
+        base_url_clients{base_url} = client;
     }
 
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)

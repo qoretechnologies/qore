@@ -28,7 +28,7 @@
 
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
-%requires Logger >= 1.12
+%requires Logger >= 1.14
 %requires AsyncSocketIo >= 3.11
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
@@ -338,6 +338,18 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_53 Version 1.53
+    - a request with cookies that sandboxed code starts with
+      @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" for a target that this code may
+      use returns its answer and keeps the cookies of the answer, also if the code owns the connection manager with a
+      proof; added
+      @ref HttpClientIo::HttpClientOwnerIdentity::decideOrigin() "HttpClientOwnerIdentity::decideOrigin()"
+    - added the request option @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target": the messages of
+      the request give \c "<masked>" for its target and its URL
+    - added @ref HttpClientIo::HttpClientConnectionManager::parseProxyUrl()
+      "HttpClientConnectionManager::parseProxyUrl()", which parses a proxy URL as the \c proxy_url option does
+    - added @ref HttpClientIo::HttpClientConnectionManager::getProxyOption()
+      "HttpClientConnectionManager::getProxyOption()", which returns the \c proxy option of a client
+    - added @ref HttpClientIo::HttpClientConnectionManager::getProxyUrl() "HttpClientConnectionManager::getProxyUrl()"
     - an HTTP/3 stream can be canceled in the step of a poll operation, where the call does not wait
 
     @subsection httpclientio_v1_52 Version 1.52
@@ -1203,6 +1215,22 @@ public namespace HttpClientIo {
         /** @since HttpClientIo 1.17
         */
         *bool redirect_passthru;
+
+        #! If @ref True, the log messages of the request and the errors that this module raises for it give
+        #! \c "<masked>" for its target and its URL
+        /** The method, the server and the time of the request are still logged.  The option applies only to the
+            request that it is given for, with its redirects: nothing is registered with the connection manager, so
+            it needs no rights to a manager that other clients use, and the messages of other requests are not
+            changed.  Other code that uses the same target, and the server, log it as they do otherwise.
+
+            Only @ref HttpClientConnectionManager::request() takes the option;
+            @ref HttpClientConnectionManager::requestAsync() and @ref HttpClientConnectionManager::newRequestState()
+            raise \c HTTPCLIENT-OPTION-ERROR for it.  The response is returned as usual, also with the URL in
+            \c effective_url and the addresses of its redirects.
+
+            @since HttpClientIo 1.53
+        */
+        *bool hide_target;
     }
 
     #! Credentials for HTTP authentication
@@ -3354,9 +3382,13 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
         @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
         (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
-        this
+        this; with the @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target" option of the request that
+        the thread makes, nothing of the target is given
     */
     string sub http_client_diagnostic_target(string target) {
+        if (http_client_target_hidden) {
+            return "<masked>";
+        }
         return mask_sensitive_url_query_values(target);
     }
 

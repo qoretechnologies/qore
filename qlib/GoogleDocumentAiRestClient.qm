@@ -27,13 +27,13 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo >= 1.36
+%requires(reexport) RestClientIo >= 1.43
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) GcpAuth
+%requires(reexport) GcpAuth >= 1.7
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -118,6 +118,9 @@ printf("Text: %s\n", resp.body.document.text);
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
+
+    @subsection GoogleDocumentAiRestClientv1_6 GoogleDocumentAiRestClient v1.6
+    - the token request for a credential file goes through the proxy of the client
 
     @subsection GoogleDocumentAiRestClientv1_5 GoogleDocumentAiRestClient v1.5
     - The asynchronous client refuses redirects on writes to avoid repeating an operation.
@@ -278,7 +281,7 @@ public class GoogleDocumentAiRestClientBase {
         validateTarget(endpoint, path);
         # Resolve once so token and quota project come from the same credential selection.
         *string location = GcpAuth::resolveCredentialLocation(credential_location);
-        string token = GcpAuth::getAccessToken(location, DefaultScopes, NOTHING, tls_trust);
+        string token = GcpAuth::getAccessToken(location, DefaultScopes, getTokenProxy(), tls_trust);
         *string project = GcpAuth::getQuotaProject(location, quota_project);
         headers = map {$1.key: $1.value}, headers.pairIterator(),
             $1.key.lwr() != "authorization" && $1.key.lwr() != "x-goog-user-project";
@@ -287,6 +290,11 @@ public class GoogleDocumentAiRestClientBase {
             headers."x-goog-user-project" = project;
         }
         return headers;
+    }
+
+    #! Returns a hash with the \c proxy option of the token exchange, if any; the clients return their proxy
+    private *hash<auto> getTokenProxy() {
+        return NOTHING;
     }
 
     #! Prevents copies from forwarding credentials to another origin
@@ -315,6 +323,12 @@ public class GoogleDocumentAiRestClient inherits RestClient::RestClient,
         hdr = authenticate(getURL(), path, hdr);
     }
 
+    #! Returns a hash with the current proxy of the client, also one set with \c setProxyURL()
+    private *hash<auto> getTokenProxy() {
+        *string proxy = getProxyURL();
+        return proxy ? {"proxy": proxy} : NOTHING;
+    }
+
     AbstractRestClient copyWithUrl(string new_url) {
         return RestClient::copyWithUrl(checkedCopyUrl(new_url));
     }
@@ -338,6 +352,11 @@ public class GoogleDocumentAiRestClientIo inherits RestClientIo::RestClientIo,
         # the token exchange is verified for a client whose connection manager pins a certificate, also a shared
         # manager (qore#8723)
         tls_trust = getCredentialTlsOptions();
+    }
+
+    #! Returns a hash with the proxy of the connection manager of the client, also of a shared one
+    private *hash<auto> getTokenProxy() {
+        return getCredentialProxyOptions();
     }
 
     private hash<auto> prepareRequest(string method, reference<string> path, auto body,
