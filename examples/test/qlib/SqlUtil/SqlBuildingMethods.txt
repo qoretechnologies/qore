@@ -342,6 +342,7 @@ MssqlSqlUtilBase::MssqlTable method getSqlIdentifier(string name) public
 MssqlSqlUtilBase::MssqlTable method getSqlValueImpl(auto v) private
 MssqlSqlUtilBase::MssqlTable method getTableCommentSqlImpl(*string comment) private
 MssqlSqlUtilBase::MssqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
 MssqlSqlUtilBase::MssqlTable method getWhereOperatorMap() public
 MssqlSqlUtilBase::MssqlTable method mssqlPartitionBoundaryExistsUnlocked(auto value) private
 MssqlSqlUtilBase::MssqlTable method normalizeMssqlPartitionBoundaryValue(auto value, *object<::SqlUtil::AbstractColumn> col) private
