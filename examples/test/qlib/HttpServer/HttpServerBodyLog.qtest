@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 TLS listeners and sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Verifies that the errors of an HTTP chunk size give its length, in the log of an HttpServer and for the client of a
+    Socket.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerBodyLogTest
+
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params.toString();
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+class InspectableHttpServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    HttpListener getListenerById(softstring id) {
+        return listeners{id};
+    }
+}
+
+class BodyLogHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue received_bodies();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        received_bodies.push(body);
+        switch (hdr.path) {
+            case "ok":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": HttpServerBodyLogTest::RespSecret + " ok-payload",
+                    "hdr": {"Content-Type": MimeTypeText},
+                };
+            case "json":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "{\"k\":\"" + HttpServerBodyLogTest::RespSecret + "\"}",
+                    # lowercase content-type tests case-insensitive response CT logging
+                    "hdr": {"content-type": MimeTypeJson},
+                };
+            case "err400":
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "body": HttpServerBodyLogTest::RespSecret + " bad-request-detail",
+                    "hdr": {"Content-Type": MimeTypeText},
+                };
+            case "err500":
+                return <HttpResponseInfo>{
+                    "code": 500,
+                    "body": HttpServerBodyLogTest::RespSecret + " internal-error-detail",
+                    "hdr": {"Content-Type": MimeTypeText},
+                };
+            case "pdf":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": HttpServerBodyLogTest::RespSecret + " pdf-bytes",
+                    "hdr": {"Content-Type": "application/pdf"},
+                };
+        }
+        return makeResponse(404, "not found");
+    }
+}
+
+class HttpServerBodyLogTest inherits QUnit::Test {
+    public {
+        #! Made-up secrets at the very start of request and response bodies (not matched by credential masking patterns)
+        const ReqSecret = "K9V7Q2M8REQSECRET";
+        const RespSecret = "P4W6N3X1RESPSECRET";
+    }
+
+    constructor() : Test("HttpServerBodyLogTest", "1.0", \ARGV) {
+        addTestCase("invalid HTTP chunk size omits raw line text in HttpServer log and Socket client",
+            \testInvalidChunkSizeOmitsText());
+        addTestCase("oversized HTTP chunk size omits raw hex digits in HttpServer log and Socket client",
+            \testOversizedChunkSizeOmitsText());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer(string protocol, *int log_opts) {
+        CapturingAppender appender();
+        Logger logger("body-log-test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+
+        InspectableHttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        BodyLogHandler handler();
+        server.setHandler("ok", "/ok", NOTHING, handler, NOTHING, False);
+        server.setHandler("json", "/json", NOTHING, handler, NOTHING, False);
+        server.setHandler("err400", "/err400", NOTHING, handler, NOTHING, False);
+        server.setHandler("err500", "/err500", NOTHING, handler, NOTHING, False);
+        server.setHandler("pdf", "/pdf", NOTHING, handler, NOTHING, False);
+
+        hash<auto> linfo;
+        if (protocol == "h3") {
+            try {
+                linfo = server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                server.stop();
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            linfo = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": False,
+            });
+        }
+        if (log_opts) {
+            server.setListenerLogOptionsID(linfo.id, log_opts);
+        }
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "handler": handler,
+            "appender": appender,
+            "port": linfo.port,
+            "lid": linfo.id,
+        };
+    }
+
+    private testInvalidChunkSizeOmitsText() {
+        string bad_line = "ZZ-" + ReqSecret + "-CHUNKLINE";
+
+        # 1. HttpServer receiving a malformed chunked request must not log raw chunk-size line text
+        hash<auto> sh = startServer("h1");
+        on_exit sh.server.stop();
+        {
+            Socket c();
+            c.setSslVerifyMode(SSL_VERIFY_NONE);
+            c.connectSSL(sprintf("127.0.0.1:%d", sh.port), 5s);
+            on_exit c.close();
+            string raw_req = sprintf("POST /ok HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n%s\r\n",
+                sh.port, bad_line);
+            c.send(raw_req, 5s);
+            try {
+                c.readHTTPHeader(5s);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        sh.server.stop();
+        string srv_log = sh.appender.getMessages().join("\n");
+        assertEq(-1, srv_log.find(ReqSecret),
+            "HttpServer log must not include raw invalid chunk-size text:\n" + srv_log);
+        assertRegex("invalid value given for chunk size \\(" + bad_line.size() + " bytes\\)", srv_log,
+            "HttpServer log reports byte length of invalid chunk-size line:\n" + srv_log);
+
+        # 2. Direct Socket::readHTTPChunkedBody() client error omits raw chunk-size text and reports byte length
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int lport = listener.getSocketInfo().port;
+        on_exit listener.close();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            *Socket peer = listener.accept(5s);
+            if (peer) {
+                on_exit peer.close();
+                peer.send(bad_line + "\r\n", 5s);
+            }
+        }();
+        Socket cli();
+        cli.connect(sprintf("127.0.0.1:%d", lport), 5s);
+        on_exit cli.close();
+        *hash<ExceptionInfo> got_ex;
+        try {
+            cli.readHTTPChunkedBody(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            got_ex = ex;
+        }
+        done.waitForZero();
+        assertTrue(exists got_ex, "readHTTPChunkedBody throws READ-HTTP-CHUNK-ERROR");
+        assertEq("READ-HTTP-CHUNK-ERROR", got_ex.err);
+        assertEq(-1, got_ex.desc.find(ReqSecret),
+            "Socket::readHTTPChunkedBody error must not quote raw chunk-size text: " + got_ex.desc);
+        assertRegex("invalid value given for chunk size \\(" + bad_line.size() + " bytes\\)", got_ex.desc,
+            "Socket::readHTTPChunkedBody error reports byte length");
+    }
+
+    private testOversizedChunkSizeOmitsText() {
+        # 48 hex digits: exceeds 64-bit max chunk size and simulates a hex token/digest in an unframed body
+        string hex_secret = "deadbeefcafebabe0123456789abcdef9876543210fedcba";
+
+        # 1. HttpServer receiving an oversized hex chunk-size line must not log the client hex digits
+        hash<auto> sh = startServer("h1");
+        on_exit sh.server.stop();
+        {
+            Socket c();
+            c.setSslVerifyMode(SSL_VERIFY_NONE);
+            c.connectSSL(sprintf("127.0.0.1:%d", sh.port), 5s);
+            on_exit c.close();
+            string raw_req = sprintf("POST /ok HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n%s\r\n",
+                sh.port, hex_secret);
+            c.send(raw_req, 5s);
+            try {
+                c.readHTTPHeader(5s);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        sh.server.stop();
+        string srv_log = sh.appender.getMessages().join("\n");
+        assertEq(-1, srv_log.find(hex_secret),
+            "HttpServer log must not include raw oversized hex chunk-size digits:\n" + srv_log);
+        assertEq(-1, srv_log.find("deadbeefcafebabe"),
+            "HttpServer log must not include any prefix of oversized hex chunk-size digits:\n" + srv_log);
+        assertRegex("chunk size \\(" + hex_secret.size() + " bytes\\) exceeds the maximum supported size", srv_log,
+            "HttpServer log reports byte length of oversized hex chunk-size line:\n" + srv_log);
+
+        # 2. Direct Socket::readHTTPChunkedBody() error omits raw hex digits and reports byte length
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int lport = listener.getSocketInfo().port;
+        on_exit listener.close();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            *Socket peer = listener.accept(5s);
+            if (peer) {
+                on_exit peer.close();
+                peer.send(hex_secret + "\r\n", 5s);
+            }
+        }();
+        Socket cli();
+        cli.connect(sprintf("127.0.0.1:%d", lport), 5s);
+        on_exit cli.close();
+        *hash<ExceptionInfo> got_ex;
+        try {
+            cli.readHTTPChunkedBody(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            got_ex = ex;
+        }
+        done.waitForZero();
+        assertTrue(exists got_ex, "readHTTPChunkedBody throws READ-HTTP-CHUNK-ERROR on oversized hex size");
+        assertEq("READ-HTTP-CHUNK-ERROR", got_ex.err);
+        assertEq(-1, got_ex.desc.find(hex_secret),
+            "Socket::readHTTPChunkedBody error must not quote oversized hex digits: " + got_ex.desc);
+        assertEq(-1, got_ex.desc.find("deadbeefcafebabe"),
+            "Socket::readHTTPChunkedBody error must not quote hex prefix: " + got_ex.desc);
+        assertRegex("chunk size \\(" + hex_secret.size() + " bytes\\) exceeds the maximum supported size",
+            got_ex.desc, "Socket::readHTTPChunkedBody error reports byte length of oversized hex chunk size");
+    }
+}
