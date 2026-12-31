@@ -75,6 +75,12 @@ int sub mark(string m = "M") {
     return 0;
 }
 
+class RelHolder {
+    public {
+        date<relative> m;
+    }
+}
+
 #! Tests compound-assignment operand temporary lifetime and error-path lvalue preservation across
 #! ast, ir, jit, tiered, and qcc (qore#10035)
 class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
@@ -345,6 +351,68 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
                 auto bad = 9223372036854775807;
                 assertThrows("INVALID-DATE", sub () { u -= bad; });
                 assertFalse(exists u);
+            }
+            # date<relative> / *date<relative> / date<absolute> -= default handling (qore#10035)
+            {
+                date<relative> r;
+                r -= 1D;
+                assertEq(-1D, r);
+            }
+            {
+                *date<relative> r;
+                r -= 1D;
+                assertEq(-1D, r);
+            }
+            {
+                date<relative> r;
+                r -= 5;
+                assertEq(-5s, r);
+            }
+            {
+                RelHolder obj();
+                obj.m -= 1D;
+                assertEq(-1D, obj.m);
+            }
+            {
+                hash<string, date<relative>> h;
+                h.k -= 1D;
+                assertEq(-1D, h.k);
+            }
+            {
+                date<absolute> a;
+                a -= 1D;
+                assertEq(1969-12-31Z, a);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { r -= bad; });
+                assertFalse(exists r);
+            }
+            # += on unassigned date / date<relative> / string leaves NOTHING on error
+            {
+                date u;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { u += bad; });
+                assertFalse(exists u);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { r += bad; });
+                assertFalse(exists r);
+            }
+            {
+                string s;
+                string bad = binary_to_string(<d800>, "UTF-16BE");
+                assertThrows("ENCODING-CONVERSION-ERROR", sub () { s += bad; });
+                assertFalse(exists s);
+            }
+            {
+                hash<string, string> h;
+                string bad = binary_to_string(<d800>, "UTF-16BE");
+                assertThrows("ENCODING-CONVERSION-ERROR", sub () { h.k += bad; });
+                assertFalse(exists h.k);
             }
         }
     }

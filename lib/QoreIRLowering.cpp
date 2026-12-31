@@ -12022,9 +12022,21 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
     if (!right.isValid() || !qore_mutation_operand_has_own_scope(lvalue, false)) {
         return;
     }
-    if ((right_expr.getType() == NT_VARREF || right_expr.getType() == NT_SELF_VARREF
-                || right_expr.getType() == NT_CLASS_VARREF || qore_ir_expr_gives_owned_value(right_expr))
-            && !isImmediateCleanupFreeType(getExprTypeInfo(right_expr))) {
+    if (isImmediateCleanupFreeType(getExprTypeInfo(right_expr))) {
+        return;
+    }
+    bool right_needs_release = false;
+    if (right_expr.getType() == NT_VARREF) {
+        auto* rvar = right_expr.get<const VarRefNode>();
+        // a plain non-closure, non-reference local load is borrowed (no owned temp to release), so emitting
+        // ReleaseOwnedTemp for it would add a second use and an instruction in hot loops like `a += b` or `h{k} += b`
+        right_needs_release = !isLocalNonClosureVar(rvar)
+            || (rvar->getTypeInfo() && QoreTypeInfo::isReference(rvar->getTypeInfo()));
+    } else if (right_expr.getType() == NT_SELF_VARREF || right_expr.getType() == NT_CLASS_VARREF
+            || qore_ir_expr_gives_owned_value(right_expr)) {
+        right_needs_release = true;
+    }
+    if (right_needs_release) {
         withExceptionTarget(builder.createReleaseOwnedTemp(right, loc));
     }
 }
@@ -12692,13 +12704,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         QoreIRValue nothing_val = builder.createConstNothing(op->loc)->result;
         QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard,
             left_value, nothing_val, op->loc)->result;
-        // string locals reload after default-init so AppendStringCow can append in place (qore#5665, qore#5710);
-        // other typed locals merge the default via a Phi so a failing operation leaves an unassigned local at
-        // NOTHING (qore#10035)
-        bool reload_default_store = (lvar_ti == stringTypeInfo);
-        if (reload_default_store) {
-            builder.createReleaseOwnedTemp(left_value, op->loc);
-        }
+        // merge the default via a Phi instead of pre-storing it into left_var so a failing += leaves an unassigned
+        // typed local at NOTHING (qore#10035)
         builder.createBranchIf(is_nothing, nothing_bb, has_value_bb);
 
         // Nothing path: supply the type's default value and branch to merge
@@ -12709,11 +12716,6 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             default_val.discard(nullptr);
             return QoreIRValue();
         }
-        if (reload_default_store) {
-            if (!storeVarRef(left_var, default_ir, error, "pe.default-init", nullptr)) {
-                return QoreIRValue();
-            }
-        }
         QoreIRBasicBlock* nothing_end = builder.getBlock();
         builder.createBranch(merge_bb);
 
@@ -12723,18 +12725,11 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
 
         // Merge
         builder.setBlock(merge_bb);
-        if (reload_default_store) {
-            left_value = loadVarRef(left_var, error, "pe.reload", op->getLeft());
-            if (!left_value.isValid()) {
-                return QoreIRValue();
-            }
-        } else {
-            std::vector<QoreIRPhiIncoming> incoming = {
-                {left_value, has_value_bb},
-                {default_ir, nothing_end},
-            };
-            left_value = builder.createPhi(incoming)->result;
-        }
+        std::vector<QoreIRPhiIncoming> incoming = {
+            {left_value, has_value_bb},
+            {default_ir, nothing_end},
+        };
+        left_value = builder.createPhi(incoming)->result;
     }
     QoreIROpcode opcode = QoreIROpcode::AddAssignAny;
     QoreParseAnalysis left_analysis;
