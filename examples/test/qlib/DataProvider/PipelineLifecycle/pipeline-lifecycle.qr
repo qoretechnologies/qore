@@ -4,6 +4,9 @@
 # runs a DataProviderPipeline lifecycle case given as the first argument; run by PipelineLifecycle-<n>.qtest
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+# CallProc has a weak reference to its pipeline
+%allow-weak-references
+
 %requires DataProvider
 
 /** Each case prints what it checks and ends the script normally; the program must then end (qore#7771): it waits for
@@ -204,6 +207,49 @@ class SinkProc inherits DataProvider::AbstractDataProcessor {
         m.lock();
         on_exit m.unlock();
         return sort(recs);
+    }
+}
+
+#! calls a method of its pipeline in its destructor, through a weak reference
+class CallProc inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! what the call did: "returned", or the error
+        static *string result;
+
+        #! the TID of the thread that ran the destructor
+        static *int destroyed_in;
+    }
+
+    private {
+        DataProviderPipeline p;
+        string method;
+    }
+
+    constructor(DataProviderPipeline p, string method) {
+        self.p := p;
+        self.method = method;
+    }
+
+    destructor() {
+        CallProc::destroyed_in = gettid();
+        try {
+            call_object_method(p, method);
+            CallProc::result = "returned";
+        } catch (hash<ExceptionInfo> ex) {
+            CallProc::result = ex.err;
+        }
+    }
+
+    string className() {
+        return "CallProc";
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
     }
 }
 
@@ -703,6 +749,50 @@ switch (c) {
             printf("run %d: processed %d and %d; debug log called: %y; destroyed: %y\n", run, c1.seen.getCount(),
                 c2.seen.getCount(), logged > 0, HoldPipeline::destroyed_in == gettid());
             remove HoldPipeline::destroyed_in;
+        }
+        break;
+    }
+
+    # a queue thread releases the last reference to the pipeline during the run (the debug-only test hooks of the
+    # pipeline hold it there until the main thread has released its own), and the destructor of a processor ends the
+    # run: the thread waited for its own end
+    case "destructor-call": {
+        foreach string method in ("waitDone", "abort") {
+            Counter idle(1);
+            Counter released(1);
+            Queue gate();
+            int queue_tid;
+            code release = sub (int id, code rel) {
+                queue_tid = gettid();
+                idle.dec();
+                gate.get();
+                rel();
+                released.dec();
+            };
+            try {
+                call_static_method("DataProvider::DataProviderPipeline", "setTestHooks", NOTHING, NOTHING, release);
+            } catch (hash<ExceptionInfo> ex) {
+                # a module that was not built with QoreDebug has no test hooks
+                printf("skipped: %s\n", ex.err);
+                break;
+            }
+            on_exit call_static_method("DataProvider::DataProviderPipeline", "setTestHooks");
+
+            *DataProviderPipeline p = new DataProviderPipeline();
+            p.append(new CallProc(p, method));
+            p.submit(1);
+            idle.waitForZero();
+            remove p;
+            gate.push(True);
+            # a deadline: the destructor ends at once, or never
+            if (released.waitForZero(30s)) {
+                printf("%s(): the destructor did not end\n", method);
+                exit(1);
+            }
+            printf("%s(): %s; destroyed in the queue thread: %y\n", method, CallProc::result,
+                CallProc::destroyed_in == queue_tid);
+            remove CallProc::result;
+            remove CallProc::destroyed_in;
         }
         break;
     }

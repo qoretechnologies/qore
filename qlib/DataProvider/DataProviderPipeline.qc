@@ -935,7 +935,9 @@ class PipelineQueue {
     */
     list<auto> releaseAll(bool shared_state) {
         list<auto> rv();
-        push rv, remove elems;
+        # a list as before, as the destructor of a processor can call the pipeline
+        push rv, elems;
+        elems = ();
         push rv, remove queue;
         push rv, remove output_callback;
         push rv, remove mc_cache;
@@ -946,12 +948,15 @@ class PipelineQueue {
     }
 
     #! Waits for the worker thread to end its processing once the queue has been stopped
-    /** @note Called with the pipeline lock held
+    /** A thread does not wait for its own end: a queue thread that destroys the pipeline releases the processors, whose
+        destructors can call the pipeline to end the run (see DataProviderPipeline::destructor())
+
+        @note Called with the pipeline lock held
     */
     waitThreadExit() {
         # another thread can start the next run, with a new queue thread, before this one gets the lock again
         int gen = thread_gen;
-        while (tid && gen == thread_gen) {
+        while (tid && tid != gettid() && gen == thread_gen) {
             ++thread_waiting;
             thread_cond.wait(lck);
             --thread_waiting;
