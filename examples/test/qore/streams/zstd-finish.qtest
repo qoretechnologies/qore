@@ -16,6 +16,23 @@ class FailingZstdInput inherits InputStream {
     }
 }
 
+class CancelTriggerOutputStream inherits OutputStream {
+    private {
+        Counter started;
+        bool triggered = False;
+    }
+    constructor(Counter started) {
+        self.started = started;
+    }
+    close() {}
+    write(binary data) {
+        if (!triggered) {
+            triggered = True;
+            started.dec();
+        }
+    }
+}
+
 class ZstdFinishTest inherits QUnit::Test {
     constructor() : Test("ZstdFinishTest", "1.0", \ARGV) {
         addTestCase("input compression terminates and round-trips", \inputRoundTrips());
@@ -23,6 +40,7 @@ class ZstdFinishTest inherits QUnit::Test {
         addTestCase("finished transform rejects new input", \finishedInput());
         addTestCase("compression failures propagate", \failures());
         addTestCase("multi-frame decompression round-trips and enforces limits", \multiFrameDecompression());
+        addTestCase("multi-frame decompression honors thread cancellation and stays failed", \multiFrameCancellation());
         set_return_value(main());
     }
 
@@ -167,5 +185,42 @@ class ZstdFinishTest inherits QUnit::Test {
                 }
             });
         }
+    }
+
+    multiFrameCancellation() {
+        # First frame flushes to CancelTriggerOutputStream (signalling started), followed by 32 MiB of 8-byte
+        # skippable frames processed in a single write() call
+        binary skippable = <502a4d1800000000>;
+        binary many = skippable;
+        while (many.size() < 32 * 1024 * 1024) {
+            many += many;
+        }
+        binary payload = zstd(binary(strmul("A", 16384))) + many;
+
+        Transform t = get_decompressor("zstd");
+        Counter started(1);
+        Counter done(1);
+        *string caught_err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                CancelTriggerOutputStream sink(started);
+                TransformOutputStream tos(sink, t);
+                tos.write(payload);
+                tos.close();
+            } catch (hash<ExceptionInfo> ex) {
+                caught_err = ex.err;
+            }
+        }();
+
+        assertEq(0, started.waitForZero(10s), "worker entered write() and flushed first frame");
+        assertTrue(cancel_thread(tid, "cancel zstd multi-frame loop"));
+        assertEq(0, done.waitForZero(10s), "worker exited promptly after cancellation");
+        assertEq("THREAD-CANCELLED", caught_err, "multi-frame loop raised THREAD-CANCELLED");
+
+        # After cancellation, the transform must stay failed (never accept further input)
+        BinaryOutputStream after_sink();
+        TransformOutputStream after_tos(after_sink, t);
+        assertThrows("ZSTD-ERROR", "invalid Zstd decompression stream state", \after_tos.write(), zstd(binary("ok")));
     }
 }

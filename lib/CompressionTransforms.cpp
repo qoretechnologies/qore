@@ -671,7 +671,11 @@ public:
         ZSTD_inBuffer input = { src, static_cast<size_t>(src ? srcLen : 0), 0 };
         ZSTD_outBuffer output = { dst, static_cast<size_t>(dstLen), 0 };
 
+        int frames = 0;
         while (true) {
+            if (++frames % 1024 == 0 && qore_check_cancel(xsink, "decompressing Zstd data")) {
+                return std::make_pair(0, 0);
+            }
             // the bytes of the header that have been collected and not yet given to the decoder
             size_t pending = 0;
             if (!started) {
