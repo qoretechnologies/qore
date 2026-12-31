@@ -1090,23 +1090,28 @@ class DataBreakpointTest inherits QUnit::Test {
 
         # threads that write concurrently: each change is reported once, in a writing thread
         Mutex tids_lck();
-        hash<string, int> writer_vals = {};
+        list<int> writer_vals = map -1, xrange(10);
+        hash<string, bool> writer_tids = {};
         Counter c(10);
         for (int i = 0; i < 10; ++i) {
             # a closure sees the last value of a loop variable (qore#6636)
+            int idx = i;
             int val = 100 + i;
             background sub () {
                 on_exit c.dec();
                 {
                     AutoLock al(tids_lck);
-                    writer_vals{gettid()} = val;
+                    writer_tids{gettid()} = True;
                 }
                 pgm.callFunction("write_g", val);
+                {
+                    AutoLock al(tids_lck);
+                    writer_vals[idx] = val;
+                }
             }();
         }
         c.waitForZero();
-        assertEq(10, writer_vals.size(), "all 10 writer threads ran");
-        assertEq((100, 101, 102, 103, 104, 105, 106, 107, 108, 109), sort(writer_vals.values()),
+        assertEq((100, 101, 102, 103, 104, 105, 106, 107, 108, 109), writer_vals,
             "each writer thread wrote its own value");
         ev = d.dataEvents();
         assertGe(6, ev.size());
@@ -1114,7 +1119,7 @@ class DataBreakpointTest inherits QUnit::Test {
         for (int i = 5; i < ev.size(); ++i) {
             assertNeq(ev[i].hits[0].old_value, ev[i].hits[0].new_value);
             assertNeq(stepper, ev[i].tid);
-            assertTrue(exists writer_vals{ev[i].tid}, sprintf("event tid %d is a writer thread", ev[i].tid));
+            assertTrue(writer_tids{ev[i].tid} ?? False, sprintf("event tid %d is a writer thread", ev[i].tid));
             assertTrue(ev[i].hits[0].new_value >= 100 && ev[i].hits[0].new_value <= 109,
                 sprintf("event new_value %y in 100..109", ev[i].hits[0].new_value));
         }
