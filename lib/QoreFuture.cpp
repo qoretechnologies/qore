@@ -418,7 +418,7 @@ QoreFuture* QorePromise::getFuture(ExceptionSink* xsink) {
         xsink->raiseException("PROMISE-ERROR", "Future has already been retrieved from this Promise");
         return nullptr;
     }
-    return new QoreFuture(priv);
+    return new qore_future_private::ObjectFuture(priv);
 }
 
 void QorePromise::destructor(ExceptionSink* xsink) {

@@ -35,6 +35,8 @@
 
 #define _QORE_CLASS_GATE_H
 
+#include <qore/Qore.h>
+#include <qore/AbstractPrivateData.h>
 #include "qore/intern/VRMutex.h"
 
 DLLEXPORT extern qore_classid_t CID_GATE;
@@ -44,7 +46,13 @@ DLLLOCAL QoreClass *initGateClass(QoreNamespace& ns);
 // rmutex class is deprecated and will be removed in the next major release
 //DLLLOCAL QoreClass *initRMutexClass();
 
-class QoreGate : public VRMutex {
+class QoreGate : public VRMutex, public AbstractDestructorPrivateData {
+public:
+   //! Wakes the waiting threads of an object whose destructor is not run (its constructor failed, for example)
+   DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+      destructor(xsink);
+   }
+
 protected:
    DLLLOCAL virtual ~QoreGate() {}
    DLLLOCAL const char *getName() const { return "Gate"; }

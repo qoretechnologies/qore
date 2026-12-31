@@ -60,6 +60,7 @@
 #include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -13551,7 +13552,7 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         return nullptr;
     }
 
-    ReferenceHolder<QoreObject> queue_obj(qore_socket_new_poll_result_queue_object(new Queue()), xsink);
+    ReferenceHolder<QoreObject> queue_obj(qore_socket_new_poll_result_queue_object(new QoreObjectQueue()), xsink);
     ReferenceHolder<Queue> queue(
         static_cast<Queue*>((*queue_obj)->getReferencedPrivateData(CID_QUEUE, xsink)), xsink);
     if (*xsink || !queue) {

@@ -130,7 +130,7 @@ Queue::constructor(int max_size = -1) [flags=NAMED_ARGS] {
     if (!max_size || (max_size < 0 && max_size != -1) || max_size > 0x7fffffff)
         xsink->raiseException("QUEUE-SIZE-ERROR", QLLD" is an invalid size for a Queue", max_size);
     else
-        self->setPrivate(CID_QUEUE, new Queue(max_size));
+        self->setPrivate(CID_QUEUE, new QoreObjectQueue(static_cast<int>(max_size)));
 }
 
 //! Destroys the Queue object
@@ -148,7 +148,7 @@ Queue::destructor() {
 /**
  */
 Queue::copy() {
-    ReferenceHolder<Queue> nq(new Queue(*q), xsink);
+    ReferenceHolder<Queue> nq(new QoreObjectQueue(*q), xsink);
     // the copy holds the values with the new object, which has to be scanned for cycles through them
     qore_queue_private::get(**nq)->countValues(*self);
     self->setPrivate(CID_QUEUE, nq.release());

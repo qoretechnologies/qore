@@ -55,7 +55,10 @@ struct qore_counter_private {
     DLLLOCAL void destructor(ExceptionSink* xsink) {
         AutoLocker al(&l);
         //printd(5, "qore_counter_private::destructor() this: %p waiting: %d cnt: %d\n", this, waiting, cnt);
-        assert(cnt != Cond_Deleted);
+        // a second call finds nothing left to do
+        if (cnt == Cond_Deleted) {
+            return;
+        }
         cnt = Cond_Deleted;
         if (waiting) {
             xsink->raiseException("COUNTER-ERROR", "Counter deleted while there %s %d waiting thread%s",
@@ -135,13 +138,19 @@ struct qore_counter_private {
     DLLLOCAL void waitForZero() {
         AutoLocker al(&l);
         ++waiting;
-        while (cnt)
+        // a counter whose object was deleted ends the wait as well: it has no exception for native code
+        while (cnt > 0) {
             cond.wait(&l);
+        }
         --waiting;
     }
 
     DLLLOCAL void dec() {
         AutoLocker al(&l);
+        // the state of a counter whose object was deleted stays
+        if (cnt == Cond_Deleted) {
+            return;
+        }
         if (!--cnt ? waiting : count_waiting)
             cond.broadcast();
     }

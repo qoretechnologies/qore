@@ -1550,6 +1550,9 @@
       @ref Qore::Thread::Mutex "Mutex", @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" woken
       without what it waited for (another waiter took it first, or another %Program's interrupt woke it) waited for
       its whole timeout again; it now waits only for the rest of it
+    - a thread that waits on a @ref Qore::Thread::Counter "Counter", @ref Qore::Thread::Queue "Queue",
+      @ref Qore::Thread::Mutex "Mutex", @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" is also woken
+      if the object ends without its destructor (see @ref copy_failure "Exceptions in copy() Methods")
     - @ref Qore::Thread::Queue::clear() "Queue::clear()", @ref Qore::Thread::Queue::setError() "Queue::setError()" and
       @ref Qore::TreeMap::put() "TreeMap::put()" released values while holding the container's lock, so a destructor of
       a released value that used the same container could deadlock or break the lock; values are now released after it

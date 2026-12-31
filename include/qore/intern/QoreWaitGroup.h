@@ -37,9 +37,9 @@
 #include <qore/AbstractPrivateData.h>
 
 //! A WaitGroup waits for a collection of tasks to finish
-class QoreWaitGroup : public AbstractPrivateData {
+class QoreWaitGroup : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
-    DLLLOCAL QoreWaitGroup() : count(0), waiting(0) {
+    DLLLOCAL QoreWaitGroup() : count(0), waiting(0), deleted(false) {
     }
 
     //! Increments the counter by n
@@ -72,7 +72,8 @@ public:
     //! Blocks until the counter reaches 0
     /** @param timeout_ms timeout in milliseconds; 0 = infinite
         @param xsink exception sink for error reporting
-        @return 0 on success, -1 on timeout
+        @return 0 on success, -1 on timeout, on an interrupt or if the object is deleted before the counter is 0; an
+        exception is raised for the last two
     */
     DLLLOCAL int wait(int64 timeout_ms, ExceptionSink* xsink) {
         // Convention: timeout_ms <= 0 means infinite; waitWithInterrupt uses -1 for infinite
@@ -80,13 +81,13 @@ public:
 
         AutoLocker al(&lock);
         ++waiting;
-        while (count > 0) {
+        while (count > 0 && !deleted) {
             int rc = cond.waitWithInterrupt(&lock, cond_timeout, xsink);
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
                 --waiting;
                 return -1;
             }
-            if (count <= 0) {
+            if (count <= 0 || deleted) {
                 break;
             }
             if (rc == QORE_COND_RESULT_TIMEOUT) {
@@ -95,6 +96,10 @@ public:
             }
         }
         --waiting;
+        if (count > 0) {
+            xsink->raiseException("WAITGROUP-ERROR", "WaitGroup has been deleted in another thread");
+            return -1;
+        }
         return 0;
     }
 
@@ -105,14 +110,25 @@ public:
     }
 
     //! Called from destructor
+    /** Wakes the waiting threads, whose calls end with an exception; a second call does nothing
+    */
     DLLLOCAL void destructor(ExceptionSink* xsink) {
         AutoLocker al(&lock);
+        if (deleted) {
+            return;
+        }
+        deleted = true;
         if (waiting > 0) {
             xsink->raiseException("WAITGROUP-ERROR",
                 "WaitGroup deleted while %d thread%s blocked on it",
                 waiting, waiting == 1 ? " is" : "s are");
             cond.broadcast();
         }
+    }
+
+    //! Does the same for an object whose destructor is not run (its constructor or its \c copy() failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
     }
 
 protected:
@@ -123,6 +139,7 @@ private:
     QoreCondition cond;
     int count;
     int waiting;
+    bool deleted;
 };
 
 #endif // _QORE_INTERN_QOREWAITGROUP_H

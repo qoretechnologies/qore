@@ -461,6 +461,10 @@ void AbstractSmartLock::destructorImpl(ExceptionSink* xsink) {
 
 void AbstractSmartLock::destructor(ExceptionSink* xsink) {
     qore_smart_lock_guard al(this);
+    // a second call finds nothing left to do
+    if (tid == Lock_Deleted) {
+        return;
+    }
     destructorImpl(xsink);
     if (tid >= 0) {
         // in a child process created with fork(), a thread of the parent that held the lock then does not exist: no code

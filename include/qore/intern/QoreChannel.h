@@ -101,7 +101,7 @@ public:
 };
 
 //! A typed channel for inter-thread communication with close semantics
-class QoreChannel : public AbstractPrivateData {
+class QoreChannel : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreChannel(int cap) : cap(cap), closed(false), deleted(false),
         send_waiting(0), recv_waiting(0) {
@@ -405,6 +405,11 @@ public:
         return buffer.empty();
     }
 
+    //! Does the same for an object whose destructor is not run (its constructor or its \c copy() failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+
     //! Called from destructor
     DLLLOCAL void destructor(ExceptionSink* xsink) {
         // released last, after the lock and when every waiter is told: the destructor of a value can wait for a thread
@@ -414,6 +419,10 @@ public:
         QoreConsumeNotifier cn;
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
+        // a second call finds nothing left to do
+        if (deleted) {
+            return;
+        }
         if (send_waiting > 0 || recv_waiting > 0) {
             xsink->raiseException("CHANNEL-ERROR",
                 "Channel deleted while %d thread%s blocked on it",

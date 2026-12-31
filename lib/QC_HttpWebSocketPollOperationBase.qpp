@@ -44,6 +44,7 @@
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QoreQueueIntern.h"
 
 #include <typeinfo>
 #include <utility>
@@ -1514,11 +1515,11 @@ HttpWebSocketPollOperationBase::constructor(Socket[QoreSocketObject] socket) [fl
     qore_poll_op_set_member(self, "goal", new QoreStringNode("websocket"), xsink);
 
     // Create recv and send queues (unlimited)
-    Queue* recv_q = new Queue(-1);
+    Queue* recv_q = new QoreObjectQueue(-1);
     QoreObject* recv_q_obj = new QoreObject(QC_QUEUE, getProgram(), recv_q);
     recv_q->ref();  // Extra ref for the C++ priv
 
-    Queue* send_q = new Queue(-1);
+    Queue* send_q = new QoreObjectQueue(-1);
     QoreObject* send_q_obj = new QoreObject(QC_QUEUE, getProgram(), send_q);
     send_q->ref();  // Extra ref for the C++ priv
 
