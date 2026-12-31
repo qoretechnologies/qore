@@ -105,6 +105,44 @@ class ScriptedAttemptProviderFactory inherits AbstractLlmProviderFactory {
     }
 }
 
+#! Backend that overrides the public chat methods: it notes each call and can give it to another backend
+class OverridingBackend inherits LlmBackend {
+    public {
+        list<string> calls = ();
+        *LlmBackend target;
+    }
+
+    constructor(hash<LlmBackendConfig> cfg, *LlmBackend target) : LlmBackend(cfg) {
+        self.target = target;
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        push calls, "chat";
+        hash<ChatResponse> rv = target
+            ? target.chat(messages, tools, opts)
+            : LlmBackend::chat(messages, tools, opts);
+        rv.model = "overridden";
+        return rv;
+    }
+
+    chatStream(list<hash<ChatMessage>> messages, code<nothing(hash<ChatStreamEvent>)> callback,
+            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
+        push calls, "chatStream";
+        code<nothing(hash<ChatStreamEvent>)> cb = sub (hash<ChatStreamEvent> event) {
+            if (event.delta == "hi") {
+                event.delta = "overridden";
+            }
+            callback(event);
+        };
+        if (target) {
+            target.chatStream(messages, cb, tools, opts);
+        } else {
+            LlmBackend::chatStream(messages, cb, tools, opts);
+        }
+    }
+}
+
 public class LlmAttemptReportingTest inherits QUnit::Test {
     constructor() : Test("LlmAttemptReportingTest", "1.0", \ARGV) {
         LlmProviderRegistry::registerFactory(new ScriptedAttemptProviderFactory());
@@ -119,6 +157,9 @@ public class LlmAttemptReportingTest inherits QUnit::Test {
         addTestCase("tool-repair fallback emits Fallback cause sharing correlation_id", \fallbackToolRepairAttemptsTest());
         addTestCase("asynchronous chatCompletionsAsync emits attempt records", \asyncCallAttemptsTest());
         addTestCase("multi-backend failover shares one correlation_id", \multiBackendFailoverTest());
+        addTestCase("chatCompletions() calls an overriding chat()", \overriddenChatTest());
+        addTestCase("chatCompletionsStream() calls an overriding chatStream()", \overriddenChatStreamTest());
+        addTestCase("an overriding method gives the call to another backend", \overriddenOtherBackendTest());
         set_return_value(main());
     }
 
@@ -563,6 +604,111 @@ hash<auto> sub call_borrowed(LlmBackend llm) {
         assertEq(LlmAttemptCause::First, recs[0].cause);
         assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
         assertEq(10, recs[0].usage.total_tokens);
+    }
+
+    #! Returns an overriding backend and its scripted provider
+    private hash<auto> makeOverriding(*LlmBackend target) {
+        hash<LlmBackendConfig> cfg = <LlmBackendConfig>{
+            "mode": "scripted-attempt-test",
+            "url": "https://overriding.example.com/v1",
+            "model": "model-a",
+        };
+        ScriptedAttemptProvider prov(cfg);
+        cfg.provider_options = {"instance": prov};
+        return {"prov": prov, "llm": new OverridingBackend(cfg, target)};
+    }
+
+    overriddenChatTest() {
+        hash<auto> b = makeOverriding();
+        ScriptedAttemptProvider prov = b.prov;
+        OverridingBackend llm = b.llm;
+        # no output for a forced tool, then an unusable answer to the request for JSON, then the tool call
+        prov.script.push({"type": "ok", "content": "", "usage": {"completion_tokens": 0}});
+        prov.script.push({"type": "ok", "content": "no JSON"});
+        prov.script.push({
+            "type": "ok",
+            "content": "",
+            "tool_calls": (<ChatToolCall>{"id": "call_1", "name": "lookup", "arguments": {"q": "abc"}},),
+            "stop_reason": "tool_use",
+        });
+        hash<auto> body = {
+            "messages": ({"role": "user", "content": "lookup abc"},),
+            "tools": ({
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a key",
+                    "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+                },
+            },),
+            "tool_choice": {"type": "function", "function": {"name": "lookup"}},
+        };
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<auto> resp = llm.chatCompletions(body, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        });
+        assertEq("call_1", resp.choices[0].message.tool_calls[0].id);
+        assertEq(("chat", "chat", "chat"), llm.calls, "the request and both repairs");
+        assertEq((1, 2, 3), (map $1.ordinal, recs), "one record for each request");
+        assertEq(1, (hash(map {$1.correlation_id: True}, recs)).size(), "one correlation ID");
+        assertEq((LlmAttemptCause::First, LlmAttemptCause::Fallback, LlmAttemptCause::Fallback),
+            (map $1.cause, recs));
+
+        # without an observer
+        prov.script.push({"type": "ok", "content": "plain"});
+        resp = llm.chatCompletions({"messages": ({"role": "user", "content": "hi"},)});
+        assertEq("plain", resp.choices[0].message.content);
+        assertEq("overridden", resp.model, "the result of the overriding method");
+        assertEq(4, llm.calls.size());
+        assertEq(3, recs.size());
+    }
+
+    overriddenChatStreamTest() {
+        hash<auto> b = makeOverriding();
+        ScriptedAttemptProvider prov = b.prov;
+        OverridingBackend llm = b.llm;
+        list<hash<LlmAttemptRecord>> recs = ();
+        foreach *hash<LlmFacadeCallOptions> call_opts in ((NOTHING, <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        })) {
+            prov.script.push({"type": "ok", "usage": {"prompt_tokens": 2, "completion_tokens": 1}});
+            string text;
+            hash<auto> resp = llm.chatCompletionsStream({"messages": ({"role": "user", "content": "hi"},)},
+                sub (hash<auto> chunk) {
+                    text += chunk.choices[0].delta.content ?? "";
+                }, call_opts);
+            assertEq("overridden", text, "the events of the overriding method");
+            assertEq("overridden", resp.choices[0].message.content);
+        }
+        assertEq(("chatStream", "chatStream"), llm.calls);
+        assertEq(1, recs.size());
+        assertEq(LlmAttemptCause::First, recs[0].cause);
+        assertEq(LlmAttemptOutcome::Succeeded, recs[0].outcome);
+    }
+
+    overriddenOtherBackendTest() {
+        # the other backend reports its request with its own endpoint
+        hash<auto> other = makeBackend({"url": "https://backup.example.com:8443/v1"});
+        OverridingBackend llm = makeOverriding(other.llm).llm;
+        list<hash<LlmAttemptRecord>> recs = ();
+        hash<LlmFacadeCallOptions> call_opts = <LlmFacadeCallOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "attempt_callback": sub (hash<LlmAttemptRecord> r) { push recs, r; },
+            },
+        };
+        hash<auto> body = {"messages": ({"role": "user", "content": "hi"},)};
+        other.prov.script.push({"type": "ok", "content": "from the other"});
+        hash<auto> resp = llm.chatCompletions(body, call_opts);
+        assertEq("from the other", resp.choices[0].message.content);
+        other.prov.script.push({"type": "ok"});
+        llm.chatCompletionsStream(body, sub (hash<auto> chunk) {}, call_opts);
+        assertEq(("chat", "chatStream"), llm.calls);
+        assertEq(("backup.example.com", "backup.example.com"), (map $1.host, recs));
+        assertEq((1, 1), (map $1.ordinal, recs));
     }
 
     multiBackendFailoverTest() {

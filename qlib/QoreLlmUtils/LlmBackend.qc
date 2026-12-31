@@ -1045,13 +1045,8 @@ try {
     */
     hash<ChatResponse> chat(list<hash<ChatMessage>> messages,
             *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
-        return chatInternal(messages, tools, opts);
-    }
-
-    private hash<ChatResponse> chatInternal(list<hash<ChatMessage>> messages,
-            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts,
-            *LlmAttemptTracker shared_attempt_tracker) {
         date started = now_us();
+        *LlmAttemptTracker shared_attempt_tracker = takeAttemptTracker(\opts);
         opts = withCallDeadline(opts);
         *hash<LlmTelemetryObserver> observer = getTelemetryObserver(opts);
         *LlmAttemptTracker attempt_tracker = shared_attempt_tracker
@@ -1160,13 +1155,7 @@ llm.chatStream(
     chatStream(list<hash<ChatMessage>> messages,
             code<nothing(hash<ChatStreamEvent>)> callback,
             *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts) {
-        chatStreamInternal(messages, callback, tools, opts);
-    }
-
-    private chatStreamInternal(list<hash<ChatMessage>> messages,
-            code<nothing(hash<ChatStreamEvent>)> callback,
-            *list<hash<ToolDefinition>> tools, *hash<LlmRequestOptions> opts,
-            *LlmAttemptTracker shared_attempt_tracker) {
+        *LlmAttemptTracker shared_attempt_tracker = takeAttemptTracker(\opts);
         hash<auto> telemetry = startStreamTelemetry(messages, tools, opts, shared_attempt_tracker);
         try {
             if (opts.cancellation && opts.cancellation.isCancelled()) {
@@ -1428,7 +1417,7 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
             cast<hash<LlmRequestOptions>>(parsed.options));
         *string forced_tool_name = getForcedOpenAiToolName(body, tools);
         *LlmAttemptTracker attempt_tracker = createAttemptTracker(getTelemetryObserver(options), "chat", options);
-        hash<ChatResponse> response = chatInternal(messages, tools, options, attempt_tracker);
+        hash<ChatResponse> response = chat(messages, tools, withAttemptTracker(options, attempt_tracker));
         bool normal_end = endedNormally(response);
         hash<auto> rv = synthesizeOpenAiForcedToolCall(chatResponseToOpenAi(
             response, options.model ?? provider.getModel(), tools),
@@ -1530,12 +1519,12 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
             ?? provider.getModel(), exists options.output_schema);
         *LlmAttemptTracker attempt_tracker = createAttemptTracker(getTelemetryObserver(options),
             "chat_stream", options);
-        chatStreamInternal(messages, sub (hash<ChatStreamEvent> event) {
+        chatStream(messages, sub (hash<ChatStreamEvent> event) {
             *hash<auto> chunk = chatStreamEventToOpenAiChunk(\state, event);
             if (chunk) {
                 delta_cb(chunk);
             }
-        }, tools, options, attempt_tracker);
+        }, tools, withAttemptTracker(options, attempt_tracker));
         *string forced_tool_name = getForcedOpenAiToolName(body, tools);
         bool normal_end = streamEndedNormally(state);
         hash<auto> rv = synthesizeOpenAiForcedToolCall(
@@ -2020,6 +2009,29 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return new LlmAttemptTracker(observer, operation, mode, getTelemetryModel(opts, NOTHING),
             getTelemetryContext(opts), config_h.url, observer.error_log_callback,
             opts.attempt_correlation_id, cause, reason);
+    }
+
+    #! Returns the options of a request of a facade call, with the attempt tracker that all requests of the call share
+    /** It goes through the options so that the request is made by chat() or chatStream(), which a subclass can override
+    */
+    private hash<LlmRequestOptions> withAttemptTracker(hash<LlmRequestOptions> opts,
+            *LlmAttemptTracker attempt_tracker) {
+        if (attempt_tracker) {
+            opts.attempt_state = {"backend": self.uniqueHash(), "tracker": attempt_tracker};
+        }
+        return opts;
+    }
+
+    #! Removes the attempt tracker of a facade call from the options and returns it, if this object set it
+    private *LlmAttemptTracker takeAttemptTracker(reference<*hash<LlmRequestOptions>> opts) {
+        *hash<auto> state = opts.attempt_state;
+        if (!state) {
+            return NOTHING;
+        }
+        opts.attempt_state = NOTHING;
+        return state.backend === self.uniqueHash() && state.tracker instanceof LlmAttemptTracker
+            ? cast<LlmAttemptTracker>(state.tracker)
+            : NOTHING;
     }
 
     private *hash<LlmRequestOptions> withRetryTelemetry(*hash<LlmTelemetryObserver> observer, string operation,
@@ -2663,7 +2675,8 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
         hash<ChatResponse> retry_response;
         try {
-            retry_response = chatInternal(retry.messages, NOTHING, retry.options, attempt_tracker);
+            retry_response = chat(retry.messages, NOTHING,
+                withAttemptTracker(cast<hash<LlmRequestOptions>>(retry.options), attempt_tracker));
         } catch (hash<ExceptionInfo> ex) {
             if (!ForcedToolJsonRetryUnsatisfiedErrors{ex.err}) {
                 rethrow;
@@ -2745,8 +2758,8 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         if (attempt_tracker) {
             attempt_tracker.setNextCause(LlmAttemptCause::Fallback, "required_tool_no_output", "chat");
         }
-        hash<ChatResponse> retry_response = chatInternal(getRequiredToolRetryMessages(messages), tools,
-            options, attempt_tracker);
+        hash<ChatResponse> retry_response = chat(getRequiredToolRetryMessages(messages), tools,
+            withAttemptTracker(options, attempt_tracker));
         return finishRequiredToolRetry(retry_response, options, tools, forced_tool_name, original_response);
     }
 
