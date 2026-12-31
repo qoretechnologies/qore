@@ -444,7 +444,8 @@ hash schema = (
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
     - naming a quoted mixed-case or lowercase column of an Oracle table in a statement, index, or constraint now raises
       \c COLUMN-ERROR instead of silently folding the column name to upper case, while operations using only ordinary
-      columns or no column list continue to work
+      columns or no column list continue to work.  A column whose name is a reserved word, such as \c comment, can be
+      used as before if its stored name is the one given, as this module quotes such a name with its case as given
       (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section oracle116 OracleSqlUtilBase v1.16
@@ -5994,10 +5995,15 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
 
         hash rv;
         *hash<string, string> new_quoted_cols;
-        hash<string, bool> upper_cols;
-        foreach hash<auto> row in (qh.contextIterator()) {
-            if (row.column_name == row.column_name.upr()) {
-                upper_cols{row.column_name.lwr()} = True;
+        # the columns that the SQL made here names, by their names in lower case: a reserved word is quoted with its
+        # case as given (oracle_get_sql_identifier()), any other name is that of the column in upper case
+        hash<string, string> sql_cols;
+        foreach string col_name in (qh.column_name) {
+            string key = col_name.lwr();
+            if (col_name == key && OracleDatabase::OracleReservedWords{key}) {
+                sql_cols{key} = col_name;
+            } else if (col_name == col_name.upr()) {
+                sql_cols{key} = sql_cols{key} ?? col_name;
             }
         }
         foreach hash<auto> row in (qh.contextIterator()) {
@@ -6033,11 +6039,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
                 remove row.data_default;
             }
             string orig_col_name = row.column_name;
-            if (orig_col_name != orig_col_name.upr()) {
-                if (!native_case && upper_cols{orig_col_name.lwr()}) {
-                    # the folded name is that of the ordinary column
-                    continue;
-                }
+            if (!native_case && (sql_cols{orig_col_name.lwr()} ?? orig_col_name) != orig_col_name) {
+                # the folded name is that of the other column
+                continue;
+            }
+            if (orig_col_name != orig_col_name.upr()
+                || (!native_case && OracleDatabase::OracleReservedWords{orig_col_name.lwr()})) {
                 new_quoted_cols{orig_col_name} = orig_col_name;
                 if (!native_case) {
                     new_quoted_cols{orig_col_name.lwr()} = orig_col_name;
@@ -7259,11 +7266,20 @@ group by p.index_name", schema.upr(), name.upr());
         if (!exists orig && !native_case) {
             orig = quoted_mixed_case_columns{col.lwr()};
         }
-        if (exists orig) {
-            throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
-                "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name), orig,
+        # a reserved word is quoted with its case as given, so the SQL finds a column with exactly that name
+        if (!exists orig || oracle_get_sql_identifier(col) == "\"" + orig + "\"") {
+            return;
+        }
+        if (OracleDatabase::OracleReservedWords{orig.lwr()}) {
+            throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is named with a reserved word, which "
+                "OracleSqlUtilBase quotes with its case as given: %s (%s)", getSchemaMessageName(schema, name), orig,
+                orig == orig.lwr() ? "give the name in lower case"
+                    : "the column can be used only with the \"native_case\" option",
                 getDBString()), "QUOTED-MIXED-CASE";
         }
+        throw "COLUMN-ERROR", sprintf("Oracle: table %s column %y is a quoted mixed-case or lowercase column, "
+            "which OracleSqlUtilBase does not support (%s)", getSchemaMessageName(schema, name), orig,
+            getDBString()), "QUOTED-MIXED-CASE";
     }
 
     #! returns the column name for use in SQL strings; subclasses can return a special string in case the column name is a reserved word
