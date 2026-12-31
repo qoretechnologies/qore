@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.14";
+    version = "1.15";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -349,6 +349,11 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_15 v1.15
+    - a @ref Logger::LoggerAppenderQueueThreadPool "LoggerAppenderQueueThreadPool" goes on with the events of an
+      appender after a task was refused because the sandbox of the code that made it was interrupted or had reached a
+      limit: the events of the appender waited without an end before
 
     @section logger_v1_14 v1.14
     - the values of the query parameter \c upload_id are masked by default; see
@@ -2083,6 +2088,24 @@ class LoggerSearchLineReader {
     }
 }
 
+# Reports the end of a worker task when it is destroyed, whether the task ran or not: the events of an appender are
+# processed one task after the other, and wait for this end
+class LoggerWorkerEnd {
+    private:internal {
+        Queue finished;
+        string id;
+    }
+
+    constructor(Queue finished, string id) {
+        self.finished = finished;
+        self.id = id;
+    }
+
+    destructor() {
+        finished.push(id);
+    }
+}
+
 #! Handles the processing for asynchronous appender events in multiple threads
 /**
     Async events are removed from the event queue in a single thread which balances processing
@@ -2127,7 +2150,6 @@ public class LoggerAppenderQueueThreadPool inherits LoggerAppenderQueue {
         } catch (hash<ExceptionInfo> ex) {
             # ignore exceptions
         }
-        finishedEvents.push(id);
         #printf("end worker(), id: %y, tid: %d\n", id, gettid());
         #printf("<E:%y, tid: %d> ", id, gettid());
     }
@@ -2139,9 +2161,14 @@ public class LoggerAppenderQueueThreadPool inherits LoggerAppenderQueue {
         @param worker_id unique identifier for the worker
         @param appender the appender to process events for
         @param events the list of events to process
+        @param end reports the end of the worker, also if the pool refuses or cancels the task
     */
-    private:internal submitWorker(string worker_id, LoggerAppender appender, list<auto> events) {
-        threadPool.submit(sub() { worker(worker_id, appender, events); });
+    private:internal submitWorker(string worker_id, LoggerAppender appender, list<auto> events, LoggerWorkerEnd end) {
+        threadPool.submit(sub() {
+            # held until the pool releases the task
+            LoggerWorkerEnd held = end;
+            worker(worker_id, appender, events);
+        });
     }
 
     #! Creates the object
@@ -2244,13 +2271,15 @@ public class LoggerAppenderQueueThreadPool inherits LoggerAppenderQueue {
                 # we cannot trigger new thread if is being processed
                 continue;
             }
+            # made before the events count as being processed: no exception can leave them so
+            LoggerWorkerEnd end(finishedEvents, id);
             hash<auto> e = remove pendingEvents{id};
             processingEvents{id} = e;
             # Use submitWorker() to ensure each worker closure gets its own copy of the
             # parameters; closures created in a loop capture shared variable references,
             # so direct threadPool.submit() with a closure here would cause all workers
             # to see the same (last) value of the loop variable
-            submitWorker(e.id, e.appender, e.events);
+            submitWorker(e.id, e.appender, e.events, end);
         }
     }
 

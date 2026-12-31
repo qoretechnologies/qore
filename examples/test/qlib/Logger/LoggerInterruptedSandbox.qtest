@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerInterruptedSandboxTest
+
+#! An appender that keeps what it processes
+class KeepingAppender inherits LoggerAppender {
+    public {
+        Queue processed();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            processed.push(params);
+        }
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+#! Log events that a thread pool processes for sandboxed code that is interrupted
+class LoggerInterruptedSandboxTest inherits QUnit::Test {
+    constructor() : Test("LoggerInterruptedSandboxTest", "1.0") {
+        addTestCase("the events of an appender go on after a refused task", \refusedTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        ThreadPool tp(1);
+        LoggerAppenderQueueThreadPool queue(tp);
+        # stops the pool
+        on_exit delete queue;
+        KeepingAppender appender();
+        appender.setQueue(queue);
+        appender.open();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        # the events of the start
+        queue.process();
+        waitForPool(tp);
+        queue.process();
+        assertEq(0, queue.size());
+
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("nothing sub run(code c) { c(); }", "sandboxed");
+
+        # the task is made after the interrupt, by code of the host that ends its work also then: the pool refuses it
+        logger.info("refused");
+        try {
+            p.callFunction("run", sub () {
+                sm.requestInterrupt();
+                defer_thread_cancel(sub () { queue.process(); });
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the interrupt is raised if the call reaches a cancellation point before its end
+            assertEq("PROGRAM-INTERRUPTED", ex.err);
+        }
+        waitForPool(tp);
+        sm.clearInterrupt();
+        assertEq(0, appender.processed.size(), "the task was refused");
+        assertEq(1, queue.size(), "its end is not known to the queue yet");
+
+        logger.info("next");
+        queue.process();
+        assertEq("next", appender.processed.get(30s));
+        waitForPool(tp);
+        queue.process();
+        assertEq(0, queue.size());
+    }
+
+    #! waits until the only thread of the pool has run all tasks before
+    private waitForPool(ThreadPool tp) {
+        Counter next(1);
+        tp.submit(sub () { next.dec(); });
+        assertEq(0, next.waitForZero(30s));
+    }
+}
