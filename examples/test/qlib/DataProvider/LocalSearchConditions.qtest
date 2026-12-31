@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Compares searches, updates and deletes with the same condition for the providers whose searches compare values in
-# memory with the operators, while their updates and deletes use DataProviderCondition
+# memory with DataProviderSearchCondition or the operators, while their updates and deletes use DataProviderCondition
 
 %modern
 
@@ -59,6 +59,7 @@ class StandInHandler inherits AbstractHttpRequestHandler {
                     {"name": "Person", "displayName": "Person", "personOrGroup": {}},
                     {"name": "Count", "displayName": "Count", "number": {}},
                     {"name": "DueDate", "displayName": "Due Date", "dateTime": {}},
+                    {"name": "Done", "displayName": "Done", "boolean": {}},
                 ),
             };
         } else if (path =~ /\/items$/) {
@@ -109,8 +110,10 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
     }
 
     constructor() : Test("LocalSearchConditions", "1.0", \ARGV) {
-        addTestCase("SharePoint: number and date columns", \sharePointTest());
+        addTestCase("SharePoint: number, date and boolean columns", \sharePointTest());
         addTestCase("SharePoint: a text column that accepts numbers", \sharePointTextTest());
+        addTestCase("SharePoint: expressions", \sharePointExpressionTest());
+        addTestCase("SharePoint: limit and offset", \sharePointLimitTest());
         addTestCase("Smartsheet: number and date fields", \smartSheetTest());
         addTestCase("Smartsheet: a text column that accepts numbers", \smartSheetTextTest());
         addTestCase("Smartsheet: template references", \smartSheetReferenceTest());
@@ -170,37 +173,118 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         assertEq(expected, result);
     }
 
-    #! Where the numbers differ, the search compares the text of the record, and the update reads it as the field's type
+    #! A search reads the text of a record as the field's type, as an update and a delete do
     sharePointTest() {
 %ifdef NoJson
         testSkip("no json module");
 %endif
         SharePointRecordTableDataProvider p = getSharePoint();
+        const string Refused = "WHERE-ERROR/WHERE-ERROR";
         # an operator is compared in memory
         checkRows((
-            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "0/1/1"},
-            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "1/0/0"},
-            {"label": "0.30 in 0.3", "v": "0.30", "c": dp_op_in("0.3", "7"), "counts": "0/1/1"},
-            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "1/0/0"},
-            {"label": "10 > 9", "v": "10", "c": dp_op_gt("9"), "counts": "0/1/1"},
-            {"label": "10 between 9 and 11", "v": "10", "c": dp_op_between("9", "11"), "counts": "0/1/1"},
+            {"label": "0.30 == 0.3", "v": "0.30", "c": dp_op_eq("0.3"), "counts": "1/1/1"},
+            {"label": "0.30 != 0.3", "v": "0.30", "c": dp_op_ne("0.3"), "counts": "0/0/0"},
+            {"label": "0.30 in 0.3", "v": "0.30", "c": dp_op_in("0.3", "7"), "counts": "1/1/1"},
+            {"label": "10 < 9", "v": "10", "c": dp_op_lt("9"), "counts": "0/0/0"},
+            {"label": "10 > 9", "v": "10", "c": dp_op_gt("9"), "counts": "1/1/1"},
+            {"label": "10 between 9 and 11", "v": "10", "c": dp_op_between("9", "11"), "counts": "1/1/1"},
             {"label": "10 == 10", "v": "10", "c": dp_op_eq("10"), "counts": "1/1/1"},
             {"label": "10 == 9", "v": "10", "c": dp_op_eq("9"), "counts": "0/0/0"},
+            {"label": "10 between 9 and the number 11", "v": "10", "c": dp_op_between("9", 11), "counts": "1/1/1"},
+            {"label": "not 0.30 == 0.3", "v": "0.30", "c": dp_op_not(dp_op_eq("0.3")), "counts": "0/0/0"},
+            {"label": "not 0.30 == 7", "v": "0.30", "c": dp_op_not(dp_op_eq("7")), "counts": "1/1/1"},
+            # only the calculated number is not equal to the text, for a search as for an update
+            {"label": "0.3 == 0.1 + 0.2", "v": "0.3", "c": dp_op_eq(0.1 + 0.2), "counts": "0/0/0"},
+            {"label": "the number 10 == 10.0", "v": 10, "c": dp_op_eq("10.0"), "counts": "1/1/1"},
+            {"label": "no value == 0.3", "c": dp_op_eq("0.3"), "counts": "0/0/0"},
+            {"label": "no value != 0.3", "c": dp_op_ne("0.3"), "counts": "0/0/0"},
+            # a search compares text that is no number as text; an update or a delete is refused
+            {"label": "abc == 0.3", "v": "abc", "c": dp_op_eq("0.3"), "counts": "0/" + Refused},
+            {"label": "abc != 0.3", "v": "abc", "c": dp_op_ne("0.3"), "counts": "1/" + Refused},
         ), string sub (hash<auto> i) {
             handler.item = {"Count": i.v};
             return getCounts(p, {"Title": "x"}, {"Count": i.c});
         });
         const string Due = "2026-01-15T10:00:00Z";
         checkRows((
-            {"label": "a date", "c": 2026-01-15T10:00:00Z, "counts": "0/1/1"},
+            {"label": "a date", "c": 2026-01-15T10:00:00Z, "counts": "1/1/1"},
             {"label": "== the same text", "c": dp_op_eq(Due), "counts": "1/1/1"},
             {"label": "== the same time as other text", "c": dp_op_eq("2026-01-15T11:00:00+01:00"),
-                "counts": "0/1/1"},
+                "counts": "1/1/1"},
             {"label": "== another date", "c": dp_op_eq(2026-01-16T10:00:00Z), "counts": "0/0/0"},
+            {"label": "!= the same time", "c": dp_op_ne(2026-01-15T10:00:00Z), "counts": "0/0/0"},
+            {"label": "< an earlier time that is a greater text", "c": dp_op_lt("2026-01-15T10:30:00+01:00"),
+                "counts": "0/0/0"},
+            {"label": "> an earlier time that is a greater text", "c": dp_op_gt("2026-01-15T10:30:00+01:00"),
+                "counts": "1/1/1"},
+            {"label": "in", "c": dp_op_in("2026-01-14", "2026-01-15T11:00:00+01:00"), "counts": "1/1/1"},
+            {"label": "text that is no date", "v": "soon", "c": dp_op_eq(2026-01-15T10:00:00Z),
+                "counts": "0/" + Refused},
+            {"label": "text that is no date, order", "v": "soon", "c": dp_op_gt(2026-01-15T10:00:00Z),
+                "counts": "0/" + Refused},
         ), string sub (hash<auto> i) {
-            handler.item = {"DueDate": Due};
+            handler.item = {"DueDate": i.v ?? Due};
             return getCounts(p, {"Title": "x"}, {"DueDate": i.c});
         });
+        checkRows((
+            {"label": "text true == True", "v": "true", "c": dp_op_eq(True), "counts": "1/1/1"},
+            {"label": "text true != True", "v": "true", "c": dp_op_ne(True), "counts": "0/0/0"},
+            {"label": "text false == True", "v": "false", "c": dp_op_eq(True), "counts": "0/0/0"},
+            {"label": "1 == True", "v": 1, "c": dp_op_eq(True), "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Done": i.v};
+            return getCounts(p, {"Title": "x"}, {"Done": i.c});
+        });
+    }
+
+    #! The parts of an expression are read by the type of the field that each of them has
+    sharePointExpressionTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        code expr = hash<DataProviderExpression> sub (string op, list<auto> args) {
+            return <DataProviderExpression>{"exp": op, "args": args};
+        };
+        hash<DataProviderFieldReference> count = <DataProviderFieldReference>{"field": "Count"};
+        hash<DataProviderFieldReference> person = <DataProviderFieldReference>{"field": "Person"};
+        hash<DataProviderFieldReference> due = <DataProviderFieldReference>{"field": "DueDate"};
+        checkRows((
+            {"label": "==", "c": expr("==", (count, "0.3")), "counts": "1/1/1"},
+            {"label": "== with a text column", "c": expr("==", (person, "0.3")), "counts": "0/0/0"},
+            # the same text beside a number column and beside a text column
+            {"label": "both columns", "c": expr("&&", (expr("==", (count, "0.3")), expr("==", (person, "0.3")))),
+                "counts": "0/0/0"},
+            {"label": "one of both", "c": expr("||", (expr("==", (person, "0.3")), expr("==", (count, "0.3")))),
+                "counts": "1/1/1"},
+            {"label": "not", "c": expr("!", (expr("==", (count, "0.3")),)), "counts": "0/0/0"},
+            {"label": "in", "c": expr("in", (count, ("7", "0.3"))), "counts": "1/1/1"},
+            {"label": "notIn", "c": expr("notIn", (count, ("7", "0.3"))), "counts": "0/0/0"},
+            {"label": "between", "c": expr("between", (count, "0.2", "0.4")), "counts": "1/1/1"},
+            {"label": "a date in two comparisons",
+                "c": expr("&&", (expr(">=", (due, 2026-01-15T00:00:00Z)), expr("<", (due, 2026-01-16T00:00:00Z)))),
+                "counts": "1/1/1"},
+        ), string sub (hash<auto> i) {
+            handler.item = {"Count": "0.30", "Person": "0.30", "DueDate": "2026-01-15T10:00:00Z"};
+            return getCounts(p, {"Title": "x"}, i.c);
+        });
+    }
+
+    #! The limit and the offset of a search count the items that fit
+    sharePointLimitTest() {
+%ifdef NoJson
+        testSkip("no json module");
+%endif
+        SharePointRecordTableDataProvider p = getSharePoint();
+        handler.item = {"Count": "0.30"};
+        *hash<auto> cond = {"Count": dp_op_eq("0.3")};
+        assertEq(1, (map $1, p.searchRecords(cond, {"limit": 1})).size());
+        assertEq(0, (map $1, p.searchRecords(cond, {"limit": 0})).size());
+        assertEq(0, (map $1, p.searchRecords(cond, {"limit": 1, "offset": 1})).size());
+        # the record is returned as the service sent it
+        list<hash<auto>> records = map $1, p.searchRecords(cond);
+        assertEq("0.30", records[0].Count);
+        assertEq(("id", "createdDateTime", "lastModifiedDateTime", "webUrl", "Count"), keys records[0]);
     }
 
     sharePointTextTest() {
@@ -225,11 +309,12 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
 %endif
         SmartSheetSheetDataProvider p = getSmartSheet();
         checkRows((
-            {"label": "parentId 10.0, 10", "row": {"parentId": "10.0"}, "c": {"parentId": "10"}, "counts": "0/1/1"},
+            {"label": "parentId 10.0, 10", "row": {"parentId": "10.0"}, "c": {"parentId": "10"}, "counts": "1/1/1"},
             {"label": "parentId 10, 10.0", "row": {"parentId": "10"}, "c": {"parentId": "10.0"}, "counts": "1/1/1"},
             {"label": "parentId 10, 9", "row": {"parentId": "10"}, "c": {"parentId": "9"}, "counts": "0/0/0"},
-            {"label": "a date as text", "row": {}, "c": {"Due": "2026-01-15"}, "counts": "0/1/1"},
-            {"label": "a date", "row": {}, "c": {"Due": 2026-01-15}, "counts": "0/1/1"},
+            {"label": "a date as text", "row": {}, "c": {"Due": "2026-01-15"}, "counts": "1/1/1"},
+            {"label": "a date", "row": {}, "c": {"Due": 2026-01-15}, "counts": "1/1/1"},
+            {"label": "another date", "row": {}, "c": {"Due": 2026-01-16}, "counts": "0/0/0"},
         ), string sub (hash<auto> i) {
             handler.row = i.row;
             handler.cells = {"1001": "Alpha", "1003": "2026-01-15"};
@@ -244,7 +329,7 @@ public class LocalSearchConditionsTest inherits QUnit::Test {
         SmartSheetSheetDataProvider p = getSmartSheet();
         handler.row = {};
         checkRows((
-            {"label": "5, text 5.0", "v": 5, "c": "5.0", "counts": "0/1/1"},
+            {"label": "5, text 5.0", "v": 5, "c": "5.0", "counts": "1/1/1"},
             {"label": "5, 5", "v": 5, "c": 5, "counts": "1/1/1"},
             {"label": "text 5.0, 5", "v": "5.0", "c": 5, "counts": "0/0/0"},
             {"label": "text 5.0, text 5", "v": "5.0", "c": "5", "counts": "0/0/0"},

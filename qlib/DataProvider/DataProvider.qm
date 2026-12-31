@@ -2707,6 +2707,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       stands for: \c 5 finds \c "5.0", \c 0.3n finds \c "0.30", and a calculated number is compared by its exact value,
       also a text field in an update or a delete (see @ref dpql_number_float "Numbers and Floats")
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - added @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition" for data providers that compare
+      the condition of a search themselves: it reads text in a record as the type of the field, as an update or a
+      delete does
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
     - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
       value for \c 0, @ref False or an empty string with a missing second argument
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
