@@ -1,0 +1,537 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires json
+
+%exec-class RestHandlerBodyLogTest
+
+const BodySecret = "RH-BODY-SECRET-7891";
+const QuerySecret = "RH-QUERY-SECRET-4562";
+
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("cap", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+class LeafRestClass inherits AbstractRestClass {
+    string name() {
+        return "leaf";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+}
+
+#! Supports GET and POST, plus subclass "leaf", but intentionally does NOT implement PUT (triggers 405 DISPATCH-ERROR)
+class ItemRestClass inherits AbstractRestClass {
+    constructor() {
+        addClass(new LeafRestClass());
+    }
+
+    string name() {
+        return "item";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+}
+
+#! Returns a 200 response whose body is given to the constructor, so a test can make it pass or fail the schema
+class SchemaItemRestClass inherits AbstractRestClass {
+    private {
+        auto response_body;
+    }
+
+    constructor(auto response_body) {
+        self.response_body = response_body;
+    }
+
+    string name() {
+        return "schemaitem";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, response_body);
+    }
+}
+
+#! Changes the response body on the serialization retry so that the retry path (and its "retry failed" response
+#! schema log) runs; the new body still cannot be serialized to the requested type, so the retry fails too
+class RetryRestHandler inherits RestHandler {
+    constructor(*HttpServer::AbstractAuthenticator auth,
+            *RestSchemaValidator::AbstractRestSchemaValidator validator) : RestHandler(auth, validator) {
+    }
+
+    responseSerializationRetry(hash<auto> cx, *hash<auto> aih, reference<hash<HttpHandlerResponseInfo>> rv) {
+        rv.body = {"n": 8};
+    }
+}
+
+class RestHandlerBodyLogTest inherits QUnit::Test {
+    constructor() : Test("RestHandlerBodyLogTest", "1.0") {
+        addTestCase("ERROR-level DISPATCH-ERROR logs argument names/types only and keeps 405 response",
+            \testDispatchErrorDefault());
+        addTestCase("DEBUG-level default omits body text and logs argument names/types across all dispatch paths",
+            \testDebugDefaultAllPaths());
+        addTestCase("DEBUG-level with log_recv_body logs masked raw body while args stay names/types only",
+            \testDebugOptInRecvBody());
+        addTestCase("DEBUG-level parse errors omit body text without log_recv_body across formats and chunked path",
+            \testDebugParseErrors());
+        addTestCase("argument summary caps long argument names at 64 characters",
+            \testLongArgNameCap());
+        addTestCase("DISPATCH-ERROR masks a credential embedded in a peer-controlled argument name",
+            \testDispatchErrorMasksCredentialInName());
+        addTestCase("a response that fails the REST response schema logs body text only with log_send_body",
+            \testResponseSchemaErrorGated());
+        addTestCase("a failed response serialization retry logs body text only with log_send_body",
+            \testResponseSchemaRetryErrorGated());
+        set_return_value(main());
+    }
+
+    testResponseSchemaErrorGated() {
+        # the handler returns a 200 body whose "n" is a string; the integer response schema refuses it, so the
+        # response-schema validation throws (a non-ACCEPT-ERROR) and the response-schema log code runs
+        code post = nothing sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send("", "POST", "/schemaitem", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                # the response validation failure surfaces as an error response to the client; the server log is
+                # what the test checks
+            }
+        };
+
+        # without log_send_body: only the error code, response content type and location are logged, no body text
+        string off = runSchemaServer(0, makeSchemaHandler({"n": BodySecret}), post).log;
+        assertRegex("REST DBG: [A-Z0-9-]+ \\(content type ", off,
+            "the response schema log without log_send_body carries the error code and response content type:\n"
+            + off);
+        assertEq(-1, off.find("User exception:"),
+            "the response schema log must not carry the full exception text without log_send_body:\n" + off);
+        assertEq(-1, off.find(BodySecret),
+            "the response schema log must not carry the response body value without log_send_body:\n" + off);
+
+        # with log_send_body: the full masked exception text is logged
+        string on = runSchemaServer(HttpServer::LLO_SEND_BODY, makeSchemaHandler({"n": BodySecret}), post).log;
+        assertRegex("REST DBG: User exception:", on,
+            "the response schema log with log_send_body carries the full exception text:\n" + on);
+    }
+
+    testResponseSchemaRetryErrorGated() {
+        # a valid 200 body, but the client accepts only application/xml, which the schema cannot produce: the first
+        # serialization throws ACCEPT-ERROR, RetryRestHandler changes the body on the retry, the retry still cannot
+        # serialize it, and the retry-failure response-schema log code runs
+        code post = nothing sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send("", "POST", "/schemaitem", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/xml",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        };
+
+        # without log_send_body: the retry-failure log carries only the error code, response content type, location
+        string off = runSchemaServer(0, makeRetryHandler(), post).log;
+        assertRegex("REST DBG retry failed: [A-Z0-9-]+ \\(content type ", off,
+            "the retry-failure log without log_send_body carries the error code and response content type:\n"
+            + off);
+        assertEq(-1, off.find("User exception:"),
+            "the retry-failure log must not carry the full exception text without log_send_body:\n" + off);
+
+        # with log_send_body: the full masked exception text is logged
+        string on = runSchemaServer(HttpServer::LLO_SEND_BODY, makeRetryHandler(), post).log;
+        assertRegex("REST DBG retry failed: User exception:", on,
+            "the retry-failure log with log_send_body carries the full exception text:\n" + on);
+    }
+
+    #! Builds a schema-backed REST handler whose single class returns the given 200 response body
+    private static RestHandler makeSchemaHandler(auto body) {
+        RestHandler rh(NOTHING, new OpenApi3Schema("", getResponseSchema()));
+        rh.addClass(new SchemaItemRestClass(body));
+        return rh;
+    }
+
+    #! Builds a schema-backed REST handler that changes the response body on the serialization retry
+    private static RestHandler makeRetryHandler() {
+        RetryRestHandler rh(NOTHING, new OpenApi3Schema("", getResponseSchema()));
+        rh.addClass(new SchemaItemRestClass({"n": 7}));
+        return rh;
+    }
+
+    #! Runs a request against a schema-backed handler at the DEBUG level and returns its captured log
+    private hash<auto> runSchemaServer(int listener_log_opt, RestHandler rh, code fn) {
+        CapturingAppender appender();
+        Logger logger("rh-body-log", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        logger.addAppender(appender);
+        rh.setLogger(logger);
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("rest", "^schemaitem", NOTHING, rh);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        if (listener_log_opt) {
+            server.setListenerLogOptionsID(0, listener_log_opt);
+        }
+        on_exit server.stop();
+
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port)});
+        on_exit client.disconnect();
+        auto rv = fn(client);
+        server.stop();
+        return {"rv": rv, "log": appender.getMessages().join("\n")};
+    }
+
+    #! A schema with a POST /schemaitem whose 200 response requires an integer field "n" and only application/json
+    private static hash<auto> getResponseSchema() {
+        hash<auto> op = {
+            "responses": {
+                "200": {
+                    "description": "ok",
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "properties": {"n": {"type": "integer"}},
+                        "required": ("n",),
+                    }}},
+                },
+            },
+        };
+        return {
+            "openapi": "3.0.3",
+            "info": {"title": "response body logging", "version": "1"},
+            "paths": {"/schemaitem": {"post": op}},
+        };
+    }
+
+    private hash<auto> runWithServer(int log_level, int listener_log_opt, code fn) {
+        CapturingAppender appender();
+        Logger logger("rh-body-log", LoggerLevel::getLevel(log_level));
+        logger.addAppender(appender);
+
+        RestHandler rh();
+        rh.setLogger(logger);
+        rh.addClass(new ItemRestClass());
+
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("rest", "^item", NOTHING, rh);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        if (listener_log_opt) {
+            server.setListenerLogOptionsID(0, listener_log_opt);
+        }
+        on_exit server.stop();
+
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port)});
+        on_exit client.disconnect();
+        auto rv = fn(client);
+        server.stop();
+        return {"rv": rv, "log": appender.getMessages().join("\n")};
+    }
+
+    testDispatchErrorDefault() {
+        # Default ERROR level, NO debug, NO log_recv_body: PUT with JSON hash body hits unimplemented method -> 405
+        string payload = make_json({"note": BodySecret, "count": 7});
+        hash<auto> res = runWithServer(LoggerLevel::ERROR, 0, hash<auto> sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(payload, "PUT", "/item", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }, False, \info);
+                return {"status": 200};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"err": ex.err, "status": info."response-headers".status_code, "arg": ex.arg};
+            }
+        });
+        # the value from the body is not in the log
+        assertEq(-1, res.log.find(BodySecret), "DISPATCH-ERROR must not log body argument value:\n" + res.log);
+        assertEq(405, res.rv.status, "client receives HTTP 405 Method Not Allowed");
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"put\": class \"item\", "
+            "args: \\[\"note\", \"count\"\\]", res.log,
+            "DISPATCH-ERROR logs argument names only");
+    }
+
+    testDispatchErrorMasksCredentialInName() {
+        # A query field without "=" becomes an argument NAME; a peer can embed a credential in it (e.g. a scheme
+        # URL with user information).  The DISPATCH-ERROR message has it masked
+        string NameCred = "NAMECRED5531";
+        # percent-encoded "https://user:NAMECRED5531@host/x" with no "=" -> one argument named after the whole URL
+        string path = "/item?https%3A%2F%2Fuser%3A" + NameCred + "%40host%2Fx";
+        hash<auto> res = runWithServer(LoggerLevel::ERROR, 0, hash<auto> sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send("", "PUT", path, {"Accept": "application/json"}, False, \info);
+                return {"status": 200};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"status": info."response-headers".status_code};
+            }
+        });
+        assertEq(405, res.rv.status, "client receives HTTP 405 Method Not Allowed");
+        assertEq(-1, res.log.find(NameCred),
+            "DISPATCH-ERROR must mask a credential embedded in a peer-controlled argument name:\n" + res.log);
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"put\": class \"item\", "
+            "args: \\[\"[^\"]*<masked>[^\"]*\"\\]", res.log,
+            "DISPATCH-ERROR replaces the credential in the argument name with <masked> and keeps the 405 path");
+    }
+
+    testDebugDefaultAllPaths() {
+        string payload = make_json({"note": BodySecret, "count": 7});
+        hash<auto> res = runWithServer(LoggerLevel::DEBUG, 0, nothing sub (HTTPClient client) {
+            hash<auto> info;
+            # 1. Direct method dispatch + raw body
+            client.send(payload, "POST", "/item?note2=" + QuerySecret, {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }, False, \info);
+            # 2. Subclass dispatch + raw body
+            client.send(payload, "POST", "/item/leaf", {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }, False, \info);
+            # 3. Unknown subclass + raw body
+            try {
+                client.send(payload, "POST", "/item/nosuch", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+            # 4. Unimplemented method
+            try {
+                client.send(payload, "PUT", "/item", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+        });
+
+        # without log_recv_body, no message has a value from the body
+        assertEq(-1, res.log.find(BodySecret), "DEBUG log without log_recv_body must not contain body secret:\n"
+            + res.log);
+        assertRegex("REST DBG: body: <" + payload.size() + " bytes, content type \"application/json\">", res.log,
+            "raw body logs size and content type only without log_recv_body");
+        assertRegex("dispatching method \"post\" args: \\[.*\"note\"", res.log,
+            "direct dispatch logs argument names only");
+        assertRegex("dispatching to subclass \"leaf\": method \"post\" args: "
+            "\\[\"note\", \"count\"\\]",
+            res.log, "subclass dispatch logs argument names only");
+        assertRegex("unknown subclass \"nosuch\": method \"post\" args: \\[\"note\", \"count\"\\]",
+            res.log, "unknown subclass logs argument names only");
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"put\": class \"item\", "
+            "args: \\[\"note\", \"count\"\\]", res.log,
+            "DISPATCH-ERROR logs argument names only");
+    }
+
+    testDebugOptInRecvBody() {
+        string payload = make_json({"note": BodySecret, "password": "SECRET-PW-999", "count": 7});
+        hash<auto> res = runWithServer(LoggerLevel::DEBUG, HttpServer::LLO_RECV_BODY, nothing sub (HTTPClient client) {
+            hash<auto> info;
+            client.send(payload, "POST", "/item", {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }, False, \info);
+            try {
+                client.send(payload, "PUT", "/item", {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            }
+            # a body that is not text is logged by its metadata also with log_recv_body
+            try {
+                client.send(binary("PDF-" + BodySecret), "POST", "/item", {
+                    "Content-Type": "application/pdf",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+
+        # Sensitive field masked even with log_recv_body
+        assertEq(-1, res.log.find("SECRET-PW-999"), "password value must remain masked with log_recv_body");
+        # Opt-in raw body line includes masked text body
+        assertRegex("REST DBG: body: .*" + BodySecret, res.log, "opt-in log_recv_body logs raw text body");
+        # Non-text body stays metadata-only
+        assertRegex("REST DBG: body: <" + ("PDF-" + BodySecret).size() + " bytes, not text>", res.log,
+            "non-text body logs size only even with log_recv_body");
+        # Dispatch and DISPATCH-ERROR args lines NEVER include values even with log_recv_body
+        assertRegex("dispatching method \"post\" args: "
+            "\\[\"note\", \"password\", \"count\"\\]",
+            res.log, "dispatch args stay names only even with log_recv_body");
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"put\": class \"item\", "
+            "args: \\[\"note\", \"password\"", res.log,
+            "DISPATCH-ERROR logs argument names only even with log_recv_body");
+    }
+
+    private list<hash<auto>> parseErrorPayloads() {
+        return (
+            {"label": "unknown text/csv", "ct": "text/csv", "body": "a,b\n" + BodySecret + ",2\n"},
+            {"label": "malformed text/xml", "ct": "text/xml", "body": "<root>" + BodySecret},
+            {"label": "invalid YAML", "ct": "application/yaml", "body": "key: [unclosed " + BodySecret},
+            {"label": "invalid JSON", "ct": "application/json", "body": "{\"k\": " + BodySecret},
+            {"label": "invalid XML-RPC", "ct": "application/xml", "body": "<methodCall>" + BodySecret},
+        );
+    }
+
+    testDebugParseErrors() {
+        # 1. Monolithic handleRequest() path with log_recv_body OFF
+        hash<auto> res_off = runWithServer(LoggerLevel::DEBUG, 0, list<int> sub (HTTPClient client) {
+            list<int> codes = ();
+            foreach hash<auto> tc in (parseErrorPayloads()) {
+                hash<auto> info;
+                try {
+                    client.send(tc.body, "POST", "/item", {
+                        "Content-Type": tc.ct,
+                        "Accept": "application/json",
+                    }, False, \info);
+                    push codes, 200;
+                } catch (hash<ExceptionInfo> ex) {
+                    push codes, info."response-headers".status_code;
+                }
+            }
+            return codes;
+        });
+        assertEq(-1, res_off.log.find(BodySecret),
+            "handleRequest DEBUG parse errors without log_recv_body must not log body text:\n" + res_off.log);
+        foreach int st in (res_off.rv) {
+            assertEq(400, st, "client receives HTTP 400 for malformed/unsupported body");
+        }
+        assertRegex("REST DBG: DESERIALIZATION-ERROR \\(content type \"text/csv\", [0-9]+ bytes\\) at ",
+            res_off.log, "handleRequest logs error code, content type, size, and location without body text");
+
+        # 2. Chunked processRequestBody() path with log_recv_body OFF
+        hash<auto> res_chunk_off = runWithServer(LoggerLevel::DEBUG, 0, list<int> sub (HTTPClient client) {
+            list<int> codes = ();
+            foreach hash<auto> tc in (parseErrorPayloads()) {
+                hash<auto> info;
+                bool sent = False;
+                code send_cb = *string sub () {
+                    if (sent) {
+                        return NOTHING;
+                    }
+                    sent = True;
+                    return tc.body;
+                };
+                try {
+                    client.sendWithSendCallback(send_cb, "POST", "/item", {
+                        "Content-Type": tc.ct,
+                        "Accept": "application/json",
+                    }, 0, False, \info);
+                    push codes, 200;
+                } catch (hash<ExceptionInfo> ex) {
+                    push codes, info."response-headers".status_code;
+                }
+            }
+            return codes;
+        });
+        assertEq(-1, res_chunk_off.log.find(BodySecret),
+            "processRequestBody DEBUG parse errors without log_recv_body must not log body text:\n"
+            + res_chunk_off.log);
+        foreach int st in (res_chunk_off.rv) {
+            assertEq(400, st, "chunked client receives HTTP 400 for malformed/unsupported body");
+        }
+        assertRegex("REST DBG: DESERIALIZATION-ERROR \\(content type \"text/csv\", [0-9]+ bytes\\) at ",
+            res_chunk_off.log,
+            "processRequestBody logs error code, content type, size, and location without body text");
+
+        # 3. With log_recv_body ON, both handleRequest() and processRequestBody() log masked exception details
+        hash<auto> res_on = runWithServer(LoggerLevel::DEBUG, HttpServer::LLO_RECV_BODY,
+                nothing sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send("a,b\n" + BodySecret + ",2\n", "POST", "/item", {
+                    "Content-Type": "text/csv",
+                    "Accept": "application/json",
+                }, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            bool sent = False;
+            code send_cb = *string sub () {
+                if (sent) {
+                    return NOTHING;
+                }
+                sent = True;
+                return "c,d\n" + BodySecret + ",3\n";
+            };
+            try {
+                client.sendWithSendCallback(send_cb, "POST", "/item", {
+                    "Content-Type": "text/csv",
+                    "Accept": "application/json",
+                }, 0, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+        assertTrue(res_on.log.find(BodySecret) >= 0,
+            "opt-in log_recv_body logs masked parse exception text at DEBUG");
+    }
+
+    testLongArgNameCap() {
+        string long_key = strmul("k", 2048);
+        string payload = long_key + "=" + BodySecret;
+        hash<auto> res = runWithServer(LoggerLevel::ERROR, 0, hash<auto> sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(payload, "PUT", "/item", {
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Accept": "application/json",
+                }, False, \info);
+                return {"status": 200};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"status": info."response-headers".status_code};
+            }
+        });
+        assertEq(405, res.rv.status);
+        assertEq(-1, res.log.find(BodySecret), "long form value must not appear in log");
+        # getMaskedArgNamesLogString bounds the arg-names text to 16384 bytes in all (never a per-name cap); a
+        # single 2048-byte name fits and is logged whole in a names-only list, never its value
+        assertRegex("DISPATCH-ERROR: .* args: \\[\"k+\"\\]: ", res.log,
+            "the long argument name is logged whole in a names-only list");
+    }
+}

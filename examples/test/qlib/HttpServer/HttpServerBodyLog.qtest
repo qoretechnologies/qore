@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 TLS listeners and sockets
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3/QUIC TLS listeners and client connections
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -23,8 +23,8 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    Verifies that the errors of an HTTP chunk size give its length, in the log of an HttpServer and for the client of a
-    Socket.
+    Verifies that HttpServer logs only the size and content metadata of a request or response body unless
+    LLO_RECV_BODY / LLO_SEND_BODY is enabled, across HTTP/1.1, HTTP/2, HTTP/3, and error paths.
 */
 
 %modern
@@ -36,6 +36,7 @@
 %requires Mime
 %requires HttpServerUtil
 %requires HttpServer
+%requires HttpClientIo
 %requires ../../TestCertificates.qm
 
 %exec-class HttpServerBodyLogTest
@@ -124,11 +125,29 @@ class HttpServerBodyLogTest inherits QUnit::Test {
     }
 
     constructor() : Test("HttpServerBodyLogTest", "1.0", \ARGV) {
+        addTestCase("HTTP/1.1 default logging omits request, response, and error body text", \testDefaultH1());
+        addTestCase("HTTP/2 default logging omits request, response, and error body text", \testDefaultH2());
+        addTestCase("HTTP/3 default logging omits request, response, and error body text", \testDefaultH3());
+        addTestCase("log_recv_body and log_send_body opt-in keeps text logging and guards non-text", \testOptIn());
+        addTestCase("logResponseError omits body without log_send_body and guards non-text with it",
+            \testLogResponseError());
         addTestCase("invalid HTTP chunk size omits raw line text in HttpServer log and Socket client",
             \testInvalidChunkSizeOmitsText());
         addTestCase("oversized HTTP chunk size omits raw hex digits in HttpServer log and Socket client",
             \testOversizedChunkSizeOmitsText());
         set_return_value(main());
+    }
+
+    private testDefaultH1() {
+        runDefaultProtocol("h1", "HTTP/1.1");
+    }
+
+    private testDefaultH2() {
+        runDefaultProtocol("h2", "HTTP/2");
+    }
+
+    private testDefaultH3() {
+        runDefaultProtocol("h3", "HTTP/3");
     }
 
     private hash<auto> startServer(string protocol, *int log_opts) {
@@ -177,6 +196,182 @@ class HttpServerBodyLogTest inherits QUnit::Test {
             "port": linfo.port,
             "lid": linfo.id,
         };
+    }
+
+    private runDefaultProtocol(string protocol, string http_ver) {
+        hash<auto> sh = startServer(protocol);
+        on_exit sh.server.stop();
+
+        string req_text = ReqSecret + " text request payload";
+        string req_json = "{\"secret\":\"" + ReqSecret + "\"}";
+
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": protocol,
+                "accept_all_certs": True,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", sh.port);
+
+            # 1. 200 OK text/plain request and response
+            hash<auto> resp;
+            try {
+                resp = mgr.request(url, "POST", "/ok", {"Content-Type": MimeTypeText}, req_text);
+            } catch (hash<ExceptionInfo> ex) {
+                if (protocol == "h3" && ex.err == "HTTP-CLIENT-CONSTRUCTOR-ERROR" && ex.desc =~ /HTTP\/3/) {
+                    testSkip("HTTP/3 not compiled in");
+                }
+                rethrow;
+            }
+            assertEq(200, resp.status_code, protocol + ": /ok status");
+            assertEq(protocol, resp.protocol, protocol + ": negotiated protocol");
+            assertEq(req_text, sh.handler.received_bodies.get(5s), protocol + ": handler received full text body");
+            assertTrue(resp.body.find(RespSecret) == 0, protocol + ": client received full text response body");
+
+            # 2. 200 OK application/json with lowercase response content-type
+            resp = mgr.request(url, "POST", "/json", {"Content-Type": MimeTypeJson}, req_json);
+            assertEq(200, resp.status_code, protocol + ": /json status");
+            assertEq(req_json, sh.handler.received_bodies.get(5s), protocol + ": handler received full json body");
+            assertTrue(resp.body.find(RespSecret) >= 0, protocol + ": client received full json response body");
+
+            # 3. 400 and 500 error responses with secret at start of request and response bodies
+            resp = mgr.request(url, "POST", "/err400", {"Content-Type": MimeTypeText}, req_text);
+            assertEq(400, resp.status_code, protocol + ": /err400 status");
+            assertEq(req_text, sh.handler.received_bodies.get(5s), protocol + ": /err400 received body");
+            assertTrue(resp.body.find(RespSecret) == 0, protocol + ": /err400 response body");
+
+            resp = mgr.request(url, "POST", "/err500", {"Content-Type": MimeTypeText}, req_text);
+            assertEq(500, resp.status_code, protocol + ": /err500 status");
+            assertEq(req_text, sh.handler.received_bodies.get(5s), protocol + ": /err500 received body");
+            assertTrue(resp.body.find(RespSecret) == 0, protocol + ": /err500 response body");
+
+            # 4. 501 no-handler error with secret at start of request body
+            resp = mgr.request(url, "POST", "/no-such-handler", {"Content-Type": MimeTypeText}, req_text);
+            assertEq(501, resp.status_code, protocol + ": 501 status");
+        }
+
+        sh.server.stop();
+        list<string> messages = sh.appender.getMessages();
+        string full_log = messages.join("\n");
+
+        # the texts of the bodies are not in the log
+        assertEq(-1, full_log.find(ReqSecret), protocol + ": request secret must not appear in log:\n" + full_log);
+        assertEq(-1, full_log.find(RespSecret), protocol + ": response secret must not appear in log:\n" + full_log);
+        assertEq(-1, full_log.find("RECV BODY:"), protocol + ": RECV BODY must not appear without log_recv_body");
+        assertEq(-1, full_log.find("SEND BODY:"), protocol + ": SEND BODY must not appear without log_send_body");
+
+        # Metadata assertions: request body size + content type and response size + CT were logged
+        assertRegex(sprintf("POST /ok %s body \\(%db\\): content type \"text/plain\"", http_ver, req_text.size()),
+            full_log, protocol + ": text request body logs size and content type");
+        assertRegex(sprintf("POST /json %s body \\(%db\\): content type \"application/json\"", http_ver,
+            req_json.size()), full_log, protocol + ": json request body logs size and content type");
+        assertRegex(sprintf("POST /no-such-handler %s body \\(%db\\): content type \"text/plain\"", http_ver,
+            req_text.size()), full_log, protocol + ": 501 request body logs size and content type");
+        assertRegex(sprintf("%s 200 OK handler: \"ok\" size: %d CT: \"text/plain(;charset=[^\"]+)?\"", http_ver,
+            (RespSecret + " ok-payload").size()), full_log, protocol + ": 200 text response logs size and CT");
+        assertRegex(sprintf("%s 200 OK handler: \"json\" size: %d CT: \"application/json(;charset=[^\"]+)?\"", http_ver,
+            ("{\"k\":\"" + RespSecret + "\"}").size()), full_log,
+            protocol + ": 200 json response logs size and lowercase CT");
+        assertRegex(sprintf("%s 400 Bad Request handler: \"err400\" size: %d CT: \"text/plain(;charset=[^\"]+)?\"", http_ver,
+            (RespSecret + " bad-request-detail").size()), full_log, protocol + ": 400 error response logs size and CT");
+        assertRegex(sprintf("%s 500 Internal Server Error handler: \"err500\" size: %d CT: \"text/plain(;charset=[^\"]+)?\"", http_ver,
+            (RespSecret + " internal-error-detail").size()), full_log,
+            protocol + ": 500 error response logs size and CT");
+    }
+
+    private testOptIn() {
+        hash<auto> sh = startServer("h1", HttpServer::LLO_RECV_BODY | HttpServer::LLO_SEND_BODY);
+        on_exit sh.server.stop();
+
+        string req_text = ReqSecret + " opt-in-body";
+        string req_pdf = ReqSecret + " pdf-payload";
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "accept_all_certs": True,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", sh.port);
+
+            hash<auto> r1 = mgr.request(url, "POST", "/ok", {"Content-Type": MimeTypeText}, req_text);
+            assertEq(200, r1.status_code);
+            assertEq(req_text, sh.handler.received_bodies.get(5s));
+
+            hash<auto> r2 = mgr.request(url, "POST", "/pdf", {"Content-Type": "application/pdf"}, req_pdf);
+            assertEq(200, r2.status_code);
+            assertEq(req_pdf, sh.handler.received_bodies.get(5s));
+        }
+
+        sh.server.stop();
+        string full_log = sh.appender.getMessages().join("\n");
+
+        # With log_recv_body and log_send_body, the text of a text body is logged
+        assertRegex("POST /ok HTTP/1\\.1 body \\(" + req_text.size() + "b\\): \x27" + ReqSecret, full_log,
+            "opt-in text request snippet logged");
+        assertRegex("RECV BODY: \"" + ReqSecret + " opt-in-body\"", full_log, "opt-in RECV BODY logged for text");
+        assertRegex("SEND BODY: \"" + RespSecret + " ok-payload\"", full_log, "opt-in SEND BODY logged for text");
+
+        # Non-text body stays metadata-only even with opt-in flags enabled
+        assertRegex("POST /pdf HTTP/1\\.1 body \\(" + req_pdf.size()
+            + "b\\): <not text: content type \"application/pdf\", content encoding null>", full_log,
+            "opt-in non-text request body logs metadata only");
+        assertRegex("RECV BODY: <" + req_pdf.size()
+            + " bytes, content type \"application/pdf(;charset=[^\"]+)?\", content encoding null>", full_log,
+            "opt-in non-text RECV BODY logs metadata only");
+        assertRegex("SEND BODY: <" + (RespSecret + " pdf-bytes").size()
+            + " bytes, content type \"application/pdf(;charset=[^\"]+)?\", content encoding null>", full_log,
+            "opt-in non-text SEND BODY logs metadata only");
+    }
+
+    private testLogResponseError() {
+        hash<auto> sh = startServer("h1");
+        on_exit sh.server.stop();
+        HttpListener l = sh.server.getListenerById(sh.lid);
+
+        hash<auto> cx = {"id": 42, "handler_name": "err-test", "header-info": {}};
+        hash<ExceptionInfo> ex = <ExceptionInfo>{
+            "file": "test.q",
+            "line": 1,
+            "err": "SOCKET-SEND-ERROR",
+            "desc": "connection reset by peer",
+        };
+        hash<auto> text_rv = {
+            "code": 500,
+            "body": RespSecret + " failed-text-send",
+            "hdr": {"content-type": MimeTypeText},
+        };
+        hash<auto> pdf_rv = {
+            "code": 500,
+            "body": RespSecret + " failed-pdf-send",
+            "hdr": {"Content-Type": "application/pdf"},
+        };
+
+        # 1. Without log_send_body: neither text nor non-text body appears
+        l.logResponseError(cx, text_rv, ex);
+        string log_off = sh.appender.getMessages().join("\n");
+        assertEq(-1, log_off.find(RespSecret), "logResponseError without log_send_body must not log body text");
+        assertEq(-1, log_off.find("FAILED TO SEND BODY:"),
+            "logResponseError without log_send_body must not log FAILED TO SEND BODY");
+        assertRegex("ERROR: cid 42: HTTP/1\\.1 500 Internal Server Error handler: \"err-test\" size: "
+            + text_rv.body.size() + " CT: \"text/plain\": Could not send response:", log_off,
+            "logResponseError without log_send_body logs size and lowercase CT");
+
+        # 2. With log_send_body: non-text body logs metadata only; text body is logged
+        int mark = sh.appender.getMessages().size();
+        l.logSendBody(True);
+        l.logResponseError(cx, pdf_rv, ex);
+        string log_pdf = sh.appender.getMessages()[mark..].join("\n");
+        assertEq(-1, log_pdf.find(RespSecret),
+            "logResponseError with log_send_body must not log non-text body text");
+        assertRegex("FAILED TO SEND BODY: <" + pdf_rv.body.size()
+            + " bytes, content type \"application/pdf(;charset=[^\"]+)?\", content encoding null>", log_pdf,
+            "logResponseError with log_send_body logs non-text body as metadata only");
+
+        mark = sh.appender.getMessages().size();
+        l.logResponseError(cx, text_rv, ex);
+        string log_text = sh.appender.getMessages()[mark..].join("\n");
+        assertRegex("FAILED TO SEND BODY: \"" + RespSecret + " failed-text-send\"", log_text,
+            "logResponseError with log_send_body logs text body");
     }
 
     private testInvalidChunkSizeOmitsText() {
