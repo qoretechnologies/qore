@@ -32,7 +32,7 @@
 %requires Util >= 1.1
 
 # requires the Qorize module
-%requires Qorize >= 0.1.1
+%requires Qorize >= 0.1.4
 
 %requires Schema
 
@@ -43,7 +43,7 @@
 %modern
 
 module SchemaReverse {
-    version = "1.5";
+    version = "1.6";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
@@ -173,6 +173,10 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_6 SchemaReverse Module v1.6
+    - the generated source code gives the original values of strings, dates and numbers (\c Qorize 0.1.4)
+    - a text of the schema that looks like a placeholder of the template is written as it is
 
     @subsection schemareverse_v1_5 SchemaReverse Module v1.5
     - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is

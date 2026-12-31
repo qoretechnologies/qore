@@ -29,7 +29,7 @@
 %modern
 
 module Qorize {
-    version = "0.1.3";
+    version = "0.1.4";
     desc = "Create Qore source code from data structures";
     author = "Petr Vanek";
     url = "http://qore.org";
@@ -37,6 +37,12 @@ module Qorize {
 }
 
 /*  Version History
+    * 2026-12-31 v 0.1.4
+      + the source code gives the original values of strings, hash keys, dates, floats, special values, lists with one
+        element and empty hashes; dates have their UTC offset
+      + the generated code changes for texts with a backslash: a program that doubled backslashes itself before the
+        call must no longer do so
+
     * 2026-12-19 v 0.1.3
       + the table of the objects already written is keyed by the engine's identity of an object
         (get_object_unique_hash()), so that an object whose class declares uniqueHash() is not written as a reference
