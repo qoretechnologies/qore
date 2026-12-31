@@ -15,6 +15,7 @@ class OpenApi3Alternatives inherits QUnit::Test {
         addTestCase("object properties", \objectTest());
         addTestCase("single and array values", \scalarTest());
         addTestCase("ambiguous and ordered alternatives", \orderTest());
+        addTestCase("an object for members of an allOf with their own types", \memberTypeTest());
         set_return_value(main());
     }
 
@@ -38,6 +39,31 @@ class OpenApi3Alternatives inherits QUnit::Test {
             obj.check(False, request, "/", "POST", "v", \value);
             assertEq(received, value);
         }
+    }
+
+    #! Each member of an "allOf" is checked with its own type, also if the types exclude each other
+    memberTypeTest() {
+        hash<auto> text = {"type": "string"};
+        hash<auto> array = {"type": "array", "items": text};
+        hash<auto> record = {"type": "object", "properties": {"k": text}};
+        foreach hash<auto> schema in (
+            {"allOf": (text,)},
+            {"type": "object", "allOf": (array,)},
+            {"allOf": (text, array)},
+            {"allOf": (record, text)},
+            {"allOf": (text, record)},
+            {"allOf": ({"allOf": (text, array)}, {"description": "text"})},
+            {"anyOf": ({"allOf": (text, array)}, {"type": "integer"})},
+        ) {
+            SchemaObject obj = load({"v": schema}).components.schemas.v;
+            foreach bool send in (True, False) {
+                auto value = {"k": "abc"};
+                assertThrows("SCHEMA-VALIDATION-ERROR", \obj.check(), (send, True, "/", "POST", "v", \value),
+                    sprintf("%y, send: %y", schema, send));
+            }
+        }
+        roundTrip({"allOf": (record, {"required": ("k",)})}, {"k": "abc"}, {"k": "abc"}, {"k": "abc"});
+        roundTrip({"allOf": (record, {"type": ("object", "string")})}, {"k": "abc"}, {"k": "abc"}, {"k": "abc"});
     }
 
     objectTest() {

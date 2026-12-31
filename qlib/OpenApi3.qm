@@ -602,6 +602,8 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       alternative does not declare
     - a discriminator mapping with one schema that has alternatives has a data type; building it ended with
       \c RUNTIME-CAST-ERROR
+    - <b>behaviour change</b>: an object is refused for an \c allOf with a member of another type, such as
+      \c {allOf: [text, list]}, which no value meets; it was accepted if the types of the members exclude each other
 
     @section openapi3_1_24 OpenApi3 v1.24
     - checking a value takes less work if its schema has no \c not
@@ -11092,7 +11094,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # check "allOf" schemas, if any
         foreach SchemaObject schema in (allOf) {
             NotSchemaValue::give(schema, not_value, sender);
-            schema.checkIntern(serialize, request, type, NOTHING, path, method, name, v, \value, True);
+            schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v, \value, True);
         }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
