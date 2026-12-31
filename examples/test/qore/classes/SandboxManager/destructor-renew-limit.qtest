@@ -198,6 +198,8 @@ class HostErrBase {
 class DestructorRenewLimitTest inherits QUnit::Test {
     const LimitMs = 100;
     const MaxLoadRetries = 5;
+    #! the most attempts to measure a depth between two equal baselines (see measureStable())
+    const MaxMeasurements = 20;
 
     #! Runs a short-limit row, retrying up to MaxLoadRetries times with a doubled limit ONLY when the
     #! attempt's own clock or pre-limit setup marker proves that host load exhausted the budget before
@@ -218,6 +220,25 @@ class DestructorRenewLimitTest inherits QUnit::Test {
                     label, MaxLoadRetries, limit_ms, r.reason));
             }
         }
+    }
+
+    #! Measures a recursion depth ("b2") between two equal baselines ("before", "after")
+    /** A function that is compiled in the background gets a stack frame of another size.  If this happens during a
+        measurement, the depths cannot be compared: a measurement counts only if the two baselines are equal.  Each
+        attempt calls the same functions, so that no compilation is left after some of them.
+
+        @return the last measurement; \c stable is @ref False if no attempt had two equal baselines
+    */
+    private hash<auto> measureStable(code<hash<auto>()> measure) {
+        hash<auto> m;
+        for (int attempt = 0; attempt < MaxMeasurements; ++attempt) {
+            m = measure();
+            if (m.before > 0 && m.before == m.after) {
+                return m + {"stable": True};
+            }
+            printf("REPEAT: the baseline changed during the measurement: %y\n", m);
+        }
+        return m + {"stable": False};
     }
 
     constructor() : QUnit::Test("DestructorRenewLimitTest", "1.0", \ARGV) {
@@ -3112,64 +3133,68 @@ nothing sub diveRel(int n, Queue q) {
                         pA.callFunction("resetMaxD");
                     }
 
-                    Queue q1();
-                    q1.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                    hash<auto> m = measureStable(hash<auto> sub () {
+                        pA.callFunction("resetMaxD");
+                        Queue q1();
+                        q1.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                            try {
+                                pA.callFunction("runWithHostDtor", mk);
+                            } catch (hash<ExceptionInfo> ex) {
+                            }
+                        })));
                         try {
-                            pA.callFunction("runWithHostDtor", mk);
+                            pB.callFunction("diveRel", 1, q1);
                         } catch (hash<ExceptionInfo> ex) {
                         }
-                    })));
-                    try {
-                        pB.callFunction("diveRel", 1, q1);
-                    } catch (hash<ExceptionInfo> ex) {
-                    }
-                    int baseline_d = pA.callFunction("getMaxD");
+                        int baseline_d = pA.callFunction("getMaxD");
 
-                    smA.setWallTimeLimit(5000);
-                    pA.callFunction("resetMaxD");
-                    Queue q2();
-                    q2.push(pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                        smA.setWallTimeLimit(5000);
+                        pA.callFunction("resetMaxD");
+                        Queue q2();
+                        q2.push(pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                            try {
+                                pA.callFunction("runWithHostDtor", mk);
+                            } catch (hash<ExceptionInfo> ex) {
+                            }
+                        })));
+                        smA.setWallTimeLimit(40);
                         try {
-                            pA.callFunction("runWithHostDtor", mk);
+                            pB.callFunction("diveRel", 1, q2);
                         } catch (hash<ExceptionInfo> ex) {
+                            # expected SANDBOX-TIMEOUT from ExpireA
                         }
-                    })));
-                    smA.setWallTimeLimit(40);
-                    try {
-                        pB.callFunction("diveRel", 1, q2);
-                    } catch (hash<ExceptionInfo> ex) {
-                        # expected SANDBOX-TIMEOUT from ExpireA
-                    }
-                    smA.setWallTimeLimit(5000);
-                    int b2_d = pA.callFunction("getMaxD");
+                        smA.setWallTimeLimit(5000);
+                        int b2_d = pA.callFunction("getMaxD");
 
-                    # Run a second baseline after b2 so any background JIT compilation of diveA() during b2 is reflected
-                    smA.setWallTimeLimit(5000);
-                    pA.callFunction("resetMaxD");
-                    Queue q3();
-                    q3.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                        # a second baseline after b2: it is another one if diveA() was compiled meanwhile
+                        smA.setWallTimeLimit(5000);
+                        pA.callFunction("resetMaxD");
+                        Queue q3();
+                        q3.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                            try {
+                                pA.callFunction("runWithHostDtor", mk);
+                            } catch (hash<ExceptionInfo> ex) {
+                            }
+                        })));
                         try {
-                            pA.callFunction("runWithHostDtor", mk);
+                            pB.callFunction("diveRel", 1, q3);
                         } catch (hash<ExceptionInfo> ex) {
                         }
-                    })));
-                    try {
-                        pB.callFunction("diveRel", 1, q3);
-                    } catch (hash<ExceptionInfo> ex) {
-                    }
-                    int baseline_max = max(baseline_d, pA.callFunction("getMaxD"));
-                    res.push({"ok": True, "baseline": baseline_max, "b2": b2_d});
+                        return {"before": baseline_d, "b2": b2_d, "after": pA.callFunction("getMaxD")};
+                    });
+                    res.push({"ok": True} + m);
                 } catch (hash<ExceptionInfo> ex) {
                     res.push({"ok": False, "err": ex.err, "desc": ex.desc});
                 }
             }();
-            hash<auto> r = res.get(15s);
+            hash<auto> r = res.get(60s);
             assertTrue(r.ok, sprintf("order 1 thread succeeded: %y", r));
-            assertGe(1, r.baseline, sprintf("order 1 baseline ran (baseline=%d)", r.baseline));
+            assertTrue(r.stable, sprintf("order 1: two equal baselines: %y", r));
+            assertGe(1, r.before, sprintf("order 1 baseline ran (baseline=%d)", r.before));
             assertGe(1, r.b2, sprintf("order 1 b2 ran (b2=%d)", r.b2));
-            assertLe(r.baseline, r.b2,
+            assertLe(r.before, r.b2,
                 sprintf("order 1 [b1_B][b2_A,mem_A]: B stack limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.baseline));
+                    r.b2, r.before));
         }
 
         # 8. Order 2a ([b1_A expired] [b1_B] [b2_A] with thread's own limit tighter than both A and B, else branch):
@@ -3247,84 +3272,87 @@ nothing sub diveB(int n, Queue q, bool wait_expire) {
 }
 ", "stack-join-ord2a-b");
 
-                    Queue eq();
-                    int lo = 1;
-                    int hi = 1;
-                    while (hi < 4096) {
-                        try {
-                            pA.callFunction("callB", sub () { pB.callFunction("probeB", hi, eq, False); });
-                            lo = hi;
-                            hi *= 2;
-                        } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                                break;
-                            }
-                            rethrow;
-                        }
-                    }
-                    while (lo + 1 < hi) {
-                        int mid = (lo + hi) / 2;
-                        try {
-                            pA.callFunction("callB", sub () { pB.callFunction("probeB", mid, eq, False); });
-                            lo = mid;
-                        } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                                hi = mid;
-                            } else {
+                    hash<auto> m = measureStable(hash<auto> sub () {
+                        Queue eq();
+                        int lo = 1;
+                        int hi = 1;
+                        while (hi < 4096) {
+                            try {
+                                pA.callFunction("callB", sub () { pB.callFunction("probeB", hi, eq, False); });
+                                lo = hi;
+                                hi *= 2;
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                    break;
+                                }
                                 rethrow;
                             }
                         }
-                    }
-                    int d = lo > 1 ? lo - 1 : 1;
-                    pA.callFunction("resetMaxD");
-                    Queue q1();
-                    q1.push(pA.callFunction("makeProbeA"));
-                    try {
-                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q1, False); });
-                    } catch (hash<ExceptionInfo> ex) {
-                    }
-                    int baseline_d = pA.callFunction("getMaxD");
+                        while (lo + 1 < hi) {
+                            int mid = (lo + hi) / 2;
+                            try {
+                                pA.callFunction("callB", sub () { pB.callFunction("probeB", mid, eq, False); });
+                                lo = mid;
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                                    hi = mid;
+                                } else {
+                                    rethrow;
+                                }
+                            }
+                        }
+                        int d = lo > 1 ? lo - 1 : 1;
+                        pA.callFunction("resetMaxD");
+                        Queue q1();
+                        q1.push(pA.callFunction("makeProbeA"));
+                        try {
+                            pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q1, False); });
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                        int baseline_d = pA.callFunction("getMaxD");
 
-                    int b2_d = runWithLoadRetry("stack-join-ord2a", 40, hash<auto> sub (int limit_ms) {
+                        int b2_d = runWithLoadRetry("stack-join-ord2a", 40, hash<auto> sub (int limit_ms) {
+                            smA.setWallTimeLimit(5000);
+                            pA.callFunction("resetMaxD");
+                            pB.callFunction("resetBSpin");
+                            Queue q2();
+                            q2.push(pA.callFunction("makeProbeA"));
+                            smA.setWallTimeLimit(limit_ms);
+                            *string caught_err;
+                            try {
+                                pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q2, True); });
+                            } catch (hash<ExceptionInfo> ex) {
+                                caught_err = ex.err;
+                            }
+                            smA.setWallTimeLimit(5000);
+                            if (!pB.callFunction("getBSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
+                                return {"retry": True, "reason": "diveB timed out before reaching spin"};
+                            }
+                            return {"retry": False, "result": pA.callFunction("getMaxD")};
+                        });
                         smA.setWallTimeLimit(5000);
                         pA.callFunction("resetMaxD");
-                        pB.callFunction("resetBSpin");
-                        Queue q2();
-                        q2.push(pA.callFunction("makeProbeA"));
-                        smA.setWallTimeLimit(limit_ms);
-                        *string caught_err;
+                        Queue q3();
+                        q3.push(pA.callFunction("makeProbeA"));
                         try {
-                            pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q2, True); });
+                            pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q3, False); });
                         } catch (hash<ExceptionInfo> ex) {
-                            caught_err = ex.err;
                         }
-                        smA.setWallTimeLimit(5000);
-                        if (!pB.callFunction("getBSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
-                            return {"retry": True, "reason": "diveB timed out before reaching spin"};
-                        }
-                        return {"retry": False, "result": pA.callFunction("getMaxD")};
+                        return {"before": baseline_d, "b2": b2_d, "after": pA.callFunction("getMaxD")};
                     });
-                    smA.setWallTimeLimit(5000);
-                    pA.callFunction("resetMaxD");
-                    Queue q3();
-                    q3.push(pA.callFunction("makeProbeA"));
-                    try {
-                        pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q3, False); });
-                    } catch (hash<ExceptionInfo> ex) {
-                    }
-                    int baseline_max = max(baseline_d, pA.callFunction("getMaxD"));
-                    res.push({"ok": True, "baseline": baseline_max, "b2": b2_d, "lo": lo});
+                    res.push({"ok": True} + m);
                 } catch (hash<ExceptionInfo> ex) {
                     res.push({"ok": False, "err": ex.err, "desc": ex.desc});
                 }
             }();
-            hash<auto> r = res.get(15s);
+            hash<auto> r = res.get(60s);
             assertTrue(r.ok, sprintf("order 2a thread succeeded: %y", r));
-            assertGe(1, r.baseline, sprintf("order 2a baseline exit block ran (baseline=%d)", r.baseline));
+            assertTrue(r.stable, sprintf("order 2a: two equal baselines: %y", r));
+            assertGe(1, r.before, sprintf("order 2a baseline exit block ran (baseline=%d)", r.before));
             assertGe(1, r.b2, sprintf("order 2a b2 exit block ran (b2=%d)", r.b2));
-            assertLe(r.baseline, r.b2,
+            assertLe(r.before, r.b2,
                 sprintf("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force): B limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.baseline));
+                    r.b2, r.before));
         }
 
         # 9. Guard for order 2b ([b1_Z expired] [b1_W] [b2_Z] with W's sandbox stack limit in force):
@@ -3564,101 +3592,105 @@ object sub makeNoExpireA(auto h) { return new NoExpireA(h); }
 object sub makeExpireA(auto h) { return new ExpireA(h); }
 ", "stack-join-ord3-a");
 
-            Queue eq();
-            int loA = 1;
-            int hiA = 1;
-            while (hiA < 4096) {
-                try {
-                    pA.callFunction("probeA", hiA, eq);
-                    loA = hiA;
-                    hiA *= 2;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        break;
-                    }
-                    rethrow;
-                }
-            }
-            while (loA + 1 < hiA) {
-                int mid = (loA + hiA) / 2;
-                try {
-                    pA.callFunction("probeA", mid, eq);
-                    loA = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        hiA = mid;
-                    } else {
+            hash<auto> m = measureStable(hash<auto> sub () {
+                Queue eq();
+                int loA = 1;
+                int hiA = 1;
+                while (hiA < 4096) {
+                    try {
+                        pA.callFunction("probeA", hiA, eq);
+                        loA = hiA;
+                        hiA *= 2;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            break;
+                        }
                         rethrow;
                     }
                 }
-            }
-            # Warm up JIT/tiered compilation outside diveA so LLVM does not compile inside A's stack limit
-            pB.callFunction("runDeepB");
-            pB.callFunction("resetMaxD");
-            int depthA = loA > 4 ? loA / 3 : 1;
-            # Baseline: [b1_A] [b1_B]
-            Queue q1();
-            q1.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
-                try {
-                    pB.callFunction("runDeepB");
-                } catch (hash<ExceptionInfo> ex) {
+                while (loA + 1 < hiA) {
+                    int mid = (loA + hiA) / 2;
+                    try {
+                        pA.callFunction("probeA", mid, eq);
+                        loA = mid;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            hiA = mid;
+                        } else {
+                            rethrow;
+                        }
+                    }
                 }
-            })));
-            pA.callFunction("diveA", depthA, q1);
-            int baseline_d = pB.callFunction("getMaxD");
-
-            # Both b1_A and b1_B expire in object-release scopes -> [b2_A] [b2_B]
-            # Give A a longer wall limit than B so b2_A stays alive while ExpireB spins out b1_B
-            int b2_d = runWithLoadRetry("stack-join-ord3", 120, hash<auto> sub (int limit_b) {
-                int limit_a = limit_b * 5 / 2;
-                smA.setWallTimeLimit(5000);
-                smB.setWallTimeLimit(5000);
+                # Warm up JIT/tiered compilation outside diveA so LLVM does not compile inside A's stack limit
+                pB.callFunction("runDeepB");
                 pB.callFunction("resetMaxD");
-                Queue q2();
-                q2.push(pB.callFunction("makeExpireB", new HostClosureHolder(sub () {
+                int depthA = loA > 4 ? loA / 3 : 1;
+                # Baseline: [b1_A] [b1_B]
+                Queue q1();
+                q1.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
                     try {
                         pB.callFunction("runDeepB");
                     } catch (hash<ExceptionInfo> ex) {
                     }
                 })));
-                object expA = pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                pA.callFunction("diveA", depthA, q1);
+                int baseline_d = pB.callFunction("getMaxD");
+
+                # Both b1_A and b1_B expire in object-release scopes -> [b2_A] [b2_B]
+                # Give A a longer wall limit than B so b2_A stays alive while ExpireB spins out b1_B
+                int b2_d = runWithLoadRetry("stack-join-ord3", 120, hash<auto> sub (int limit_b) {
+                    int limit_a = limit_b * 5 / 2;
+                    smA.setWallTimeLimit(5000);
+                    smB.setWallTimeLimit(5000);
+                    pB.callFunction("resetMaxD");
+                    Queue q2();
+                    q2.push(pB.callFunction("makeExpireB", new HostClosureHolder(sub () {
+                        try {
+                            pB.callFunction("runDeepB");
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    })));
+                    object expA = pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
+                        try {
+                            pA.callFunction("diveA", depthA, q2);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    }));
+                    smA.setWallTimeLimit(limit_a);
+                    smB.setWallTimeLimit(limit_b);
                     try {
-                        pA.callFunction("diveA", depthA, q2);
+                        remove expA;
                     } catch (hash<ExceptionInfo> ex) {
+                        # expected SANDBOX-TIMEOUT from ExpireA
                     }
-                }));
-                smA.setWallTimeLimit(limit_a);
-                smB.setWallTimeLimit(limit_b);
-                try {
-                    remove expA;
-                } catch (hash<ExceptionInfo> ex) {
-                    # expected SANDBOX-TIMEOUT from ExpireA
-                }
+                    smA.setWallTimeLimit(5000);
+                    smB.setWallTimeLimit(5000);
+                    int got_b2 = pB.callFunction("getMaxD");
+                    if (got_b2 == 0) {
+                        return {"retry": True, "reason": sprintf("b2_A/b2_B timed out before runDeepB recorded depth "
+                            "(limit_a=%d, limit_b=%d)", limit_a, limit_b)};
+                    }
+                    return {"retry": False, "result": got_b2};
+                });
                 smA.setWallTimeLimit(5000);
                 smB.setWallTimeLimit(5000);
-                int got_b2 = pB.callFunction("getMaxD");
-                if (got_b2 == 0) {
-                    return {"retry": True, "reason": sprintf("b2_A/b2_B timed out before runDeepB recorded depth (limit_a=%d, limit_b=%d)", limit_a, limit_b)};
-                }
-                return {"retry": False, "result": got_b2};
+                pB.callFunction("resetMaxD");
+                Queue q3();
+                q3.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
+                    try {
+                        pB.callFunction("runDeepB");
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                })));
+                pA.callFunction("diveA", depthA, q3);
+                return {"before": baseline_d, "b2": b2_d, "after": pB.callFunction("getMaxD")};
             });
-            smA.setWallTimeLimit(5000);
-            smB.setWallTimeLimit(5000);
-            pB.callFunction("resetMaxD");
-            Queue q3();
-            q3.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
-                try {
-                    pB.callFunction("runDeepB");
-                } catch (hash<ExceptionInfo> ex) {
-                }
-            })));
-            pA.callFunction("diveA", depthA, q3);
-            int baseline_max = max(baseline_d, pB.callFunction("getMaxD"));
-            assertGe(1, baseline_max, sprintf("order 3 baseline exit block ran (baseline=%d)", baseline_max));
-            assertGe(1, b2_d, sprintf("order 3 b2 exit block ran (b2_d=%d)", b2_d));
-            assertLe(baseline_max, b2_d,
+            assertTrue(m.stable, sprintf("order 3: two equal baselines: %y", m));
+            assertGe(1, m.before, sprintf("order 3 baseline exit block ran (baseline=%d)", m.before));
+            assertGe(1, m.b2, sprintf("order 3 b2 exit block ran (b2_d=%d)", m.b2));
+            assertLe(m.before, m.b2,
                 sprintf("order 3 [b2_A][b2_B]: A stack limit held for B (b2_d=%d <= baseline=%d)",
-                    b2_d, baseline_max));
+                    m.b2, m.before));
         }
     }
 }
