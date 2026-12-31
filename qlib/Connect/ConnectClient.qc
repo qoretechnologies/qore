@@ -131,8 +131,8 @@ public class ConnectClient {
         int m_max_decompressed_body_size;
 
         #! the identity of the object that the connections belong to
-        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
-            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
+            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
         */
         *string holder_id;
     }

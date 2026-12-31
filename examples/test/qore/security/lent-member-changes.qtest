@@ -1019,7 +1019,7 @@ our auto w;
     }
 
     #! an object whose members hold a value that cannot be prepared is deleted, also for the code that it was given to;
-    #! its destructor runs if its construction was complete
+    #! its destructor runs if its construction or its copy was complete
     valueNotPreparedTest() {
         on_exit {
             remove ViewerCounted::set;
@@ -1059,26 +1059,24 @@ our auto w;
                         }
                     } catch (hash<ExceptionInfo> ex) {
                         err = ex.err;
-                        # the exception of the constructor or of the copy method is the first one
                         while (ex.next) {
                             ex = ex.next;
                             ++more;
-                            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, label);
                         }
                     }
                     remove ViewerCounted::set;
                     ViewerCounted::fail = False;
                     assertEq(fail ? "TEST-FAILED" : "SANDBOX-REGISTRATION-ERROR", err, label);
-                    # a failed copy reports the preparation as well, a failed construction only its own exception
-                    assertEq(fail && source ? 1 : 0, more, label);
+                    # a failed construction and a failed copy report only their own exception
+                    assertEq(0, more, label);
                     assertEq(1, ViewerCounted::given.size(), label);
                     # a deleted object is false
                     auto given = ViewerCounted::given.get();
                     assertFalse(given ? True : False, label);
-                    # no destructor runs for an object whose constructor failed
-                    assertEq(fail && !source ? 0 : 1, ViewerCounted::destroyed, label);
+                    # no destructor runs for an object whose constructor or copy method failed
+                    assertEq(fail ? 0 : 1, ViewerCounted::destroyed, label);
                     remove given;
-                    assertEq(fail && !source ? 0 : 1, ViewerCounted::destroyed, label);
+                    assertEq(fail ? 0 : 1, ViewerCounted::destroyed, label);
                 }
             }
         }
