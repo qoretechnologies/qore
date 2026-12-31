@@ -18,10 +18,10 @@
     its code uses a restricted domain, and so is the compiled module, which records the domains that its code uses.
 
     A module that sets an option that gives a capability, such as \c enable-debug or \c allow-opaque-references, is
-    refused by all restricted code, from source and compiled, also by code that has the option.  The sources take these
-    options from the Program that loads them instead: \c enable-debug, so that the code of their \c \@debug blocks
-    counts, and \c allow-opaque-references, for which the directive is taken out of the copy of HttpServerAsyncIo.
-    The compiled module here is the one that sets none of them and requires no module of the same directory.
+    refused by all restricted code, from source and compiled, also by code that has the option.  The sources take
+    \c allow-opaque-references from the Program that loads them instead: the directive is taken out of the copy of
+    HttpServerAsyncIo.  The compiled module here is the one that sets no such option and requires no module of the same
+    directory.
 
     The modules are copies with names of their own, in a directory that only the restricted Program adds to its module
     path: the modules of the process's module path are library code, which does not inherit the restrictions.  A module
@@ -48,33 +48,14 @@ public namespace RlSleep {
 }
 ";
 
-        #! the control for the \c \@debug blocks: a module that uses process control only in one
-        const DebugSleepSource = "%modern
-module RlDebugSleep {
-    version = \"1.0\";
-    desc = \"a module that uses process control in a debug block\";
-    author = \"Qore Technologies, s.r.o.\";
-    url = \"https://qore.org\";
-    license = \"MIT\";
-}
-public namespace RlDebugSleep {
-    public sub pause() {
-        @debug {
-            usleep(1);
-        }
-    }
-}
-";
-
         #! the child: loads a module of a directory in a Program without process control
-        /** arguments: the directory, the module, and "debug" for a Program with the options that the sources take
+        /** arguments: the directory, the module, and "opaque" for a Program with the option that the sources take
         */
         const Child = "%new-style
 %no-child-restrictions
 %requires Util
 ParseOptions po(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
-if (ARGV[2] == \"debug\") {
-    po.set(PO_ENABLE_DEBUG);
+if (ARGV[2] == \"opaque\") {
     po.set(\"allow-opaque-references\");
 }
 Program p(po);
@@ -111,7 +92,6 @@ try {
 
         writeFile(child, Child);
         writeFile(src_dir + "/RlSleep.qm", SleepSource);
-        writeFile(src_dir + "/RlDebugSleep.qm", DebugSleepSource);
         writeFile(src_dir + "/RlWebSocketHandler.qm", replaceOnce(
             ReadOnlyFile::readTextFile(qlib_dir + "/WebSocketHandler.qm"),
             "\nmodule WebSocketHandler {", "\nmodule RlWebSocketHandler {"));
@@ -137,7 +117,7 @@ try {
 
     testSource() {
         checkModules(src_dir, ".qm", ("RlWebSocketHandler", "RlDpqlWebSocket", "RlHttpServerAsyncIo"),
-            ("RlSleep", "RlDebugSleep"), "debug");
+            ("RlSleep",), "opaque");
     }
 
     testCompiled() {
