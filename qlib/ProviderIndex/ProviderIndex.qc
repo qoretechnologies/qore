@@ -2180,37 +2180,51 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         # workers are started; such failures usually have a common cause, such as a missing required module
         bool abort;
         int threads = opts.workers < count ? opts.workers : count;
-        for (int i = 0; i < threads; ++i) {
-            running.inc();
-            background sub () {
-                on_exit running.dec();
-                while (True) {
-                    hash<auto> batch;
-                    {
-                        lock.lock();
-                        on_exit lock.unlock();
-                        if (next == count || abort || isCancelled(generation)) {
-                            return;
-                        }
-                        batch = batches[next++];
-                    }
-                    ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s started for %y", batch.id,
-                        map $1.name, batch.items);
-                    hash<auto> run = runWorker(batch, command, staging_dir, opts.worker_timeout_ms, generation);
-                    # the progress of a build that runs for minutes, for the log of the caller: the apps of the
-                    # batch and the seconds it took
-                    ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
-                        batch.id, run.elapsed.durationSecondsFloat(), run.exit_code, run.result.apps.size(),
-                        run.timed_out ? sprintf("; it did not finish within %d ms and was terminated",
-                            opts.worker_timeout_ms) : "");
+        {
+            on_error {
+                {
                     lock.lock();
                     on_exit lock.unlock();
-                    runs{batch.id} = run;
-                    if (getWorkerRunError(run, opts.worker_timeout_ms)) {
-                        abort = True;
-                    }
+                    abort = True;
                 }
-            }();
+                running.waitForZero();
+            }
+            for (int i = 0; i < threads; ++i) {
+                running.inc();
+                {
+                    on_error running.dec();
+                    background sub () {
+                        on_exit running.dec();
+                        while (True) {
+                            hash<auto> batch;
+                            {
+                                lock.lock();
+                                on_exit lock.unlock();
+                                if (next == count || abort || isCancelled(generation)) {
+                                    return;
+                                }
+                                batch = batches[next++];
+                            }
+                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo,
+                                "index worker %s started for %y", batch.id, map $1.name, batch.items);
+                            hash<auto> run = runWorker(batch, command, staging_dir, opts.worker_timeout_ms, generation);
+                            # the progress of a build that runs for minutes, for the log of the caller: the apps of the
+                            # batch and the seconds it took
+                            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo,
+                                "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
+                                batch.id, run.elapsed.durationSecondsFloat(), run.exit_code, run.result.apps.size(),
+                                run.timed_out ? sprintf("; it did not finish within %d ms and was terminated",
+                                    opts.worker_timeout_ms) : "");
+                            lock.lock();
+                            on_exit lock.unlock();
+                            runs{batch.id} = run;
+                            if (getWorkerRunError(run, opts.worker_timeout_ms)) {
+                                abort = True;
+                            }
+                        }
+                    }();
+                }
+            }
         }
         running.waitForZero();
         if (isCancelled(generation)) {

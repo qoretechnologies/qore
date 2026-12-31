@@ -58,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.8";
+    version = "1.8.1";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
