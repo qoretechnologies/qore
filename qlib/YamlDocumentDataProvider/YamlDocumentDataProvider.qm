@@ -21,7 +21,7 @@
 %requires qore >= 2.3
 
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.10
+%requires(reexport) FileLocationHandler >= 3.28
 %requires yaml
 
 %modern
@@ -29,7 +29,7 @@
 module YamlDocumentDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing YAML document stream data providers";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -233,6 +233,10 @@ while (iter.next()) {
 - @ref YamlDocumentDataProvider::YamlDocumentWriteDataProviderFactory "YamlDocumentWriteDataProviderFactory"
 
 @section yamldocumentdataprovider_relnotes Release Notes
+
+@subsection yamldocumentdataprovider_v1_8 YamlDocumentDataProvider v1.8
+- the write provider uses @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for its output; this
+  changes nothing for its callers (<a href="https://github.com/qoretechnologies/qore/issues/10273">issue 10273</a>)
 
 @subsection yamldocumentdataprovider_v1_7 YamlDocumentDataProvider v1.7
     - declared mutual \c exclusive_with between \c path and \c stream on
