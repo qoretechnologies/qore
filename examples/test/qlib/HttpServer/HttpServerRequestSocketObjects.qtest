@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The objects that the socket of a request gives the code of its handler: a callback of a read of the chunked body
+    of an HTTP/1.1 request gets the socket whose method was called, and restricted code starts no poll operation on
+    the socket of an HTTP/2 or HTTP/3 request
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires json
+
+%exec-class HttpServerRequestSocketObjectsTest
+
+#! the code of the handler, for trusted code and for a restricted Program
+const HandlerCode = "%modern
+%requires HttpServerUtil
+%requires json
+
+string sub try_it(code f) {
+    try {
+        return 'ok: ' + f();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+# returns what a read of the chunked body gives its callback
+hash<auto> sub read_body(Socket s, string kind) {
+    hash<auto> r = {'body': '', 'calls': 0};
+    code callback = sub (hash<auto> part) {
+        ++r.calls;
+        if (part.data) {
+            if (kind == 'throw') {
+                throw 'CALLBACK-ERROR', 'from the callback';
+            }
+            r.body += part.data.typeCode() == NT_BINARY ? part.data.toString('utf8') : part.data;
+            r.chunked = part.chunked;
+        }
+        if (part.hasKey('obj')) {
+            r.same = part.obj == s;
+            r.cls = get_class_name(part.obj);
+            r.hdr = part.hdr;
+        }
+    };
+    r.result = try_it(string sub () {
+        if (kind == 'binary') {
+            s.readHTTPChunkedBodyBinaryWithCallback(callback, 120s);
+        } else {
+            s.readHTTPChunkedBodyWithCallback(callback, 120s);
+        }
+        return '';
+    });
+    return r;
+}
+
+# returns the result of the start of each poll operation on the socket of an HTTP/2 or HTTP/3 request
+hash<auto> sub start_operations(Socket s, hash<auto> info) {
+    hash<string, string> h = {'content-type': 'text/plain'};
+    int sid = info.stream_id;
+    if (info.http2) {
+        return {
+            'startPollSendHttp2Response': try_it(string sub () {
+                return s.startPollSendHttp2Response(sid, 200, h, 'x').getGoal();
+            }),
+            'startPollSendHttp2StreamingResponse': try_it(string sub () {
+                return s.startPollSendHttp2StreamingResponse(sid, 200, h, new StringInputStream('x')).getGoal();
+            }),
+            'startPollSendHttp2ConnectResponse': try_it(string sub () {
+                return s.startPollSendHttp2ConnectResponse(sid, 200, h).getGoal();
+            }),
+        };
+    }
+    int qs = info.session_id;
+    return {
+        'startPollQuicSendResponse': try_it(string sub () {
+            return s.startPollQuicSendResponse(qs, sid, 200, h, 'x').getGoal();
+        }),
+        'startPollQuicSendStreamingResponse': try_it(string sub () {
+            return s.startPollQuicSendStreamingResponse(qs, sid, 200, h, new StringInputStream('x')).getGoal();
+        }),
+    };
+}
+
+class ProbeHandler inherits AbstractHttpRequestHandler {
+    private {
+        *Queue started;
+    }
+
+    # started: gets the result of the start of the operations
+    constructor(*Queue started) {
+        self.started = started;
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> info = cx.'header-info';
+        hash<auto> r = (info.http2 || info.http3)
+            ? start_operations(s, info)
+            : read_body(s, hdr.kind);
+        if (started) {
+            started.push(r);
+        }
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json(r),
+            'close': hdr.kind == 'throw',
+        };
+    }
+}
+
+AbstractHttpRequestHandler sub handler(*Queue started) {
+    return new ProbeHandler(started);
+}
+";
+
+class HttpServerRequestSocketObjectsTest inherits QUnit::Test {
+    private {
+        #! the bound of each blocking step of the test, which only a hang reaches
+        const HangGuard = 120s;
+
+        #! the poll operations of each protocol and their goals
+        const Operations = {
+            "h2": {
+                "startPollSendHttp2Response": "http2-response",
+                "startPollSendHttp2StreamingResponse": "http2-streaming-response",
+                "startPollSendHttp2ConnectResponse": "http2-connect-response",
+            },
+            "h3": {
+                "startPollQuicSendResponse": "quic-response",
+                "startPollQuicSendStreamingResponse": "quic-streaming-response",
+            },
+        };
+    }
+
+    constructor() : Test("HttpServerRequestSocketObjectsTest", "1.0") {
+        addTestCase("the socket that a callback of a body read gets", \callbackTest());
+        addTestCase("an exception of the callback", \callbackExceptionTest());
+        addTestCase("poll operations for restricted code", \restrictedOperationsTest());
+        addTestCase("poll operations for trusted code", \trustedOperationsTest());
+        set_return_value(main());
+    }
+
+    #! the callback gets the data, the trailer fields and the socket of the request, for trusted and restricted code
+    callbackTest() {
+        foreach bool restricted in (False, True) {
+            Program p = handlerProgram(restricted);
+            foreach string kind in ("string", "binary") {
+                string label = sprintf("restricted: %y %s", restricted, kind);
+                hash<auto> r = call(p.callFunction("handler"), "h1", {"X-Checksum": "abc"}, {"Kind": kind});
+                assertEq("ok: ", r.result, label);
+                assertEq("part1-part2", r.body, label);
+                assertTrue(r.chunked, label);
+                assertEq("abc", r.hdr."x-checksum", label);
+                assertEq("Http1HandlerSocket", r.cls, label);
+                assertTrue(r.same, label);
+            }
+        }
+    }
+
+    #! an exception of the callback is the exception of the read
+    callbackExceptionTest() {
+        foreach bool restricted in (False, True) {
+            Program p = handlerProgram(restricted);
+            hash<auto> r = call(p.callFunction("handler"), "h1", NOTHING, {"Kind": "throw"});
+            assertEq("CALLBACK-ERROR: from the callback", r.result, sprintf("restricted: %y", restricted));
+            assertEq(1, r.calls, sprintf("restricted: %y", restricted));
+        }
+    }
+
+    #! each method raises an exception for restricted code; the response that the handler returns is sent
+    restrictedOperationsTest() {
+        Program p = handlerProgram(True);
+        foreach string proto in (keys Operations) {
+            hash<auto> r = call(p.callFunction("handler"), proto);
+            assertEq(keys Operations{proto}, keys r, proto);
+            string err = proto == "h2" ? "HTTP2-HANDLER-SOCKET-ERROR" : "HTTP3-HANDLER-SOCKET-ERROR";
+            foreach hash<auto> i in (r.pairIterator()) {
+                assertRegex("^" + err + ": Socket::" + i.key + "\\(\\) cannot be called by restricted code", i.value,
+                    proto + ": " + i.key);
+            }
+        }
+    }
+
+    #! trusted code calls the methods of the connection's socket, which refuses an operation while the server runs one
+    trustedOperationsTest() {
+        Program p = handlerProgram(False);
+        foreach string proto in (keys Operations) {
+            Queue started();
+            try {
+                call(p.callFunction("handler", started), proto);
+            } catch (hash<ExceptionInfo> ex) {
+                # the response that the handler returns cannot be sent on a stream whose operations were given up
+                if (ex.err != "TEST-STREAM-ERROR") {
+                    rethrow;
+                }
+            }
+            hash<auto> r = started.get(HangGuard);
+            assertEq(keys Operations{proto}, keys r, proto);
+            foreach hash<auto> i in (Operations{proto}.pairIterator()) {
+                assertRegex("^(ok: " + i.value + "$|SOCKET-NON-BLOCK-ERROR: )", r{i.key}, proto + ": " + i.key);
+            }
+        }
+    }
+
+    #! returns a Program with the handler: of trusted code, or restricted by a sandbox that does not trust its code
+    static Program handlerProgram(bool restricted) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(HandlerCode, "handler");
+        return p;
+    }
+
+    #! sends a POST request with a chunked or a multiplexed body and trailer fields; returns the parsed response
+    private hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<string, string> trailers,
+            *hash<string, string> headers) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("probe", "^probe", NOTHING, h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        if (proto == "h2") {
+            opts.enable_h3 = False;
+        }
+        int port = (proto == "h3" ? server.addQuicListener(opts) : server.addListener(opts)).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "accept_encoding": "",
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle sh = mgr.acquireStream(sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https",
+            port));
+        sh.startStreaming("POST", "/probe", {"Content-Type": MimeTypeText} + headers, True);
+        if (trailers) {
+            sh.setTrailers(trailers);
+        }
+        sh.sendData("part1-", False);
+        sh.sendData("part2", True);
+        string body = "";
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+        while (True) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", proto + ": no response";
+            }
+            auto chunk = sh.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-STREAM-ERROR", sprintf("%s: %y", proto, chunk);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                body += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+            }
+        }
+        assertEq(200, sh.getResponse().status_code, proto + ": " + body);
+        return parse_json(body);
+    }
+}

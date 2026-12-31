@@ -1,0 +1,585 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The trailer fields that the socket of a request gives the code of its handler: without the credentials of the
+    request for restricted code, whatever method and protocol the code reads them with, and as received for trusted
+    code
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires McpServerHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires json
+
+%exec-class HttpServerSocketTrailersTest
+
+#! the code of the handlers, for trusted code and for a restricted Program
+const HandlerCode = "%modern
+%requires HttpServerUtil
+%requires json
+
+# reads the trailer fields of the request from its socket; how: the read of an HTTP/1.1 body
+hash<auto> sub read_trailers(Socket s, *hash<auto> info, string how) {
+    if (info.http2) {
+        return {'trailers': s.getHttp2StreamTrailers(info.stream_id)};
+    }
+    if (info.http3) {
+        return {'trailers': s.getQuicStreamTrailers(info.session_id, info.stream_id)};
+    }
+    switch (how) {
+        case 'string':
+        case 'binary': {
+            hash<auto> h = how == 'string' ? s.readHTTPChunkedBody(120s) : s.readHTTPChunkedBodyBinary(120s);
+            return {
+                'trailers': h.trailers,
+                'top': h - ('body', 'trailers'),
+                'body': h.body.typeCode() == NT_BINARY ? h.body.toString('utf8') : h.body,
+            };
+        }
+        case 'stream': {
+            StringOutputStream os();
+            hash<auto> h = s.readHTTPChunkedBodyToOutputStream(os, 120s);
+            return {'trailers': h, 'body': os.getData()};
+        }
+        default: {
+            hash<auto> r = {'body': '', 'end': 0};
+            code callback = sub (hash<auto> part) {
+                if (part.data) {
+                    r.body += part.data.typeCode() == NT_BINARY ? part.data.toString('utf8') : part.data;
+                } else {
+                    r.trailers = part.hdr;
+                    ++r.end;
+                    r.info = part.info;
+                }
+            };
+            if (how == 'callback') {
+                s.readHTTPChunkedBodyWithCallback(callback, 120s);
+            } else {
+                s.readHTTPChunkedBodyBinaryWithCallback(callback, 120s);
+            }
+            return r;
+        }
+    }
+}
+
+hash<HttpResponseInfo> sub response(hash<auto> r) {
+    return <HttpResponseInfo>{'code': 200, 'hdr': {'Content-Type': 'application/json'}, 'body': make_json(r)};
+}
+
+class ProbeHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.how == 'loosen') {
+            # further calls only add to what is withheld
+            try {
+                call_object_method(s, 'restrictTrailers', {}, {});
+                call_object_method(s, 'restrictTrailers', {'authorization': False}, {'token': False});
+            } catch (hash<ExceptionInfo> ex) {
+                return response({'error': ex.err + ': ' + ex.desc});
+            }
+        }
+        if (hdr.how == 'more') {
+            call_object_method(s, 'restrictTrailers', {'X-Checksum': True});
+        }
+        try {
+            return response(read_trailers(s, cx.'header-info', hdr.how ?? 'string'));
+        } catch (hash<ExceptionInfo> ex) {
+            hash<HttpResponseInfo> rv = response({'error': ex.err, 'desc': ex.desc, 'arg': ex.arg});
+            rv.close = True;
+            return rv;
+        }
+    }
+}
+
+# keeps the socket that its constructor gets; ids: the session and the stream of the request
+class ProbeRequest inherits AbstractStreamRequest {
+    private:internal {
+        Socket kept;
+        hash<auto> ids;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body, hash<auto> ids) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        kept = s;
+        self.ids = ids;
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        return response(read_trailers(kept, ids, 'string'));
+    }
+}
+
+object sub make_request(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s,
+        hash<auto> cx, hash<auto> hdr, auto body, hash<auto> ids) {
+    return new ProbeRequest(listener, handler, s, cx, hdr, body, ids);
+}
+
+# the server does not call the method for the handler's own code
+class OwnNamesHandler inherits ProbeHandler {
+    private *list<string> getDispatchWithheldHeaders() {
+        throw 'OWN-NAMES-ERROR', 'called';
+    }
+}
+
+AbstractHttpRequestHandler sub own_names_handler() {
+    return new OwnNamesHandler();
+}
+
+AbstractHttpRequestHandler sub handler(*AbstractAuthenticator auth) {
+    return new ProbeHandler(auth);
+}
+";
+
+#! the code of a REST class that reads the trailer fields from the socket of its request
+const RestCode = "%modern
+%requires RestHandler
+
+class SocketClass inherits AbstractRestClass {
+    private:internal {
+        # the session and the stream of the request, which the context of the class does not have
+        hash<auto> ids;
+    }
+
+    setIds(hash<auto> ids) {
+        self.ids = ids;
+    }
+
+    string name() {
+        return 'probe';
+    }
+
+    hash<auto> post(hash<auto> cx, *hash<auto> ah) {
+        Socket s = cx.socketobject;
+        return RestHandler::makeResponse(200, {
+            'trailers': ids.http2
+                ? s.getHttp2StreamTrailers(ids.stream_id)
+                : s.getQuicStreamTrailers(ids.session_id, ids.stream_id),
+        });
+    }
+}
+
+AbstractRestClass sub rest_class() {
+    return new SocketClass();
+}
+";
+
+#! a trusted authenticator that declares a header field and a query parameter as the platform's credentials and
+#! accepts every request
+class DeclaringAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ("X-Platform-Key",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("Token",);
+    }
+
+    bool requiresAuthentication() {
+        return False;
+    }
+}
+
+#! a handler of trusted code whose stream request is of the class of a restricted Program
+class HostStreamHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        Program p;
+        #! the session and the stream of the request
+        hash<auto> ids;
+    }
+
+    constructor(Program p, *AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth, True) {
+        self.p = p;
+        setHostsCode();
+        setFilterRequests(True);
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        ids = cx."header-info"{"http2", "http3", "session_id", "stream_id"};
+        return AbstractHttpRequestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return p.callFunction("make_request", listener, self, s, cx, hdr, body, ids);
+    }
+}
+
+#! a handler of trusted code that gives the socket of its request to restricted code
+class HostSocketHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        Program p;
+    }
+
+    constructor(Program p) {
+        self.p = p;
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        AbstractHttpRequestHandler::restrictRequestSocket(s, self);
+        return p.callFunction("response", p.callFunction("read_trailers", s, cx."header-info", hdr.how));
+    }
+}
+
+#! as above, and withholds a header field of its own from the code that it calls
+class WithholdingSocketHandler inherits HostSocketHandler {
+    constructor(Program p) : HostSocketHandler(p) {
+    }
+
+    private *list<string> getDispatchWithheldHeaders() {
+        return ("X-Session",);
+    }
+}
+
+#! an MCP handler of trusted code that gives the socket of its request to restricted code
+class HostMcpHandler inherits McpServerHandler {
+    private:internal {
+        Program p;
+    }
+
+    constructor(Program p) : McpServerHandler(new Logger("mcp", LoggerLevel::getLevelError()),
+            new PermissiveAuthenticator()) {
+        self.p = p;
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        AbstractHttpRequestHandler::restrictRequestSocket(s, self);
+        return p.callFunction("response", p.callFunction("read_trailers", s, cx."header-info", hdr.how));
+    }
+}
+
+#! a REST handler of trusted code that gives its class the session and the stream of the request
+class HostRestHandler inherits RestHandler {
+    private:internal {
+        AbstractRestClass cls;
+    }
+
+    constructor(AbstractRestClass cls, *AbstractAuthenticator auth) : RestHandler(auth) {
+        self.cls = cls;
+        addClass(cls);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        call_object_method(cls, "setIds", cx."header-info"{"http2", "http3", "session_id", "stream_id"});
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+#! a handler of trusted code that declares nothing and gives its requests to another handler
+class OuterHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        AbstractHttpRequestHandler inner;
+    }
+
+    constructor(AbstractHttpRequestHandler inner) {
+        self.inner = inner;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return inner.handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class HttpServerSocketTrailersTest inherits QUnit::Test {
+    private {
+        #! the bound of each blocking step of the test, which only a hang reaches
+        const HangGuard = 120s;
+
+        const Protocols = ("h1", "h2", "h3");
+
+        #! the reads of the chunked body of an HTTP/1.1 request
+        const Reads = ("string", "binary", "stream", "callback", "binary-callback");
+
+        #! the fields that the requests of the test have; all values are invented
+        const Fields = {
+            "X-Platform-Key": "SECRETP",
+            "Referer": "https://user:SECRETU@host/page?token=SECRETQ&keep=1",
+            "X-Checksum": "abc",
+        };
+
+        #! as restricted code gets them
+        const Filtered = {
+            "referer": "https://host/page?keep=1",
+            "x-checksum": "abc",
+        };
+    }
+
+    constructor() : Test("HttpServerSocketTrailersTest", "1.0") {
+        addTestCase("a handler of restricted code", \restrictedTest());
+        addTestCase("a handler of trusted code", \trustedTest());
+        addTestCase("a further call only adds", \addTest());
+        addTestCase("a request without trailer fields", \noTrailersTest());
+        addTestCase("a stream request of restricted code", \streamTest());
+        addTestCase("only withheld fields", \onlyWithheldTest());
+        addTestCase("a REST class of restricted code", \restClassTest());
+        addTestCase("the credential fields that the handler keeps", \keptTest());
+        addTestCase("the header fields that the handler withholds", \withheldTest());
+        addTestCase("an invalid trailer line", \invalidLineTest());
+        set_return_value(main());
+    }
+
+    restrictedTest() {
+        Program p = handlerProgram(True);
+        foreach string how in (Reads) {
+            hash<auto> r = call(p.callFunction("handler", new DeclaringAuthenticator()), "h1", Fields, {"How": how});
+            assertEq("part1-part2", r.body, how);
+            assertEq(Filtered, r.trailers, how);
+            if (r.top) {
+                # the deprecated copies at the top level
+                assertEq(Filtered, r.top{keys Filtered}, how);
+            }
+            # no copy of the trailer fields has more
+            assertEq(-1, make_json(r).find("SECRET"), how);
+        }
+        foreach string proto in ("h2", "h3") {
+            assertEq(Filtered, call(p.callFunction("handler", new DeclaringAuthenticator()), proto, Fields).trailers,
+                proto);
+        }
+    }
+
+    trustedTest() {
+        Program p = handlerProgram(False);
+        hash<auto> all = map {$1.key.lwr(): $1.value}, Fields.pairIterator();
+        foreach string how in (Reads) {
+            hash<auto> r = call(p.callFunction("handler", new DeclaringAuthenticator()), "h1", Fields, {"How": how});
+            assertEq("part1-part2", r.body, how);
+            assertEq(all, r.trailers, how);
+        }
+        foreach string proto in ("h2", "h3") {
+            assertEq(all, call(p.callFunction("handler", new DeclaringAuthenticator()), proto, Fields).trailers, proto);
+        }
+    }
+
+    #! restricted code can withhold more, and nothing that it calls gives a field back
+    addTest() {
+        Program p = handlerProgram(True);
+        foreach string proto in (Protocols) {
+            hash<auto> r = call(p.callFunction("handler", new DeclaringAuthenticator()), proto, Fields,
+                {"How": "loosen"});
+            assertNothing(r.error, proto);
+            assertEq(Filtered, r.trailers, proto);
+            r = call(p.callFunction("handler", new DeclaringAuthenticator()), proto, Fields, {"How": "more"});
+            assertEq(Filtered - "x-checksum", r.trailers, proto);
+        }
+    }
+
+    noTrailersTest() {
+        foreach bool restricted in (False, True) {
+            Program p = handlerProgram(restricted);
+            foreach string proto in (Protocols) {
+                hash<auto> r = call(p.callFunction("handler"), proto);
+                assertNothing(r.trailers, sprintf("%s restricted: %y", proto, restricted));
+            }
+            foreach string how in (Reads) {
+                hash<auto> r = call(p.callFunction("handler"), "h1", NOTHING, {"How": how});
+                assertEq("part1-part2", r.body, how);
+                assertFalse(r.trailers ? True : False, how);
+            }
+        }
+    }
+
+    #! the socket is prepared before the code of the class gets it
+    streamTest() {
+        Program p = handlerProgram(True);
+        foreach string proto in ("h2", "h3") {
+            HostStreamHandler h(p, new DeclaringAuthenticator());
+            assertEq(Filtered, call(h, proto, Fields).trailers, proto);
+        }
+    }
+
+    #! no field is left: as a request without trailer fields
+    onlyWithheldTest() {
+        Program p = handlerProgram(True);
+        foreach string proto in (Protocols) {
+            hash<auto> r = call(p.callFunction("handler", new DeclaringAuthenticator()), proto,
+                {"X-Platform-Key": "SECRETP"});
+            assertNothing(r.trailers, proto);
+            assertEq(-1, make_json(r).find("SECRET"), proto);
+        }
+    }
+
+    #! what the REST handler withholds counts, also when another handler was dispatched
+    restClassTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(RestCode, "class");
+        foreach bool nested in (False, True) {
+            foreach string proto in ("h2", "h3") {
+                HostRestHandler rh(p.callFunction("rest_class"), new DeclaringAuthenticator());
+                hash<auto> r = call(nested ? new OuterHandler(rh) : rh, proto, Fields,
+                    {"Accept": "application/json"});
+                assertEq(Filtered, r.trailers, sprintf("%s nested: %y", proto, nested));
+            }
+        }
+    }
+
+    #! the socket gives restricted code the credential fields that the options of the handler keep
+    keptTest() {
+        Program p = handlerProgram(True);
+        string fields = "Authorization: Bearer SECRETA\r\nCookie: c=SECRETC\r\nX-Checksum: abc\r\n";
+        foreach string how in (Reads) {
+            HostSocketHandler h(p);
+            assertEq({"x-checksum": "abc"}, rawCall(h, how, fields).trailers, how);
+            h = new HostSocketHandler(p);
+            h.setRequestCredentialHeaders("Authorization");
+            assertEq({"authorization": "Bearer SECRETA", "x-checksum": "abc"}, rawCall(h, how, fields).trailers, how);
+        }
+    }
+
+    #! the header fields that the handler withholds from the code that it calls are withheld from the trailers too
+    withheldTest() {
+        Program p = handlerProgram(True);
+        string fields = "x-SESSION: SECRETS\r\nMcp-Session-Id: SECRETM\r\nX-Checksum: abc\r\n";
+        foreach string how in (Reads) {
+            assertEq({"mcp-session-id": "SECRETM", "x-checksum": "abc"},
+                rawCall(new WithholdingSocketHandler(p), how, fields).trailers, how);
+            assertEq({"x-session": "SECRETS", "x-checksum": "abc"},
+                rawCall(new HostMcpHandler(p), how, fields).trailers, how);
+            # the code of a restricted handler itself gets the header fields, and so the trailer fields
+            assertEq({"x-session": "SECRETS", "mcp-session-id": "SECRETM", "x-checksum": "abc"},
+                rawCall(p.callFunction("own_names_handler"), how, fields).trailers, how);
+        }
+    }
+
+    #! the exception for a line that is no field has no text of the line for restricted code
+    invalidLineTest() {
+        string fields = "X-Platform-Key: SECRETP\x01\r\n";
+        foreach string how in (Reads) {
+            hash<auto> r = rawCall(handlerProgram(True).callFunction("handler", new DeclaringAuthenticator()), how,
+                fields);
+            assertEq("READ-HTTP-CHUNK-ERROR", r.error, how);
+            assertRegex("control character", r.desc, how);
+            assertEq(-1, make_json(r).find("SECRET"), how);
+            r = rawCall(handlerProgram(False).callFunction("handler", new DeclaringAuthenticator()), how, fields);
+            assertEq("READ-HTTP-CHUNK-ERROR", r.error, how);
+            assertRegex("X-Platform-Key: SECRETP", r.arg, how);
+        }
+    }
+
+    #! sends a chunked HTTP/1.1 request with trailer lines that an HTTP client does not send; returns the response
+    private hash<auto> rawCall(AbstractHttpRequestHandler h, string how, string lines) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("probe", "^probe", NOTHING, h);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        s.send("POST /probe HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nConnection: close\r\n"
+            "How: " + how + "\r\nTransfer-Encoding: chunked\r\n\r\n5\r\npart1\r\n0\r\n" + lines + "\r\n");
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        string body = resp."transfer-encoding" == "chunked"
+            ? s.readHTTPChunkedBody(HangGuard).body
+            : s.recv(resp."content-length".toInt(), HangGuard);
+        assertEq(200, resp.status_code, body);
+        return parse_json(body);
+    }
+
+    #! returns a Program with the handler: of trusted code, or restricted by a sandbox that does not trust its code
+    static Program handlerProgram(bool restricted) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(HandlerCode, "handler");
+        return p;
+    }
+
+    #! sends a POST request with a chunked or a multiplexed body and trailer fields; returns the parsed response
+    private hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<string, string> trailers,
+            *hash<string, string> headers) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("probe", "^probe", NOTHING, h);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (proto != "h1") {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        if (proto == "h2") {
+            opts.enable_h3 = False;
+        }
+        int port = (proto == "h3" ? server.addQuicListener(opts) : server.addListener(opts)).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "accept_encoding": "",
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle sh = mgr.acquireStream(sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https",
+            port));
+        sh.startStreaming("POST", "/probe", {"Content-Type": MimeTypeText} + headers, True);
+        if (trailers) {
+            sh.setTrailers(trailers);
+        }
+        sh.sendData("part1-", False);
+        sh.sendData("part2", True);
+        string body = "";
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+        while (True) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", proto + ": no response";
+            }
+            auto chunk = sh.readData(5s);
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-STREAM-ERROR", sprintf("%s: %y", proto, chunk);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            } else if (exists chunk) {
+                body += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+            }
+        }
+        assertEq(200, sh.getResponse().status_code, proto + ": " + body);
+        return parse_json(body);
+    }
+}

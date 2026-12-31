@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.35
+%requires HttpServerUtil >= 1.36
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
 %requires reflection
 
 module RestHandler {
-    version = "1.33";
+    version = "1.34";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -362,7 +362,8 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     the arguments also when it has a declared name, with the value of the body where the query parameter of that
     name was withheld (an argument of the path of that name is not given then).  A schema validator of a restricted
     %Program is hosted code as the REST classes are: it parses the request without its credentials.
-    A body that is read late is checked with the same values as other bodies.
+    A body that is read late is checked with the same values as other bodies, and the trailer fields after it are
+    filtered as those of other bodies: they are header fields (see @ref httpserverutil_request_credentials).
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -382,7 +383,8 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     request is handed to a REST class or a stream handler of a restricted Program, the socket sends no response while
     the server has a response filter (see
     @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as for a handler of such a
-    Program.  The handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
+    Program, and gives the trailer fields of the request without the credentials that the class does not get.  The
+    handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
     the object; a method of the host that runs code of a restricted Program with the request before it returns prepares
     the socket itself with
     @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
@@ -581,6 +583,17 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_34 RestHandler v1.34
+    - a REST class that gets the request filtered gets the trailer fields of a body that is read after the dispatch
+      filtered as those of any other body (see @ref rest_request_credentials)
+    - the socket of a request that a REST class of a restricted %Program gets gives the trailer fields of the request
+      without the credentials that the class does not get
+    - a REST class that gets the request filtered gets neither the header fields nor the trailer fields that the
+      handler withholds with @ref HttpServer::AbstractHttpRequestHandler::getDispatchWithheldHeaders()
+      "AbstractHttpRequestHandler::getDispatchWithheldHeaders()", and gets the plain data of the request context under
+      the keys that the handler names with @ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys()
+      "AbstractHttpRequestHandler::getDispatchContextKeys()"
 
     @section rh_1_33 RestHandler v1.33
     - the dispatch and \c DISPATCH-ERROR log messages give the names of the arguments, without values and types at any
@@ -943,9 +956,32 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     values of the schema validator (\c parsed_hdr), and the path that it parsed (\c parsed_path) of the raw request
     target (\c raw_path); RestHandler::getRestClassContext() adds the names of the header fields and of the query
     parameters that it withheld from a REST class (\c withheld), and the header fields that it did not give as they
-    were with the values that it gave (\c changed).  They are for RestHandler::processRequestBody()
+    were with the values that it gave (\c changed).  They are for RestHandler::processRequestBody().
+    It also records that it gave a REST class the request filtered (\c filtered), for rest_get_late_trailers()
 */
 thread_local *list<hash<auto>> rest_query_args;
+
+#! Returns the trailer fields that a REST class gets of a body that is read after the dispatch
+/** Not public: by the rule for the trailer fields of a body that is read before the dispatch: filtered by the handler
+    if the request is filtered for the class, or was for a class on the way to it, and otherwise as received
+
+    @param rh the handler that dispatches the request on the thread
+    @param cls the REST class
+    @param cx the request context that the class got
+    @param trailers the trailer fields as received
+*/
+hash<auto> sub rest_get_late_trailers(RestHandler rh, AbstractRestClass cls, hash<auto> cx, hash<auto> trailers) {
+    bool filtered = rh.filtersRequestsFor(cls);
+    for (int i = rest_query_args.size() - 1; !filtered && i >= 0; --i) {
+        if (rest_query_args[i].handler === rh) {
+            filtered = rest_query_args[i].filtered ?? False;
+            break;
+        }
+    }
+    # with the ID of the request, by which the handler finds what its dispatch recorded for it; the names of withheld
+    # trailer fields are recorded too, and make no difference, as only header fields that were received are given back
+    return filtered ? rh.getRestClassContext({"id": cx.id, "trailers": trailers}).trailers : trailers;
+}
 
 #! Whether the listener of each request that REST handlers dispatch on the thread allows received request-body
 #! text in logs (\c log_recv_body), the innermost last
@@ -1892,10 +1928,11 @@ public namespace RestHandler {
 
         @param obj the object, before any code of it gets the request
         @param s the socket that it gets
+        @param rh the handler: what it withholds from the request is withheld from the trailer fields of the socket too
 
         @return the response that refuses the request; @ref nothing if the object can get it
     */
-    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s) {
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s, RestHandler rh) {
         if (!SandboxManager::isFromRestrictedProgram(obj)) {
             return;
         }
@@ -1904,7 +1941,7 @@ public namespace RestHandler {
             return s.isOpen() ? rest_refuse_connection_socket(obj) : NOTHING;
         }
         try {
-            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s);
+            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s, rh);
         } catch (hash<ExceptionInfo> ex) {
             # fails closed
             return <HttpServer::HttpHandlerResponseInfo>{
@@ -2341,7 +2378,7 @@ public namespace RestHandler {
             bool request_socket = HttpServer::AbstractHttpRequestHandler::isRequestSocket(s);
             if (request_socket) {
                 if (SandboxManager::isFromRestrictedProgram(self)) {
-                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s, rh)) {
                         return refused;
                     }
                 }
@@ -2397,7 +2434,7 @@ public namespace RestHandler {
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
                 if (SandboxManager::isFromRestrictedProgram(cls)) {
-                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s, rh)) {
                         return refused;
                     }
                 }
@@ -2497,7 +2534,7 @@ public namespace RestHandler {
                     rethrow;
                 }
                 if (*hash<auto> trailers = s.getQuicStreamTrailers(session_id, sid)) {
-                    cx.trailers = trailers;
+                    cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                 }
             } else {
                 Queue body_queue;
@@ -2539,7 +2576,7 @@ public namespace RestHandler {
                 }
                 if (h2_complete) {
                     if (*hash<auto> trailers = s.getHttp2StreamTrailers(sid)) {
-                        cx.trailers = trailers;
+                        cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                     }
                 }
             }
@@ -2592,7 +2629,7 @@ public namespace RestHandler {
                             *data body = rh.getMessageBody(s, cx.hdr, NOTHING, True, listener, \trailers);
                             # trailers received after the chunked request body
                             if (trailers) {
-                                cx.trailers = trailers;
+                                cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                             }
                             # the body is read after the request was dispatched; it is deserialized and validated
                             # here as a body read before dispatching is
@@ -2645,7 +2682,7 @@ public namespace RestHandler {
             }
             # the same for the stream handler that a class returned, before streamError() can be called
             if (SandboxManager::isFromRestrictedProgram(rsh)) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s, rh)) {
                     return refused;
                 }
             }
@@ -3913,7 +3950,13 @@ public namespace RestHandler {
             @since RestHandler 1.6.8
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
-            hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
+            hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, cx.hdr ?? {});
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    rest_query_args[i].filtered = True;
+                    break;
+                }
+            }
             noteWithheld(filtered.withheld, cx.hdr ?? {}, filtered.hdr);
             hash<auto> rcx = filtered.cx;
             # the handler's keys and the keys that the handler names: plain data only, never the server's objects or a
@@ -4089,7 +4132,7 @@ public namespace RestHandler {
 
             # decided when the class is handed the request, whatever the handler hosted when the request started
             if (SandboxManager::isFromRestrictedProgram(rcls)) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s, self)) {
                     return refused;
                 }
             }

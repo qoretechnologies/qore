@@ -378,6 +378,14 @@ class HandlerSocketState {
     bool isStreamResponseStarted() {
         return False;
     }
+
+    static addTrailerFilter(reference<auto> filter, hash<auto> names, *hash<auto> query_params) {
+    }
+}
+
+# the trailer fields without the ones that the object withholds; not public in the module
+*hash<auto> sub http_withhold_trailers(*hash<auto> filter, *hash<auto> trailers) {
+    return trailers;
 }
 
 # the owner rules of the module, which the class calls (qore#7280); not public in the module
