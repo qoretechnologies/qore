@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "Použite asc (predvolené) alebo desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Zoradiť podľa kľúčov"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Stabilne zoradí záznamy podľa jedného alebo viacerých literálnych kľúčov"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Stabilne zoradí zoznam hash záznamov podľa jedného alebo viacerých literálnych kľúčov (najviac 32), z ktorých každý je zadaný ako reťazec cesty poľa (vzostupne) alebo hash s kľúčom 'field' a voliteľným 'direction' ('asc' alebo 'desc'). Chýbajúce hodnoty a NULL sa radia na koniec v oboch smeroch. Hodnoty pod každým kľúčom musia byť všetky číselné, všetky dátumy alebo všetky reťazce; zmiešané hodnoty int, float a number sa porovnávajú podľa presnej číselnej hodnoty a hodnoty NaN sa radia ako sebe rovné za všetky ostatné čísla (pred NULL pri vzostupnom radení, prvé pri zostupnom)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Záznamy"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Zoznam záznamov na zoradenie"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Zoznam hash záznamov na stabilné zoradenie"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Kľúče"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Špecifikácie triediacich kľúčov"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Neprázdny zoznam až 32 literálnych triediacich kľúčov, každý ako reťazec cesty poľa (vzostupne) alebo hash s 'field' a voliteľným 'direction' ('asc' alebo 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "Zoskupenie podľa kľúča"

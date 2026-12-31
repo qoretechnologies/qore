@@ -1306,6 +1306,111 @@ list<auto> sub dp_list_distinct(hash<auto> rec, hash<DataProviderExpression> exp
     return result;
 }
 
+#! Maximum number of sort keys accepted by @ref DP_FUNC_SORT_BY
+const DpSortByMaxKeys = 32;
+
+#! Stably sorts original hash records on one or more literal keys, placing missing and NULL values last in either direction
+list<auto> sub dp_list_sort_by(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    list<auto> source = dp_list_source(exp.exp, dp_eval_arg(rec, exp, 0, tc));
+    auto keys_arg = dp_eval_arg(rec, exp, 1, tc);
+    if (keys_arg.typeCode() != NT_LIST || !keys_arg.size()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by expects a non-empty list of sort keys, got %s",
+            keys_arg.fullType());
+    }
+    if (keys_arg.size() > DpSortByMaxKeys) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by accepts at most %d sort keys, got %d",
+            DpSortByMaxKeys, keys_arg.size());
+    }
+    list<hash<auto>> key_specs = ();
+    foreach auto spec in (keys_arg) {
+        string field;
+        auto direction = "asc";
+        if (spec.typeCode() == NT_STRING) {
+            field = spec;
+        } else if (spec.typeCode() == NT_HASH) {
+            foreach string hk in (keys spec) {
+                if (hk != "field" && hk != "direction") {
+                    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key specification has unknown option %y "
+                        "(allowed: 'field', 'direction')", hk);
+                }
+            }
+            if (spec.field.typeCode() != NT_STRING) {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key 'field' must be a string, got %s",
+                    spec.field.fullType());
+            }
+            field = spec.field;
+            if (exists spec.direction) {
+                direction = spec.direction;
+            }
+        } else {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key specification must be a string or hash, "
+                "got %s", spec.fullType());
+        }
+        if (!field.val()) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", "sort_by key field path cannot be empty";
+        }
+        if (direction !== "asc" && direction !== "desc") {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key %y direction must be asc or desc, got %y (%s)",
+                field, direction, direction.fullType());
+        }
+        push key_specs, {
+            "label": field,
+            "path": dp_find_in_location(field),
+            "desc": direction == "desc",
+        };
+    }
+    if (!source.size()) {
+        return ();
+    }
+    int num_keys = key_specs.size();
+    list<int> common_types = map NT_NOTHING, xrange(num_keys);
+    list<*string> first_type_names = map NOTHING, xrange(num_keys);
+    list<hash<auto>> keyed = ();
+    foreach auto item in (source) {
+        if (item.typeCode() != NT_HASH) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by expects a list of hash records, got %s",
+                item.fullType());
+        }
+        list<auto> vals = ();
+        for (int k = 0; k < num_keys; ++k) {
+            auto val = dp_find_in_value(item, key_specs[k].path);
+            if (!exists val || val === NULL) {
+                push vals, NOTHING;
+                continue;
+            }
+            int kind = val.typeCode();
+            int common = common_types[k];
+            if (inlist(kind, (NT_INT, NT_FLOAT, NT_NUMBER)) && common != NT_DATE && common != NT_STRING) {
+                common_types[k] = common == NT_NUMBER || kind == NT_NUMBER ? NT_NUMBER
+                    : common == NT_FLOAT || kind == NT_FLOAT ? NT_FLOAT : NT_INT;
+            } else if ((kind == NT_DATE || kind == NT_STRING) && (common == NT_NOTHING || common == kind)) {
+                common_types[k] = kind;
+            } else if (exists first_type_names[k]) {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key %y has incompatible value types: %s "
+                    "and %s", key_specs[k].label, first_type_names[k], val.fullType());
+            } else {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("sort_by key %y expects numeric, date, or string "
+                    "values, got %s", key_specs[k].label, val.fullType());
+            }
+            if (!exists first_type_names[k]) {
+                first_type_names[k] = val.fullType();
+            }
+            push vals, val;
+        }
+        push keyed, {"vals": vals, "item": item};
+    }
+    auto sorted = sort_stable(keyed, int sub (hash<auto> a, hash<auto> b) {
+        for (int k = 0; k < num_keys; ++k) {
+            int cmp = DataProviderQueryEvaluator::compareForSort(a.vals[k], b.vals[k], key_specs[k].desc);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    });
+    return map $1.item, sorted;
+}
+
 #! Stably sorts original elements on their projected keys and retains unkeyed elements at the end
 list<auto> sub dp_list_sort(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     list<auto> source = dp_list_source(exp.exp, dp_eval_arg(rec, exp, 0, tc));
@@ -2345,6 +2450,40 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."list",
         },
         "impl": \dp_list_sort(),
+    },
+    DP_FUNC_SORT_BY: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_SORT_BY,
+            "display_name": "sort_by",
+            "short_desc": "Stably sorts records by one or more literal keys",
+            "desc": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a "
+                "field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). "
+                "Missing and NULL values sort last in either direction. Values under each key must be all numeric, "
+                "all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, "
+                "and NaN values sort equal to each other after all other numbers (before NULL in ascending order, "
+                "first in descending order).",
+            "symbol": "sort_by()",
+            "groups": "Data Manipulation",
+            "args": (DataProviderSignatureListType, DataProviderSignatureListType),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Records",
+                    "short_desc": "List of records to sort",
+                    "desc": "A list of hash records to sort stably",
+                },
+                <DataProviderArgInfo>{
+                    "display_name": "Keys",
+                    "short_desc": "Sort key specifications",
+                    "desc": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) "
+                        "or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+                },
+            ),
+            "return_type_first_arg": True,
+            "return_type": AbstractDataProviderTypeMap."list",
+        },
+        "impl": \dp_list_sort_by(),
     },
     DP_FUNC_GROUP_BY: {
         "exp": <DataProviderExpressionInfo>{

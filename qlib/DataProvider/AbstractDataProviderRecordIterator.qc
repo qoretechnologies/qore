@@ -364,6 +364,9 @@ public const string DP_FUNC_DISTINCT = "distinct";
 #! Stably sorts values or records by an optional field path
 public const string DP_FUNC_SORT = "sort";
 
+#! Stably sorts a list of records by one or more literal keys
+public const string DP_FUNC_SORT_BY = "sort_by";
+
 #! Groups the original list elements by a field path
 public const string DP_FUNC_GROUP_BY = "group_by";
 
