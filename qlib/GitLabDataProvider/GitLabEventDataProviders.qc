@@ -342,14 +342,12 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
                 self.className(), connobj.className());
         }
         GitLabRestClient::GitLabRestClientIo r = cast<GitLabRestClient::GitLabRestClientIo>(connobj);
-        *LoggerInterface l = logger;
-        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
-            Logger::LoggerWrapper::setLoggerOf(r, l, self);
-        }
         {
             AutoLock al(rest_lock);
             rest = r;
         }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
     }
 
     #! Updates a renewed token in place on the running REST client

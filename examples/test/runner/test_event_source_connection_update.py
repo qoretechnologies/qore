@@ -274,6 +274,22 @@ def scan_qlib(qlib_dir: Path):
     return discovered, scan_errors
 
 
+def logger_before_store(qlib_dir: Path):
+    """Returns the updateConnectionObjectsImpl() methods that give the new client a logger before they store it."""
+    found = []
+    for path in sorted(list(qlib_dir.rglob("*.qc")) + list(qlib_dir.rglob("*.qm"))):
+        text = path.read_text(encoding="utf-8")
+        if "updateConnectionObjectsImpl(" not in text:
+            continue
+        for part in strip_comments_and_strings(text).split("private updateConnectionObjectsImpl(")[1:]:
+            body = part.split("\n    }\n", 1)[0]
+            logger = re.search(r"\bsetLogger(?:Of)?\s*\(|\bsyncLazyClientLogger\s*\(", body)
+            stores = list(re.finditer(r"\brest\s*=[^=]", body))
+            if logger and stores and logger.start() < stores[-1].start():
+                found.append(path.name)
+    return found
+
+
 def load_classification(path: Path):
     """Parses a classification file, returning (mapping, parse_errors)."""
     mapping = {}
@@ -321,6 +337,19 @@ class EventSourceConnectionUpdateTest(unittest.TestCase):
     def test_qlib_matches_classification_file(self):
         errors = check_classification(QLIB, CLASSIFICATION_FILE)
         self.assertEqual([], errors, "\n".join(errors))
+
+    def test_new_client_gets_its_logger_after_it_is_stored(self):
+        # a client that gets its logger first keeps an old one if setLogger() is called before it is stored
+        self.assertEqual([], logger_before_store(QLIB))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body, expected in (
+                ("A.qc", "        syncLazyClientLogger(r, NOTHING, True);\n        rest = r;\n", ["A.qc"]),
+                ("A.qc", "        rest = r;\n        syncLazyClientLogger(r, NOTHING, True);\n", []),
+            ):
+                Path(tmp, name).write_text(
+                    "class A {\n    private updateConnectionObjectsImpl(object conn, object connobj) {\n"
+                    + body + "    }\n}\n", encoding="utf-8")
+                self.assertEqual(expected, logger_before_store(Path(tmp)))
 
     def test_planted_fault_unclassified_event_source_fails(self):
         with tempfile.TemporaryDirectory() as td:

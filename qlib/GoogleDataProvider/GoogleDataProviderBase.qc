@@ -137,16 +137,13 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "%y instead", self.className(), connobj.className());
         }
         RestClientIo::RestClientIo r = cast<RestClientIo::RestClientIo>(connobj);
-        # forward logger outside the lock, matching EmpathicBuildingDataProviderBase
-        *LoggerInterface l = logger;
-        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
-            Logger::LoggerWrapper::setLoggerOf(r, l, self);
-        }
         {
             AutoLock al(rest_lock);
             rest = r;
             ++rest_generation;
         }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
     }
 
     #! Updates a renewed token in place on the running REST client

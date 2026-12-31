@@ -99,6 +99,29 @@ class TrackedGoogleRestClientIo inherits GoogleRestClient::GoogleRestClientIo {
     }
 }
 
+#! clients whose next setLogger() call runs code first, as another thread could at that time
+class HookedGoogleClient inherits RestClientIo::RestClientIo {
+    public { *code hook; }
+    constructor(hash<auto> opts) : RestClientIo(opts) {}
+    setLogger(*LoggerInterface logger) {
+        if (*code c = remove hook) {
+            c();
+        }
+        RestClientIo::RestClientIo::setLogger(logger);
+    }
+}
+
+class HookedApolloClient inherits ApolloRestClient::ApolloRestClientIo {
+    public { *code hook; }
+    constructor(hash<auto> opts) : ApolloRestClientIo(opts) {}
+    setLogger(*LoggerInterface logger) {
+        if (*code c = remove hook) {
+            c();
+        }
+        ApolloRestClient::ApolloRestClientIo::setLogger(logger);
+    }
+}
+
 class RecordingObserver inherits DataProvider::Observer {
     public {
         Mutex m();
@@ -289,6 +312,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         addTestCase("Chargebee and Wave manual webhooks swap in place", \testChargebeeAndWaveSwap());
         addTestCase("refusals by reason (webhook, position, client) and polling continues", \testRefusalsByReason());
         addTestCase("three OAuth2 token renewals in a row without recreation or cache drop", \testTokenRenewals());
+        addTestCase("a logger that is set while the client is replaced", \testLoggerDuringSwap());
         addTestCase("concurrent swaps from two threads", \testConcurrentSwaps());
         addTestCase("sandboxed non-owner denied on concrete providers", \testSandboxOwnership());
         set_return_value(main());
@@ -435,6 +459,41 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         prov.stopEvents();
         prov.updateConnectionObjects(c3, c3);
         assertTrue(prov.getRestClient() === c3);
+    }
+
+    # the new client must end with the logger that another thread gives the provider during the replacement
+    testLoggerDuringSwap() {
+        {
+            RestClientIo::RestClientIo c1({"url": "http://127.0.0.1:1"});
+            HookedGoogleClient c2({"url": "http://127.0.0.1:1"});
+            checkLoggerDuringSwap(new TestGoogleProvider(c1), c2);
+        }
+        {
+            ApolloRestClient::ApolloRestClientIo c1({"url": "http://127.0.0.1:1", "apikey": "k1"});
+            HookedApolloClient c2({"url": "http://127.0.0.1:1", "apikey": "k2"});
+            checkLoggerDuringSwap(new FastApolloWatch(c1), c2);
+        }
+    }
+
+    private checkLoggerDuringSwap(object prov, object client) {
+        string name = prov.className();
+        Logger log1("before", LoggerLevel::getLevelInfo());
+        Logger log2("during", LoggerLevel::getLevelInfo());
+        prov.setLogger(log1);
+        int calls = 0;
+        client.hook = sub () {
+            ++calls;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                prov.setLogger(log2);
+            }();
+            assertEq(0, done.waitForZero(30s), name + ": the other thread set the logger");
+        };
+        prov.updateConnectionObjects(client, client);
+        assertEq(1, calls, name + ": the logger was set during the replacement");
+        assertTrue(prov.getRestClient() === client, name + ": client replaced");
+        assertTrue(client.getLogger() === log2, name + ": logger of the new client");
     }
 
     testGoogleGmailAndEmpathic() {

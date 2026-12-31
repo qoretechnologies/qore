@@ -173,13 +173,9 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires an \"AbstractRestClient\" "
                 "object; got %y instead", self.className(), connobj.className());
         }
-        # the client is prepared and receives the logger outside rest_lock (issue 6842, qore#9623)
+        # the client is prepared, and receives the logger, outside rest_lock (issue 6842, qore#9623)
         RestClientIo::RestClientIo r =
             EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
-        *LoggerInterface l = logger;
-        if (Logger::LoggerWrapper::mayGiveLoggerTo(r, l, self)) {
-            Logger::LoggerWrapper::setLoggerOf(r, l, self);
-        }
         # the accounts are compared outside rest_lock, as this calls methods of the clients
         *RestClientIo::RestClientIo old = getRestClient();
         while (True) {
@@ -196,6 +192,8 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
             }
             break;
         }
+        # once it is stored, where setLogger() reaches it; it gets the provider's logger if the calling code may give it
+        syncLazyClientLogger(r, NOTHING, True);
     }
 
     #! Returns @ref False if the clients are known to use different accounts
