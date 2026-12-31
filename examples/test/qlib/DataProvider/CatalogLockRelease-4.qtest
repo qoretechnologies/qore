@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+
+%include CatalogLockRelease.qc
+
+%exec-class CatalogLockReleasePart4
+
+#! runs part 4 of 4 of the cases of CatalogLockReleaseBase: file APIs, removals and the wait for a publication
+class CatalogLockReleasePart4 inherits CatalogLockReleaseBase {
+    constructor() : CatalogLockReleaseBase("CatalogLockReleasePart4", 4) {
+    }
+}
