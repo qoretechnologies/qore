@@ -388,6 +388,7 @@ class QuicSendRetryTest inherits QUnit::Test {
                 }();
             }
             assertEq(0, done.waitForZero(HangGuard), "both connections are done");
+            assertEq(mgrs.size(), results.size(), "each connection has a result");
             foreach auto result in (results) {
                 assertEq((DownloadSize, DownloadSize, DownloadSize), result, "each response is received whole");
             }

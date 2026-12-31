@@ -607,19 +607,22 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
     }
 
     refusedTest(string protocol) {
-        string url = listen();
+        string url = listen(NoLimits);
         HttpClientIo::HttpClientConnectionManager mgr = client(protocol);
         # the whole body, a part of it, and more than the server collects and holds
         foreach hash<auto> i in (({"size": 10, "end": True}, {"size": 1100000, "end": False},
                 {"size": 5000000, "end": True})) {
             HttpClientIo::HttpClientStreamHandle h = post(mgr, url, "/body/refused");
-            # a closure sees the last value of a loop variable (qore#6636), and nothing waits for the thread here
+            # a closure sees the last value of a loop variable (qore#6636)
             hash<auto> own = i;
+            Queue sent();
             background sub () {
+                string result = "sent";
+                on_exit sent.push(result);
                 try {
                     h.sendData(strmul("x", own.size), own.end);
-                } catch () {
-                    # the server has ended the stream
+                } catch (hash<ExceptionInfo> ex) {
+                    result = sprintf("%s: %s", ex.err, ex.desc);
                 }
             }();
             hash<auto> r = response(h);
@@ -627,6 +630,8 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
             assertRegex("refused", r.body);
             assertEq("body/refused", handler.logins.get(Guard).path);
             h.cancel();
+            # a request whose body never comes is refused as well, when the server's read of it times out
+            assertEq("sent", sent.get(Guard), sprintf("%y", i));
             checkServed(mgr, url);
         }
     }

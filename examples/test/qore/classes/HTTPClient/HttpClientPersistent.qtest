@@ -1779,7 +1779,9 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             assertEq("1", results.get(Guard), "request " + i);
         }
         assertEq(1, server.getConnections());
-        assertEq(others.size() + 1, server.takeLog().size());
+        # the first request, and those of the other kinds: three send a GET and three a POST
+        list<string> expected = ("1 GET /hold",) + (map "1 GET /ok", xrange(3)) + (map "1 POST /ok", xrange(3));
+        assertEq(sort(expected), sort(server.takeLog()));
     }
 
     waitTimeoutTest() {
