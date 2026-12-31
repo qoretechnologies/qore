@@ -2689,6 +2689,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
       value for \c 0, @ref False or an empty string with a missing second argument
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - a search of a data provider that evaluates conditions itself, such as those for CSV files, fixed-length files and
+      dataframes, accepts an expression that an application registers as the whole condition; it was accepted only as
+      an argument of another expression (see
+      @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @section dataprovider_v3_73 DataProvider v3.73
     - added @ref DataProvider::AbstractDataKeepLimit "AbstractDataKeepLimit" and

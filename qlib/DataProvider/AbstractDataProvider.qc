@@ -8608,11 +8608,48 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyExpressionTree(role, expmap, caps, exp,
             fields);
-        AbstractDataProviderType type = CheckedExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type;
+        AbstractDataProvider::checkExpressionType(expected_type,
+            CheckedExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type, expinfo.name);
+    }
+
+    #! Verifies a search condition that is an expression of the application, as a nested one is verified
+    private static verifyRegisteredCondition(hash<DataProviderExpression> exp) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        *hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyGenericExpressionTree(exp);
+        # an expression that is registered without a definition says nothing about its role or type
+        if (!expinfo) {
+            return;
+        }
+        if (!(expinfo.role & ER_Search)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is invalid in role %y", exp.exp,
+                RoleCodeMap{ER_Search});
+        }
+        AbstractDataProvider::checkExpressionType(AbstractDataProviderTypeMap."bool",
+            CheckedExpressionTypes::getType(exp) ?? expinfo.return_type, expinfo.name);
+    }
+
+    #! Returns True if an expression is not in the given map, but is registered for generic evaluation
+    private static bool isRegisteredExpression(string name,
+            *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        # a name that is not valid in its encoding cannot be looked up
+        if (AbstractDataProvider::isEncodingInvalid(name)) {
+            return False;
+        }
+        *string alias = OperatorAliasMap{name};
+        if (expmap{name} || (alias && expmap{alias})) {
+            return False;
+        }
+        return get_app_registry("dp-custom-expressions"){name} || extra_expression_implementations{name}
+            || (alias && extra_expression_implementations{alias}) ? True : False;
+    }
+
+    #! Raises an exception if a value of the given type cannot be used where the expected type is needed
+    private static checkExpressionType(AbstractDataProviderType expected_type, AbstractDataProviderType type,
+            string name) {
         if (!AbstractDataProvider::isArgTypeCompatible(expected_type, type)) {
             # the message is a sentence of its own here
             string msg = AbstractDataProvider::getTypeMismatchMessage(expected_type, type,
-                sprintf("expression %y", expinfo.name));
+                sprintf("expression %y", name));
             throw "DATA-PROVIDER-EXPRESSION-ERROR", msg[0].upr() + msg.substr(1);
         }
     }
@@ -9569,8 +9606,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
         checkSearchExpressions();
         hash<DataProviderInfo> info = getInfo();
-        verifyExpression(ER_Search, info.expressions, info.search_logic_capabilities,
-            AbstractDataProviderTypeMap."bool", exp);
+        if (evaluatesSearchConditions() && AbstractDataProvider::isRegisteredExpression(exp.exp, info.expressions)) {
+            AbstractDataProvider::verifyRegisteredCondition(exp);
+        } else {
+            verifyExpression(ER_Search, info.expressions, info.search_logic_capabilities,
+                AbstractDataProviderTypeMap."bool", exp);
+        }
         # a field that no record has is refused before anything is read, as for a where hash
         *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
         if (rec && exists (*string field = AbstractDataProvider::getUnknownField(exp, rec,
@@ -9655,6 +9696,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
+            checkMutationOperator(where_cond.exp);
             # the expression is verified first
             *hash<auto> rv = getSearchExpression(where_cond, search_options);
             checkMutationExpression(cast<hash<DataProviderExpression>>(where_cond), search_options);
@@ -9676,11 +9718,23 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<DataProviderExpression> getMutationSearchParameters(*hash<DataProviderExpression> exp,
             *hash<auto> search_options) {
+        if (exp) {
+            checkMutationOperator(exp.exp);
+        }
         *hash<DataProviderExpression> rv = processSearchParameters(exp, search_options);
         if (exp) {
             checkMutationExpression(exp, search_options);
         }
         return rv;
+    }
+
+    #! Refuses an update or delete whose whole condition is an expression that the provider does not list
+    /** A search accepts it from a provider that evaluates conditions itself (see evaluatesSearchConditions())
+    */
+    private checkMutationOperator(string name) {
+        if (evaluatesSearchConditions()) {
+            AbstractDataProvider::getExpression(ER_Search, name, getInfo().expressions);
+        }
     }
 
     #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
@@ -10055,6 +10109,21 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     "not valid for non-text type %y", field_name, type.getName());
             }
         }
+    }
+
+    #! Returns True if the provider evaluates the whole condition of a search itself, with the generic expressions
+    /** A search then also accepts an expression of the application (see registerExpressionImplementation()) as the
+        whole condition, as it does for an expression in an argument.  Otherwise the whole condition must be one of the
+        expressions in the provider's info, and that is always so for updates and deletes.
+
+        Data providers that give the condition to @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator" or
+        @ref DataProvider::AbstractDataProviderRecordIterator::matchGeneric() "matchGeneric()", and none of it to
+        another system, can reimplement this method to return @ref True.
+
+        @since %DataProvider 3.74
+    */
+    private bool evaluatesSearchConditions() {
+        return False;
     }
 
     #! Allows data providers to accept foreign or virtual field names
