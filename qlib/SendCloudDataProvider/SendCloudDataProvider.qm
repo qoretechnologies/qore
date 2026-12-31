@@ -35,7 +35,7 @@
 module SendCloudDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -716,6 +716,10 @@ printf("Created parcel: %d\n", result.id);
     @endcode
 
     @section sendclouddataproviderrelnotes Release Notes
+
+    @subsection sendclouddataproviderv1_8 SendCloudDataProvider v1.8
+    - fixed a bug where the \c create-return action failed with a \c RUNTIME-TYPE-ERROR exception before the request
+      when the return had products or the outgoing parcel had an order number or an external reference
 
     @subsection sendclouddataproviderv1_7 SendCloudDataProvider v1.7
     - the event for returns compares the complete list with the states that are known, as a return has no time of its
