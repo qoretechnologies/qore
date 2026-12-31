@@ -704,6 +704,16 @@ sub errors() {
             printf("  a store without a weak reference: %s: %s\n", ex.err, ex.desc);
         }
     }
+    # a member that is refused before any code runs is left out, and the other members are stored
+    hash<string, list<hash<Info>>> t0 = {};
+    auto wt0 := t0;
+    runs = 0;
+    try {
+        wt0 += {"k": plain(1), "l": 5, "m": plain(2)};
+        printf("no error: %y\n", t0);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("+= with a member refused at once: %s: %s: %y runs: %d\n", ex.err, ex.desc, t0, runs);
+    }
     # the values of a hash that += adds are converted before any is stored if this runs code, so a member that is
     # refused then leaves the hash as it was
     hash<string, list<hash<Info>>> t = {};

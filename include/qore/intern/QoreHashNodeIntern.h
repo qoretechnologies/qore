@@ -1428,11 +1428,21 @@ public:
         return copyStripped();
     }
 
+    //! returns true if a weak reference designates the hash, so that it can change whatever holds it (qore#9670)
+    /** A function that recurses with the nesting of a value tests this and makes its copy (QoreWeakReadSnapshot) in a
+        function of its own that is not inlined: the frames of the ordinary case then do not grow, so that a value can
+        be nested as deeply as without weak references.  A container that is not designated here cannot be designated
+        while its holders keep it (see QoreWeakReadGuard); the containers in it are tested when they are read.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool isDesignated() const {
+        return weak_holders.load(std::memory_order_seq_cst);
+    }
+
     //! returns a copy of the hash if a weak reference designates it, otherwise nullptr: for an operation that reads the
     //! hash while it can run other code, so that it cannot hold the lock of the changes through weak references
     //! (QoreWeakReadGuard, qore#9670)
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* copyIfDesignated() const {
-        if (weak_holders.load(std::memory_order_seq_cst)) [[unlikely]] {
+        if (isDesignated()) [[unlikely]] {
             return copy();
         }
         return nullptr;

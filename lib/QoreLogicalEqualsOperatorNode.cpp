@@ -388,12 +388,6 @@ QORE_INTERN_ALWAYS_INLINE bool QoreLogicalEqualsOperatorNode::softEqualHashes(co
 template <bool Lexical, bool Native>
 bool QoreLogicalEqualsOperatorNode::softEqualWeakLists(const QoreListNode* ll, const QoreListNode* rl,
         ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-    if (!(xsink && *xsink)) {
-        int rc = qore_weak_compare_lists(ll, rl);
-        if (rc >= 0) {
-            return rc;
-        }
-    }
     // the elements can run code when they are compared, so the lists must not change meanwhile (qore#9670)
     QoreWeakReadSnapshot<QoreListNode, qore_list_private> left(ll, xsink);
     QoreWeakReadSnapshot<QoreListNode, qore_list_private> right(rl, xsink);
@@ -403,12 +397,6 @@ bool QoreLogicalEqualsOperatorNode::softEqualWeakLists(const QoreListNode* ll, c
 template <bool Lexical, bool Native>
 bool QoreLogicalEqualsOperatorNode::softEqualWeakHashes(const QoreHashNode* lh, const QoreHashNode* rh,
         ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-    if (!(xsink && *xsink)) {
-        int rc = qore_weak_compare_hashes(lh, rh);
-        if (rc >= 0) {
-            return rc;
-        }
-    }
     // as for lists
     QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> left(lh, xsink);
     QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> right(rh, xsink);
@@ -532,7 +520,15 @@ bool QoreLogicalEqualsOperatorNode::softEqualImpl(const QoreValue& left, const Q
         const QoreListNode* ll = l.get<const QoreListNode>();
         const QoreListNode* rl = r.get<const QoreListNode>();
         if (qore_weak_ever_pinned.load(std::memory_order_seq_cst)) [[unlikely]] {
-            return softEqualWeakLists<Lexical, Native>(ll, rl, xsink, policy);
+            if (!(xsink && *xsink)) {
+                int rc = qore_weak_compare_lists(ll, rl);
+                if (rc >= 0) {
+                    return rc;
+                }
+            }
+            if (qore_list_private::get(*ll)->isDesignated() || qore_list_private::get(*rl)->isDesignated()) {
+                return softEqualWeakLists<Lexical, Native>(ll, rl, xsink, policy);
+            }
         }
         return softEqualLists<Lexical, Native>(ll, rl, xsink, policy);
     }
@@ -541,7 +537,15 @@ bool QoreLogicalEqualsOperatorNode::softEqualImpl(const QoreValue& left, const Q
         const QoreHashNode* lh = l.get<const QoreHashNode>();
         const QoreHashNode* rh = r.get<const QoreHashNode>();
         if (qore_weak_ever_pinned.load(std::memory_order_seq_cst)) [[unlikely]] {
-            return softEqualWeakHashes<Lexical, Native>(lh, rh, xsink, policy);
+            if (!(xsink && *xsink)) {
+                int rc = qore_weak_compare_hashes(lh, rh);
+                if (rc >= 0) {
+                    return rc;
+                }
+            }
+            if (qore_hash_private::get(*lh)->isDesignated() || qore_hash_private::get(*rh)->isDesignated()) {
+                return softEqualWeakHashes<Lexical, Native>(lh, rh, xsink, policy);
+            }
         }
         return softEqualHashes<Lexical, Native>(lh, rh, xsink, policy);
     }
