@@ -2901,6 +2901,16 @@ public:
     }
     DLLLOCAL void setAOTEntryStatementBlock(StatementBlock* b);
 
+    //! Returns the parse options that all of the variant's code runs with, or nullptr if they are not known
+    /** Those of the body's block, also as recorded in an AOT image: never those of the Program, which each parse can
+        change after the code was parsed.  They are not known for a body without a block, and for one whose options
+        change inside (StatementBlock::parse_options_vary).
+
+        A direct native call does not set the options of the called code: it can be made only if this gives the
+        options that the calling code runs with; see qore_ir_call_keeps_parse_options()
+    */
+    DLLLOCAL const QoreParseOptions* getUniformParseOptions() const;
+
 protected:
     //! the block of getDebugEntryStatementBlock() for code without a parse tree or an entry block: an AOT closure
     DLLLOCAL StatementBlock* getAOTClosureDebugBlock() const;

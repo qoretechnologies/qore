@@ -1096,6 +1096,10 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! which is not above the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it
 //! where the parse of the source sets the mark
 constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature()): the parse options change inside the
+//! variant's body (StatementBlock::parse_options_vary), so that the options in the record, which are those of its
+//! block, are not the ones of all of its code, and no direct native call is made of it or by it
+constexpr uint16_t QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY = 0x0080;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
 //! qore#8236; bit 5 added in v58, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)

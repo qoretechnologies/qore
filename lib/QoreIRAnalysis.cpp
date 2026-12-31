@@ -14374,6 +14374,20 @@ const qore_class_private* qore_ir_function_class_context(const QoreIRFunction& f
     return func.source_class_ctx;
 }
 
+// documented in QoreIR.h
+bool qore_ir_call_keeps_parse_options(const QoreIRFunction& caller, const AbstractQoreFunctionVariant* callee) {
+    if (!callee) {
+        return false;
+    }
+    if (caller.source_variant == callee) {
+        // code that calls itself
+        return true;
+    }
+    const UserVariantBase* uvb = callee->getUserVariantBase();
+    const QoreParseOptions* po = uvb && caller.run_parse_options_known ? uvb->getUniformParseOptions() : nullptr;
+    return po && *po == caller.run_parse_options;
+}
+
 void QoreIRFunction::setSource(const QoreFunction* qf, const AbstractQoreFunctionVariant* variant) {
     source_qf = qf;
     source_variant = variant;

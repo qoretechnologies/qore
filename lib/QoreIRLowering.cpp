@@ -5524,6 +5524,22 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         lowering_top_level = true;
     }
 
+    // the options that all of the code runs with: those of the body's block, or of the first statement of top-level
+    // code (TopLevelStatementBlock::toplevelCodeParseOptions()).  Top-level code compiled ahead of time starts with
+    // the options of its Program: they must be the same.  The body of a handler runs in its function
+    if (root_statement_block && !handler_body) {
+        QoreIRFunction* ir_func = builder.getFunction();
+        const AbstractStatement* ref = !root_top_level ? block
+            : block->getStatements().empty() ? nullptr : *block->getStatements().begin();
+        const QoreProgram* code_pgm = getProgram();
+        ir_func->run_parse_options_known = ref && !block->parse_options_vary
+            && (!root_top_level || (code_pgm
+                && ref->pwo.parse_options == qore_program_private::getParseOptions(*code_pgm)));
+        if (ir_func->run_parse_options_known) {
+            ir_func->run_parse_options = ref->pwo.parse_options;
+        }
+    }
+
     // Get the block's local variables for cleanup.
     const LVList* lvars = root_top_level ? nullptr : block->getLVList();
     // The locals of an inner block are destroyed while its enclosing statement is active. The caller's
@@ -7567,6 +7583,8 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         // the statements of the handler are debugged as those of the function that it belongs to
         handler_func->source_statement_block = parent_func->source_statement_block;
         handler_func->source_dpgm_addr = parent_func->source_dpgm_addr;
+        handler_func->run_parse_options = parent_func->run_parse_options;
+        handler_func->run_parse_options_known = parent_func->run_parse_options_known;
         // a handler belongs to the Program of the function it is part of (see QoreJIT::workReferencesPgm())
         handler_func->pgm = parent_func->pgm;
         handler_func->pgm_id = parent_func->pgm_id;
@@ -7736,6 +7754,8 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         // the statements of the handler are debugged as those of the function that it belongs to
         handler_func->source_statement_block = parent_func->source_statement_block;
         handler_func->source_dpgm_addr = parent_func->source_dpgm_addr;
+        handler_func->run_parse_options = parent_func->run_parse_options;
+        handler_func->run_parse_options_known = parent_func->run_parse_options_known;
         // a handler belongs to the Program of the function it is part of (see QoreJIT::workReferencesPgm())
         handler_func->pgm = parent_func->pgm;
         handler_func->pgm_id = parent_func->pgm_id;

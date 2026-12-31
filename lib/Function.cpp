@@ -10730,6 +10730,11 @@ QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) co
     return po;
 }
 
+const QoreParseOptions* UserVariantBase::getUniformParseOptions() const {
+    const StatementBlock* block = statements ? statements : aot_entry_statement;
+    return block && !block->parse_options_vary ? &block->pwo.parse_options : nullptr;
+}
+
 void UserVariantBase::registerPrecompiledAOTFunction(
         AotFunctionPtr fn, QoreAOTContext* ctx, const QoreProgramLocation* body_loc) {
     aot_body_entry = qore_aot_bind_body(fn, ctx);
@@ -12386,20 +12391,13 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
     return hold(uvb->pgm);
 }
 
-//! Returns true if the body of a static method can run through a fast entry of the Program (qore#5697)
-/** The call of the bound path runs the body with the parse options of the variant (QoreRtUserCallOverrideHelper and
-    the body's options, qore_set_user_call_runtime_po_override()), which a fast entry does not set: a variant whose
-    body has other parse options than its Program stays on the bound path.  The class must be one of the Program (a
-    class that a module defines runs in the Program of the module).
+//! Returns true if a static method can run through a fast entry of the Program (qore#5697)
+/** The class must be one of the Program (a class that a module defines runs in the Program of the module).  A call
+    takes the fast entry only if the body has the parse options of the calling code, as for a function
+    (qore_ir_call_keeps_parse_options())
 */
 static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, QoreProgram* root_pgm) {
-    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(uvb);
-    if (!method_variant || !uvb->pgm || uvb->pgm != root_pgm) {
-        return false;
-    }
-    // the options of the body are the Program's
-    return uvb->getParseOptions(qore_program_private::getParseOptions(*root_pgm))
-        == qore_program_private::getParseOptions(*root_pgm);
+    return dynamic_cast<const MethodVariantBase*>(uvb) && uvb->pgm && uvb->pgm == root_pgm;
 }
 
 //! Returns true if the body of an instance method can run through a JIT fast entry that does not instantiate its self
@@ -12795,7 +12793,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
                     capture_locals.empty() && !static_method && !call_ref_target ? &ref_fast_entry : nullptr);
                 // a static method is collected only for its fast entry, which a call takes when its arguments need no
-                // binding; its body must also run in its class's context with its own parse options (qore#5697).
+                // binding; its body must also run in its class's context (qore#5697).
                 // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
                 // only in the root's Program, so its fast entry is never called across Programs
                 if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm)

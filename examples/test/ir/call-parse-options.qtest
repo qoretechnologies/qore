@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class CallParseOptionsTest
+
+#! Called code runs with the parse options of its own source, whatever the options of the calling code are
+/** Code of one Program can have different parse options (a parse directive between two declarations, or files with
+    different options).  Each kind of call is made in both directions between code parsed with \c %negative-offsets and code
+    parsed with \c %no-negative-offsets; the called code gives the option that it runs with, and the calling code reads
+    its own again after the call.  The program runs in every execution mode, on the IR tier, and compiled with qcc.
+*/
+class CallParseOptionsTest inherits QUnit::Test {
+    public {
+        #! gives 1 if the code that it is in runs with negative offsets
+        const Opt = "(Program::hasParseOption(\"negative-offsets\") ? 1 : 0)";
+
+        #! the code that is called; OPT is replaced with the expression above
+        const Callee = "
+int sub plain(int i) { return i * 2 + OPT; }
+int sub by_ref(reference<int> r) { r += OPT; return r; }
+int sub recurse(int n) { return n ? recurse(n - 1) + OPT : 0; }
+int sub there_and_back(int i) { return back(i) * 10 + OPT; }
+code<int(int)> sub make_closure() { return int sub (int i) { return i * 2 + OPT; }; }
+class Base {
+    int virt(int i) { return -1; }
+    int own(int i) { return i * 2 + OPT; }
+    static int stat(int i) { return i * 2 + OPT; }
+}
+class Derived inherits Base { int virt(int i) { return i * 2 + OPT; } }
+final class Last { int method(int i) { return i * 2 + OPT; } }
+class Made { public { int v; } constructor(int i) { v = i * 2 + OPT; } }
+string sub set_last(int i) {
+    list<int> l = (1, 2, i);
+    try { l[-1] = 7; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return sprintf(\"%y\", l);
+}
+";
+
+        #! the code that calls: each function gives the result of the call and its own option after it
+        const Caller = "
+int sub back(int i) { return OPT; }
+int sub nested(int i) { return plain(i); }
+class Sub inherits Base { int up(int i) { return own(i); } }
+list<int> sub call_function(int i) { int v = plain(i); return (v, OPT); }
+list<int> sub call_reference_param(int i) { int r = i * 2; int v = by_ref(\\r); return (v, OPT); }
+list<int> sub call_recursive(int i) { int v = i * 2 + recurse(3) / 3; return (v, OPT); }
+list<int> sub call_nested(int i) { int v = nested(i); return (v, OPT); }
+list<int> sub call_static(int i) { int v = Base::stat(i); return (v, OPT); }
+list<int> sub call_override(int i) { Base b = new Derived(); int v = b.virt(i); return (v, OPT); }
+list<int> sub call_inherited(int i) { Sub s(); int v = s.up(i); return (v, OPT); }
+list<int> sub call_final(int i) { Last o(); int v = o.method(i); return (v, OPT); }
+list<int> sub call_constructor(int i) { Made m(i); int v = m.v; return (v, OPT); }
+list<int> sub call_closure(int i) { code<int(int)> c = make_closure(); int v = c(i); return (v, OPT); }
+list<int> sub call_reference(int i) { code<int(int)> c = \\plain(); int v = c(i); return (v, OPT); }
+list<int> sub call_static_reference(int i) { code<int(int)> c = \\Base::stat(); int v = c(i); return (v, OPT); }
+list<int> sub call_in_map(int i) { list<int> l = map plain($1), (1, i); return (l[1], OPT); }
+list<int> sub call_in_try(int i) {
+    int v;
+    try { v = plain(i); } catch (hash<ExceptionInfo> ex) { v = -2; }
+    return (v, OPT);
+}
+list<int> sub call_there_and_back(int i) { int v = there_and_back(i); return (v, OPT); }
+";
+
+        #! the calls whose called code gives twice the argument plus its option
+        const Calls = (
+            "call_function", "call_reference_param", "call_recursive", "call_nested", "call_static", "call_override",
+            "call_inherited", "call_final", "call_constructor", "call_closure", "call_reference",
+            "call_static_reference", "call_in_map", "call_in_try",
+        );
+
+        #! the number of times that each call is made, so that it runs on every tier
+        const Count = 60;
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-call-parse-options-");
+    }
+
+    constructor() : QUnit::Test("CallParseOptionsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        foreach bool callee_negative in (True, False) {
+            string name = callee_negative ? "called code with negative offsets" : "calling code with negative offsets";
+            addTestCase(name, \testCalls(), (callee_negative,));
+        }
+
+        set_return_value(main());
+    }
+
+    testCalls(bool callee_negative) {
+        string file = tmp.path + DirSep + (callee_negative ? "callee" : "caller") + ".q";
+        File::saveTextFile(file, getProgram(callee_negative));
+        string expected = getExpected(callee_negative);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
+                qore_bin, mode, file), ExecModeHarness::NativeCheck::Jit), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=tiered %s",
+            libqore_dir, qore_bin, file)), "IR tier");
+
+        foreach string opt in ("-O0", "-O3") {
+            string exe = file + opt;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s --strip-source -o %s %s 2>&1", libqore_dir,
+                TestInterpreter::require_qcc_compiler(), opt, exe, file));
+            assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("qcc %s: exit status (output: %y)", opt, res.out));
+            assertEq(expected, res.stdout, "qcc " + opt);
+        }
+    }
+
+    #! returns the program: the called code, the calling code, and top-level code with the options of the calling code
+    private string getProgram(bool callee_negative) {
+        string on = "%negative-offsets\n";
+        string off = "%no-negative-offsets\n";
+        string main = sprintf("
+string line;
+for (int i = 1; i <= %d; ++i) {
+    line = \"\";
+", Count);
+        foreach string call in (Calls) {
+            main += sprintf("    line += sprintf(\"%s=%%d %%d\\n\", %s(i)[0], %s(i)[1]);\n", call, call, call);
+        }
+        main += "    line += sprintf(\"there_and_back=%d %d\\n\", call_there_and_back(i)[0], call_there_and_back(i)[1]);
+    line += sprintf(\"top-level=%d %d\\n\", plain(i), OPT);
+    line += sprintf(\"set_last=%s\\n\", set_last(i));
+}
+printf(\"%s\", line);
+";
+        return "%modern\n" + replace((callee_negative ? on : off) + Callee + (callee_negative ? off : on) + Caller
+            + main, "OPT", Opt);
+    }
+
+    private string getExpected(bool callee_negative) {
+        int callee = callee_negative ? 1 : 0;
+        int caller = 1 - callee;
+        string rv;
+        foreach string call in (Calls) {
+            rv += sprintf("%s=%d %d\n", call, Count * 2 + callee, caller);
+        }
+        rv += sprintf("there_and_back=%d %d\n", caller * 10 + callee, caller);
+        rv += sprintf("top-level=%d %d\n", Count * 2 + callee, caller);
+        return rv + sprintf("set_last=%s\n", callee_negative ? "[1, 2, 7]" : "NEGATIVE-LIST-INDEX");
+    }
+}

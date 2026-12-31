@@ -169,6 +169,13 @@ std::unordered_map<const AbstractQoreFunctionVariant*,
     if (!variant || found == batch_callees->end()) {
         return found;
     }
+    // every direct native call and every use of the code or the facts of a callee in the calling code comes here: a
+    // callee with other parse options is called through the runtime, which sets them.  The entry of a function of
+    // another module sets them too, and so does the call of JIT code of another Program
+    if (!found->second.cross_module && (aot_mode || !batchCalleeNeedsProgramEntry(found->second))
+            && (!current_ir_func || !qore_ir_call_keeps_parse_options(*current_ir_func, variant))) {
+        return batch_callees->end();
+    }
     if (!found->second.hasBodyContract()) {
         return found;
     }

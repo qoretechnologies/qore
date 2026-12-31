@@ -5675,6 +5675,23 @@ private:
 DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
 #endif
 
+class QoreIRFunction;
+
+//! Returns true if the code of \a callee can run natively in a call that does not set its parse options
+/** Code runs with the parse options of its source.  The runtime sets them for the calls that it makes
+    (enter_compiled_body_options()); a direct native call, and code of the called body that is compiled into the calling
+    code, leave the ones of the caller in effect.  So both must be known and the same, all of them: a program can read
+    each one (get_parse_options()), and the ones that only select language behavior are read at run time too
+    (QoreParseOptions::NEGATIVE_OFFSETS, for example).  Otherwise the call is made through the runtime.
+
+    Every fact about a function that relies on one of its calls being a direct one asks this too.
+
+    @param caller the code that makes the call
+    @param callee the variant called, not one of another module: its entry sets the options
+    (qore_rt_enter_cross_module_call())
+*/
+DLLLOCAL bool qore_ir_call_keeps_parse_options(const QoreIRFunction& caller, const AbstractQoreFunctionVariant* callee);
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
@@ -5903,6 +5920,13 @@ public:
     //! to the debugger onStep callback.  Only valid/used for in-process JIT
     //! lowering (the program is fixed); AOT does not emit the hook.
     const StatementBlock* source_statement_block = nullptr;
+    //! The parse options that all of the code runs with, if known (\c run_parse_options_known)
+    /** Recorded by the lowering of the body or of the top-level code, so that a background compile does not read the
+        statements; code whose options change inside has none.  See qore_ir_call_keeps_parse_options()
+    */
+    QoreParseOptions run_parse_options;
+    //! True if \c run_parse_options is known
+    bool run_parse_options_known = false;
     //! Address of the owning program's attached-debugger pointer slot
     //! (qore_program_private::getAttachedDebugProgramAddr()), used as the inline
     //! gate for the JIT debug-step hook.  Null in AOT mode / when unavailable.

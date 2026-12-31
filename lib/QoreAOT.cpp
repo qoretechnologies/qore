@@ -6933,6 +6933,8 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         helper.source_class_ctx = fn.source_class_ctx;
         helper.source_statement_block = fn.source_statement_block;
         helper.source_dpgm_addr = fn.source_dpgm_addr;
+        helper.run_parse_options = fn.run_parse_options;
+        helper.run_parse_options_known = fn.run_parse_options_known;
         helper.pgm = fn.pgm;
         helper.pgm_id = fn.pgm_id;
         helper.jit_owner = fn.jit_owner;
@@ -8556,7 +8558,22 @@ static bool qore_aot_is_deferred_source_function_call(const QoreValue& expr) {
 */
 using QoreContextIndependenceFlag = bool BatchCalleeInfo::*;
 
-static bool qore_aot_fast_entry_call_is_context_independent(
+//! Returns the callee that the code of \a caller calls directly, or the end of the map if it is not known or is called
+//! through the runtime
+/** As QoreIRToLLVM::findBatchCallee(), which makes the calls: a fact of \a caller that relies on a direct call, such as
+    that its entry needs no context of its own, or that includes the code of the callee, must be derived with this
+*/
+static std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>::const_iterator
+qore_aot_find_nested_callee(
+        const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& batch_callees,
+        const QoreIRFunction& caller, const AbstractQoreFunctionVariant* variant) {
+    auto found = batch_callees.find(variant);
+    return found == batch_callees.end() || found->second.cross_module
+            || qore_ir_call_keeps_parse_options(caller, variant)
+        ? found : batch_callees.end();
+}
+
+static bool qore_aot_fast_entry_call_is_context_independent(const QoreIRFunction& caller,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const std::vector<QoreIRValue>& operands, bool has_ref_args,
         const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& batch_callees,
@@ -8564,7 +8581,7 @@ static bool qore_aot_fast_entry_call_is_context_independent(
     if (!variant || has_ref_args) {
         return false;
     }
-    auto it = batch_callees.find(variant);
+    auto it = qore_aot_find_nested_callee(batch_callees, caller, variant);
     if (it == batch_callees.end() || !it->second.approach_b_eligible
             || !(it->second.*flag)) {
         return false;
@@ -8853,7 +8870,7 @@ static bool qore_aot_fast_entry_is_context_independent(const AbstractQoreFunctio
                             || self->getClass() != variant->getClass() || !self->getMethod()
                             || !qore_method_private::get(*self->getMethod())->getFunction()->hasSingleCallVariant()
                             || self->getMethod()->isStatic() || self->getMethod()->getClass() != variant->getClass()
-                            || !qore_aot_fast_entry_call_is_context_independent(self->getVariant(), call->expr,
+                            || !qore_aot_fast_entry_call_is_context_independent(ir_func, self->getVariant(), call->expr,
                                 call->operands, may_pass_reference, batch_callees)) {
                         return false;
                     }
@@ -8864,7 +8881,7 @@ static bool qore_aot_fast_entry_is_context_independent(const AbstractQoreFunctio
                 case QoreIROpcode::CallDirect: {
                     const auto* call = static_cast<const QoreIRCallDirectInstruction*>(inst);
                     int arg_start = qore_aot_is_deferred_source_function_call(call->expr) ? 1 : 0;
-                    if (!qore_aot_fast_entry_call_is_context_independent(call->variant, call->expr,
+                    if (!qore_aot_fast_entry_call_is_context_independent(ir_func, call->variant, call->expr,
                             call->operands, call->has_ref_args, batch_callees, arg_start, flag)) {
                         return false;
                     }
@@ -8872,7 +8889,7 @@ static bool qore_aot_fast_entry_is_context_independent(const AbstractQoreFunctio
                 }
                 case QoreIROpcode::CallStaticDirect: {
                     const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
-                    if (!qore_aot_fast_entry_call_is_context_independent(call->variant, call->expr,
+                    if (!qore_aot_fast_entry_call_is_context_independent(ir_func, call->variant, call->expr,
                             call->operands, call->has_ref_args, batch_callees, 0, flag)) {
                         return false;
                     }
@@ -9624,7 +9641,7 @@ static bool qore_aot_collect_bounded_summary_closures(
                     inst_ptr.get());
             const AbstractQoreFunctionVariant* variant =
                 qore_aot_get_created_closure_variant(*create);
-            auto callee = batch_callees.find(variant);
+            auto callee = qore_aot_find_nested_callee(batch_callees, func, variant);
             if (!variant || callee == batch_callees.end()
                     || !callee->second.capture_locals.empty()
                     || callee->second.implicit_self_method) {
@@ -9664,7 +9681,7 @@ static bool qore_aot_collect_bounded_summary_closures(
 }
 
 static bool qore_aot_get_bounded_summary_call(
-        const QoreIRInstruction& inst,
+        const QoreIRFunction& caller, const QoreIRInstruction& inst,
         const std::unordered_map<uint32_t,
             const AbstractQoreFunctionVariant*>& closures,
         const std::unordered_map<const AbstractQoreFunctionVariant*,
@@ -9694,7 +9711,7 @@ static bool qore_aot_get_bounded_summary_call(
         }
         result.variant = call.variant;
         result.has_ref_args = call.has_ref_args;
-        auto callee = batch_callees.find(result.variant);
+        auto callee = qore_aot_find_nested_callee(batch_callees, caller, result.variant);
         if (callee == batch_callees.end()
                 || !callee->second.implicit_self_method) {
             return false;
@@ -9714,7 +9731,7 @@ static bool qore_aot_get_bounded_summary_call(
     } else {
         return false;
     }
-    auto callee = batch_callees.find(result.variant);
+    auto callee = qore_aot_find_nested_callee(batch_callees, caller, result.variant);
     return result.variant && !result.has_ref_args
         && callee != batch_callees.end()
         && inst.operands.size() >= result.arg_offset
@@ -9792,7 +9809,7 @@ static bool qore_aot_get_string_expression(const QoreIRFunction& func,
                 || QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_SUMMARY_COMPOSITION")) {
             return -1;
         }
-        auto found = batch_callees->find(variant);
+        auto found = qore_aot_find_nested_callee(*batch_callees, func, variant);
         if (found == batch_callees->end()) {
             return -1;
         }
@@ -10220,7 +10237,7 @@ static bool qore_aot_get_string_expression(const QoreIRFunction& func,
                     if (!batch_callees) {
                         return false;
                     }
-                    auto found = batch_callees->find(variant);
+                    auto found = qore_aot_find_nested_callee(*batch_callees, func, variant);
                     if (found == batch_callees->end()
                             || !found->second.implicit_self_method) {
                         return false;
@@ -12025,7 +12042,7 @@ static bool qore_aot_collect_composed_aggregate_return_summaries(
                     if (call->has_ref_args || !call->variant) {
                         return fail();
                     }
-                    auto nested = batch_callees.find(call->variant);
+                    auto nested = qore_aot_find_nested_callee(batch_callees, *func, call->variant);
                     if (nested == batch_callees.end()
                             || call->operands.size()
                                 != nested->second.num_params
@@ -12917,7 +12934,7 @@ static int8_t qore_aot_get_composed_boxed_return_param(
                                 || has_ref_args || !variant || !expr) {
                             return -1;
                         }
-                        auto nested = batch_callees.find(variant);
+                        auto nested = qore_aot_find_nested_callee(batch_callees, func, variant);
                         if (nested == batch_callees.end()
                                 || !nested->second.approach_b_eligible
                                 || nested->second.may_invalidate_external_caches
@@ -14461,7 +14478,7 @@ static bool qore_aot_collect_int_expression_summaries(
                         || inst->opcode == QoreIROpcode::CallClosureDirect) {
                     AOTBoundedSummaryCall call;
                     if (!qore_aot_get_bounded_summary_call(
-                            *inst, closure_values, batch_callees, call)
+                            *func, *inst, closure_values, batch_callees, call)
                             || !derive(call.variant, depth + 1)) {
                         return false;
                     }
@@ -15382,7 +15399,7 @@ static bool qore_aot_collect_float_expression_summaries(
                         || inst->opcode == QoreIROpcode::CallClosureDirect) {
                     AOTBoundedSummaryCall call;
                     if (!qore_aot_get_bounded_summary_call(
-                            *inst, closure_values, batch_callees, call)
+                            *func, *inst, closure_values, batch_callees, call)
                             || !derive(call.variant, depth + 1)) {
                         return false;
                     }
@@ -18055,7 +18072,7 @@ bool qore_ir_resolve_batch_function_summaries(
                             return false;
                         }
                         auto arg = values.find(inst->operands[0].id);
-                        auto callee = batch_callees.find(call->variant);
+                        auto callee = qore_aot_find_nested_callee(batch_callees, *func, call->variant);
                         if (arg == values.end() || callee == batch_callees.end()) {
                             return false;
                         }
@@ -18229,7 +18246,7 @@ size_t qore_ir_fuse_batch_aggregate_return_projections(
             }
             const auto* direct =
                 static_cast<const QoreIRCallDirectInstruction*>(call);
-            auto found = batch_callees.find(callee);
+            auto found = qore_aot_find_nested_callee(batch_callees, func, callee);
             if (found == batch_callees.end()
                     || !found->second.approach_b_eligible
                     || !found->second.aggregate_return
@@ -18660,7 +18677,7 @@ static size_t projectAOTNonescapingObjectScalars(
             }
             auto* object = static_cast<QoreIRNewObjectInstruction*>(
                 inst_ptr.get());
-            auto constructor = batch_callees.find(object->variant);
+            auto constructor = qore_aot_find_nested_callee(batch_callees, func, object->variant);
             if (!object->qc || !object->variant
                     || constructor == batch_callees.end()
                     || constructor->second.object_constructor_members.empty()
@@ -18738,7 +18755,7 @@ static size_t projectAOTNonescapingObjectScalars(
                 }
                 auto* call =
                     static_cast<QoreIRDotEvalMethodDirectInstruction*>(use);
-                auto getter = batch_callees.find(call->variant);
+                auto getter = qore_aot_find_nested_callee(batch_callees, func, call->variant);
                 if (!call->method || !call->qc || call->pseudo
                         || call->has_ref_args || call->qc != object->qc
                         || call->method->getClass() != call->qc

@@ -8502,6 +8502,10 @@ static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCa
     ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
     the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
     stack protector), which costs it about 45 Ir per call
+
+    A leaf runs with the parse options of the calling code.  No leaf reads one: arithmetic, comparisons and sizes of
+    arguments and captured values.  A new kind of leaf that reads one, such as an element of a string or a list
+    (PO_NEGATIVE_OFFSETS), must require the options of the body (qore_ir_call_keeps_parse_options())
 */
 QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {

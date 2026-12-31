@@ -86,11 +86,28 @@ JIT batch, `qore_ir_resolve_context_free_fast_entries()`; disabled with
 from another. The class context of the caller that AST frames record for reflection
 (`ThreadData::caller_class`) is not set on these paths.
 
+Code runs with the parse options of its own source, which the runtime sets for each call
+that it makes (`enter_compiled_body_options()`).  A direct native call does not set them, in
+JIT and in AOT code, and neither does code of a callee that is compiled into its caller.
+So both need the same question, `qore_ir_call_keeps_parse_options()`: the options of the
+calling and of the called body are known and are the same, all of them, as a program can
+read each one.  `QoreIRToLLVM::findBatchCallee()` asks it for every direct call and every
+use of the facts of a callee, and `qore_aot_find_nested_callee()` for the facts about a
+function that rely on its own direct calls, such as that its entry needs no context: a
+call that is made through the runtime after all would make such a fact wrong.  The options
+of a body are those of its block (`UserVariantBase::getUniformParseOptions()`), recorded in
+an AOT image with the function, never those of its Program, which each parse can change.
+They are not known if a parse directive changes them inside the body
+(`StatementBlock::parse_options_vary`).  The native entry of a call through a reference
+compares the options of the body with those in effect
+(`qore_rt_try_call_jit_callref_entry_t()`).  The entry of a function of another module sets
+them, and the entries that run only operations on numbers need none (native leaves, the
+call-reference entries of AOT code).
+
 A JIT batch also takes the user static methods of its Program as callees (qore#5697).
 `collectBatchCallees()` collects the target of a `CallStaticDirect` (the instruction or
 an `Invoke` of it) whose method is static, of a class without type arguments, with a
-fast entry (approach B eligible: `isApproachBEligible()`) whose body has the Program's
-parse options (`isStaticMethodFastEntryBodyEligible()`), and the call is a direct call
+fast entry (approach B eligible: `isApproachBEligible()`), and the call is a direct call
 of that fast entry (`QoreIRToLLVM::jitStaticMethodFastEntry()`) only if its arguments
 need no binding (`qore_ir_fast_entry_args_need_no_binding()`, as for a function, not
 widened: the widening of a narrowed container, the real reference of an object and the
