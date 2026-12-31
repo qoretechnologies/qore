@@ -2397,9 +2397,27 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         checkPinCaller();
         checkLeaseCaller();
         return sub (*bool discard) {
-            unpinConnectionIntern();
-            releaseConnectionIntern(conn, discard);
+            defer_thread_cancel(sub () { endSessionIntern(conn, discard); });
         };
+    }
+
+    #! Ends the session of a leased connection; called with interrupts deferred
+    /** A cancellation of the thread would be raised again by the first lock, and an interrupt or a limit of its sandbox
+        too, for code that the sandbox governs or once the time for cleanups is used up: the connection would stay
+        pinned and leased, and every later request would be sent on it.  The pin of another connection stays
+
+        @param conn the leased connection
+        @param discard @ref True to close the connection
+    */
+    private:internal endSessionIntern(HttpClientConnection conn, *bool discard) {
+        {
+            Mutex al = HttpClientDeferredLog::lock(pin_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
+            if (pinned_conn === conn) {
+                remove pinned_conn;
+            }
+        }
+        releaseConnectionIntern(conn, discard);
     }
 
     #! Clears the persistent-session connection pin; see unpinConnection(), whose caller check is made by the caller

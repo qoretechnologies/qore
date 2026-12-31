@@ -16586,15 +16586,16 @@ public class RestPersistentSession {
         holder_id = get_object_unique_hash(self);
         self.mgr = mgr;
         self.conn = conn;
+        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
+        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
+        # (qore#9608)
+        closer = mgr.getSessionCloser(conn);
+        # the unused connection goes back to the pool, also if the thread was interrupted
+        on_error closer(False);
         # pin the leased connection for the whole session so every request to its host:port rides it,
         # regardless of which thread issues the request (the async request paths do not all run the
         # pool scan on the caller's thread)
         mgr.pinConnection(conn);
-        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
-        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
-        # (qore#9608)
-        on_error mgr.unpinConnection();
-        closer = mgr.getSessionCloser(conn);
     }
 
     #! Code that a sandbox restricts cannot copy a session
@@ -16680,9 +16681,10 @@ public class RestPersistentSession {
             return;
         }
         open = False;
-        # clear the pin before releasing so no further request routes to the connection
-        mgr.unpinConnection();
-        mgr.releaseConnection(conn, errored);
+        # the manager checks the calling code when it returns the closure, which clears the pin and releases the
+        # connection, also if the thread was interrupted
+        code<nothing(*bool)> end_session = mgr.getSessionCloser(conn);
+        end_session(errored);
     }
 }
 
