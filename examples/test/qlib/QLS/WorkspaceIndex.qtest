@@ -1076,8 +1076,10 @@ class WorkspaceIndexTest inherits QUnit::Test {
             "textDocument": {"uri": baseUri},
             "position": WorkspaceIndexTest::positionOf(baseText, "Base"),
         }).result;
-        assertEq((QLS::Document::getFileUri(root + "/lib/Middle.qc"),), (map $1.uri, impls),
-            "direct subclass found");
+        assertEq(sort((QLS::Document::getFileUri(root + "/lib/Leaf.qc"),
+                QLS::Document::getFileUri(root + "/lib/Middle.qc"))),
+            sort(map $1.uri, impls),
+            "transitive subclasses found");
 
         # an override in the open file, implemented again in a closed subclass file
         notify(server, "textDocument/didClose", {"textDocument": {"uri": baseUri}});

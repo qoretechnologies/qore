@@ -57,6 +57,8 @@ public class FindReferencesScopeTest inherits QUnit::Test {
             \testOpenFileReplacesWorkspaceClassGraph());
         addTestCase("requires-scoped bare superclass narrowing, 3-level nested inheritance, ambiguous rename",
             \testRequiresScopedSuperclassNarrowing());
+        addTestCase("qualified typeHierarchy/subtypes, implementation 3-level, and superclass cycle guard",
+            \testSubtypesImplementationAndCycles());
 
         set_return_value(main());
     }
@@ -1624,5 +1626,94 @@ public class FindReferencesScopeTest inherits QUnit::Test {
             "rename on ModA::Base::v edits only resolved hierarchy and never guesses ambiguous ChildBoth");
         assertFalse(exists renResp.result.changes{childBothUri},
             "ambiguous ChildBoth is untouched by rename of ModA::Base::v");
+    }
+
+    testSubtypesImplementationAndCycles() {
+        TmpDir tmp("qls-9443-subtypes-impl");
+        string fileA = tmp.path + "/a.ql";
+        string fileB = tmp.path + "/b.ql";
+        string fileCyc = tmp.path + "/cycle.ql";
+
+        string srcA = "%modern\n"
+            + "namespace NsA {\n"
+            + "    public class Base { public int run() { return 1; } }\n"
+            + "    public class Sub1 inherits Base { public int run() { return 2; } }\n"
+            + "    public class Sub2 inherits Sub1 { public int run() { return 3; } }\n"
+            + "}\n";
+        string srcB = "%modern\n"
+            + "namespace NsB {\n"
+            + "    public class Base { public int run() { return 10; } }\n"
+            + "    public class SubB inherits Base { public int run() { return 20; } }\n"
+            + "}\n";
+        string srcCyc = "%modern\n"
+            + "namespace Cyc {\n"
+            + "    public class CycA inherits CycB { public int ping() { return 1; } }\n"
+            + "    public class CycB inherits CycA { public int ping() { return 2; } }\n"
+            + "}\n";
+
+        writeFile(fileA, srcA);
+        writeFile(fileB, srcB);
+        writeFile(fileCyc, srcCyc);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string uriA = openDoc(server, fileA, srcA);
+        string uriB = openDoc(server, fileB, srcB);
+        string uriCyc = openDoc(server, fileCyc, srcCyc);
+
+        # 1. typeHierarchy/subtypes on NsA::Base (line 2 col 17): DIRECT subclasses only (Sub1),
+        # NEVER grandchild Sub2 and NEVER NsB::SubB!
+        *hash<auto> subResp = callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "Base",
+                "kind": 5,
+                "uri": uriA,
+                "range": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+                "selectionRange": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+            },
+        });
+        assertTrue(exists subResp && !exists subResp.error);
+        assertEq(("Sub1",), (map $1.name, subResp.result),
+            sprintf("typeHierarchy/subtypes(NsA::Base) must return ONLY direct Sub1; got %y", subResp.result));
+
+        # 2. textDocument/implementation on NsA::Base class (line 2 col 17): BOTH Sub1 and 3rd-level Sub2,
+        # NEVER NsB::SubB!
+        *hash<auto> implCls = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriA},
+            "position": {"line": 2, "character": 17},
+        });
+        assertTrue(exists implCls && !exists implCls.error);
+        assertEq((3, 4), sort(map $1.range.start.line, implCls.result),
+            sprintf("implementation(NsA::Base) must return Sub1 (line 3) and Sub2 (line 4); got %y", implCls.result));
+        assertEq((uriA, uriA), (map $1.uri, implCls.result));
+
+        # 3. textDocument/implementation on NsA::Base::run() method (line 2 col 35): Sub1::run and Sub2::run only!
+        *hash<auto> implMeth = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriA},
+            "position": {"line": 2, "character": 35},
+        });
+        assertTrue(exists implMeth && !exists implMeth.error);
+        assertEq((3, 4), sort(map $1.range.start.line, implMeth.result),
+            sprintf("implementation(NsA::Base::run) must return Sub1 & Sub2 only; got %y", implMeth.result));
+        assertEq((uriA, uriA), (map $1.uri, implMeth.result));
+
+        # 4. Superclass cycle (CycA inherits CycB, CycB inherits CycA) terminates promptly (< 5s)
+        date t0 = now_us();
+        *hash<auto> cycSub = callReq(server, "typeHierarchy/subtypes", {
+            "item": {
+                "name": "CycA",
+                "kind": 5,
+                "uri": uriCyc,
+                "range": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+                "selectionRange": {"start": {"line": 2, "character": 17}, "end": {"line": 2, "character": 21}},
+            },
+        });
+        *hash<auto> cycImpl = callReq(server, "textDocument/implementation", {
+            "textDocument": {"uri": uriCyc},
+            "position": {"line": 2, "character": 17},
+        });
+        int elapsedMs = (now_us() - t0).durationMilliseconds();
+        assertLt(5000, elapsedMs, sprintf("cycle guard must terminate promptly (took %d ms)", elapsedMs));
+        assertEq(("CycB",), (map $1.name, cycSub.result), "cyclic subtypes returns CycB without looping");
+        assertEq((3,), (map $1.range.start.line, cycImpl.result), "cyclic implementation returns CycB without looping");
     }
 }

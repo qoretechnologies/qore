@@ -347,6 +347,12 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 
 
     @section qls_v1_0_5 v1.0.5
+    - completed namespace-qualified class-graph resolution across @c textDocument/definition,
+      @c typeHierarchy/subtypes (direct subclasses only), and @c textDocument/implementation (transitive with cycle
+      protection), narrowed globally ambiguous bare superclasses by the declaring file's @c %requires / @c %include
+      universe, replaced shadowed workspace/std entries for open files (matching escaped/symlink URIs and restoring
+      on-disk state on @c didClose), and extracted generic superclass base names
+      (<a href="https://github.com/qoretechnologies/qore/issues/9443">issue 9443</a>)
     - scoped and filtered @c textDocument/references, @c codeLens/resolve, @c textDocument/rename, and
       @c callHierarchy/incomingCalls so they search only files in the target symbol's load scope, resolve
       names and class identities with full namespace qualification, exclude shadowed locals, hash keys,

@@ -4899,8 +4899,43 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         return make_jsonrpc_response(jsonRpcVer, request.id, result);
     }
 
+    #! Resolves the canonical qualified class name for a TypeHierarchyItem or class position
+    private:internal *string resolveCanonicalClassName(*string uri, *hash<auto> pos, string bareOrQualName,
+            hash<ClassGraph> graph) {
+        if (uri.val()) {
+            *FileIndex idx = exists documents{uri}
+                ? documents{uri}.getIndex()
+                : (workspaceIndex{uri} ?? stdModuleIndex{uri});
+            if (idx) {
+                list<hash<IndexedClass>> clist = idx.getClasses();
+                if (pos) {
+                    foreach hash<IndexedClass> cls in (clist) {
+                        hash<auto> r = idx.getSymbol(cls.symbol).location.range;
+                        if (r.start.line == pos.line && r.start.character == pos.character) {
+                            return cls.qualifiedName;
+                        }
+                    }
+                }
+                foreach hash<IndexedClass> cls in (clist) {
+                    if (cls.qualifiedName == bareOrQualName || cls.name == bareOrQualName) {
+                        return cls.qualifiedName;
+                    }
+                }
+            }
+        }
+        string clean = (bareOrQualName.size() >= 2 && bareOrQualName.substr(0, 2) == "::")
+            ? bareOrQualName.substr(2) : bareOrQualName;
+        if (exists graph.qualifiedParents{clean}) {
+            return clean;
+        }
+        if (graph.classesByBareName{clean} && graph.classesByBareName{clean}.size() == 1) {
+            return (keys graph.classesByBareName{clean})[0];
+        }
+        return NOTHING;
+    }
+
     #! "typeHierarchy/subtypes" method handler
-    /** Finds classes that extend the given TypeHierarchyItem.
+    /** Finds DIRECT subclasses that extend the given TypeHierarchyItem (LSP returns one level at a time).
         @param request LSP request with params: TypeHierarchyItem
         @return JSON-RPC response with TypeHierarchyItem[]
     */
@@ -4916,34 +4951,64 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
         }
 
         string targetName = item.name;
+        *hash<auto> itemPos = item.selectionRange.start ?? item.range.start;
 
-        # Scan all documents for classes whose superclass list contains the target
-        list<auto> result = ();
-
-        code<nothing(FileIndex)> scanIndex = sub (FileIndex index) {
-            checkCancelled();
-            foreach hash<IndexedClass> cls in (index.getClasses()) {
-                # Check if this class inherits from targetName
-                if (cls.parents.contains(targetName)) {
-                    hash<auto> range = index.getSymbol(cls.symbol).location.range;
-                    result += {
-                        "name": cls.name,
-                        "kind": LspSymbolKind.Class,
-                        "uri": index.getUri(),
-                        "range": range,
-                        "selectionRange": range,
-                    };
+        code<list<auto>(bool)> collectDirectSubtypes = list<auto> sub (bool includeStd) {
+            hash<ClassGraph> graph = getCombinedClassGraph(includeStd);
+            *string targetQual = resolveCanonicalClassName(item.uri, itemPos, targetName, graph);
+            if (!targetQual) {
+                return ();
+            }
+            *hash<string, bool> directChildren = graph.qualifiedChildren{targetQual};
+            if (!directChildren) {
+                return ();
+            }
+            list<auto> out = ();
+            hash<string, bool> seen = {};
+            foreach FileIndex index in (getAllIndexes(includeStd)) {
+                checkCancelled();
+                foreach hash<IndexedClass> cls in (index.getClasses()) {
+                    if (directChildren{cls.qualifiedName} && !seen{cls.qualifiedName + "|" + index.getUri()}) {
+                        seen{cls.qualifiedName + "|" + index.getUri()} = True;
+                        hash<auto> range = index.getSymbol(cls.symbol).location.range;
+                        out += {
+                            "name": cls.name,
+                            "kind": LspSymbolKind.Class,
+                            "uri": index.getUri(),
+                            "range": range,
+                            "selectionRange": range,
+                        };
+                    }
                 }
             }
+            return out;
         };
 
-        map scanIndex($1), getAllIndexes(False);
+        list<auto> result = collectDirectSubtypes(False);
         if (result.empty()) {
             if (backgroundIndexing && !stdModuleIndexLoaded) {
-                map scanIndex($1), stdIndexPartial.iterator();
+                # Check partially indexed standard modules without blocking for full indexing
+                foreach FileIndex index in (stdIndexPartial.iterator()) {
+                    checkCancelled();
+                    foreach hash<IndexedClass> cls in (index.getClasses()) {
+                        foreach string p in (cls.parents) {
+                            if (p == targetName || FileIndex::getLastComponent(p) == targetName) {
+                                hash<auto> range = index.getSymbol(cls.symbol).location.range;
+                                result += {
+                                    "name": cls.name,
+                                    "kind": LspSymbolKind.Class,
+                                    "uri": index.getUri(),
+                                    "range": range,
+                                    "selectionRange": range,
+                                };
+                                break;
+                            }
+                        }
+                    }
+                }
             } else {
                 ensureStdModuleIndex("typeHierarchy/subtypes: " + targetName);
-                map scanIndex($1), stdModuleIndex.iterator();
+                result = collectDirectSubtypes(True);
             }
         }
 
@@ -5171,58 +5236,91 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         list<auto> result = ();
 
-        if (symbolInfo.kind == ASTSymbolKind.Class) {
-            # Find all subtypes
-            foreach FileIndex index in (getAllIndexes()) {
+        # Collect transitive descendants of a canonical class with cycle protection
+        code<hash<string, bool>(string, hash<ClassGraph>)> getDescendants = hash<string, bool> sub (
+                string rootQual, hash<ClassGraph> graph) {
+            hash<string, bool> visited = {rootQual: True};
+            hash<string, bool> desc = {};
+            list<string> q = (rootQual,);
+            for (int qi = 0; qi < q.size(); ++qi) {
                 checkCancelled();
-                foreach hash<IndexedClass> cls in (index.getClasses()) {
-                    if (cls.parents.contains(symbolInfo.name)) {
-                        result += index.getSymbol(cls.symbol).location;
+                foreach string ch in (keys graph.qualifiedChildren{q[qi]}) {
+                    if (!visited{ch}) {
+                        visited{ch} = True;
+                        desc{ch} = True;
+                        push q, ch;
+                    }
+                }
+            }
+            return desc;
+        };
+
+        if (symbolInfo.kind == ASTSymbolKind.Class) {
+            hash<ClassGraph> graph = getCombinedClassGraph(stdModuleIndexLoaded);
+            *string targetQual = resolveCanonicalClassName(uri, symbolInfo.range.start, symbolInfo.name, graph);
+            if (targetQual) {
+                hash<string, bool> descendants = getDescendants(targetQual, graph);
+                if (descendants) {
+                    foreach FileIndex index in (getAllIndexes()) {
+                        checkCancelled();
+                        foreach hash<IndexedClass> cls in (index.getClasses()) {
+                            if (descendants{cls.qualifiedName}) {
+                                result += index.getSymbol(cls.symbol).location;
+                            }
+                        }
                     }
                 }
             }
         } else if (symbolInfo.kind == ASTSymbolKind.Method
                 || symbolInfo.kind == ASTSymbolKind.Function) {
-            # For methods: find implementations in subclasses
-            # First, find the enclosing class
-            *string enclosingClass;
-            *list<auto> scopeSyms = doc.findScopeSymbolsDetailed(request.params.position);
-            if (scopeSyms) {
-                foreach hash<auto> sym in (scopeSyms) {
-                    if (sym.kind == ASTSymbolKind.Class) {
-                        enclosingClass = sym.name;
-                        break;
+            # For methods: find implementations across all transitive subclasses of the enclosing class
+            *hash<auto> scopeInfo = doc.getReferenceScope(request.params.position);
+            *string enclosingQual = scopeInfo.owner ?? scopeInfo.enclosing_class;
+            hash<ClassGraph> graph = getCombinedClassGraph(stdModuleIndexLoaded);
+            if (!enclosingQual) {
+                *list<auto> scopeSyms = doc.findScopeSymbolsDetailed(request.params.position);
+                if (scopeSyms) {
+                    foreach hash<auto> sym in (scopeSyms) {
+                        if (sym.kind == ASTSymbolKind.Class) {
+                            enclosingQual = resolveCanonicalClassName(uri, sym.range.start, sym.name, graph);
+                            break;
+                        }
                     }
                 }
             }
 
-            if (enclosingClass) {
-                # Find subclasses and check if they have a method with the same name
+            if (enclosingQual) {
                 string methodName = symbolInfo.name;
-
-                foreach FileIndex index in (getAllIndexes()) {
-                    checkCancelled();
-                    *Document d;
-                    foreach hash<IndexedClass> cls in (index.getClasses()) {
-                        if (!cls.parents.contains(enclosingClass)) {
+                hash<string, bool> descendants = getDescendants(enclosingQual, graph);
+                if (descendants) {
+                    foreach FileIndex index in (getAllIndexes()) {
+                        checkCancelled();
+                        list<string> matchingWithMember = index.getQualifiedClassesWithMember(methodName);
+                        if (!matchingWithMember) {
                             continue;
                         }
-                        # only subclasses need the syntax tree
-                        if (!d) {
-                            d = getAnyDocument(index.getUri());
-                            if (!d) {
-                                break;
+                        hash<string, bool> withMemSet = (map {$1: True}, matchingWithMember) ?? {};
+                        *Document d;
+                        foreach hash<IndexedClass> cls in (index.getClasses()) {
+                            if (!descendants{cls.qualifiedName} || !withMemSet{cls.qualifiedName}) {
+                                continue;
                             }
-                        }
-                        # Check if this class has the method
-                        *list<auto> members = d.findTypeMembers(cls.name, False);
-                        if (members) {
-                            foreach hash<auto> member in (members) {
-                                if (member.name == methodName
-                                        && (member.kind == ASTSymbolKind.Method
-                                            || member.kind == ASTSymbolKind.Function)) {
-                                    result += member.location;
+                            # only subclasses declaring the method need the syntax tree
+                            if (!d) {
+                                d = getAnyDocument(index.getUri());
+                                if (!d) {
                                     break;
+                                }
+                            }
+                            *list<auto> members = d.findTypeMembers(cls.name, False);
+                            if (members) {
+                                foreach hash<auto> member in (members) {
+                                    if (member.name == methodName
+                                            && (member.kind == ASTSymbolKind.Method
+                                                || member.kind == ASTSymbolKind.Function)) {
+                                        result += member.location;
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -5235,6 +5333,8 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
                 *list<auto> defs = doc.resolveDefinition(request.params.position);
                 if (defs) {
                     result = defs;
+                } else {
+                    result += {"uri": uri, "range": symbolInfo.range};
                 }
             }
         } else {
@@ -7224,18 +7324,17 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         list<hash<string, FileIndex>> searchIndexes = getSearchIndexes();
 
-        # the class graph of all open and indexed files
+        # the qualified class graph of all open and indexed files
         list<FileIndex> openIndexes = getOpenDocumentIndexes();
-        hash<ClassGraph> graph = getIndexedClassGraph();
-        map $1.addToClassGraph(\graph), openIndexes;
-        hash<string, hash<string, bool>> parents = graph.parents;
-        hash<string, hash<string, bool>> children = graph.children;
+        hash<ClassGraph> graph = getCombinedClassGraph(True);
+        hash<string, hash<string, bool>> parents = graph.qualifiedParents;
+        hash<string, hash<string, bool>> children = graph.qualifiedChildren;
 
-        # the classes that declare a member with one of the names
+        # the canonical classes that declare a member with one of the names
         hash<string, bool> memberClasses = {};
         code<nothing(FileIndex)> addMemberClasses = sub (FileIndex index) {
             foreach string lookupName in (keys lookupNames) {
-                map memberClasses{$1} = True, index.getClassesWithMember(lookupName);
+                map memberClasses{$1} = True, index.getQualifiedClassesWithMember(lookupName);
             }
         };
         map addMemberClasses($1), openIndexes;
@@ -7243,10 +7342,14 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             map addMemberClasses($1), indexes.iterator();
         }
 
-        # the classes named in the document and their ancestors
+        # the canonical classes named in the document and their ancestors
         hash<string, bool> ancestors = {};
         list<string> todo = ();
-        todo = (select keys doc.getIdentifiers(), exists parents{$1}) ?? ();
+        foreach string ident in (keys doc.getIdentifiers()) {
+            if (graph.classesByBareName{ident}) {
+                todo += keys graph.classesByBareName{ident};
+            }
+        }
         while (todo) {
             string cls = shift todo;
             if (!ancestors{cls}) {
@@ -7255,7 +7358,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # the classes that declare a member with the name, and their descendants
+        # the canonical classes that declare a member with the name, and their descendants
         hash<string, bool> descendants = {};
         todo = keys memberClasses ?? ();
         while (todo) {
@@ -7266,7 +7369,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # the classes that can be on the inheritance path
+        # the canonical classes that can be on the inheritance path
         hash<string, bool> pathClasses = (map {$1: True}, keys ancestors, descendants{$1}) ?? {};
 
         # the files needed for every search, and the files that only declare a name in search order
@@ -7279,7 +7382,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 if (indexUri == uri) {
                     continue;
                 }
-                if (pathClasses && (select index.getClasses(), pathClasses{$1.name})) {
+                if (pathClasses && (select index.getClasses(), pathClasses{$1.qualifiedName})) {
                     pathFiles{indexUri} = True;
                 } else if (select keys lookupNames, index.declares($1)) {
                     push declaringFiles, indexUri;
