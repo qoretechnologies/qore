@@ -97,6 +97,22 @@ class ReentrantPathRestClientIo inherits RestClientIo {
     }
 }
 
+class DestructorMutatingValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    private {
+        *code<nothing()> on_dtor;
+    }
+
+    constructor(*code<nothing()> on_dtor) {
+        self.on_dtor = on_dtor;
+    }
+
+    destructor() {
+        if (on_dtor) {
+            on_dtor();
+        }
+    }
+}
+
 public class RestClientIoConfigLockReleaseTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -108,12 +124,18 @@ public class RestClientIoConfigLockReleaseTest inherits QUnit::Test {
     constructor() : Test("RestClientIoConfigLockReleaseTest", "1.0") {
         addTestCase("validator getBasePath() mutates client (addDefaultHeaders, setValidator) sync + polled",
             \testValidatorMutatesClient());
-        addTestCase("validator managesUriPath()/getBasePath() waits for another thread mutating client",
+        addTestCase("validator managesUriPath() mutates client",
+            \testValidatorManagesUriPathMutatesClient());
+        addTestCase("validator getBasePath() waits for another thread mutating client",
             \testValidatorWaitsForOtherThread());
+        addTestCase("resolveRequestTarget() with hash<RestRequestTarget> runs validator outside config_lock",
+            \testResolveRequestTargetWithRestRequestTarget());
         addTestCase("prepareRequestPath() override calls addDefaultHeaders/setToken/setOAuth2Options sync + polled",
             \testPrepareRequestPathMutatesClient());
         addTestCase("prepareRequestPath() override waits for another thread mutating client",
             \testPrepareRequestPathWaitsForOtherThread());
+        addTestCase("setValidator() destroys previous validator outside config_lock",
+            \testSetValidatorReleasesOldValidatorOutsideLock());
         set_return_value(main());
     }
 
@@ -359,5 +381,121 @@ public class RestClientIoConfigLockReleaseTest inherits QUnit::Test {
         assertEq(200, r2.status_code);
         assertEq("bg-hook-mut", r2.body.x_mutated);
         assertEq("Bearer tok-bg", r2.body.authorization);
+    }
+
+    testValidatorManagesUriPathMutatesClient() {
+        # Validator managesUriPath() mutates the same client without LOCK-ERROR
+        RestClientIo rc;
+        ReentrantValidator v2("/m2");
+        int manages_calls = 0;
+        ReentrantValidator v1("/m1", sub () {
+            ++manages_calls;
+            rc.addDefaultHeaders({"X-Mutated": "from-manages"});
+            rc.setValidator(v2);
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "manages"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restGet("/items");
+        assertEq(200, r1.status_code);
+        assertEq(1, manages_calls);
+        assertEq("/m1/items", r1.body.path);
+        assertEq("manages", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restGet("/items");
+        assertEq(200, r2.status_code);
+        assertEq("/m2/items", r2.body.path);
+        assertEq("from-manages", r2.body.x_mutated);
+    }
+
+    testResolveRequestTargetWithRestRequestTarget() {
+        # Exercises resolveRequestTarget() via restDoRequestTarget() with hash<RestRequestTarget>
+        RestClientIo rc;
+        ReentrantValidator v2("/t2");
+        int target_calls = 0;
+        ReentrantValidator v1("/t1", sub () {
+            ++target_calls;
+            rc.addDefaultHeaders({"X-Mutated": "from-target"});
+            rc.setValidator(v2);
+        });
+        rc = new RestClientIo({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "target"},
+            "validator": v1,
+        });
+        on_exit rc.close();
+
+        hash<RestResponseInfo> r1 = rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "orders"}, NOTHING);
+        assertEq(200, r1.status_code);
+        assertEq(1, target_calls);
+        assertEq("/t1/orders", r1.body.path);
+        assertEq("target", r1.body.x_initial);
+        assertNothing(r1.body.x_mutated);
+
+        hash<RestResponseInfo> r2 = rc.restDoRequestTarget("GET", <RestRequestTarget>{"path": "orders"}, NOTHING);
+        assertEq(200, r2.status_code);
+        assertEq("/t2/orders", r2.body.path);
+        assertEq("from-target", r2.body.x_mutated);
+    }
+
+    testSetValidatorReleasesOldValidatorOutsideLock() {
+        # 1. Same-thread: previous validator's destructor mutates the same client when replaced by setValidator()
+        RestClientIo rc({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "dtor-same"},
+        });
+        on_exit rc.close();
+        int dtor_ran = 0;
+        rc.setValidator(new DestructorMutatingValidator(sub () {
+            ++dtor_ran;
+            rc.addDefaultHeaders({"X-Mutated": "from-dtor"});
+        }));
+
+        rc.setValidator(new RestSchemaValidator::NullRestSchemaValidator());
+        assertEq(1, dtor_ran);
+        hash<RestResponseInfo> r1 = rc.restGet("/dtor-same");
+        assertEq(200, r1.status_code);
+        assertEq("from-dtor", r1.body.x_mutated);
+
+        # 2. Cross-thread: previous validator's destructor waits for another thread to mutate the same client
+        Counter entered(1);
+        Counter mutated(1);
+        RestClientIo rc2({
+            "url": base_url,
+            "data": "json",
+            "headers": {"X-Initial": "dtor-bg"},
+        });
+        on_exit rc2.close();
+        rc2.setValidator(new DestructorMutatingValidator(sub () {
+            entered.dec();
+            assertEq(0, mutated.waitForZero(60s));
+        }));
+
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            try {
+                if (entered.waitForZero(60s) != 0) {
+                    throw "TEST-TIMEOUT", "timed out waiting for validator destructor";
+                }
+                rc2.addDefaultHeaders({"X-Mutated": "from-dtor-bg"});
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+            mutated.dec();
+        }();
+
+        rc2.setValidator(new RestSchemaValidator::NullRestSchemaValidator());
+        assertNothing(bg_ex);
+        hash<RestResponseInfo> r2 = rc2.restGet("/dtor-bg");
+        assertEq(200, r2.status_code);
+        assertEq("from-dtor-bg", r2.body.x_mutated);
     }
 }

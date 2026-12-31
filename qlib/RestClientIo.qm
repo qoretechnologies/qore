@@ -297,7 +297,9 @@ resp = rc.restGet("/api/data");
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
     - schema validator path lookups (\c managesUriPath(), \c getBasePath()) and
       @ref RestClientIo::RestClientIo::prepareRequestPath() "prepareRequestPath()" now run without holding the
-      configuration lock, using an atomic configuration snapshot including the target URL
+      configuration lock, using an atomic configuration snapshot, and
+      @ref RestClientIo::RestClientIo::setValidator() "setValidator()" releases the previous validator outside the
+      configuration lock
       (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
 
     @subsection restclientio_v1_43 Version 1.43
@@ -4089,14 +4091,20 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
         #! The body of setValidator(), for the callers that were checked
         private:internal setValidatorIntern(RestSchemaValidator::AbstractRestSchemaValidator new_validator,
                 *string base_path) {
-            AutoWriteLock al(config_lock);
-            if (exists base_path) {
-                validator_view_base_path = base_path;
-            } else if (new_validator !== validator) {
-                # the base path of the options was given for the validator replaced; a new one uses its own
-                remove validator_view_base_path;
+            # keep a reference to the previous validator outside the write lock so its destructor (which may be user
+            # code) runs after config_lock is released (qore#10243)
+            *RestSchemaValidator::AbstractRestSchemaValidator prev_validator;
+            {
+                AutoWriteLock al(config_lock);
+                if (exists base_path) {
+                    validator_view_base_path = base_path;
+                } else if (new_validator !== validator) {
+                    # the base path of the options was given for the validator replaced; a new one uses its own
+                    remove validator_view_base_path;
+                }
+                prev_validator = validator;
+                validator = new_validator;
             }
-            validator = new_validator;
         }
 
         #! Returns the base path that the client uses with a schema validator; see @ref RestClient::AbstractRestClient::getValidatorBasePath()
@@ -4747,8 +4755,10 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         /** Allows callers to attach per-call options such as \c attempt_callback to any request method
             (including timed, cancellable, async, SSE, and subclass-overridden methods) without mutating shared
             client state or bypassing subclass overrides.  Options apply only to this client instance on the
-            calling thread and are consumed by the single request initiated inside \a call; nested requests on
-            this client, requests on other clients, and OAuth2 token requests do not inherit them.
+            calling thread and are consumed by the single next request initiated inside \a call (when nested, the
+            inner request consumes the merged options and the outer options are restored for any subsequent request
+            in the outer closure); nested requests on this client, requests on other clients, and OAuth2 token
+            requests do not inherit them.
 
             @param call_opts per-call options (see @ref restDoRequestWithOptions()); when @ref nothing or empty,
             \a call runs directly with no extra allocations; when nested inside an outer @ref withCallOptions()
@@ -5599,10 +5609,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 allow_resume = call_opts.redirect_passthru ?? mgr.getRedirectPassthru();
                 req_opts.redirect_passthru = True;
             }
-            string req_url = prepared.request_url ?? url;
             hash<auto> raw_resp = keep_stream
-                ? startStreamedRequest(method, path, hdr, prepared.serialized_body, req_to, req_opts, req_url)
-                : mgr.request(req_url, method, path, hdr, prepared.serialized_body, req_to, False, req_opts);
+                ? startStreamedRequest(method, path, hdr, prepared.serialized_body, req_to, req_opts)
+                : mgr.request(url, method, path, hdr, prepared.serialized_body, req_to, False, req_opts);
             if (stop_redirect) {
                 on_error remove raw_resp.body_stream;
                 RestClientIo::checkWriteRedirect(raw_resp, allow_resume);
@@ -5756,14 +5765,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which such a request does not support
         */
         private:internal hash<auto> startStreamedRequest(string method, string path, *hash<auto> hdr, *data body,
-                *timeout timeout_ms, *hash<HttpClientIo::HttpClientRequestOptions> req_opts, *string req_url) {
+                *timeout timeout_ms, *hash<HttpClientIo::HttpClientRequestOptions> req_opts) {
             if (req_opts.hide_target) {
                 # the messages of the request are logged on other threads too
                 throw "HTTPCLIENT-OPTION-ERROR",
                     "the \"hide_target\" option is not supported for a request whose response is read as a stream";
             }
             # the same default headers as with a response that is read into memory, also Accept-Encoding
-            HttpClientIo::HttpClientRequestPollOperation op(mgr, req_url ?? url, method, mgr.addDefaultHeaders(hdr),
+            HttpClientIo::HttpClientRequestPollOperation op(mgr, url, method, mgr.addDefaultHeaders(hdr),
                     body, <HttpClientIo::HttpClientRequestPollOptions>{
                 "path": path,
                 "goal": sprintf("%s %s", method, maskDiagnosticPath(path)),
@@ -8767,10 +8776,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return resolveRequestTargetFromSnapshot(target, method, getPendingCallOptions(), target_snap);
         }
 
-        #! Caller holds config_lock; returns an atomic snapshot of URL, validator, path, and URL-encoding settings
+        #! Caller holds config_lock; returns an atomic snapshot of validator, path, and URL-encoding settings
         private:internal hash<auto> snapshotTargetConfigLocked() {
             return {
-                "url": url,
                 "validator": validator,
                 "validator_view_base_path": validator_view_base_path,
                 "connection_path": connection_path,
@@ -8805,7 +8813,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Adds provider-specific query parameters to the resolved, unencoded target
         /** Called once per request without @ref config_lock held; may be called concurrently by multiple threads.
-            Overrides may safely call public methods of the client. Retries reuse the resulting encoded target.
+            Starting a new request on the same client from inside this hook invokes @ref prepareRequestPath() again
+            (recursing without bound unless guarded). Configuration changes made in the hook take effect starting
+            with the next request; the current request keeps its snapshotted headers and credentials. Retries reuse
+            the resulting encoded target.
             @param method HTTP method
             @param path complete target before encoding
             @return the target including any provider-specific parameters
@@ -8851,13 +8862,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             bool req_allow_any_response;
             *string req_body_encoding;
             *HttpAuthenticator req_basic_auth;
-            string req_url;
             *hash<auto> target_snap;
             RestSchemaValidator::AbstractRestSchemaValidator req_validator;
             *string req_view_base_path;
             {
                 AutoReadLock al(config_lock);
-                req_url = url;
                 client_headers = headers;
                 if (rest_io_logins && (*list<string> logins = rest_io_logins{get_object_unique_hash(self)})) {
                     # only a login that the client gave the request is replaced by a new one (see isLoginReplaced())
@@ -9037,7 +9046,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 "serialized_body": serialized_body,
                 "error_passthru": req_error_passthru,
                 "allow_any_response": req_allow_any_response,
-                "request_url": req_url,
             };
             if (negotiate_context) {
                 rv.negotiate_context = negotiate_context;

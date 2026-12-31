@@ -25,8 +25,8 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes >= 1.2
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) QoreLlmTypes >= 1.7
+%requires(reexport) RestClientIo >= 1.44
 %requires HttpClientIo >= 1.30
 
 %requires json

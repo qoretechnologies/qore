@@ -517,7 +517,7 @@ public class LlmTelemetry {
                 } catch () {
                 }
             } else {
-                @debug("LLM attempt observer failed: %s", ex.err);
+                @debug("LLM attempt observer failed");
             }
         }
     }
@@ -586,11 +586,13 @@ public class LlmTelemetry {
     Mutable state is guarded by an internal mutex which is always released before invoking callbacks.
 */
 public class LlmAttemptTracker {
-    private {
+    private:internal {
         static Mutex alloc_lock();
         static int alloc_count = 0;
         static int seq = 0;
+    }
 
+    private {
         Mutex lock();
         string correlation_id;
         *hash<LlmTelemetryObserver> observer;

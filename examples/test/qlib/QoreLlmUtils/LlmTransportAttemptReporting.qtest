@@ -33,6 +33,7 @@
 %requires QoreLlmUtils
 %requires json
 %requires Logger
+%requires ../../RefusedQuicPort.qm
 
 %exec-class LlmTransportAttemptReportingTest
 
@@ -334,14 +335,6 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         }
     }
 
-    private int getClosedLoopbackPort() {
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int closed_port = s.getSocketInfo().port;
-        s.close();
-        return closed_port;
-    }
-
     testHttpClientIoDirect() {
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "max_request_retries": 0,
@@ -468,7 +461,9 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
         assertEq("completely_sent", attempts[0].send_state);
 
         # 7. Connect refused -> exact 1 attempt (max_request_retries = 0), nothing_sent
-        int closed_port = getClosedLoopbackPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int closed_port = refused.port;
         attempts = ();
         bool threw = False;
         try {
@@ -800,7 +795,9 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
     }
 
     testLlmHttpConnectRefused() {
-        int closed_port = getClosedLoopbackPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int closed_port = refused.port;
         list<hash<LlmAttemptRecord>> recs = ();
         LlmBackend backend(<LlmBackendConfig>{
             "mode": "http",
@@ -949,7 +946,9 @@ public class LlmTransportAttemptReportingTest inherits QUnit::Test {
     testOldSignatureOverrideWithListener() {
         # Point 1: a subclass with the old 4-arg restPostWithTimeout() signature pointing at a closed port;
         # with attempt_callback set via withCallOptions(), the subclass override MUST run and NO connection is made.
-        int closed_port = getClosedLoopbackPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int closed_port = refused.port;
         OldSigOverrideRestClientIo rc({
             "url": sprintf("http://127.0.0.1:%d", closed_port),
             "data": "json",
