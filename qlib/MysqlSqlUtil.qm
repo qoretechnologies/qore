@@ -1185,6 +1185,29 @@ auto v = c.name;
         }
     }
 
+    #! represents a MySQL-specific stored procedure
+    public class MysqlProcedure inherits MysqlFunction {
+        constructor(string n, string n_src) : MysqlFunction(n, n_src) {
+            type = "procedure";
+        }
+
+        #! returns a string that can be used to create the procedure in the database
+        softlist getCreateSql(*hash opt) {
+            return sprintf("create procedure %s", src);
+        }
+
+        #! returns a string that can be used to drop the procedure in the database
+        string getDropSql(*hash opt) {
+            return sprintf("drop procedure %s", mysql_get_sql_object_name(name));
+        }
+
+        #! returns a string that can be used to rename the procedure in the database
+        softlist getRenameSql(string new_name, *hash opt) {
+            return sprintf("alter procedure %s rename to %s", mysql_get_sql_object_name(name),
+                mysql_get_sql_identifier(new_name));
+        }
+    }
+
     #! class for MySQL sequences based on a sequence table and autonomous transactions
     public class MysqlSequence inherits SqlUtil::AbstractSequence {
         private {
@@ -1791,22 +1814,40 @@ end";
             return new MysqlFunction(name, src);
         }
 
-        private MysqlFunction makeProcedureImpl(string name, string src, *hash opts) {
-            return makeFunctionImpl(name, src, opts);
+        private MysqlProcedure makeProcedureImpl(string name, string src, *hash opts) {
+            trim src;
+            return new MysqlProcedure(name, src);
         }
 
         private *AbstractFunction getFunctionImpl(string name) {
+            return getRoutineIntern(name, False);
+        }
+
+        private *AbstractFunction getRoutineIntern(string name, bool procedure) {
             *string sm = (name =~ x/^(\w+)\.\w+$/[0]);
             if (sm)
                 splice name, 0, sm.length() + 1;
             else
                 sm = schema;
-            *hash qh = ds.selectRow("select * from information_schema.routines where routine_name = %v and routine_schema = %v", name, sm);
+            string rtype = procedure ? "PROCEDURE" : "FUNCTION";
+            *hash qh = ds.selectRow("select * from information_schema.routines where routine_name = %v "
+                "and routine_schema = %v and routine_type = %v", name, sm, rtype);
             if (!qh)
                 return;
 
             # get arguments
-            *list al = ds.selectRows("select * from information_schema.parameters where specific_name = %v and specific_schema = %v order by ordinal_position", name, sm);
+            *list al = ds.selectRows("select * from information_schema.parameters where specific_name = %v "
+                "and specific_schema = %v and routine_type = %v order by ordinal_position", name, sm, rtype);
+
+            if (procedure) {
+                list params = ();
+                if (al) {
+                    map params += MysqlDatabase::makeParameter($1, True), al;
+                }
+                string src = sprintf("%s(%s)\n%s", name, params ? (foldl $1 + ", " + $2, params) : "",
+                    qh.routine_definition);
+                return new MysqlProcedure(name, src);
+            }
 
             string rt;
             list params = ();
@@ -1816,14 +1857,18 @@ end";
                 map params += MysqlDatabase::makeParameter($1), al;
             }
 
-            string src = sprintf("%s(%s) returns %s\n%s", name, (foldl $1 + ", " + $2, params), rt, qh.routine_definition);
+            string src = sprintf("%s(%s) returns %s\n%s", name, params ? (foldl $1 + ", " + $2, params) : "", rt,
+                qh.routine_definition);
             return new MysqlFunction(name, src);
         }
 
-        private static string makeParameter(hash<auto> row) {
-            string str;
+        private static string makeParameter(hash<auto> row, bool include_mode = False) {
+            string str = "";
+            if (include_mode && row.parameter_mode) {
+                str += row.parameter_mode + " ";
+            }
             if (row.parameter_name)
-                str = row.parameter_name + " ";
+                str += row.parameter_name + " ";
             str += row.data_type;
             if (row.character_maximum_length)
                 str += sprintf("(%d)", row.character_maximum_length);
@@ -1836,8 +1881,8 @@ end";
             return str;
         }
 
-        private AbstractFunction getProcedureImpl(string name) {
-            return getFunctionImpl(name);
+        private *AbstractFunction getProcedureImpl(string name) {
+            return getRoutineIntern(name, True);
         }
 
         private list getDropSchemaSqlImpl(hash schema_hash, *hash opt) {
@@ -2030,6 +2075,17 @@ end";
         #! returns @ref True "True" if the database supports packages
         private bool supportsPackagesImpl() {
             return False;
+        }
+
+        #! returns the set of schema export sections supported by MySQL
+        private hash<string, bool> getExportSectionsImpl() {
+            return {
+                "tables": True,
+                "sequences": True,
+                "views": True,
+                "functions": True,
+                "procedures": True,
+            };
         }
 
         #! rebuild index implementation. See @ref SqlUtil::AbstractDatabase::rebuildIndex()

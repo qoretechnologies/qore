@@ -3100,6 +3100,20 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return True;
     }
 
+    #! returns the set of schema export sections supported by Oracle
+    private hash<string, bool> getExportSectionsImpl() {
+        return {
+            "tables": True,
+            "sequences": True,
+            "views": True,
+            "types": True,
+            "functions": True,
+            "procedures": True,
+            "packages": True,
+            "materialized_views": True,
+        };
+    }
+
     #! analyze index with ALTER INDEX ANAYZE. Then it checks INDEX_STATS for advices to rebuild.
     /** Outputs of this method are hints only. Real investigation of index is strongly recommended.
 
@@ -4966,7 +4980,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         string orig_name = name;
         if (getCatalogTableName() != row.table_name) {
             name = row.table_name;
-            if (!native_case && !(name == name.upr() && OracleDatabase::OracleReservedWords{name.lwr()})) {
+            if (!native_case && !OracleDatabase::OracleReservedWords{name.lwr()}) {
                 name = name.lwr();
             }
         }

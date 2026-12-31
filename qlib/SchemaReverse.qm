@@ -516,7 +516,7 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (database().supportsTypes() && hasDatabaseMethod("getType")) {
+            if (database().getExportSections().types && hasDatabaseMethod("getType")) {
                 *object t = database().getType(name());
                 if (!t) {
                     return {};
@@ -538,7 +538,7 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
-            if (!database().supportsTypes() || !hasDatabaseMethod("typeIterator")) {
+            if (!database().getExportSections().types || !hasDatabaseMethod("typeIterator")) {
                 return {};
             }
 
@@ -796,13 +796,13 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             string m_object_type;
             string m_function_name;
 
-            #! Maps object types to the single-object getter method required on AbstractDatabase
-            const TypeToGetter = {
-                "view": "getView",
-                "mview": "getMaterializedView",
-                "function": "getFunction",
-                "procedure": "getProcedure",
-                "package": "getPackage",
+            #! Maps object types to the export section name declared by AbstractDatabase::getExportSections()
+            const TypeToSection = {
+                "view": "views",
+                "mview": "materialized_views",
+                "function": "functions",
+                "procedure": "procedures",
+                "package": "packages",
             };
         }
 
@@ -826,15 +826,25 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         hash toQore() {
+            *string section = TypeToSection{m_object_type};
+            if (section && !database().getExportSections(){section}) {
+                return hash();
+            }
             if (!hasDatabaseMethod(m_function_name)) {
                 return hash();
             }
-            *string getter = TypeToGetter{m_object_type};
-            if (getter && !hasDatabaseMethod(getter)) {
-                return hash();
-            }
 
-            ListIterator<string> it = call_object_method(database(), m_function_name);
+            ListIterator<string> it;
+            try {
+                it = call_object_method(database(), m_function_name);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "UNIMPLEMENTED") {
+                    throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                        sprintf("driver %y does not support exporting %y: %s",
+                            datasource().getDriverName(), m_object_type, ex.desc);
+                }
+                rethrow;
+            }
             hash ret = hash();
             while (it.next()) {
                 string s = it.getValue();
@@ -847,7 +857,9 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
                         }
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "UNIMPLEMENTED") {
-                            return hash();
+                            throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                                sprintf("driver %y does not support exporting %y %y: %s",
+                                    datasource().getDriverName(), m_object_type, s, ex.desc);
                         }
                         rethrow;
                     }
@@ -1050,44 +1062,11 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             return ret;
         }
 
-        #! Verifies that the database driver supports exporting the explicitly requested optional section
+        #! Verifies that the database driver declares support for exporting the explicitly requested section
         private checkExportSectionSupport(Database db, string section) {
-            AbstractDatabase impl = db.getDatabase();
-            string drv = m_ds.getDriverName();
-            bool mssql_like = drv == "mssql" || drv == "freetds" || drv == "sybase"
-                || impl.className() =~ /(?:Mssql|Freetds|Microsoft|Sybase)/i;
-            switch (section) {
-                case "functions":
-                    if (mssql_like
-                            || !impl.hasCallableMethod("functionIterator")
-                            || !impl.hasCallableMethod("getFunction")) {
-                        throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
-                            sprintf("driver %y does not support exporting %y", drv, section);
-                    }
-                    return;
-                case "procedures":
-                    if (mssql_like
-                            || !impl.hasCallableMethod("procedureIterator")
-                            || !impl.hasCallableMethod("getProcedure")) {
-                        throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
-                            sprintf("driver %y does not support exporting %y", drv, section);
-                    }
-                    return;
-                case "materialized_views":
-                    if (!impl.hasCallableMethod("materializedViewIterator")
-                            || !impl.hasCallableMethod("getMaterializedView")) {
-                        throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
-                            sprintf("driver %y does not support exporting %y", drv, section);
-                    }
-                    return;
-                case "packages":
-                    if (!db.supportsPackages()
-                            || !impl.hasCallableMethod("packageIterator")
-                            || !impl.hasCallableMethod("getPackage")) {
-                        throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
-                            sprintf("driver %y does not support exporting %y", drv, section);
-                    }
-                    return;
+            if (!db.getExportSections(){section}) {
+                throw "SCHEMA-REVERSE-UNSUPPORTED-ERROR",
+                    sprintf("driver %y does not support exporting %y", m_ds.getDriverName(), section);
             }
         }
 
@@ -1129,8 +1108,11 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
 
             Database db(m_ds);
 
-            # Add types if supported
-            if (want("types") && db.supportsTypes() && db.getDatabase().hasCallableMethod("typeIterator")) {
+            # Add types: if explicitly requested in filter, require driver support; when unfiltered, include if supported
+            if (want_explicit("types")) {
+                checkExportSectionSupport(db, "types");
+                result.types = new TypesReverse(m_ds, mask("types")).toQore();
+            } else if (all && db.getExportSections().types) {
                 result.types = new TypesReverse(m_ds, mask("types")).toQore();
             }
 

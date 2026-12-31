@@ -110,6 +110,9 @@ class MockOracleReservedDatasource inherits AbstractDatasource {
         if (sql =~ /from user_mviews/i && vargs.size() >= 1) {
             return mviews_by_name{vargs[0]};
         }
+        if (sql =~ /from (?:dba|all)_synonyms/i && vargs.size() >= 2 && vargs[1] == "SYN_MIXED_RES") {
+            return {"table_owner": user, "table_name": "Comment", "db_link": NOTHING};
+        }
         return NOTHING;
     }
 
@@ -165,6 +168,12 @@ class OracleReservedTableNameTest inherits QUnit::Test {
         });
         OracleTable tbl(ds, "comment");
         assertTrue(tbl.checkExistence(), "reserved-word table 'comment' found in catalog");
+        # Verify synonym resolving to mixed-case reserved word "Comment" preserves "Comment" when !native_case
+        MockOracleReservedDatasource syn_ds({"Comment": ("ID",)});
+        OracleTable syn_tbl(syn_ds, "syn_mixed_res");
+        assertTrue(syn_tbl.checkExistence(), "synonym to mixed-case reserved table 'Comment' resolves");
+        assertEq("Comment", syn_tbl.getName(), "mixed-case reserved synonym target 'Comment' is not lowercased");
+        assertEq("scott.\"Comment\"", syn_tbl.getSqlName());
         Columns cols = tbl.describe();
         assertEq(("id", "body"), cols.keys(), "columns of reserved-word table 'comment' described");
         assertEq("SCOTT.\"comment\"", tbl.getSqlName());

@@ -10,6 +10,7 @@
 %requires OracleSqlUtilBase
 %requires PgsqlSqlUtilBase
 %requires MssqlSqlUtilBase
+%requires XdbcFirebirdSqlUtilBase
 %requires Schema
 %requires SchemaReverse
 %requires yaml
@@ -80,13 +81,26 @@ class MockCodeDatasource inherits AbstractDatasource {
             if (sql =~ /from sys\.sequences/i) {
                 return {"name": ()};
             }
-        } else if (drv == "pgsql") {
+        } else if (drv == "mysql") {
+            if (sql =~ /from information_schema\.routines/i && sql =~ /routine_type = 'FUNCTION'/i) {
+                return {"routine_name": objects{"FUNCTION"} ?? ()};
+            }
+            if (sql =~ /from information_schema\.routines/i && sql =~ /routine_type = 'PROCEDURE'/i) {
+                return {"routine_name": objects{"PROCEDURE"} ?? ()};
+            }
+            return {"name": ()};
+        } else if (drv == "pgsql" || drv == "sqlite3") {
             return {"name": ()};
         }
         return {};
     }
 
-    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        if (drv == "mysql" && sql =~ /from information_schema\.parameters/i && vargs.size() >= 3) {
+            return views{vargs[2] + ":" + vargs[0]}.params ?? ();
+        }
+        return ();
+    }
 
     *hash<auto> vselectRow(string sql, *softlist<auto> vargs) {
         if (drv == "oracle") {
@@ -94,20 +108,18 @@ class MockCodeDatasource inherits AbstractDatasource {
                 return views{vargs[1]};
             }
             if (sql =~ /from all_tab_comments/i) {
-                if (drv == "freetds" || drv == "mssql") {
-            if (sql =~ /schema_name\(\)/i) {
-                return {"schema": "dbo"};
-            }
-        }
-        return NOTHING;
+                return NOTHING;
             }
             if (sql =~ /from user_mviews/i && vargs.size() >= 1) {
                 return mviews{vargs[0]};
             }
-        }
-        if (drv == "freetds" || drv == "mssql") {
+        } else if (drv == "freetds" || drv == "mssql") {
             if (sql =~ /schema_name\(\)/i) {
                 return {"schema": "dbo"};
+            }
+        } else if (drv == "mysql") {
+            if (sql =~ /from information_schema\.routines/i && vargs.size() >= 3) {
+                return views{vargs[2] + ":" + vargs[0]}.routine;
             }
         }
         return NOTHING;
@@ -141,6 +153,19 @@ class MockCodeDatasource inherits AbstractDatasource {
     auto getServerVersion(bool compat) { return getServerVersion(); }
 }
 
+class MockUnimplementedOnSecondDatasource inherits MockCodeDatasource {
+    constructor(string drv, *hash<string, list<string>> objs, *hash<string, list<string>> sources)
+            : MockCodeDatasource(drv, objs, NOTHING, NOTHING, sources) {
+    }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        if (sql =~ /from user_source/i && vargs.size() >= 2 && vargs[1] == "FN_UNIMPL") {
+            throw "UNIMPLEMENTED", "simulated UNIMPLEMENTED on second object";
+        }
+        return MockCodeDatasource::vselect(sql, vargs);
+    }
+}
+
 class SchemaReverseCodeExportsTest inherits QUnit::Test {
     private {
         *string pgsql_connstr;
@@ -153,7 +178,11 @@ class SchemaReverseCodeExportsTest inherits QUnit::Test {
         }
         addTestCase("mock Oracle: all 5 hasCallableMethod sites, null lookup, and Form B filter", \mockOracleTest());
         addTestCase("mock PostgreSQL: unsupported sections raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockPgsqlUnsupportedTest());
-        addTestCase("mock MSSQL: unsupported functions/procedures raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockMssqlUnsupportedTest());
+        addTestCase("mock MSSQL: unsupported sections (incl. explicit types) raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockMssqlUnsupportedTest());
+        addTestCase("mock MySQL: procedures export as MysqlProcedure and functions as MysqlFunction", \mockMysqlRoutinesTest());
+        addTestCase("mock SQLite3: unsupported sections raise SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockSqlite3UnsupportedTest());
+        addTestCase("mock Firebird: getExportSections() omits unsupported routines and types", \mockFirebirdUnsupportedTest());
+        addTestCase("mock UNIMPLEMENTED on single object raises SCHEMA-REVERSE-UNSUPPORTED-ERROR", \mockUnimplementedRaisesTest());
         addTestCase("live PostgreSQL: functions, defaults, aggregates, extensions, procedures, round-trip align", \livePgsqlTest());
         set_return_value(main());
     }
@@ -258,15 +287,109 @@ class SchemaReverseCodeExportsTest inherits QUnit::Test {
 
     mockMssqlUnsupportedTest() {
         MockCodeDatasource ds("freetds", {"FUNCTION": ("fn_one",)});
+        Database db(ds);
+        hash<string, bool> secs = db.getExportSections();
+        assertFalse(secs.functions ?? False, "MSSQL/FreeTDS getExportSections() omits functions");
+        assertFalse(secs.procedures ?? False, "MSSQL/FreeTDS getExportSections() omits procedures");
+        assertFalse(secs.types ?? False, "MSSQL/FreeTDS getExportSections() omits types");
         SchemaReverse::SchemaReverse sr(ds, "TestMssqlSchema");
-        foreach string section in (("functions", "procedures", "packages", "materialized_views")) {
+        # Unfiltered toQore() succeeds and omits unsupported types
+        hash<auto> unfilt = sr.toQore();
+        assertFalse(unfilt.hasKey("types"), "MSSQL unfiltered toQore() omits unsupported types");
+        foreach string section in (("types", "functions", "procedures", "packages", "materialized_views")) {
             assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", section, sub () {
                 sr.toQore({section: ".*"});
             });
         }
-        # toString() does not crash when MSSQL getFunction() throws UNIMPLEMENTED
+        # toString() does not crash when MSSQL getFunction() is unsupported
         string cls_src = sr.toString();
         assertRegex("class TestMssqlSchema", cls_src);
+    }
+
+    mockMysqlRoutinesTest() {
+        MockCodeDatasource ds("mysql",
+            {"FUNCTION": ("fn_add",), "PROCEDURE": ("sp_log",)},
+            {
+                "FUNCTION:fn_add": {
+                    "routine": {"routine_name": "fn_add", "routine_type": "FUNCTION", "routine_definition": "return a + 1;"},
+                    "params": (
+                        {"ordinal_position": 0, "parameter_name": NOTHING, "data_type": "int"},
+                        {"ordinal_position": 1, "parameter_mode": "IN", "parameter_name": "a", "data_type": "int"},
+                    ),
+                },
+                "PROCEDURE:sp_log": {
+                    "routine": {"routine_name": "sp_log", "routine_type": "PROCEDURE", "routine_definition": "begin select p_in; end"},
+                    "params": (
+                        {"ordinal_position": 1, "parameter_mode": "IN", "parameter_name": "p_in", "data_type": "varchar", "character_maximum_length": 64},
+                        {"ordinal_position": 2, "parameter_mode": "OUT", "parameter_name": "p_out", "data_type": "int"},
+                    ),
+                },
+            });
+        Database db(ds);
+        hash<string, bool> secs = db.getExportSections();
+        assertTrue(secs.functions, "MySQL getExportSections() includes functions");
+        assertTrue(secs.procedures, "MySQL getExportSections() includes procedures");
+        assertFalse(secs.packages ?? False, "MySQL getExportSections() omits packages");
+
+        *AbstractFunction fn = db.getFunction("fn_add");
+        assertEq("function", fn.getType(), "MySQL getFunction returns type 'function'");
+        assertRegex("returns int", fn.src);
+
+        *AbstractFunction pr = db.getProcedure("sp_log");
+        assertEq("procedure", pr.getType(), "MySQL getProcedure returns type 'procedure'");
+        assertEq("MysqlProcedure", pr.className(), "MySQL getProcedure returns MysqlProcedure");
+        assertRegex("IN p_in varchar\\(64\\), OUT p_out int", pr.src);
+        assertFalse(pr.src =~ /returns /i, "MySQL procedure source has no returns clause");
+
+        SchemaReverse::SchemaReverse sr(ds, "TestMysqlSchema");
+        hash<auto> res = sr.toQore({"functions": ".*", "procedures": ".*"});
+        assertTrue((res.functions.driver.mysql ?? res.functions).hasKey("fn_add"), "MySQL function exported");
+        assertTrue((res.procedures.driver.mysql ?? res.procedures).hasKey("sp_log"), "MySQL procedure exported");
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "types", sub () {
+            sr.toQore({"types": ".*"});
+        });
+    }
+
+    mockSqlite3UnsupportedTest() {
+        MockCodeDatasource ds("sqlite3");
+        Database db(ds);
+        hash<string, bool> secs = db.getExportSections();
+        assertFalse(secs.functions ?? False, "SQLite3 getExportSections() omits functions");
+        assertFalse(secs.procedures ?? False, "SQLite3 getExportSections() omits procedures");
+        assertFalse(secs.types ?? False, "SQLite3 getExportSections() omits types");
+        SchemaReverse::SchemaReverse sr(ds, "TestSqlite3Schema");
+        foreach string section in (("types", "functions", "procedures", "packages", "materialized_views")) {
+            assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", section, sub () {
+                sr.toQore({section: ".*"});
+            });
+        }
+    }
+
+    mockFirebirdUnsupportedTest() {
+        MockCodeDatasource ds("jdbc");
+        XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase fdb(ds);
+        hash<string, bool> secs = fdb.getExportSections();
+        assertTrue(secs.tables, "Firebird getExportSections() includes tables");
+        assertTrue(secs.sequences, "Firebird getExportSections() includes sequences");
+        assertTrue(secs.views, "Firebird getExportSections() includes views");
+        assertFalse(secs.functions ?? False, "Firebird getExportSections() omits functions");
+        assertFalse(secs.procedures ?? False, "Firebird getExportSections() omits procedures");
+        assertFalse(secs.types ?? False, "Firebird getExportSections() omits types");
+        assertFalse(secs.packages ?? False, "Firebird getExportSections() omits packages");
+        assertFalse(secs.materialized_views ?? False, "Firebird getExportSections() omits materialized_views");
+    }
+
+    mockUnimplementedRaisesTest() {
+        MockUnimplementedOnSecondDatasource ds("oracle",
+            {"FUNCTION": ("FN_OK", "FN_UNIMPL")},
+            {"FN_OK": ("function fn_ok return number is begin return 1; end;\n",)});
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "fn_unimpl", sub () {
+            new FunctionsReverse(ds).toQore();
+        });
+        SchemaReverse::SchemaReverse sr(ds, "TestUnimplSchema");
+        assertThrows("SCHEMA-REVERSE-UNSUPPORTED-ERROR", "fn_unimpl", sub () {
+            sr.toQore({"functions": ".*"});
+        });
     }
 
     livePgsqlTest() {
@@ -294,6 +417,15 @@ class SchemaReverseCodeExportsTest inherits QUnit::Test {
         ds.exec("create function " + s1 + ".sr_add(a integer, b integer) returns integer language sql as $$ select a + b $$");
         # 2. Function with DEFAULT argument (previously not found because listFunctions used pg_get_function_arguments)
         ds.exec("create function " + s1 + ".sr_with_default(a integer default 1) returns integer language sql as $$ select a + 10 $$");
+        # 2b. Function with string literal DEFAULT containing ' DEFAULT ' and 'character varying' — must export verbatim!
+        ds.exec("create function " + s1 + ".sr_lit_default(x text default 'a DEFAULT b character varying') returns text language sql as $$ select x $$");
+        # 2c. Function with varchar default (PG emits ::character varying, PgsqlNameMap shortens to varchar)
+        ds.exec("create function " + s1 + ".sr_vc_default(x varchar default 'hi') returns varchar language sql as $$ select x $$");
+        # 2d. Function with timestamptz default (PG emits timestamp with time zone, PgsqlNameMap shortens to timestamptz)
+        ds.exec("create function " + s1 + ".sr_tz_default(ts timestamptz default '2026-01-01 00:00:00+00'::timestamptz) returns timestamptz language sql as $$ select ts $$");
+        # 2e. Two overloads that differ only in argument type
+        ds.exec("create function " + s1 + ".sr_ov(x integer) returns text language sql as $$ select 'int:' || x::text $$");
+        ds.exec("create function " + s1 + ".sr_ov(x varchar) returns text language sql as $$ select 'vc:' || x $$");
         # 3. Custom aggregate (previously listed by prokind <> 'p' and crashed pg_get_functiondef)
         ds.exec("create function " + s1 + ".sr_agg_sfunc(state integer, val integer) returns integer language sql as $$ select coalesce(state, 0) + coalesce(val, 0) $$");
         ds.exec("create aggregate " + s1 + ".sr_my_agg(integer) (sfunc = " + s1 + ".sr_agg_sfunc, stype = integer)");
@@ -329,33 +461,73 @@ class SchemaReverseCodeExportsTest inherits QUnit::Test {
 
         assertTrue(funcs.hasKey("sr_add(a integer, b integer)"),
             sprintf("live pg: sr_add exported; got keys: %y", keys funcs));
-        assertTrue(funcs.hasKey("sr_with_default(a integer default 1)"),
-            sprintf("live pg: sr_with_default exported with default preserved; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_with_default(a integer DEFAULT 1)"),
+            sprintf("live pg: sr_with_default exported with DEFAULT verbatim; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_lit_default(x text DEFAULT 'a DEFAULT b character varying'::text)"),
+            sprintf("live pg: sr_lit_default exported verbatim; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_vc_default(x varchar DEFAULT 'hi'::varchar)"),
+            sprintf("live pg: sr_vc_default exported with varchar; got keys: %y", keys funcs));
+        *string tz_key = (select keys funcs, $1 =~ /^sr_tz_default\(ts timestamptz DEFAULT /)[0];
+        assertTrue(exists tz_key,
+            sprintf("live pg: sr_tz_default exported with timestamptz; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_ov(x integer)"),
+            sprintf("live pg: sr_ov(x integer) overload exported; got keys: %y", keys funcs));
+        assertTrue(funcs.hasKey("sr_ov(x varchar)"),
+            sprintf("live pg: sr_ov(x varchar) overload exported; got keys: %y", keys funcs));
         assertTrue(funcs.hasKey(s2 + ".sr_other_fn(x integer)"),
             sprintf("live pg: second-schema function exported; got keys: %y", keys funcs));
         assertFalse(funcs.hasKey("sr_my_agg(integer)"),
             "live pg: aggregate function excluded from functions export");
         # No extension functions (e.g. pgvector's vector_in/l2_distance in public)
-        assertEq(4, funcs.size(),
-            sprintf("live pg: only our 4 user functions exported (no extension functions); got: %y", keys funcs));
+        assertEq(9, funcs.size(),
+            sprintf("live pg: only our 9 user functions exported (no extension functions); got: %y", keys funcs));
 
         # Procedures contain ONLY sr_noop (functions NOT duplicated into procedures!)
         assertEq(("sr_noop(a integer)",), keys procs,
             sprintf("live pg: only real procedure exported in procedures; got: %y", keys procs));
 
-        # Lookup works with identity args, DEFAULT, and default
+        # Lookup works under EVERY exported key (including varchar/timestamptz defaults and overloads)
         Database db(ds);
+        hash<string, bool> pg_secs = db.getExportSections();
+        assertTrue(pg_secs.functions, "live pg: getExportSections().functions == True");
+        assertTrue(pg_secs.procedures, "live pg: getExportSections().procedures == True");
+        assertFalse(pg_secs.packages ?? False, "live pg: getExportSections().packages == False");
+        assertFalse(pg_secs.materialized_views ?? False, "live pg: getExportSections().materialized_views == False");
+        foreach string k in (keys funcs) {
+            assertTrue(exists db.getFunction(k), sprintf("live pg: getFunction(%y) resolves", k));
+        }
         assertTrue(exists db.getFunction("sr_with_default(a integer)"),
             "live pg: getFunction works with identity arguments");
-        assertTrue(exists db.getFunction("sr_with_default(a integer DEFAULT 1)"),
-            "live pg: getFunction works with DEFAULT arguments");
-        assertTrue(exists db.getFunction("sr_with_default(a integer default 1)"),
-            "live pg: getFunction works with default arguments");
+        assertRegex("int:", db.getFunction("sr_ov(x integer)").src);
+        assertRegex("vc:", db.getFunction("sr_ov(x varchar)").src);
 
         # Round-trip: export -> YAML -> parse_yaml -> DataSchemaLoader::loadHash -> align against same DB -> 0 SQL statements
         string yml = sr.toYaml({"functions": "^sr_", "procedures": ".*"});
         hash<auto> loaded = Schema::DataSchemaLoader::loadHash(parse_yaml(yml));
         list<auto> align_sql = db.getAlignSql(loaded - "schema");
         assertEq((), align_sql, sprintf("live pg: round-trip align produces 0 changes; got: %y", align_sql));
+
+        # Verify literal default value 'a DEFAULT b character varying' is preserved when re-created
+        ds.exec("drop function " + s1 + ".sr_lit_default(text)");
+        ds.commit();
+        list<auto> recreate_sql = db.getAlignSql(loaded - "schema");
+        assertEq(1, recreate_sql.size(), sprintf("live pg: recreating sr_lit_default emits 1 statement; got: %y", recreate_sql));
+        ds.execRaw(recreate_sql[0]);
+        ds.commit();
+        assertEq("a DEFAULT b character varying", ds.selectRow("select sr_lit_default() as v").v,
+            "live pg: recreated sr_lit_default preserves literal 'a DEFAULT b character varying' verbatim");
+        assertEq((), db.getAlignSql(loaded - "schema"),
+            "live pg: align after recreate produces 0 changes");
+
+        # Changing the case inside the string literal IS detected as a diff and produces valid DROP + CREATE
+        hash<auto> changed = loaded - "schema";
+        string lit_src = remove changed.functions."sr_lit_default(x text DEFAULT 'a DEFAULT b character varying'::text)";
+        changed.functions."sr_lit_default(x text DEFAULT 'a default b character varying'::text)" = lit_src;
+        list<auto> diff_sql = db.getAlignSql(changed);
+        assertEq(2, diff_sql.size(), sprintf("live pg: changing literal default case emits drop+create; got: %y", diff_sql));
+        map ds.execRaw($1), diff_sql;
+        ds.commit();
+        assertEq("a default b character varying", ds.selectRow("select sr_lit_default() as v").v,
+            "live pg: updated literal default returns 'a default b character varying'");
     }
 }
