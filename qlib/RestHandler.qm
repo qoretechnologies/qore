@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.34";
+    version = "1.35";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -584,6 +584,11 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_35 RestHandler v1.35
+    - a method or class name in a log message about the dispatch of a request, which can come from the request, is
+      logged as with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": masked, and at most its
+      first 100 characters
+
     @section rh_1_34 RestHandler v1.34
     - a REST class that gets the request filtered gets the trailer fields of a body that is read after the dispatch
       filtered as those of any other body (see @ref rest_request_credentials)
@@ -594,9 +599,6 @@ Content-Length: 16
       "AbstractHttpRequestHandler::getDispatchWithheldHeaders()", and gets the plain data of the request context under
       the keys that the handler names with @ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys()
       "AbstractHttpRequestHandler::getDispatchContextKeys()"
-    - a method or class name in a log message about the dispatch of a request, which can come from the request, is
-      logged as with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": masked, and at most its
-      first 100 characters
 
     @section rh_1_33 RestHandler v1.33
     - the dispatch and \c DISPATCH-ERROR log messages give the names of the arguments, without values and types at any

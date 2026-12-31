@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.36
+%requires(reexport) HttpServerUtil >= 1.37
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.46";
+    version = "1.47";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -610,16 +610,18 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_46 HttpServer 1.46
-    - @ref httpserver_handler_socket describes the socket that a callback of a read of the chunked body gets, and how
-      restricted code sends the response of an HTTP/2 or HTTP/3 request
-    - the socket of a request that restricted code gets gives the trailer fields of the request without the
-      credentials that this code does not get (see @ref httpserver_handler_socket)
+    @section http1_47 HttpServer 1.47
     - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
       connections go to a callback, with a value that the application sets for each request
       (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
     - the content type, the user agent and the fields \c Expect, \c Content-Length and \c :protocol in the log messages
       about a request are masked, and so is a method that is not a word of at most 32 letters
+
+    @section http1_46 HttpServer 1.46
+    - @ref httpserver_handler_socket describes the socket that a callback of a read of the chunked body gets, and how
+      restricted code sends the response of an HTTP/2 or HTTP/3 request
+    - the socket of a request that restricted code gets gives the trailer fields of the request without the
+      credentials that this code does not get (see @ref httpserver_handler_socket)
 
     @section http1_45 HttpServer 1.45
     - a received request body is logged by its size, content type and content encoding; the text of a text body is
@@ -7664,7 +7666,7 @@ server.setLogCallback(sub (int level, string msg, auto value) {
         callback of a server that its sandbox did not create (see
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
 
-        @since HttpServer 1.46
+        @since HttpServer 1.47
     */
     setLogCallback(*code<nothing(int, string, auto)> cb, *int level) {
         # also checked by the controller, whose owner is this object's creator

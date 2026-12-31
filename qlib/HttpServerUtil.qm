@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.36";
+    version = "1.37";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -521,6 +521,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+    @section httputil1_37 HttpServerUtil 1.37
+    - added the \c log-context key of the @ref httpserverutil_request_context "request context"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
+
     @section httputil1_36 HttpServerUtil 1.36
     - the trailer fields whose value is a URI (@ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders") are
       filtered as the header fields are: without the query parameters that the platform declared; added the
@@ -535,8 +539,6 @@ class MyHandler inherits AbstractHttpRequestHandler {
       @ref HttpServer::AbstractHttpRequestHandler::getDispatchWithheldHeaders()
       "AbstractHttpRequestHandler::getDispatchWithheldHeaders()" are withheld from the trailer fields too, unless
       the handler is of a restricted %Program itself
-    - added the \c log-context key of the @ref httpserverutil_request_context "request context"
-      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
 
     @section httputil1_35 HttpServerUtil 1.35
     - added @ref HttpServer::HttpListenerInterface::isLogRecvBodyEnabled()
