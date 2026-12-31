@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP tests for search index record metadata and _id handling
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires RestClientIo
+%requires DataProvider
+%requires SearchIndexDataProvider
+%requires OpenSearchDataProvider
+%requires ElasticSearchDataProvider
+%requires json
+
+%exec-class IndexTableRecordMetadataTest
+
+class SearchEngineMockHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<string, hash<auto>> store = {};
+        int auto_id = 0;
+    }
+
+    reset() {
+        requests = ();
+        store = {};
+        auto_id = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string text = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : (body ?? "");
+        string wire_path = cx.raw_path ?? hdr.path;
+        hash<auto!> req = {
+            "method": hdr.method,
+            "path": wire_path,
+            "raw_body": text,
+        };
+        push requests, req;
+
+        # Split path and query string
+        string path = wire_path;
+        path =~ s/\?.*$//;
+
+        if (path == "/_bulk" || path == "_bulk") {
+            return handleBulk(text);
+        }
+
+        hash<auto> doc = text.val() ? parse_json(text) : {};
+        requests[requests.size() - 1].body = doc;
+
+        # POST /<index>/_update/<id>
+        if (hdr.method == "POST" && (*list<string> m = (path =~ x/^\/?([^\/]+)\/_update\/(.+)$/))) {
+            hash<auto> update_doc = doc.doc ?? {};
+            *hash<HttpResponseInfo> err = checkMetadataFields(update_doc);
+            if (err) {
+                return err;
+            }
+            string doc_id = decode_url(m[1]);
+            store{doc_id} = (store{doc_id} ?? {}) + update_doc;
+            return reply(200, {"_index": m[0], "_id": doc_id, "result": "updated"});
+        }
+
+        # PUT /<index>/_create/<id>
+        if (hdr.method == "PUT" && (*list<string> m = (path =~ x/^\/?([^\/]+)\/_create\/(.+)$/))) {
+            *hash<HttpResponseInfo> err = checkMetadataFields(doc);
+            if (err) {
+                return err;
+            }
+            string doc_id = decode_url(m[1]);
+            if (store.hasKey(doc_id)) {
+                return reply(409, {
+                    "error": {
+                        "type": "version_conflict_engine_exception",
+                        "reason": sprintf("[%s]: version conflict, document already exists", doc_id),
+                    },
+                    "status": 409,
+                });
+            }
+            store{doc_id} = doc;
+            return reply(201, {"_index": m[0], "_id": doc_id, "result": "created"});
+        }
+
+        # PUT /<index>/_doc/<id>
+        if (hdr.method == "PUT" && (*list<string> m = (path =~ x/^\/?([^\/]+)\/_doc\/(.+)$/))) {
+            *hash<HttpResponseInfo> err = checkMetadataFields(doc);
+            if (err) {
+                return err;
+            }
+            string doc_id = decode_url(m[1]);
+            bool existed = store.hasKey(doc_id);
+            store{doc_id} = doc;
+            return reply(existed ? 200 : 201, {
+                "_index": m[0],
+                "_id": doc_id,
+                "result": existed ? "updated" : "created",
+            });
+        }
+
+        # POST /<index>/_doc
+        if (hdr.method == "POST" && (*list<string> m = (path =~ x/^\/?([^\/]+)\/_doc$/))) {
+            *hash<HttpResponseInfo> err = checkMetadataFields(doc);
+            if (err) {
+                return err;
+            }
+            string doc_id = sprintf("auto-%d", ++auto_id);
+            store{doc_id} = doc;
+            return reply(201, {"_index": m[0], "_id": doc_id, "result": "created"});
+        }
+
+        return reply(404, {"error": sprintf("unhandled request: %s %s", hdr.method, hdr.path)});
+    }
+
+    private hash<HttpResponseInfo> handleBulk(string text) {
+        list<string> lines = split("\n", text);
+        list<hash<auto>> items = ();
+        list<hash<auto>> parsed_ops = ();
+        bool has_errors = False;
+
+        for (int i = 0; i + 1 < lines.size(); i += 2) {
+            if (!lines[i].val()) {
+                continue;
+            }
+            hash<auto> meta_line = parse_json(lines[i]);
+            string action = meta_line.firstKey();
+            hash<auto> meta = meta_line{action};
+            hash<auto> doc = parse_json(lines[i + 1]);
+            push parsed_ops, {"action": action, "meta": meta, "doc": doc};
+
+            hash<auto> check_target = action == "update" ? (doc.doc ?? {}) : doc;
+            *string bad_field = findMetadataField(check_target);
+            if (exists bad_field) {
+                has_errors = True;
+                push items, {
+                    action: {
+                        "_index": meta._index,
+                        "_id": meta._id,
+                        "status": 400,
+                        "error": {
+                            "type": "mapper_parsing_exception",
+                            "reason": sprintf("Field [%s] is a metadata field and cannot be added inside a document",
+                                bad_field),
+                        },
+                    },
+                };
+                continue;
+            }
+
+            string doc_id = exists meta._id ? string(meta._id) : sprintf("auto-%d", ++auto_id);
+            if (action == "create" && store.hasKey(doc_id)) {
+                has_errors = True;
+                push items, {
+                    action: {
+                        "_index": meta._index,
+                        "_id": doc_id,
+                        "status": 409,
+                        "error": {
+                            "type": "version_conflict_engine_exception",
+                            "reason": sprintf("[%s]: version conflict, document already exists", doc_id),
+                        },
+                    },
+                };
+                continue;
+            }
+
+            bool existed = store.hasKey(doc_id);
+            store{doc_id} = action == "update" ? ((store{doc_id} ?? {}) + (doc.doc ?? {})) : doc;
+            push items, {
+                action: {
+                    "_index": meta._index,
+                    "_id": doc_id,
+                    "result": existed ? "updated" : "created",
+                    "status": existed ? 200 : 201,
+                },
+            };
+        }
+        requests[requests.size() - 1].bulk_ops = parsed_ops;
+        return reply(200, {"errors": has_errors, "items": items});
+    }
+
+    private *string findMetadataField(hash<auto> doc) {
+        foreach string k in (keys doc) {
+            if (k == "_id" || SearchIndexBulkUtil::ReadOnlyMetadataFields{k}) {
+                return k;
+            }
+        }
+    }
+
+    private *hash<HttpResponseInfo> checkMetadataFields(hash<auto> doc) {
+        *string bad = findMetadataField(doc);
+        if (exists bad) {
+            return reply(400, {
+                "error": {
+                    "type": "mapper_parsing_exception",
+                    "reason": sprintf("Field [%s] is a metadata field and cannot be added inside a document", bad),
+                },
+                "status": 400,
+            });
+        }
+    }
+
+    private hash<HttpResponseInfo> reply(int status, hash<auto> data_hash) {
+        return <HttpResponseInfo>{
+            "code": status,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(data_hash),
+        };
+    }
+}
+
+class IndexTableRecordMetadataTest inherits QUnit::Test {
+    private {
+        SearchEngineMockHandler handler();
+        HttpServer server;
+        RestClientIo rest;
+    }
+
+    constructor() : Test("IndexTableRecordMetadataTest", "1.0") {
+        addTestCase("OpenSearch index table _id and metadata handling", \openSearchTests());
+        addTestCase("ElasticSearch index table _id and metadata handling", \elasticSearchTests());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("mock", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("mock", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        rest = new RestClientIo({"url": "http://127.0.0.1:" + port, "data": "json"});
+    }
+
+    globalTearDown() {
+        if (rest) {
+            rest.close();
+        }
+        if (server) {
+            server.stop();
+        }
+    }
+
+    openSearchTests() {
+        OpenSearchIndexTableDataProvider dp(rest, "my-index", {
+            "mappings": {"properties": {"title": {"type": "text"}}},
+        });
+        runProviderChecks(dp);
+    }
+
+    elasticSearchTests() {
+        ElasticSearchIndexTableDataProvider dp(rest, "my-index", {
+            "mappings": {"properties": {"title": {"type": "text"}}},
+        });
+        runProviderChecks(dp);
+    }
+
+    private runProviderChecks(AbstractDataProvider dp) {
+        handler.reset();
+
+        # 1. createRecord with explicit _id -> PUT <index>/_create/<id>, _id not in body
+        hash<auto> created = dp.createRecord({"_id": "1", "title": "hello"});
+        assertEq({"_id": "1", "title": "hello"}, created);
+        assertEq("PUT", handler.requests[0].method);
+        assertEq("/my-index/_create/1", handler.requests[0].path);
+        assertEq({"title": "hello"}, handler.requests[0].body);
+        assertFalse(handler.requests[0].body.hasKey("_id"));
+
+        # 2. Duplicate _id on createRecord -> DUPLICATE-RECORD (HTTP 409)
+        assertThrows("DUPLICATE-RECORD", "already exists", \dp.createRecord(),
+            ({"_id": "1", "title": "duplicate"},));
+
+        # 3. Explicit op_type: "index" -> PUT <index>/_doc/<id> (overwrites existing ID), query options preserved
+        hash<auto> overwritten = dp.createRecord({"_id": "1", "title": "replaced"},
+            {"op_type": "index", "refresh": "true"});
+        assertEq({"_id": "1", "title": "replaced"}, overwritten);
+        hash<auto> last = handler.requests[handler.requests.size() - 1];
+        assertEq("PUT", last.method);
+        assertEq("/my-index/_doc/1?refresh=true", last.path);
+        assertEq({"title": "replaced"}, last.body);
+
+        # 4. _id with special characters (/, %, space) encoded as a single path segment
+        hash<auto> special = dp.createRecord({"_id": "a/b%20c d", "title": "encoded"});
+        assertEq("a/b%20c d", special._id);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("PUT", last.method);
+        assertEq("/my-index/_create/a%2Fb%2520c%20d", last.path);
+        assertEq({"title": "encoded"}, last.body);
+
+        # 5. Invalid _id values ("", ".", "..") raise PATH-ERROR (wrapped in CREATE-RECORD-ERROR) before sending HTTP request
+        int req_count = handler.requests.size();
+        assertThrows("CREATE-RECORD-ERROR", "PATH-ERROR", \dp.createRecord(), ({"_id": "", "title": "bad"},));
+        assertThrows("CREATE-RECORD-ERROR", "PATH-ERROR", \dp.createRecord(), ({"_id": ".", "title": "bad"},));
+        assertThrows("CREATE-RECORD-ERROR", "PATH-ERROR", \dp.createRecord(), ({"_id": "..", "title": "bad"},));
+        assertEq(req_count, handler.requests.size());
+
+        # 6. createRecord preserves writable _doc_count (both with and without _id)
+        hash<auto> preagg_id = dp.createRecord({"_id": "p1", "_doc_count": 20, "title": "preagg"});
+        assertEq({"_id": "p1", "_doc_count": 20, "title": "preagg"}, preagg_id);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("PUT", last.method);
+        assertEq("/my-index/_create/p1", last.path);
+        assertEq({"_doc_count": 20, "title": "preagg"}, last.body);
+
+        hash<auto> auto_rec = dp.createRecord({"title": "auto-id", "_doc_count": 5});
+        assertEq("auto-1", auto_rec._id);
+        assertEq({"_id": "auto-1", "title": "auto-id", "_doc_count": 5}, auto_rec);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("POST", last.method);
+        assertEq("/my-index/_doc", last.path);
+        assertEq({"title": "auto-id", "_doc_count": 5}, last.body);
+
+        # 7. Softstring _id (int)
+        hash<auto> int_rec = dp.createRecord({"_id": 42, "title": "numeric-id"});
+        assertEq({"_id": "42", "title": "numeric-id"}, int_rec);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("PUT", last.method);
+        assertEq("/my-index/_create/42", last.path);
+        assertEq({"title": "numeric-id"}, last.body);
+
+        # 8. upsertRecord preserves _doc_count and keeps _id in bulk action metadata only
+        string up = dp.upsertRecord({"_id": "u1", "_doc_count": 12, "title": "upserted"});
+        assertEq("inserted", up);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("index", last.bulk_ops[0].action);
+        assertEq("u1", last.bulk_ops[0].meta._id);
+        assertEq({"_doc_count": 12, "title": "upserted"}, last.bulk_ops[0].doc);
+
+        # 9. createRecordsBulk with _id defaults to "create" action and preserves _doc_count in body & result
+        hash<auto> bulk_res = dp.createRecordsBulk({
+            "_id": ("b1", "b2"),
+            "_doc_count": (10, 20),
+            "title": ("t1", "t2"),
+        });
+        assertEq({"_id": ("b1", "b2"), "_doc_count": (10, 20), "title": ("t1", "t2")}, bulk_res);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("create", last.bulk_ops[0].action);
+        assertEq("b1", last.bulk_ops[0].meta._id);
+        assertEq({"_doc_count": 10, "title": "t1"}, last.bulk_ops[0].doc);
+        assertEq("create", last.bulk_ops[1].action);
+        assertEq("b2", last.bulk_ops[1].meta._id);
+        assertEq({"_doc_count": 20, "title": "t2"}, last.bulk_ops[1].doc);
+
+        # 10. createRecordsBulk with existing _id fails with DUPLICATE-RECORD (default "create" action)
+        assertThrows("DUPLICATE-RECORD", \dp.createRecordsBulk(), ({
+            "_id": ("b3", "b2"),
+            "title": ("t3", "dup"),
+        },));
+
+        # 11. createRecordsBulk with explicit op_type: "index" overwrites existing _id
+        hash<auto> bulk_idx = dp.createRecordsBulk({
+            "_id": ("b2",),
+            "title": ("t2-replaced",),
+        }, {"op_type": "index"});
+        assertEq({"_id": ("b2",), "title": ("t2-replaced",)}, bulk_idx);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("index", last.bulk_ops[0].action);
+
+        # 12. createRecordsBulk without _id defaults to "index" and preserves _doc_count
+        hash<auto> bulk_no_id = dp.createRecordsBulk({
+            "_doc_count": (3, 4),
+            "title": ("n1", "n2"),
+        });
+        assertEq(("n1", "n2"), bulk_no_id.title);
+        assertEq((3, 4), bulk_no_id._doc_count);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("index", last.bulk_ops[0].action);
+        assertEq({"_doc_count": 3, "title": "n1"}, last.bulk_ops[0].doc);
+
+        # 13. upsertRecordsBulk preserves _doc_count
+        list<string> up_bulk = dp.upsertRecordsBulk({
+            "_id": ("u1", "u2"),
+            "_doc_count": (15, 25),
+            "title": ("up1", "up2"),
+        });
+        assertEq(("updated", "inserted"), up_bulk);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq({"_doc_count": 15, "title": "up1"}, last.bulk_ops[0].doc);
+        assertEq({"_doc_count": 25, "title": "up2"}, last.bulk_ops[1].doc);
+
+        # 14. updateRecords preserves _doc_count in the doc payload
+        int updated = dp.updateRecords({
+            "title": "updated-title",
+            "_doc_count": 30,
+        }, {"_id": "u1"});
+        assertEq(1, updated);
+        last = handler.requests[handler.requests.size() - 1];
+        assertEq("POST", last.method);
+        assertEq("/my-index/_update/u1", last.path);
+        assertEq({"doc": {"title": "updated-title", "_doc_count": 30}}, last.body);
+
+        # 15. Read-only metadata fields are rejected (never silently dropped) without sending an HTTP request
+        req_count = handler.requests.size();
+        foreach string meta in (keys SearchIndexBulkUtil::ReadOnlyMetadataFields) {
+            assertThrows("CREATE-RECORD-ERROR", "INVALID-DOCUMENT-FIELD", \dp.createRecord(),
+                ({"_id": "ro-" + meta, "title": "x", meta: "bad"},));
+        }
+        assertThrows("INVALID-DOCUMENT-FIELD", "_score", \dp.upsertRecord(),
+            ({"_id": "u1", "_score": 3.0, "title": "bad"},));
+        assertThrows("CREATE-RECORD-ERROR", "INVALID-DOCUMENT-FIELD", \dp.createRecordsBulk(),
+            ({"_id": ("x1",), "_score": (1.0,), "title": ("bad",)},));
+        assertThrows("INVALID-DOCUMENT-FIELD", "_index", \dp.upsertRecordsBulk(),
+            ({"_id": ("x1",), "_index": ("other",), "title": ("bad",)},));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-DOCUMENT-FIELD", \dp.updateRecords(),
+            ({"title": "bad", "_score": 9.9}, {"_id": "u1"}));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-DOCUMENT-FIELD", \dp.updateRecords(),
+            ({"title": "bad", "_id": "u1"}, {"_id": "u1"}));
+        assertEq(req_count, handler.requests.size());
+
+        # 16. op_type option description documents default "create" when _id is specified
+        string op_desc = dp.getInfo().create_options.op_type.desc;
+        assertRegex("defaults to `create`", op_desc);
+        assertFalse(op_desc =~ /defaults to `index`/);
+    }
+}

@@ -556,16 +556,14 @@ public class Main inherits QUnit::Test {
         }
     }
 
-    #! A request with an authorization header of its own is rejected
+    #! A request with an authorization header of its own is rejected: it is not sent again
     ownHeaderTest() {
         HttpServer server;
         int port;
         FakeHaltianHandler handler = startServer(\server, \port);
         on_exit server.stop();
         const hash<auto> Own = {"Authorization": "Bearer caller"};
-        const list<auto> Orgs = ({"id": 239, "name": "Test Org"},);
 
-        # the token of the client is not accepted either
         EmpathicBuildingRestClientIo rest({
             "url": "http://127.0.0.1:" + port,
             "username": "user@example.com",
@@ -573,15 +571,22 @@ public class Main inherits QUnit::Test {
             "token": "old",
             "skip_login": True,
         });
+        # the caller gets the answer: the client does not log in, and does not send the request with its own token
+        try {
+            rest.restGet("v1/organizations", Own);
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(401, ex.arg.status_code);
+        }
         assertEq("old", rest.getToken());
-        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
-        assertEq(1, handler.logins);
-        assertEq(("Bearer caller", "Bearer token-1"), (map $1.authorization, handler.getRequests("v1/organizations")));
+        assertEq(0, handler.logins);
+        assertEq(("Bearer caller",), (map $1.authorization, handler.getRequests("v1/organizations")));
 
-        # the token of the client was acquired just before: it is used without another login
-        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
+        # a request without such a header still gets a new token
+        assertEq(({"id": 239, "name": "Test Org"},), rest.restGet("v1/organizations").body);
         assertEq(1, handler.logins);
-        assertEq(("Bearer caller", "Bearer token-1", "Bearer caller", "Bearer token-1"),
+        assertEq(("Bearer caller", "Bearer old", "Bearer token-1"),
             (map $1.authorization, handler.getRequests("v1/organizations")));
     }
 

@@ -493,6 +493,15 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
     }
 
+    #! Called right before the request is handed to the REST client
+    /** Nothing was sent if an error is raised before this call.  This method does nothing; a subclass that has to know
+        if the request can have had an effect can override it
+
+        @since RestSchemaDataProvider 2.15
+    */
+    private onSend() {
+    }
+
     #! Makes a REST request and returns the response
     private *hash<auto> doRequestIntern(auto req, *hash<auto> options) {
         # a caller that has to send this one request to a different host supplies the client to send it
@@ -575,6 +584,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             # The schema owns the namespace; compose it once before explicit absolute dispatch.
             uri_path = RestClient::rest_request_path(<RestClient::RestRequestTarget>{"path": uri_path},
                 options.base_path ?? rest.getValidatorBasePath(schema));
+            onSend();
             info = rest.restDoRawRequestTarget(method, <RestClient::RestRequestTarget>{
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": uri_path}, body, hdr);
             *hash<auto> rv;
@@ -761,8 +771,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         so.
 
         When \a allow_reserved is @ref True (OpenAPI 3 \c allowReserved: true), RFC 3986 reserved characters
-        permitted in an HTTP request-target query component are left unencoded while percent signs, spaces,
-        controls, non-ASCII octets, \c "#", and delimiters disallowed in request targets are still percent-encoded.
+        allowed in a query are preserved except for \c "&" and \c "+", which a form decoder reads as a field
+        separator and a space. An equals sign in a value stays literal. Names are encoded separately.
 
         A list keeps its separating commas literal, because that is the separator itself rather than part of
         any element; each element is encoded on its own.
@@ -779,7 +789,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
         string raw = getUriValue(v, format);
         if (allow_reserved) {
-            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+            # A form decoder splits on ampersands and reads a plus as a space.
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]&+");
         }
         return encode_url(raw, True);
     }

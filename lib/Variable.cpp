@@ -266,7 +266,17 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
             QoreHashNode* h = n.get<QoreHashNode>();
             qore_hash_private* hp = qore_hash_private::get(*h);
             if (hp->getHashDecl() || hp->complexTypeInfo != autoHashTypeInfo) {
-                if (!h->is_unique()) {
+                // the weak references are tested before the count (see q_apply_no_narrow_hash_type())
+                const bool designated = qore_hash_private::weakShared(*h);
+                const bool unique = h->is_unique();
+                if (unique && designated) [[unlikely]] {
+                    // other threads can read the hash through its weak references (qore#9670); the old type is
+                    // released without the lock
+                    ReferenceHolder<QoreHashNode> old_type(new QoreHashNode(autoTypeInfo), xsink);
+                    qore_hash_private::get(**old_type)->complexTypeInfo = autoHashTypeInfo;
+                    QoreWeakReadGuard guard(true);
+                    hp->swapType(*qore_hash_private::get(**old_type));
+                } else if (!unique) {
                     // room for the save first: the copy replaces the value before it is saved (qore#8081)
                     if (lvhelper) {
                         lvhelper->reserveTemp();
@@ -300,10 +310,18 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
         if (n.getType() == NT_LIST) {
             QoreListNode* l = n.get<QoreListNode>();
             qore_list_private* lp = qore_list_private::get(*l);
+            // the weak references are tested before the count (see q_apply_no_narrow_list_type())
+            const bool designated = qore_list_private::weakShared(*l);
+            const bool unique = l->is_unique();
             if (lp->complexTypeInfo == autoListTypeInfo) {
                 // Already no-narrow; no copy is needed just to preserve the
                 // same container type.
-            } else if (!l->is_unique()) {
+            } else if (unique && designated) [[unlikely]] {
+                // as for a hash
+                QoreTypeRefSlot type(autoListTypeInfo);
+                QoreWeakReadGuard guard(true);
+                lp->complexTypeInfo.swap(type);
+            } else if (!unique) {
                 // room for the save first (qore#8081)
                 if (lvhelper) {
                     lvhelper->reserveTemp();
@@ -1028,6 +1046,15 @@ void LValueHelper::writeWeakPathChanges(const AbstractQoreNode* leaf) {
     }
 }
 
+void LValueHelper::constructionFailed() noexcept {
+    releaseWeakWrite();
+    vl.del();
+    if (cold_flags & ColdPendingRelease) {
+        releasePending();
+    }
+    ref_pgms.release(nullptr);
+}
+
 LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, bool for_remove,
         bool for_assignment)
         : vl(xsink), assignment_only(for_assignment) {
@@ -1041,8 +1068,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, bool 
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        // the destructor, which leaves the Programs entered, does not run
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1057,7 +1083,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, WeakS
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1075,7 +1101,7 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, RuntimeConfig& rc, Exceptio
             adoptReferenceProgram(rh.takeProgramEntry());
         }
     } catch (...) {
-        ref_pgms.release(nullptr);
+        constructionFailed();
         throw;
     }
 }
@@ -1086,9 +1112,14 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, RuntimeConfig& rc, Exceptio
     // element or key reads as no value and is not created (a list past its end is not extended; qore#6435)
     read_value_only = true;
     read_only_resolution = true;
-    RuntimeReferenceHelper rh(ref, xsink);
-    if (!*xsink) {
-        doLValue(lvalue_ref::get(&ref)->vexp, rc, false);
+    try {
+        RuntimeReferenceHelper rh(ref, xsink);
+        if (!*xsink) {
+            doLValue(lvalue_ref::get(&ref)->vexp, rc, false);
+        }
+    } catch (...) {
+        constructionFailed();
+        throw;
     }
 }
 
@@ -1097,9 +1128,14 @@ LValueHelper::LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, ReadA
     if (for_remove) {
         startRemovalPath();
     }
-    RuntimeReferenceHelper rh(ref, xsink);
-    if (!*xsink) {
-        doLValue(lvalue_ref::get(&ref)->vexp, for_remove);
+    try {
+        RuntimeReferenceHelper rh(ref, xsink);
+        if (!*xsink) {
+            doLValue(lvalue_ref::get(&ref)->vexp, for_remove);
+        }
+    } catch (...) {
+        constructionFailed();
+        throw;
     }
 }
 
@@ -1114,8 +1150,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, ExceptionSink* xsink, WeakSourc
         try {
             doLValue(exp, true);
         } catch (...) {
-            // the lvalue can be reached through references, whose Programs the destructor leaves; it does not run
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
@@ -1131,7 +1166,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, ExceptionSink* xsink, bool for_
         try {
             doLValue(exp, for_remove);
         } catch (...) {
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
@@ -1151,7 +1186,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, RuntimeConfig& rc, ExceptionSin
         try {
             doLValue(exp, rc, for_remove);
         } catch (...) {
-            ref_pgms.release(nullptr);
+            constructionFailed();
             throw;
         }
     }
@@ -1230,6 +1265,51 @@ void QoreReferenceBindProbe::uninstall() {
         qore_reference_bind_probe = prev;
         installed = false;
     }
+}
+
+QoreReferenceBindProbe::QoreReferenceBindProbe(const QoreReferenceBindPairList& bound, BindNow)
+        : QoreReferenceBindProbe(nullptr, &bound, false) {
+    bind_now = true;
+}
+
+constinit thread_local QoreConversionProbe* qore_conversion_probe = nullptr;
+
+QoreConversionProbe::QoreConversionProbe(bool refuses) : prev(qore_conversion_probe), refuses(refuses) {
+    qore_conversion_probe = this;
+}
+
+QoreConversionProbe::~QoreConversionProbe() {
+    assert(qore_conversion_probe == this);
+    qore_conversion_probe = prev;
+}
+
+void QoreConversionCodeScope::suspend() {
+    qore_conversion_probe = nullptr;
+    if (qore_reference_bind_probe && qore_reference_bind_probe->bindsNow()) {
+        prev_bind = qore_reference_bind_probe;
+        qore_reference_bind_probe = nullptr;
+    }
+}
+
+void QoreConversionCodeScope::restore() {
+    qore_conversion_probe = prev;
+    if (prev_bind) {
+        qore_reference_bind_probe = prev_bind;
+    }
+}
+
+int qore_refuse_conversion_code(ExceptionSink* xsink) {
+    // a conversion made with no exception sink reports its error itself, unless the store makes it again
+    ExceptionSink local_xsink;
+    if (QoreConversionProbe* probe = qore_conversion_probe) {
+        probe->noteNeedsCode();
+        if (!xsink) {
+            return -1;
+        }
+    }
+    (xsink ? xsink : &local_xsink)->raiseException("CONVERSION-ERROR", "the conversion of a value cannot run code "
+        "while the thread changes a list or a hash through a weak reference");
+    return -1;
 }
 
 bool QoreReferenceBindProbe::record(ReferenceNode* r, const QoreTypeInfo* ti, LexicalSemanticPolicy policy,
@@ -1313,210 +1393,296 @@ void QoreBindRetry::keepValue(QoreValue& value, LValueHelper& lvh) {
     }
 }
 
-QORE_INTERN_COLD void QoreBindRetry::setConversion(QoreValue& value, const QoreTypeInfo* ti, const std::string& desc,
-        const LexicalSemanticPolicy* policy, bool native, AssignmentMode mode, q_lvalue_vts_e vts,
-        const std::string& hashdecl, LValueHelper& lvh) {
+int QoreBindRetry::setConversion(QoreValue& operand, QoreStoreConversion::Kind kind, const QoreTypeInfo* type,
+        const TypedHashDecl* context, std::string&& desc, q_lvalue_vts_e type_source,
+        const LexicalSemanticPolicy* policy, bool native, LValueHelper& lvh) {
     if (!state) {
         state = new QoreBindRetryState(lvh.vl.xsink);
     }
     QoreBindRetryState& st = *state;
     assert(!st.is_pending);
-    // the texts first: a failed allocation leaves the value with the caller
-    st.convert_desc = desc;
-    st.convert_hashdecl = hashdecl;
-    keepValue(value, lvh);
-    st.convert_type = ti;
-    st.target_type = ti;
-    st.convert_vts = vts;
-    st.convert_lexical = policy;
-    if (policy) {
-        st.convert_policy = *policy;
-    }
-    st.convert_native = native;
-    st.convert_mode = mode;
-    st.is_pending = true;
-}
-
-QORE_INTERN_COLD void QoreBindRetry::setOperandConversion(const QoreValue& operand, bool merge, bool list,
-        const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy, LValueHelper& lvh) {
-    if (!state) {
-        state = new QoreBindRetryState(lvh.vl.xsink);
-    }
-    QoreBindRetryState& st = *state;
-    assert(!st.is_pending);
-    assert(hd || QoreTypeInfo::hasType(ti));
-    QoreValue value = operand.refSelf();
-    keepValue(value, lvh);
-    st.convert_operand = true;
-    st.operand_merge = merge;
-    st.operand_list = list;
-    st.operand_type = ti;
-    st.operand_hashdecl = hd;
-    st.convert_lexical = policy;
-    if (policy) {
-        st.convert_policy = *policy;
-    }
-    st.is_pending = true;
-}
-
-QORE_INTERN_COLD bool QoreBindRetry::convertOperand() {
-    QoreBindRetryState& st = *state;
-    ExceptionSink* xsink = st.xsink;
-    st.convert_operand = false;
-    assert(st.has_value);
-    const LexicalSemanticPolicy* policy = st.convert_lexical ? &st.convert_policy : nullptr;
-    // as in convertValue()
-    QoreReferenceBindProbeSuspend suspend;
-    // each list or hash is looked at on its own, as each one that holds an iterator is converted: the elements can be
-    // the same long list any number of times.  Returns true for an exception
-    auto check = [xsink](const QoreValue& value) -> bool {
-        const qore_type_t t = value.getType();
-        return (t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1);
-    };
-
-    if (st.operand_list) {
-        const QoreTypeInfo* ti = st.operand_type;
-        // converts an element as qore_list_private::checkVal() does; returns -1 for an exception
-        auto convert = [&](QoreValue& value) -> int {
-            if (check(value)) {
-                return -1;
-            }
-            if (!QoreTypeInfo::storeReadsIterator(ti, value)) {
-                return 0;
-            }
-            QoreTypeInfo::convertForStore(ti, "<list element assignment>", value, xsink, policy, false, false, false,
-                QLVTS_List);
-            if (*xsink) {
-                xsink->appendLastDescription(" (while converting types for list<%s> subtype)",
-                    QoreTypeInfo::getName(ti));
-                return -1;
-            }
-            return 0;
-        };
-        if (st.operand_merge && st.value.getType() == NT_LIST) {
-            const QoreListNode* src = st.value.get<const QoreListNode>();
-            // without a type: the values converted are not of the type that the elements of the operand have
-            ReferenceHolder<QoreListNode> l(qore_list_private::newReserved(autoTypeInfo, src->size()), xsink);
-            ConstListIterator i(src);
-            while (i.next()) {
-                ValueHolder holder(i.getValue().refSelf(), xsink);
-                if (convert(*holder)) {
-                    return false;
-                }
-                qore_list_private::get(**l)->pushIntern(holder.release());
-            }
-            QoreValue old = st.value;
-            st.value = l.release();
-            old.discard(xsink);
-        } else {
-            if (convert(st.value)) {
-                return false;
-            }
-            if (st.operand_merge && st.value.getType() == NT_LIST) {
-                // the operand is one element, which is a list now: its elements are not the ones to store
-                ReferenceHolder<QoreListNode> l(qore_list_private::newReserved(autoTypeInfo, 1), xsink);
-                qore_list_private::get(**l)->pushIntern(st.value);
-                st.value = l.release();
-            }
-        }
-    } else {
-        assert(st.value.getType() == NT_HASH);
-        const typed_hash_decl_private* hd = st.operand_hashdecl
-            ? typed_hash_decl_private::get(*st.operand_hashdecl) : nullptr;
-        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
-        ConstHashIterator i(st.value.get<const QoreHashNode>());
-        while (i.next()) {
-            const char* key = i.getKey();
-            ValueHolder holder(i.getReferenced(), xsink);
-            if (check(*holder)) {
-                return false;
-            }
-            if (hd) {
-                // a key that the hashdecl does not declare is refused by the operation
-                const HashDeclMemberInfo* m = hd->findMember(key);
-                if (m && QoreTypeInfo::storeReadsIterator(m->getTypeInfo(), *holder)
-                        && (policy ? hd->runtimeAssignKey(key, holder, xsink, *policy)
-                            : hd->runtimeAssignKey(key, holder, xsink))) {
-                    return false;
-                }
-            } else if (QoreTypeInfo::storeReadsIterator(st.operand_type, *holder)) {
-                if (policy) {
-                    QoreTypeInfo::acceptInputKey(st.operand_type, key, *holder, xsink, *policy);
-                } else {
-                    QoreTypeInfo::acceptInputKey(st.operand_type, key, *holder, xsink);
-                }
-            }
-            if (*xsink) {
-                return false;
-            }
-            // a new hash replaces no value
-            qore_hash_private::get(**h)->setKeyValueIntern(key, holder.release());
-        }
+    assert(st.pending.empty());
+    QoreStoreConversion& c = st.conversion;
+    // room for the saves first, and everything that can fail before the operand is taken (qore#8081)
+    lvh.reserveTemp(5);
+    c.desc = std::move(desc);
+    c.type_source = type_source;
+    c.type_pin.set(type);
+    c.context_pin.set(context ? context->getTypeInfo() : nullptr);
+    c.kind = kind;
+    c.type = type;
+    c.context = context;
+    c.policy = policy ? *policy : LexicalSemanticPolicy();
+    c.lexical = policy;
+    c.native = native;
+    // the value of an earlier round that the store site did not take, as in setPending()
+    if (st.has_value) {
         QoreValue old = st.value;
-        st.value = h.release();
-        old.discard(xsink);
-        if (st.copy_members) {
-            // the operand is the copy of an object's members: the next rounds have no value of their own and add the
-            // members converted, not those that hold the iterators, or the object, if the iterators have changed the
-            // target to a value that is no hash (qore_plus_equals_take_operand_copy())
-            assert(st.operand_merge);
-            st.copy_members->deref(xsink);
-            st.copy_members = st.value.get<QoreHashNode>();
-            st.value = QoreValue();
-            st.has_value = false;
+        st.value = QoreValue();
+        st.has_value = false;
+        lvh.saveTemp(old);
+    }
+    // false if the operand of an earlier round is converted again
+    bool take = true;
+    if (!st.has_conversion) {
+        // a value that is converted again comes from the same source
+        st.converts_members = st.copy_members && operand.getInternalNode() == st.copy_members;
+    } else {
+        // the operand is copied once: it is converted again from that copy, unless its iterators have been read, also
+        // if the check of this round was made on a value that was detached for a registered graph
+        st.has_conversion = false;
+        QoreValue old = st.converted;
+        st.converted = QoreValue();
+        if (st.iterator_read) {
+            lvh.saveTemp(st.operand);
+            st.operand = QoreValue();
+            lvh.saveTemp(st.original);
+            st.original = QoreValue();
+        } else {
+            lvh.saveTemp(operand);
+            operand = QoreValue();
+            take = false;
+        }
+        lvh.saveTemp(old);
+    }
+    if (take) {
+        assert(!st.operand.hasNode());
+        st.operand = operand;
+        operand = QoreValue();
+        // no change made through a weak reference reaches the operand from here on: the copy is taken before the locks
+        // are released and before any code runs
+        assert(!st.original.hasNode());
+        st.original = st.operand.refSelf();
+        st.designated_copies.clear();
+        if (qore_weak_read_value(st.operand, st.xsink, &st.designated_copies)) {
+            st.designated_copies.clear();
+            return -1;
+        }
+        if (st.original.rawBits() == st.operand.rawBits()) {
+            // not the last reference, but its release can wait for the lock of another thread
+            lvh.saveTemp(st.original);
+            st.original = QoreValue();
         }
     }
-    if (*xsink) {
-        return false;
-    }
-    st.operand_converted = st.operand_hashdecl ? static_cast<const void*>(st.operand_hashdecl)
-        : static_cast<const void*>(st.operand_type);
-    return true;
+    st.target_type = kind == QoreStoreConversion::Kind::Assign ? type : nullptr;
+    st.conversion_pending = true;
+    st.is_pending = true;
+    return 0;
 }
 
-QORE_INTERN_COLD bool QoreBindRetry::convertValue() {
-    QoreBindRetryState& st = *state;
-    ExceptionSink* xsink = st.xsink;
-    const QoreTypeInfo* ti = st.convert_type;
-    st.convert_type = nullptr;
-    assert(st.has_value);
-    const bool weak = st.convert_mode == AssignmentMode::Weak;
-    const bool weak_or_opaque = weak || st.convert_mode == AssignmentMode::Opaque;
-    // the methods of the iterator can make stores of their own, which use retries of their own; the state keeps the
-    // value meanwhile, and references are bound inline, as no lock is held
-    QoreReferenceBindProbeSuspend suspend;
-    // a weak or opaque assignment refuses a container that the conversion replaces with a copy, as
-    // LValueHelper::checkTypesMayBind() does (qore#7572)
-    ValueHolder source(xsink);
-    if (weak_or_opaque && (st.value.getType() == NT_LIST || st.value.getType() == NT_HASH)) {
-        source = st.value.refSelf();
+QORE_INTERN_COLD void QoreBindRetry::checkConversionSource(const QoreValue& operand, bool is_hash, LValueHelper& lvh) {
+    if (!hasConversion()) {
+        return;
     }
-    QoreTypeInfo::convertForStore(ti, st.convert_desc.c_str(), st.value, xsink,
-        st.convert_lexical ? &st.convert_policy : nullptr, st.convert_native, weak, weak_or_opaque && !weak,
-        st.convert_vts);
-    if (*xsink) {
-        if (!st.convert_hashdecl.empty()) {
-            xsink->appendLastDescription(" (while assigning to hashdecl '%s')", st.convert_hashdecl.c_str());
+    QoreBindRetryState& st = *state;
+    // the operand of a round is the object, or the copy of its members for a hash if there is one
+    const bool members = operand.getType() == NT_OBJECT
+        ? is_hash
+        : st.copy_members && operand.getInternalNode() == st.copy_members;
+    if (members == st.converts_members) {
+        return;
+    }
+    // the values are released after the lvalue's locks; room for the saves first (qore#8081)
+    lvh.reserveTemp(3);
+    st.has_conversion = false;
+    st.iterator_read = false;
+    st.designated_copies.clear();
+    for (QoreValue* v : {&st.converted, &st.operand, &st.original}) {
+        QoreValue old = *v;
+        *v = QoreValue();
+        lvh.saveTemp(old);
+    }
+}
+
+//! checks the limits of the thread before the value of an element or member is converted; returns true on an exception
+/** Each list or hash is counted on its own, as each one that holds an iterator is converted: the elements can be the
+    same long list any number of times
+*/
+static bool qore_check_convert_operand(const QoreValue& v, ExceptionSink* xsink) {
+    const qore_type_t t = v.getType();
+    return (t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1);
+}
+
+//! adds the value \a v to the list \a l, converted for its element type; takes the reference of the value
+static int qore_convert_list_operand(QoreListNode& l, QoreValue v, const QoreStoreConversion& c, ExceptionSink* xsink) {
+    if (c.lexical) {
+        qore_list_private::pushRaising(l, v, xsink, c.policy);
+    } else {
+        qore_list_private::pushCanonicalRaising(l, v, xsink);
+    }
+    return *xsink ? -1 : 0;
+}
+
+//! converts a value for the member \a key of the hash that += merges it into, as the operation does
+static void qore_convert_hash_operand(const typed_hash_decl_private* hd, const char* key, ValueHolder& value,
+        const QoreStoreConversion& c, ExceptionSink* xsink) {
+    if (hd) {
+        if (c.lexical) {
+            hd->runtimeAssignKey(key, value, xsink, c.policy);
+        } else {
+            hd->runtimeAssignKey(key, value, xsink);
         }
+        return;
+    }
+    // the holder keeps the value: it is released also if the conversion throws std::bad_alloc
+    if (c.lexical) {
+        QoreTypeInfo::acceptInputKey(c.type, key, *value, xsink, c.policy);
+    } else {
+        QoreTypeInfo::acceptInputKey(c.type, key, *value, xsink);
+    }
+}
+
+//! returns true if the exception of a conversion, if any, says nothing about the value that was converted
+/** The thread was cancelled, reached a limit or got no memory; the operation ends with this exception
+*/
+static bool qore_conversion_ended_by_thread(ExceptionSink& xsink) {
+    return xsink && (xsink.isThreadExit() || qore_thread_error_code(xsink)
+        || qore_list_private::isAllocationError(&xsink));
+}
+
+//! returns true if the operation itself refuses a value for the member \a key of a hash with no code run
+/** Such a value is left as it is: += of a hash stores the other members also when one is refused.  The conversion of
+    the value raised the exception in \a xsink; one that says nothing about the value is no refusal
+*/
+static bool qore_hash_operand_refused(const typed_hash_decl_private* hd, const char* key, const QoreValue& value,
+        const QoreStoreConversion& c, ExceptionSink* xsink) {
+    if (qore_conversion_ended_by_thread(*xsink)) {
         return false;
     }
-    if (source->hasNode()) {
-        const int conv = qore_weak_assignment_conversion(*source, st.value, weak, ti, xsink);
-        if (conv < 0) {
-            return false;
+    QoreConversionProbe code_probe(true);
+    ExceptionSink check_xsink;
+    // what the check leaves is released with the exceptions of the store, not those of the check
+    ValueHolder v(value.refSelf(), xsink);
+    qore_convert_hash_operand(hd, key, v, c, &check_xsink);
+    const bool rv = check_xsink && !code_probe.needsCode() && !qore_conversion_ended_by_thread(check_xsink);
+    check_xsink.clear();
+    return rv;
+}
+
+QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
+    QoreBindRetryState& st = *state;
+    const QoreStoreConversion& c = st.conversion;
+    ExceptionSink* xsink = st.xsink;
+    // the readers of every container that a weak reference designates wait for this lock
+    assert(!qore_weak_lock_depth);
+    assert(!st.has_conversion && !st.has_value);
+    st.conversion_pending = false;
+    // the operand is held twice while it is converted: the conversion copies what it changes
+    ValueHolder v(xsink);
+    // the lists and hashes that the conversion left as they are, are stored themselves
+    auto restore = [&st, xsink](QoreValue& n) {
+        if (st.original.hasNode() && !*xsink) {
+            qore_weak_restore_containers(n, st.original, st.operand, st.designated_copies, xsink);
         }
-        if (conv > 0) {
-            // the container assigned takes the place of the copy that only tagged it; the next round tags it again
-            QoreValue copy = st.value;
-            st.value = source.release();
-            copy.discard(xsink);
-            if (*xsink) {
-                return false;
+    };
+    {
+        QoreConversionProbe code_probe(false);
+        QoreReferenceBindProbe bind_probe(st.bound, QoreReferenceBindProbe::BindNow());
+        QoreWeakCopyHolders copy_holders(st.designated_copies);
+        try {
+            switch (c.kind) {
+                case QoreStoreConversion::Kind::Assign: {
+                    QoreValue n = st.operand.refSelf();
+                    try {
+                        QoreTypeInfo::acceptDeferredAssignment(c.type, c.desc.c_str(), n, c.type_source, c.native,
+                            c.lexical ? &c.policy : nullptr, xsink);
+                    } catch (std::bad_alloc&) {
+                        qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
+                    }
+                    if (*xsink && c.context) {
+                        typed_hash_decl_private::get(*c.context)->appendAssignmentContext(xsink);
+                    }
+                    restore(n);
+                    v = n;
+                    break;
+                }
+
+                case QoreStoreConversion::Kind::Element:
+                case QoreStoreConversion::Kind::ListMerge: {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(c.type), xsink);
+                    if (c.kind == QoreStoreConversion::Kind::ListMerge && st.operand.getType() == NT_LIST) {
+                        ConstListIterator i(st.operand.get<const QoreListNode>());
+                        while (i.next()) {
+                            if (i.index() && !(i.index() % 100)
+                                    && qore_check_cancel(xsink, "list element conversion")) {
+                                break;
+                            }
+                            if (qore_check_convert_operand(i.getValue(), xsink)
+                                    || qore_convert_list_operand(**l, i.getReferencedValue(), c, xsink)) {
+                                break;
+                            }
+                        }
+                    } else {
+                        qore_convert_list_operand(**l, st.operand.refSelf(), c, xsink);
+                    }
+                    if (!*xsink) {
+                        QoreValue n = *l;
+                        restore(n);
+                        // a value added in place of a list is given as a list: the converted value can be a list itself
+                        v = c.kind == QoreStoreConversion::Kind::Element ? l->getReferencedEntry(0)
+                            : QoreValue(l.release());
+                    }
+                    break;
+                }
+
+                case QoreStoreConversion::Kind::HashMerge:
+                case QoreStoreConversion::Kind::HashDeclMerge: {
+                    const typed_hash_decl_private* hd = c.kind == QoreStoreConversion::Kind::HashDeclMerge
+                        ? typed_hash_decl_private::get(*QoreTypeInfo::getUniqueReturnHashDecl(c.type)) : nullptr;
+                    // the values of a hash of a hashdecl have no common type
+                    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hd ? autoTypeInfo : c.type), xsink);
+                    ConstHashIterator i(st.operand.get<const QoreHashNode>());
+                    size_t count = 0;
+                    while (i.next()) {
+                        if (!(++count % 100) && qore_check_cancel(xsink, "hash value conversion")) {
+                            break;
+                        }
+                        if (qore_check_convert_operand(i.get(), xsink)) {
+                            break;
+                        }
+                        ValueHolder e(i.getReferenced(), xsink);
+                        qore_convert_hash_operand(hd, i.getKey(), e, c, xsink);
+                        if (*xsink) {
+                            if (!qore_hash_operand_refused(hd, i.getKey(), i.get(), c, xsink)) {
+                                break;
+                            }
+                            // the operation raises the error of this value itself, and stores the others
+                            xsink->clear();
+                            e = i.getReferenced();
+                            // the values have no common type then
+                            qore_hash_private::get(**h)->complexTypeInfo = autoHashTypeInfo;
+                        }
+                        [[maybe_unused]] QoreValue old = qore_hash_private::get(**h)->swapKeyValue(i.getKey(),
+                            e.release(), nullptr);
+                        assert(old.isNothing());
+                    }
+                    if (!*xsink) {
+                        QoreValue n = *h;
+                        restore(n);
+                        v = h.release();
+                    }
+                    break;
+                }
             }
+        } catch (std::bad_alloc&) {
+            // the caller stores nothing with an exception raised; what was converted is released by its holder
+            qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
         }
+        bind_probe.uninstall();
+        st.iterator_read = st.iterator_read || code_probe.iteratorRead();
+        // the store does not bind them again
+        bind_probe.pairs.moveTo(st.bound);
     }
-    st.converted_type = ti;
-    return true;
+    if (*xsink) {
+        return -1;
+    }
+    if (c.kind == QoreStoreConversion::Kind::Assign) {
+        st.value = v->refSelf();
+        st.has_value = true;
+    }
+    st.converted = v.release();
+    st.has_conversion = true;
+    return 0;
 }
 
 void QoreBindRetry::release() {
@@ -1527,6 +1693,9 @@ void QoreBindRetry::release() {
     if (st->has_value) {
         st->value.discard(st->xsink);
     }
+    st->converted.discard(st->xsink);
+    st->operand.discard(st->xsink);
+    st->original.discard(st->xsink);
     // an exception kept here was not reported because the store ended with another one
     st->error.clear();
     if (st->copy_members) {
@@ -1641,11 +1810,9 @@ bool QoreBindRetry::againIntern() {
         st.copy_members = qore_copy_operand_members(*st.copy_object, xsink);
         return st.copy_members;
     }
-    if (st.convert_type) {
-        return convertValue();
-    }
-    if (st.convert_operand) {
-        return convertOperand();
+    if (st.conversion_pending) {
+        // a destructor of a value that the last round released can have raised an exception: no more code runs then
+        return !*xsink && !convertOperand();
     }
     {
         // the references are bound in the order that the check found them, with no lock held; code that the binds
@@ -1991,7 +2158,82 @@ thread_local std::vector<std::pair<const LValueHelper*, LValueHelper::WeakRegist
 
 //! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
 //! hold, by helper; innermost last
-static thread_local std::vector<std::pair<const LValueHelper*, std::recursive_mutex*>> weak_write_table;
+static thread_local std::vector<std::pair<const LValueHelper*, QoreWeakWriteLock*>> weak_write_table;
+
+namespace {
+//! a release handed over to the end of the lock (see qore_weak_defer_release())
+struct WeakDeferredRelease {
+    //! with a weak reference of the entry
+    RObject* obj;
+    int fast;
+    bool closure_var;
+    bool real;
+};
+}
+
+//! the releases that the thread makes when it no longer holds the lock
+static thread_local std::vector<WeakDeferredRelease> weak_deferred_releases;
+
+namespace {
+//! room for releases handed over when there is no memory for weak_deferred_releases (see qore_weak_defer_release())
+struct WeakDeferredReserve {
+    static constexpr unsigned Size = 16;
+
+    WeakDeferredRelease entries[Size];
+    unsigned count;
+};
+static_assert(std::is_trivially_destructible_v<WeakDeferredReserve>);
+}
+
+//! the reserve of the thread; its entries are made after those of weak_deferred_releases
+static thread_local constinit WeakDeferredReserve weak_deferred_reserve {};
+
+//! returns true if the thread has releases to make when it no longer holds the lock
+static inline bool weak_has_deferred_releases() noexcept {
+    return !weak_deferred_releases.empty() || weak_deferred_reserve.count;
+}
+
+//! the helper that makes these releases when it has released its own locks (LValueHelper::releasePending()), or nullptr
+//! if the end of the lock makes them; the outermost one of those that called LValueHelper::ownDeferredReleases()
+static thread_local constinit const LValueHelper* weak_deferred_owner = nullptr;
+
+namespace {
+//! while a helper that has released its locks runs a setter, what the setter releases is not kept for that helper
+/** The releases that the helper owns are put aside meanwhile, as they are made after its scan.  Nothing is done while a
+    helper further out holds the lock: no release can be made then.
+*/
+class WeakDeferredOwnerScope {
+public:
+    explicit WeakDeferredOwnerScope(const LValueHelper* lvh) noexcept
+            : owner(weak_deferred_owner == lvh && !qore_weak_lock_depth ? lvh : nullptr) {
+        if (owner) [[unlikely]] {
+            weak_deferred_owner = nullptr;
+            kept.swap(weak_deferred_releases);
+            kept_reserve = weak_deferred_reserve;
+            weak_deferred_reserve.count = 0;
+        }
+    }
+
+    ~WeakDeferredOwnerScope() {
+        if (owner) [[unlikely]] {
+            // what the setter handed over was made at the end of the lock or by a helper of the setter
+            assert(!qore_weak_lock_depth && !weak_deferred_owner && !weak_has_deferred_releases());
+            kept.swap(weak_deferred_releases);
+            weak_deferred_reserve = kept_reserve;
+            weak_deferred_owner = owner;
+        }
+    }
+
+    WeakDeferredOwnerScope(const WeakDeferredOwnerScope&) = delete;
+    WeakDeferredOwnerScope& operator=(const WeakDeferredOwnerScope&) = delete;
+
+private:
+    const LValueHelper* owner;
+    std::vector<WeakDeferredRelease> kept;
+    //! set only with an owner
+    WeakDeferredReserve kept_reserve;
+};
+}
 
 #ifdef DEBUG
 //! the number of recursive-reference scans started by lvalue operations in the current thread
@@ -2163,6 +2405,95 @@ inline bool LValueHelper::incompleteVivification() const {
     return false;
 }
 
+void LValueHelper::writeBufferElement() {
+    if (!*vl.xsink) {
+        buffer_target.buffer->setEntry(buffer_target.index, buffer_lvalue_value, vl.xsink);
+    }
+    buffer_lvalue_value.discard(vl.xsink);
+    cold_flags &= ~ColdBufferElement;
+    qv = nullptr;
+    val = nullptr;
+}
+
+QORE_INTERN_ALWAYS_INLINE void LValueHelper::writeObjectCounts(bool& obj_chg) {
+    // see if we have any object count changes
+    if (!ocvec.empty()) {
+        // v && qv could be nullptr if the constructor taking QoreObject& was used (to scan objects after
+        // initialization)
+        // the storage of an lvalue that the operation did not change is not read: its scan state is unchanged
+        // (qore#7297, qore#7402)
+        if (qv && !unchanged_lvalue) {
+            if (rdt) {
+                assert(qv && !qv->isNothing());
+                if (!obj_chg) {
+                    obj_chg = true;
+                }
+                inc_container_obj(ocvec[ocvec.size() - 1].con, rdt);
+            } else {
+                bool after = needs_scan(*qv);
+                if (before) {
+                    if (!after) {
+                        inc_container_obj(ocvec[ocvec.size() - 1].con, -1);
+                    }
+                } else if (after) {
+                    if (!obj_chg) {
+                        obj_chg = true;
+                    }
+                    inc_container_obj(ocvec[ocvec.size() - 1].con, 1);
+                }
+            }
+        }
+
+        // write changes to container hierarchy
+        if (path_has_weak_step) [[unlikely]] {
+            // a path that crosses a weak reference can reach containers that are already on it (qore#7321)
+            // the storage of an lvalue left unchanged is not read (it can have been freed, qore#7402), and its
+            // change was not written to the last container of the path
+            writeWeakPathChanges(qv && !unchanged_lvalue ? qv->getInternalNode() : nullptr);
+        } else if (ocvec.size() > 1) {
+            for (int i = ocvec.size() - 2; i >= 0; --i) {
+                int dt = ocvec[i + 1].getDifference();
+                if (dt) {
+                    inc_container_obj(ocvec[i].con, dt);
+                }
+
+                //printd(5, "LValueHelper::~LValueHelper() %s %p has obj: %d\n", get_type_name(ocvec[i].con),
+                //    ocvec[i].con, (int)needs_scan(ocvec[i].con));
+            }
+        }
+    }
+}
+
+void LValueHelper::leaveWeakWriteForWait() {
+    if (!(cold_flags & ColdWeakWriteLocked)) {
+        return;
+    }
+    // what the destructor does with the lvalue's storage and the containers of its path, which another thread can
+    // change or free once the lock is released
+    if (cold_flags & ColdBufferElement) {
+        writeBufferElement();
+    }
+    if (!vivified.empty()) {
+        // an entry left with no value, which a list of the path can not hold, is removed
+        finishVivified();
+        vivified.clear();
+    }
+    if (path_has_weak_step && (val || qv)) {
+        if ((cold_flags & ColdRegisteredPath) && !unchanged_lvalue && read_access == RA_NONE) {
+            markRegisteredPathValue();
+        }
+        bool obj_chg = before;
+        writeObjectCounts(obj_chg);
+        if (obj_chg || (!unchanged_lvalue && (val ? val->needsScan() : needs_scan(*qv)))) {
+            unchanged_lvalue_scan = true;
+        }
+        // neither the storage nor the path is read again
+        leaveUnchangedLValue();
+        ocvec.clear();
+    }
+    releaseWeakWriteLocked();
+}
+
 LValueHelper::~LValueHelper() {
     // a write whose value was rejected must not leave behind the entries created to reach its target, as a rejected
     // assignment does not (see assign()): a compound assignment can store a default value in a new entry and then
@@ -2196,13 +2527,7 @@ LValueHelper::~LValueHelper() {
     }
 
     if (cold_flags & ColdBufferElement) {
-        if (!*vl.xsink) {
-            buffer_target.buffer->setEntry(buffer_target.index, buffer_lvalue_value, vl.xsink);
-        }
-        buffer_lvalue_value.discard(vl.xsink);
-        cold_flags &= ~ColdBufferElement;
-        qv = nullptr;
-        val = nullptr;
+        writeBufferElement();
     }
 
     bool obj_chg = before;
@@ -2213,51 +2538,7 @@ LValueHelper::~LValueHelper() {
     // refused another one, leaves the change in place, and the containers above it, and the recursive set of the
     // object holding them, must count it (qore#7322)
     if (val || qv) {
-        // see if we have any object count changes
-        if (!ocvec.empty()) {
-            // v && qv could be nullptr if the constructor taking QoreObject& was used (to scan objects after initialization)
-            // the storage of an lvalue that the operation did not change is not read: its scan state is unchanged
-            // (qore#7297, qore#7402)
-            if (qv && !unchanged_lvalue) {
-                if (rdt) {
-                    assert(qv && !qv->isNothing());
-                    if (!obj_chg) {
-                        obj_chg = true;
-                    }
-                    inc_container_obj(ocvec[ocvec.size() - 1].con, rdt);
-                } else {
-                    bool after = needs_scan(*qv);
-                    if (before) {
-                        if (!after) {
-                            inc_container_obj(ocvec[ocvec.size() - 1].con, -1);
-                        }
-                    } else if (after) {
-                        if (!obj_chg) {
-                            obj_chg = true;
-                        }
-                        inc_container_obj(ocvec[ocvec.size() - 1].con, 1);
-                    }
-                }
-            }
-
-            // write changes to container hierarchy
-            if (path_has_weak_step) [[unlikely]] {
-                // a path that crosses a weak reference can reach containers that are already on it (qore#7321)
-                // the storage of an lvalue left unchanged is not read (it can have been freed, qore#7402), and its
-                // change was not written to the last container of the path
-                writeWeakPathChanges(qv && !unchanged_lvalue ? qv->getInternalNode() : nullptr);
-            } else if (ocvec.size() > 1) {
-                for (int i = ocvec.size() - 2; i >= 0; --i) {
-                    int dt = ocvec[i + 1].getDifference();
-                    if (dt) {
-                        inc_container_obj(ocvec[i].con, dt);
-                    }
-
-                    //printd(5, "LValueHelper::~LValueHelper() %s %p has obj: %d\n", get_type_name(ocvec[i].con),
-                    //    ocvec[i].con, (int)needs_scan(ocvec[i].con));
-                }
-            }
-        }
+        writeObjectCounts(obj_chg);
 
         if (!obj_chg && (unchanged_lvalue ? unchanged_lvalue_scan : (val ? val->needsScan() : needs_scan(*qv)))) {
             obj_chg = true;
@@ -2286,10 +2567,13 @@ LValueHelper::~LValueHelper() {
     // the copies of lists and hashes of a registered graph that code that no sandbox governs changed through weak
     // references are committed with the lvalue's locks held, after the object counts of the path were written to them
     // (qore#8936); the containers that a write of a registered member or captured variable copied then keep their
-    // identity for the weak references that designate them (qore#9052).  Both take the locks of the changes through
-    // weak references: if the helper holds one, for a container that the path goes on to, it is released first (below),
-    // as no thread waits for one while it holds one
+    // identity for the weak references that designate them (qore#9052).  Both take the lock of the changes through
+    // weak references themselves: if the helper holds it, for a container that the path goes on to, it is released
+    // first (below), as the marking of the graphs takes other locks, and no thread waits for a lock while it holds that
+    // one
     if (cold_flags & (ColdWeakRegistered | ColdRegisteredWrite | ColdRegisteredCell)) [[unlikely]] {
+        // what is given up under that lock is released after the locks of the lvalue
+        ownDeferredReleases();
         if (!(cold_flags & ColdWeakWriteLocked)) {
             if (cold_flags & ColdWeakRegistered) {
                 commitWeakRegistered();
@@ -2331,6 +2615,7 @@ LValueHelper::~LValueHelper() {
     vl.del();
 
     if (static_var_lvalue) {
+        WeakDeferredOwnerScope deferred_scope(this);
         // write the value back to the storage the variable mirrors, after the object-count bookkeeping above and
         // with the lvalue locks released: the module stores the value with its own code, which can run anywhere
         if (!*vl.xsink) {
@@ -2344,7 +2629,12 @@ LValueHelper::~LValueHelper() {
     // the Programs of the references that the lvalue was reached through are left now that it has been used, before
     // the member write gates and accessors, the recursive-reference scan and the release of the values that the
     // write replaced, which run code of other Programs and of modules (a jni or python callback taking its lock)
-    ref_pgms.release(vl.xsink);
+    if (cold_flags & ColdPendingRelease) [[unlikely]] {
+        WeakDeferredOwnerScope deferred_scope(this);
+        ref_pgms.release(vl.xsink);
+    } else {
+        ref_pgms.release(vl.xsink);
+    }
 
     if (member_lvalue && member_lvalue->write_back && member_lvalue_modified && !*vl.xsink) {
         // the value that the setter of a member of a registered object gets is checked first for trusted (governed)
@@ -2352,6 +2642,7 @@ LValueHelper::~LValueHelper() {
         // marks the graph of what it stores in the object before it stores it (qore_registered_object_mark_store()),
         // or by its own member writes, and nothing is marked here: a value that the setter rejects is not marked
         if (!(cold_flags & ColdRegisteredWrite) || !checkRegisteredGateWrite()) [[likely]] {
+            WeakDeferredOwnerScope deferred_scope(this);
             const qore_class_private* cls = qore_class_private::get(*member_lvalue->object->getClass());
             if (member_lvalue->accessor_info) {
                 cls->evalMemberAccessorSet(*member_lvalue->object, member_lvalue->member.c_str(),
@@ -2476,23 +2767,27 @@ LValueHelper::~LValueHelper() {
             // known here: the root of the lvalue, if any, is not the holder of the container (qore#7373)
             scanWeakContainerRemovals();
         }
-        // the retry allocated for a store that recorded references and that the store site did not take (an
-        // exception) is released after the locks (qore#7391)
-        if (cold_flags & ColdBindRetryAllocated) {
-            releaseAllocatedBindRetry();
-        }
-        // the copy of a member value of a registered object whose write was refused or dropped, and the objects that
-        // host code added to it, are released with no lvalue lock held (qore#7882)
-        if (cold_flags & ColdRegisteredWrite) {
-            releaseRegisteredWrite();
-        }
-        if (cold_flags & ColdRegisteredCell) {
-            releaseRegisteredCellWrite();
-        }
-        // the record of the copies of lists and hashes of a registered graph; the copies and the originals are
-        // released with the helper's weak locks below (qore#8936)
-        if (cold_flags & ColdWeakRegistered) {
-            releaseWeakRegistered();
+        {
+            // code that these releases run makes the releases of its own writes itself
+            WeakDeferredOwnerScope deferred_scope(this);
+            // the retry allocated for a store that recorded references and that the store site did not take (an
+            // exception) is released after the locks (qore#7391)
+            if (cold_flags & ColdBindRetryAllocated) {
+                releaseAllocatedBindRetry();
+            }
+            // the copy of a member value of a registered object whose write was refused or dropped, and the objects
+            // that host code added to it, are released with no lvalue lock held (qore#7882)
+            if (cold_flags & ColdRegisteredWrite) {
+                releaseRegisteredWrite();
+            }
+            if (cold_flags & ColdRegisteredCell) {
+                releaseRegisteredCellWrite();
+            }
+            // the record of the copies of lists and hashes of a registered graph; the copies and the originals are
+            // released with the helper's weak locks below (qore#8936)
+            if (cold_flags & ColdWeakRegistered) {
+                releaseWeakRegistered();
+            }
         }
         // the values that tvec could not take for lack of memory, after the scans, in the order in which they were
         // kept (qore#8081)
@@ -2703,6 +2998,17 @@ void LValueHelper::removedValue(const QoreValue& v) {
     removedValueIntern(v, 0);
 }
 
+const AbstractQoreNode* LValueHelper::removedContainerContents(const AbstractQoreNode* n) {
+    if (!qore_weak_designated_container(n)) [[likely]] {
+        return n;
+    }
+    // the objects removed are borrowed until they are scanned, which is before the values saved are released
+    QoreValue copy = qore_weak_designated_snapshot(n, false, vl.xsink);
+    const AbstractQoreNode* rv = copy.getInternalNode();
+    saveTemp(copy);
+    return rv;
+}
+
 // cold and not inlined: it must not change how the recursive visit, which visits the values met in practice, is
 // compiled
 __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(const QoreValue& v) {
@@ -2711,9 +3017,11 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
     // recursion in removedValueIntern()
     class Frame {
     public:
-        explicit Frame(const AbstractQoreNode* container) : container(container) {
-            if (get_node_type(container) == NT_HASH) {
-                hash_iter.reset(new ConstHashIterator(static_cast<const QoreHashNode*>(container)));
+        //! \a contents: the container that is read for \a container (see removedContainerContents())
+        Frame(const AbstractQoreNode* container, const AbstractQoreNode* contents) : container(container),
+                contents(contents) {
+            if (get_node_type(contents) == NT_HASH) {
+                hash_iter.reset(new ConstHashIterator(static_cast<const QoreHashNode*>(contents)));
             }
         }
 
@@ -2726,7 +3034,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
                 value = hash_iter->get();
                 return true;
             }
-            const QoreListNode* list = static_cast<const QoreListNode*>(container);
+            const QoreListNode* list = static_cast<const QoreListNode*>(contents);
             if (list_pos == list->size()) {
                 return false;
             }
@@ -2737,6 +3045,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
         const AbstractQoreNode* container;
 
     private:
+        const AbstractQoreNode* contents;
         size_t list_pos = 0;
         std::unique_ptr<ConstHashIterator> hash_iter;
     };
@@ -2750,7 +3059,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
         if (removed_objects.tracking() && !removed_objects.visit(container)) {
             return;
         }
-        stack.emplace_back(container);
+        stack.emplace_back(container, removedContainerContents(container));
     };
     enter(v);
     while (!stack.empty()) {
@@ -2818,7 +3127,7 @@ void LValueHelper::removedValueIntern(const QoreValue& v, unsigned depth) {
             if (removed_objects.tracking() && !removed_objects.visit(list)) {
                 break;
             }
-            ConstListIterator i(list);
+            ConstListIterator i(static_cast<const QoreListNode*>(removedContainerContents(list)));
             while (i.next()) {
                 child(i.getValue(), list);
             }
@@ -2834,7 +3143,7 @@ void LValueHelper::removedValueIntern(const QoreValue& v, unsigned depth) {
             if (removed_objects.tracking() && !removed_objects.visit(hash)) {
                 break;
             }
-            ConstHashIterator i(hash);
+            ConstHashIterator i(static_cast<const QoreHashNode*>(removedContainerContents(hash)));
             while (i.next()) {
                 child(i.get(), hash);
             }
@@ -3088,7 +3397,7 @@ QoreListNode* LValueHelper::lockWeakList() {
     }
     // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(l);
-    lockWeakWrite(l);
+    lockWeakWrite();
     // checked after the wait for the lock: the container can be registered while the thread waits
     if (refuseRegisteredWeakTarget(l)) {
         return nullptr;
@@ -3108,6 +3417,29 @@ LValueHelper::WeakRegisteredWrite* LValueHelper::weakRegistered() const noexcept
     }
     assert(false);
     return nullptr;
+}
+
+namespace {
+//! the count of the commits of changes made through weak references to the list or hash \a n of a registered graph
+//! (see LValueHelper::commitWeakRegistered()): a commit that waited with the lvalue's lock released tells by it that
+//! another change of one of its originals was committed meanwhile
+uint16_t weak_registered_commits(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        return qore_list_private::weakCommits(*static_cast<const QoreListNode*>(n));
+    }
+    assert(n->getType() == NT_HASH);
+    return qore_hash_private::weakCommits(*static_cast<const QoreHashNode*>(n));
+}
+
+//! counts a commit of a change made through weak references to the list or hash \a n of a registered graph
+void weak_registered_note_commit(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        qore_list_private::noteWeakCommit(*static_cast<const QoreListNode*>(n));
+    } else {
+        assert(n->getType() == NT_HASH);
+        qore_hash_private::noteWeakCommit(*static_cast<const QoreHashNode*>(n));
+    }
+}
 }
 
 AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
@@ -3146,18 +3478,13 @@ AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     // room for the entry first, so that nothing fails after the copy is held
     weakRegistered()->entries.reserve(weakRegistered()->entries.size() + 1);
     AbstractQoreNode* copy;
+    uint16_t commits;
     {
         // the lock of the changes through weak references for the time of the copy: another thread can commit a change
-        // of the original meanwhile (see commitWeakRegistered(), qore#9701); as in lockWeakWrite(), no thread waits for
-        // such a lock while it holds one
-        std::unique_lock<std::recursive_mutex> l(qore_weak_write_lock(n), std::defer_lock);
-        if (!(cold_flags & ColdWeakWriteLocked)) {
-            l.lock();
-        } else if (!l.try_lock()) {
-            leaveWeakContainer();
-            l.lock();
-        }
+        // of the original meanwhile (see commitWeakRegistered(), qore#9701)
+        QoreWeakReadGuard guard(true);
         copy = n->realCopy();
+        commits = weak_registered_commits(n);
     }
     // pinned, as the original is: its holders count it as needing a scan whatever it holds (qore#7318)
     qore_weak_target_pin(QoreValue(copy));
@@ -3165,7 +3492,7 @@ AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     holdWeakLock(copy);
     // the entry holds a reference to the original of its own, released after the locks
     n->ref();
-    weakRegistered()->entries.push_back({n, copy, true});
+    weakRegistered()->entries.push_back({n, copy, true, commits});
     return copy;
 }
 
@@ -3184,30 +3511,7 @@ bool LValueHelper::reserveWeakRegisteredCopy(const AbstractQoreNode* n) {
 void LValueHelper::noteWeakRegisteredCopy(AbstractQoreNode* orig, AbstractQoreNode* copy) noexcept {
     assert(weakRegistered()->entries.capacity() > weakRegistered()->entries.size());
     orig->ref();
-    weakRegistered()->entries.push_back({orig, copy, false});
-}
-
-namespace {
-//! the count of the commits of changes made through weak references to the list or hash \a n of a registered graph
-//! (see LValueHelper::commitWeakRegistered()): a commit that waited with the lvalue's lock released tells by it that
-//! another change of one of its originals was committed meanwhile
-uint16_t weak_registered_commits(const AbstractQoreNode* n) {
-    if (n->getType() == NT_LIST) {
-        return qore_list_private::weakCommits(*static_cast<const QoreListNode*>(n));
-    }
-    assert(n->getType() == NT_HASH);
-    return qore_hash_private::weakCommits(*static_cast<const QoreHashNode*>(n));
-}
-
-//! counts a commit of a change made through weak references to the list or hash \a n of a registered graph
-void weak_registered_note_commit(const AbstractQoreNode* n) {
-    if (n->getType() == NT_LIST) {
-        qore_list_private::noteWeakCommit(*static_cast<const QoreListNode*>(n));
-    } else {
-        assert(n->getType() == NT_HASH);
-        qore_hash_private::noteWeakCommit(*static_cast<const QoreHashNode*>(n));
-    }
-}
+    weakRegistered()->entries.push_back({orig, copy, false, weak_registered_commits(orig)});
 }
 
 int LValueHelper::markWeakRegisteredCopies() noexcept {
@@ -3226,9 +3530,6 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
                 walk->acceptWeakTargetsOfOriginal(QoreValue(e.orig), true);
             }
         }
-        // the commit counts of the originals, compared after a wait
-        std::vector<uint16_t> commits;
-        commits.reserve(w.entries.size());
         int rv = 0;
         QoreRegisteredWaitBound bound;
         for (;;) {
@@ -3259,10 +3560,6 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
                 rv = -1;
                 break;
             }
-            commits.clear();
-            for (const WeakRegisteredWrite::Entry& e : w.entries) {
-                commits.push_back(weak_registered_commits(e.orig));
-            }
             // an lvalue holds the write lock of its container (see setAndLock()), which is taken again after the wait
             // no thread waits while it holds the lock of the changes through weak references (lockWeakWrite())
             releaseWeakWrite();
@@ -3286,12 +3583,11 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
             // a change of an original committed meanwhile (through the same lvalue, whose lock the thread released, or
             // through another weak reference to it): the change, computed from the contents that it had before, is
             // refused, as it is not computed again
-            bool changed = false;
-            for (size_t i = 0; i < w.entries.size(); ++i) {
-                if (weak_registered_commits(w.entries[i].orig) != commits[i]) {
-                    changed = true;
-                    break;
-                }
+            // (tested again when it is committed)
+            bool changed;
+            {
+                QoreWeakReadGuard guard(true);
+                changed = weakRegisteredChanged();
             }
             if (changed) {
                 vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the change was not made: changed "
@@ -3310,6 +3606,15 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
     }
 }
 
+bool LValueHelper::weakRegisteredChanged() const noexcept {
+    for (const WeakRegisteredWrite::Entry& e : weakRegistered()->entries) {
+        if (weak_registered_commits(e.orig) != e.commits) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void LValueHelper::commitWeakRegistered() noexcept {
     WeakRegisteredWrite& w = *weakRegistered();
     // the whole graph of each copy is marked first: the objects of the original are registered, and those that the
@@ -3319,13 +3624,14 @@ void LValueHelper::commitWeakRegistered() noexcept {
     if (markWeakRegisteredCopies()) {
         return;
     }
-    // each original is read and changed with the lock of the changes through weak references held, one at a time, so
-    // that a thread that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); no
-    // thread waits for such a lock while it holds one
+    // each original is read and changed with the lock of the changes through weak references held, so that a thread
+    // that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); it is held from
+    // the test for another change until the last original of the path is changed, so that no other change is lost
+    // (qore#9670)
     assert(!(cold_flags & ColdWeakWriteLocked));
     size_t room = 0;
     for (const WeakRegisteredWrite::Entry& e : w.entries) {
-        std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
+        QoreWeakReadGuard guard(true);
         if (e.orig->getType() == NT_LIST) {
             room += static_cast<const QoreListNode*>(e.orig)->size();
         } else {
@@ -3338,7 +3644,7 @@ void LValueHelper::commitWeakRegistered() noexcept {
         w.released.reserve(room);
         for (const WeakRegisteredWrite::Entry& e : w.entries) {
             if (e.orig->getType() == NT_LIST) {
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
+                QoreWeakReadGuard guard(true);
                 qore_list_private::reserveContents(*static_cast<QoreListNode*>(e.orig),
                     *static_cast<const QoreListNode*>(e.copy));
             }
@@ -3366,13 +3672,26 @@ void LValueHelper::commitWeakRegistered() noexcept {
         }
         return false;
     };
+#ifdef DEBUG
+    // a test runs code here: another thread that changes an original through another weak reference
+    {
+        ExceptionSink hxs;
+        qore_dbg_run_registered_write_commit_hook(&hxs);
+        hxs.clear();
+    }
+#endif
+    bool changed;
     try {
+        QoreWeakReadGuard guard(true);
+        changed = weakRegisteredChanged();
         for (WeakRegisteredWrite::Entry& e : w.entries) {
+            if (changed) {
+                break;
+            }
             // a recorded copy that the copy of its parent no longer holds is not part of the change
             if (!e.root && !e.reached) {
                 continue;
             }
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
             // the room again, as another thread can have committed a change of the original since it was made
             w.released.reserve(w.released.size() + (e.orig->getType() == NT_LIST
                 ? static_cast<const QoreListNode*>(e.orig)->size()
@@ -3400,6 +3719,13 @@ void LValueHelper::commitWeakRegistered() noexcept {
         // lack of memory (a key that a hash did not hold could not be added) ends the process
         // (ExceptionSink::outOfMemory()), so no change applied in part can be observed
         vl.xsink->outOfMemory();
+        return;
+    }
+    if (changed) {
+        vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change a list or a hash of a registered graph "
+            "through a weak reference: the change was not made: changed meanwhile: another change of the list or the "
+            "hash was made after this one was computed from the contents that it had before; writers of the same list "
+            "or hash of a registered graph must be serialized");
     }
 }
 
@@ -3548,10 +3874,12 @@ void LValueHelper::restoreOwnerContainers() noexcept {
     if (!c) {
         return;
     }
-    // each original is read and changed with the lock of the changes through weak references held, one at a time, as in
-    // commitWeakRegistered(): a thread that changes or reads it through a weak reference has that lock (qore#9641,
-    // qore#9701); no thread waits for such a lock while it holds one
+    // the originals are read and changed with the lock of the changes through weak references held: a thread that
+    // changes or reads one through a weak reference has that lock (qore#9641, qore#9701).  It is held from the test of
+    // the reference counts until the owner holds the original again, so that nothing takes a container meanwhile
+    // (qore#9670); nothing is released before the helper's locks are
     assert(!(cold_flags & ColdWeakWriteLocked));
+    QoreWeakReadGuard guard(true);
     // the containers whose originals only the owner's value held, from the value itself down
     size_t n = 0;
     bool designated = false;
@@ -3564,10 +3892,7 @@ void LValueHelper::restoreOwnerContainers() noexcept {
             break;
         }
         designated |= qore_weak_designated_container(c->list[n].orig);
-        {
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(c->list[n].orig));
-            room += owner_container_size(c->list[n].orig);
-        }
+        room += owner_container_size(c->list[n].orig);
         ++n;
     }
     // no weak reference sees the difference
@@ -3589,7 +3914,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         reserveTemp(room + 1);
         for (size_t i = 0; i < n; ++i) {
             if (c->list[i].orig->getType() == NT_LIST) {
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(c->list[i].orig));
                 qore_list_private::reserveContents(*static_cast<QoreListNode*>(c->list[i].orig),
                     *static_cast<const QoreListNode*>(c->list[i].copy));
             }
@@ -3599,7 +3923,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         std::vector<char> scanned(n);
         for (size_t i = n; i-- > 0;) {
             const AbstractQoreNode* orig = c->list[i].orig;
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(orig));
             if (orig->getType() == NT_LIST) {
                 qore_list_private::recountScan(*static_cast<const QoreListNode*>(orig));
             } else {
@@ -3622,12 +3945,12 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         while (done < n && c->list[done].reached) {
             OwnerCopies::Entry& e = c->list[done];
             next = done + 1;
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
-            // the room again, as another thread can have changed the original through a weak reference since it was made
-            released.reserve(released.size() + owner_container_size(e.orig));
+            // counted again where the contents are applied: a change through a weak reference that copied the original
+            // after the commit (noteOwnerCommit()) was computed from the contents that it had before
+            if (qore_weak_designated_container(e.orig)) {
+                weak_registered_note_commit(e.orig);
+            }
             if (e.orig->getType() == NT_LIST) {
-                qore_list_private::reserveContents(*static_cast<QoreListNode*>(e.orig),
-                    *static_cast<const QoreListNode*>(e.copy));
                 qore_list_private::applyContents(*static_cast<QoreListNode*>(e.orig),
                     *static_cast<const QoreListNode*>(e.copy), keep, released);
             } else {
@@ -3649,7 +3972,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
             int dt = (needs_scan(c->list[i].orig) ? 1 : 0) - (scanned[i] ? 1 : 0);
             if (dt) {
                 AbstractQoreNode* parent = c->list[i - 1].orig;
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(parent));
                 if (parent->getType() == NT_LIST) {
                     qore_list_private::incScanCount(*static_cast<const QoreListNode*>(parent), dt);
                 } else {
@@ -3686,6 +4008,8 @@ void LValueHelper::markRegisteredPathValue() noexcept {
     // a pinned container that the write left in a registered graph (also one that a weak reference designated before
     // it was stored there): a write through a weak reference to it applies the rule of its owner from now on
     try {
+        // held already when the value is read: a change through a weak reference can replace it (qore#9670)
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         qore_weak_target_mark_pinned_graph(getValue());
     } catch (std::bad_alloc&) {
         // lack of memory ends the process (ExceptionSink::outOfMemory()), so no state in which a value is stored with
@@ -3896,7 +4220,7 @@ QoreHashNode* LValueHelper::lockWeakHash() {
     }
     // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(h);
-    lockWeakWrite(h);
+    lockWeakWrite();
     // checked after the wait for the lock: the container can be registered while the thread waits
     if (refuseRegisteredWeakTarget(h)) {
         return nullptr;
@@ -3974,33 +4298,83 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
 
 #ifdef DEBUG
 bool qore_thread_holds_weak_write() noexcept {
-    return !weak_write_table.empty();
+    return qore_weak_lock_depth;
 }
 #endif
 
-bool qore_weak_write_lock_to_read(const void* container, std::unique_lock<std::recursive_mutex>& l) {
-    std::recursive_mutex& m = qore_weak_write_lock(container);
-    if (weak_write_table.empty()) {
-        l = std::unique_lock<std::recursive_mutex>(m);
-        return true;
+thread_local constinit unsigned qore_weak_lock_depth = 0;
+
+bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real, int fast) noexcept {
+    assert(qore_weak_lock_depth);
+    try {
+#ifdef DEBUG
+        // counts with the saves of an lvalue helper: both keep a value to release it after the lock
+        if (qore_dbg_lvalue_temp_save_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        weak_deferred_releases.push_back({obj, fast, closure_var, real});
+    } catch (std::bad_alloc&) {
+        // The reserve needs no memory.  What is left: if it is full, too, which takes more releases with no memory in
+        // one hold of the lock than it has entries, the caller makes the release with the lock held; a conversion that
+        // runs code is then refused in a destructor that it calls (CONVERSION-ERROR)
+        if (weak_deferred_reserve.count == WeakDeferredReserve::Size) {
+            return false;
+        }
+        weak_deferred_reserve.entries[weak_deferred_reserve.count++] = {obj, fast, closure_var, real};
     }
-    l = std::unique_lock<std::recursive_mutex>(m, std::try_to_lock);
-    return l.owns_lock();
+    obj->tRef();
+    return true;
 }
 
-void LValueHelper::lockWeakWrite(const void* container) {
+//! makes the releases handed over while the thread held the lock, in their order
+static __attribute__((cold, noinline)) void weak_make_deferred_releases(ExceptionSink* xsink) {
+    assert(!qore_weak_lock_depth);
+    assert(!weak_deferred_owner);
+    // a release can run code that hands over others, which are made when that code releases the lock
+    std::vector<WeakDeferredRelease> l;
+    l.swap(weak_deferred_releases);
+    const WeakDeferredReserve reserve = weak_deferred_reserve;
+    weak_deferred_reserve.count = 0;
+    auto release = [xsink](const WeakDeferredRelease& i) {
+        if (i.closure_var) {
+            static_cast<ClosureVarValue*>(i.obj)->derefSlow(xsink, i.real, i.fast);
+        } else {
+            static_cast<qore_object_private*>(i.obj)->customDerefSlow(xsink, i.real, i.fast);
+        }
+        i.obj->tDeref();
+    };
+    for (const WeakDeferredRelease& i : l) {
+        release(i);
+    }
+    for (unsigned i = 0; i < reserve.count; ++i) {
+        release(reserve.entries[i]);
+    }
+}
+
+void qore_weak_read_lock() {
+    qore_weak_write_lock().lock();
+    ++qore_weak_lock_depth;
+}
+
+void qore_weak_read_unlock() noexcept {
+    --qore_weak_lock_depth;
+    qore_weak_write_lock().unlock();
+    // with an owner, a helper of this thread can still hold the lock of an lvalue, or scan
+    if (!qore_weak_lock_depth && !weak_deferred_owner && weak_has_deferred_releases()) [[unlikely]] {
+        ExceptionSink xsink;
+        weak_make_deferred_releases(&xsink);
+    }
+}
+
+void LValueHelper::lockWeakWrite() {
     // room for the entry first, so that nothing fails after the lock is taken
     weak_write_table.reserve(weak_write_table.size() + 1);
-    std::recursive_mutex& m = qore_weak_write_lock(container);
-    if (!(cold_flags & ColdWeakWriteLocked)) {
-        m.lock();
-    } else if (!m.try_lock()) {
-        // the path goes from one container changed through a weak reference on to another one, whose lock another
-        // thread holds: no thread waits for such a lock while it holds one, so the first one is released, and the
-        // helper uses nothing in the containers that it protects any more
-        leaveWeakContainer();
-        m.lock();
-    }
+    QoreWeakWriteLock& m = qore_weak_write_lock();
+    // the lock is recursive: a path that goes from one container changed through a weak reference on to another one
+    // holds it already
+    m.lock();
+    ++qore_weak_lock_depth;
     weak_write_table.emplace_back(this, &m);
     cold_flags |= ColdWeakWriteLocked;
 }
@@ -4062,13 +4436,43 @@ void LValueHelper::releaseWeakWriteLocked() noexcept {
     // the helper holds more than one if its path crossed several containers changed through weak references
     for (size_t i = weak_write_table.size(); i-- > 0;) {
         if (weak_write_table[i].first == this) {
-            std::recursive_mutex* m = weak_write_table[i].second;
+            QoreWeakWriteLock* m = weak_write_table[i].second;
             // a pair of pointers is moved without an exception
             weak_write_table.erase(weak_write_table.begin() + i);
+            --qore_weak_lock_depth;
             m->unlock();
         }
     }
     cold_flags &= ~ColdWeakWriteLocked;
+    if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
+        ownDeferredReleases();
+    }
+}
+
+LValueHelper::CheckReleaseScope::CheckReleaseScope(LValueHelper* lvh) noexcept
+        : lvh(lvh && !lvh->holdsWeakWrite() ? lvh : nullptr) {
+    // the code that this makes the conversions refuse is refused already
+    assert(!lvh || (qore_conversion_probe && qore_conversion_probe->refusesCode()));
+    if (this->lvh) {
+        ++qore_weak_lock_depth;
+    }
+}
+
+LValueHelper::CheckReleaseScope::~CheckReleaseScope() {
+    if (lvh) {
+        --qore_weak_lock_depth;
+        if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
+            lvh->ownDeferredReleases();
+        }
+    }
+}
+
+void LValueHelper::ownDeferredReleases() noexcept {
+    // made after the helper's other locks (releasePending())
+    initPending();
+    if (!weak_deferred_owner) {
+        weak_deferred_owner = this;
+    }
 }
 
 bool LValueHelper::releaseOwnWeakLocks(AbstractQoreNode* n) {
@@ -4166,14 +4570,12 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
 void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value, QoreWeakSourceHold* hold) {
     // another thread can change a list or a hash that a weak reference designates through the reference while it is
     // copied, with the lock of these changes only; nothing is released with that lock held (qore#9701)
-    std::unique_lock<std::recursive_mutex> weak_lock;
+    std::optional<QoreWeakReadGuard> weak_lock;
     // the number of saved values after the second copy was saved, or 0 without one
     size_t second_copy = 0;
     if (qore_weak_container_holders.load(std::memory_order_relaxed)
             && qore_weak_designated_container(current_value)) [[unlikely]] {
-        // without the lock only if the thread is changing another list or hash through a weak reference now, and
-        // another thread holds this lock: no thread waits for one while it holds one (see lockWeakWrite())
-        qore_weak_write_lock_to_read(current_value, weak_lock);
+        weak_lock.emplace(true);
         // the write of a member that is checked before it is committed changes a copy (see bindRegisteredWrite()): what
         // the copy shares with this node must stay shared, as a container held by the copy only is changed in place,
         // and a weak reference to it would see the change before the check.  Another thread can replace the elements of
@@ -4332,6 +4734,12 @@ __attribute__((cold, noinline)) void LValueHelper::releasePending() {
         }
         delete pending_values;
         pending_values = nullptr;
+    }
+    if (weak_deferred_owner == this) {
+        weak_deferred_owner = nullptr;
+        if (!qore_weak_lock_depth && weak_has_deferred_releases()) {
+            weak_make_deferred_releases(vl.xsink);
+        }
     }
     cold_flags &= ~ColdPendingRelease;
 }
@@ -5684,6 +6092,12 @@ int LValueHelper::leaveRegisteredWriteForReference() {
     return 0;
 }
 
+void LValueHelper::readInsertedList(QoreValue& v) {
+    if (v.getType() == NT_LIST) {
+        v = const_cast<QoreListNode*>(getOperandForRead<qore_list_private>(v.get<const QoreListNode>()));
+    }
+}
+
 bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
     RegisteredMemberWrite& rw = *registered_write;
     // only for code that no sandbox governs: the change of trusted code is checked against the whole member, whose
@@ -5706,6 +6120,12 @@ bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
     // changes it in place, as no other value can see the change, and the change is made to it only once the new
     // value of the element is marked
     if (n->reference_count() != 3) {
+        return false;
+    }
+    // a weak reference reads and changes the container without a reference that the count shows, with the lock of
+    // these changes only, and a pinned one can be designated again without the object's lock: such a container is
+    // changed in a copy, whose contents it gets under that lock (restoreOwnerContainers(), qore#9670)
+    if (qore_weak_designated_container(n) || qore_weak_target_is_pinned(n)) {
         return false;
     }
     // the slot still holds the container: these are not its last references
@@ -5777,6 +6197,11 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
     // the containers of the path are copied now: recorded before the copies that the operation made below them
     // (qore#9052)
     reserveOwnerCopy(rw.copies, k);
+    // no other thread changes the containers through weak references while they are copied, and their commits are
+    // counted as of the copies (qore#9670); nothing is released here
+    QoreWeakReadGuard guard(true);
+    // the value of the element before the write; its slot can be removed below
+    const AbstractQoreNode* elem = rw.orig.hasNode() ? rw.orig.getInternalNode() : nullptr;
     try {
         for (const RegisteredMemberWrite::DescendedStep& step : rw.path) {
             AbstractQoreNode* c = step.con->getType() == NT_HASH
@@ -5867,7 +6292,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
         std::vector<OwnerCopies::Entry>& l = rw.copies->list;
         // the copy of the last container referenced the value of the element, which is kept until the locks are
         // released (saveReplaced() above)
-        if (!l.empty() && l[0].orig == rw.slot->getInternalNode()) {
+        if (!l.empty() && elem && l[0].orig == elem) {
             ++l[0].refs;
         }
         for (size_t i = 0; i < k; ++i) {
@@ -5932,6 +6357,7 @@ void LValueHelper::finishRegisteredWrite() {
     // (fails closed; the objects that the walk marked stay marked)
     // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     std::string desc;
+    std::optional<QoreWeakReadGuard> commit_guard;
     bool ok;
     try {
         if (rw.governed) {
@@ -5952,7 +6378,13 @@ void LValueHelper::finishRegisteredWrite() {
         }
         // a change through a weak reference to a list or a hash of the value that was made after the write copied it
         // would be lost (qore#9052)
+        // The lock of these changes is held from here until the member holds the new value, so that none is made
+        // between the test and the store (qore#9670); nothing is released meanwhile
+        if (ok && rw.copies) {
+            commit_guard.emplace(true);
+        }
         if (ok && ownerCopiesChanged(rw.copies)) {
+            commit_guard.reset();
             ok = false;
             rw.governed_raised = true;
             vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change member '%s' of an object of class "
@@ -5962,6 +6394,7 @@ void LValueHelper::finishRegisteredWrite() {
                 rw.obj->theclass->getName());
         }
     } catch (...) {
+        commit_guard.reset();
         ok = false;
         qore_raise_allocation_failure(vl.xsink, "the check of a value for an assignment");
         rw.governed_raised = true;
@@ -6080,7 +6513,7 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // the object stays referenced while its lock is released; the reference is released with no lock of the lvalue
         // held
         rw.holdObject();
-        releaseWeakWrite();
+        leaveWeakWriteForWait();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
@@ -6302,6 +6735,7 @@ void LValueHelper::finishRegisteredCellWrite() {
     // first, and the change is made only if it can be marked in full (fails closed).  This runs in the destructor: an
     // allocation failure refuses the change and raises no C++ exception
     std::string desc;
+    std::optional<QoreWeakReadGuard> commit_guard;
     bool ok;
     try {
         if (rw.governed && rw.raised) {
@@ -6317,8 +6751,12 @@ void LValueHelper::finishRegisteredCellWrite() {
         } else {
             ok = !markRegisteredCellWrite(rw);
         }
-        // as for a member (qore#9052)
+        // as for a member (qore#9052, qore#9670)
+        if (ok && rw.copies) {
+            commit_guard.emplace(true);
+        }
         if (ok && ownerCopiesChanged(rw.copies)) {
+            commit_guard.reset();
             ok = false;
             rw.raised = true;
             vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change the variable '%s' that a closure "
@@ -6327,6 +6765,7 @@ void LValueHelper::finishRegisteredCellWrite() {
                 "that it had before; writers of the same registered variable must be serialized", rw.cell->id);
         }
     } catch (...) {
+        commit_guard.reset();
         ok = false;
         if (!rw.governed) {
             vl.xsink->outOfMemory();
@@ -6443,7 +6882,9 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
             qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
             return -1;
         }
-        // the variable stays referenced by the write while its lock is released
+        // the variable stays referenced by the write while its lock is released; the lock of the changes through weak
+        // references first: no thread waits while it holds that one (lockWeakWrite())
+        leaveWeakWriteForWait();
         l->unlock();
         rw.walk->waitBlocked();
 #ifdef DEBUG
@@ -7965,6 +8406,10 @@ static bool qore_weak_assign_is_untyped_container(const QoreValue& v) {
     }
 }
 
+//! raises the exception for a weak or opaque assignment of \a container, which the lvalue's type converts to a copy
+static void qore_weak_assignment_refuse_copy(const QoreValue& container, bool weak, const QoreTypeInfo* target_ti,
+        ExceptionSink* xsink);
+
 int qore_weak_assignment_conversion(const QoreValue& source, const QoreValue& converted, bool weak,
         const QoreTypeInfo* target_ti, ExceptionSink* xsink) {
     assert(xsink);
@@ -7987,6 +8432,12 @@ int qore_weak_assignment_conversion(const QoreValue& source, const QoreValue& co
     }
     // every other copy is refused, also one that only strips the container's type: the reference would designate the
     // copy, a temporary, instead of the value assigned (qore#7572)
+    qore_weak_assignment_refuse_copy(container, weak, target_ti, xsink);
+    return -1;
+}
+
+static void qore_weak_assignment_refuse_copy(const QoreValue& container, bool weak, const QoreTypeInfo* target_ti,
+        ExceptionSink* xsink) {
     QoreString value_type;
     if (container.getType() == NT_HASH) {
         const qore_hash_private* hp = qore_hash_private::get(*container.get<const QoreHashNode>());
@@ -8004,7 +8455,6 @@ int qore_weak_assignment_conversion(const QoreValue& source, const QoreValue& co
     }
     xsink->raiseException("RUNTIME-TYPE-ERROR", qore_weak_store_conversion_desc(weak, value_type.c_str(),
         QoreTypeInfo::getName(target_ti)));
-    return -1;
 }
 
 bool LValueHelper::isLentPath() const {
@@ -8317,13 +8767,29 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
         }
     }
     try {
-        if (cold_flags & ColdUnionChoice) [[unlikely]] {
-            if (selectUnionContainer(&n, NT_NOTHING)) {
-                saveTempRef(n);
-                rollbackVivification();
-                return -1;
+        // tested with one instruction; the retry given by a store site that has none to make costs a call
+        if (cold_flags & (ColdUnionChoice | ColdWeakWriteLocked | BindRetrySet)) [[unlikely]] {
+            if (cold_flags & ColdUnionChoice) {
+                if (selectUnionContainer(&n, NT_NOTHING)) {
+                    saveTempRef(n);
+                    rollbackVivification();
+                    return -1;
+                }
+                check_types = true;
             }
-            check_types = true;
+            // a conversion that runs code is not made with the lock of the changes through weak references held
+            // (qore#9670)
+            if (check_types && assignmentMayRunCode()) {
+                if (checkTypesMayBind<Lexical, Native>(n, desc, policy, weak_source, mode)) {
+                    if constexpr (WeakOrOpaque) {
+                        if (weak_source.hasNode()) {
+                            saveTempRef(weak_source);
+                        }
+                    }
+                    return -1;
+                }
+                check_types = false;
+            }
         }
         if (check_types) {
             // a type that can bind a reference element, or whose cached byte is not known yet, is checked out of line:
@@ -8555,13 +9021,40 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         }
     };
 
-    // the methods of an iterator that the type converts to a list run with no lock held (qore#9672)
-    if ((vl || holdsWeakWrite()) && QoreTypeInfo::storeReadsIterator(typeInfo, n)
-            && deferConversion(n, desc, Lexical ? &policy : nullptr, Native, mode)) [[unlikely]] {
-        return -1;
+    QoreBindRetry* const retry = getBindRetry();
+    if (retry && retry->hasConversion() && n.rawBits() == retry->getConverted().rawBits()) {
+        // the value was converted with no lock held (qore#9670)
+        if (retry->isConvertedFor(QoreStoreConversion::Kind::Assign, typeInfo)) {
+            return 0;
+        }
+        // for another type: the target has changed meanwhile
+        const QoreValue source = retry->getConversionSource();
+        if (source.rawBits() != n.rawBits()) {
+            saveTempRef(n);
+            n = source.refSelf();
+        }
     }
 
-    if (!QoreTypeInfo::mayBindReference(typeInfo)) {
+    // what the check must not run with the locks held: with that of the weak references, all code, which only a
+    // container or an iterator needs; with that of an lvalue alone, the methods of an iterator (qore#9672)
+    bool may_run_code = false;
+    if (holdsWeakWrite()) {
+        switch (n.getType()) {
+            case NT_LIST:
+            case NT_HASH:
+            case NT_OBJECT:
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH:
+                may_run_code = QoreTypeInfo::convertMayRunCode(typeInfo);
+                break;
+            default:
+                break;
+        }
+    } else if (vl && canRetry()) {
+        may_run_code = QoreTypeInfo::storeReadsIterator(typeInfo, n);
+    }
+
+    if (!may_run_code && !QoreTypeInfo::mayBindReference(typeInfo)) {
         // the type binds no reference: its cached byte was not known yet, or it can convert an iterator
         check();
     } else if (!vl && !holdsWeakWrite()) {
@@ -8570,10 +9063,52 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         QoreReferenceBindProbeSuspend suspend;
         check();
     } else {
-        // the check records the references that it would bind under the lock that this helper holds
-        QoreReferenceBindProbe probe(getBindRetry());
-        check();
+        // the check records the references that it would bind under the lock that this helper holds; if it can need
+        // code, it is made on a value that is held twice, so that the operand stays as it is (qore#9670); the helper
+        // releases the second reference after its locks, as the release can wait for the lock of another thread
+        QoreValue operand;
+        std::optional<QoreConversionProbe> code_probe;
+        if (may_run_code) {
+            // room for the save first (qore#8081)
+            reserveTemp();
+            operand = n;
+            saveTemp(operand.refSelf());
+            code_probe.emplace(true);
+        }
+        QoreReferenceBindProbe probe(retry);
+        {
+            // the check releases what it has made up to the value that needs code
+            CheckReleaseScope releases(may_run_code ? this : nullptr);
+            check();
+        }
         probe.uninstall();
+        const bool needs_code = code_probe && code_probe->needsCode();
+        code_probe.reset();
+        if (needs_code) {
+            // whatever the check ended with: the operand is converted as a whole with no lock held
+            vl.xsink->clear();
+            probe.pairs.releaseWith(*this);
+            saveTempRef(n);
+            if (weak_or_opaque) {
+                // the conversion would make a copy, which is refused with no code run
+                if (weak_source.hasNode()) {
+                    const QoreValue container = qore_weak_assign_source_container(weak_source);
+                    qore_weak_assignment_refuse_copy(container, weak, typeInfo, vl.xsink);
+                } else {
+                    qore_refuse_conversion_code(vl.xsink);
+                }
+                rollbackVivification();
+                return -1;
+            }
+            n = operand.refSelf();
+            try {
+                return deferConversion(n, QoreStoreConversion::Kind::Assign, typeInfo,
+                    value_type_source == QLVTS_HashDecl ? hash_target.decl : nullptr, desc,
+                    Lexical ? &policy : nullptr, Native);
+            } catch (std::bad_alloc&) {
+                return failAllocationKeepingInput(n, "the conversion of a value for an assignment");
+            }
+        }
         if (probe.recorded()) {
             // a reference to the target itself is refused as without references to bind, and nothing is bound for
             // it (x = \x): the recursive-reference check comes first
@@ -8617,6 +9152,55 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         return -1;
     }
     return 0;
+}
+
+bool LValueHelper::assignmentMayRunCode() const {
+    return (holdsWeakWrite() && QoreTypeInfo::convertMayRunCode(typeInfo)) || hasConversion();
+}
+
+bool LValueHelper::operandMayRunCodeIntern() const {
+    assert(holdsWeakWrite());
+    const QoreValue container = getValue();
+    switch (container.getType()) {
+        case NT_LIST: {
+            const QoreTypeInfo* ti = qore_list_private::get(*container.get<const QoreListNode>())->complexTypeInfo;
+            return ti && QoreTypeInfo::convertMayRunCode(QoreTypeInfo::getUniqueReturnComplexList(ti));
+        }
+        case NT_HASH: {
+            const qore_hash_private* hp = qore_hash_private::get(*container.get<const QoreHashNode>());
+            if (hp->hashdecl) {
+                return QoreTypeInfo::convertMayRunCode(hp->hashdecl->getTypeInfo());
+            }
+            return hp->complexTypeInfo
+                && QoreTypeInfo::convertMayRunCode(QoreTypeInfo::getUniqueReturnComplexHash(hp->complexTypeInfo));
+        }
+        case NT_NOTHING:
+        case NT_NULL:
+            return QoreTypeInfo::convertMayRunCode(typeInfo);
+        default:
+            return false;
+    }
+}
+
+int LValueHelper::deferConversion(QoreValue& n, QoreStoreConversion::Kind kind, const QoreTypeInfo* type,
+        const TypedHashDecl* context, const char* desc, const LexicalSemanticPolicy* policy, bool native) {
+    // the name of the key, if the value is that of a hash key, as in the check that is made with the lock held
+    const q_lvalue_vts_e type_source = desc ? getValueTypeSource(desc) : QLVTS_None;
+    // copied first: the name of a key that this store made goes with the key when the store is taken back
+    std::string text(desc ? desc : "");
+    assert(vl || holdsWeakWrite());
+    assert(!*vl.xsink);
+    if (!allocBindRetry()) {
+        // a store that cannot be made again fails closed
+        rollbackVivification();
+        qore_refuse_conversion_code(vl.xsink);
+        saveTempRef(n);
+        return -1;
+    }
+    // nothing is stored, as in deferBinds()
+    leaveStoreUnmade();
+    bind_retry->setConversion(n, kind, type, context, std::move(text), type_source, policy, native, *this);
+    return -1;
 }
 
 int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs, const QoreTypeInfo* ti) {
@@ -8670,32 +9254,6 @@ void LValueHelper::leaveStoreUnmade() {
     }
     dropWriteBack();
     dropMemberNotifications();
-}
-
-QORE_INTERN_COLD bool LValueHelper::deferConversion(QoreValue& n, const char* desc,
-        const LexicalSemanticPolicy* policy, bool native, AssignmentMode mode) {
-    if (!allocBindRetry() || bind_retry->isConverted(typeInfo)) {
-        return false;
-    }
-    // copies: the names can belong to the target, which the helper leaves
-    const std::string hashdecl = value_type_source == QLVTS_HashDecl
-        ? typed_hash_decl_private::get(*hash_target.decl)->getName() : "";
-    const QoreTypeInfo* ti = typeInfo;
-    const q_lvalue_vts_e vts = QoreTypeInfo::lvalueValueTypeSource(this, desc);
-    const std::string name(desc);
-    leaveStoreUnmade();
-    bind_retry->setConversion(n, ti, name, policy, native, mode, vts, hashdecl, *this);
-    return true;
-}
-
-QORE_INTERN_COLD bool LValueHelper::deferOperandConversion(const QoreValue& operand, bool merge, bool list,
-        const QoreTypeInfo* ti, const TypedHashDecl* hd, const LexicalSemanticPolicy* policy) {
-    if (!allocBindRetry()) {
-        return false;
-    }
-    leaveStoreUnmade();
-    bind_retry->setOperandConversion(operand, merge, list, ti, hd, policy, *this);
-    return true;
 }
 
 QORE_INTERN_COLD void LValueHelper::deferOperandCopy(QoreObject* o) {
@@ -8853,6 +9411,8 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
         if (!merge || operand.getType() != NT_LIST) {
             return QoreTypeInfo::storeReadsIterator(ti, operand, found);
         }
+        // no other thread changes the operand through a weak reference while it is read (qore#9670)
+        QoreWeakReadGuard guard(qore_list_private::get(*operand.get<const QoreListNode>())->weak_holders);
         ConstListIterator i(operand.get<const QoreListNode>());
         while (i.next()) {
             if (QoreTypeInfo::storeReadsIterator(ti, i.getValue(), found)) {
@@ -8861,6 +9421,7 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
         }
         return false;
     }
+    QoreWeakReadGuard guard(qore_hash_private::get(*operand.get<const QoreHashNode>())->weak_holders);
     ConstHashIterator i(operand.get<const QoreHashNode>());
     while (i.next()) {
         const QoreTypeInfo* mti = ti;
@@ -8878,10 +9439,11 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
     return false;
 }
 
-int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool merge,
+int qore_container_store_probe(LValueHelper& lvh, QoreValue& operand, bool merge,
         const LexicalSemanticPolicy* policy, std::optional<QoreReferenceBindProbe>& probe) {
     assert(!probe);
-    if (!lvh.vl && !lvh.holdsWeakWrite()) {
+    const bool locked = lvh.vl || lvh.holdsWeakWrite();
+    if (!locked && !lvh.hasConversion()) {
         // no lvalue lock is held, nor that of the changes through weak references (qore#9641): the operation binds the
         // references itself
         return 0;
@@ -8930,21 +9492,54 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
         default:
             break;
     }
+    if (lvh.hasConversion()) [[unlikely]] {
+        // the members of an object were converted, but the target is no hash any more, or the other way round: the
+        // operation takes the other value (qore_plus_equals_take_operand_copy(), qore#9672)
+        lvh.getBindRetry()->checkConversionSource(operand, is_hash, lvh);
+        if (!locked && !lvh.hasConversion()) {
+            return 0;
+        }
+    }
+    const QoreBindRetry* conversion = lvh.hasConversion() ? lvh.getBindRetry() : nullptr;
+    // the type that the values are converted for, and how (qore#9670)
+    const QoreTypeInfo* const type = is_list ? list_elem : (hd ? hd->getTypeInfo() : hash_value);
+    const QoreStoreConversion::Kind kind = is_list
+        ? (merge ? QoreStoreConversion::Kind::ListMerge : QoreStoreConversion::Kind::Element)
+        : (hd ? QoreStoreConversion::Kind::HashDeclMerge : QoreStoreConversion::Kind::HashMerge);
+    bool converted = false;
+    if (conversion) {
+        // converted with no lock held; if the container has another type now, the values are checked again, those of
+        // the operand itself unless the conversion read an iterator
+        converted = (is_list || is_hash) && conversion->isConvertedFor(kind, type);
+        operand = converted ? conversion->getConverted() : conversion->getConversionSource();
+        // the values that member initializers gave have not been prepared for a registered graph
+        if (lvh.needsRegisteredDetach()) {
+            QoreValue detached = operand.refSelf();
+            const int rc = lvh.detachRegisteredStore(detached);
+            lvh.saveTemp(detached);
+            if (rc) {
+                return -1;
+            }
+            operand = detached;
+        }
+        if (!locked) {
+            return 0;
+        }
+    }
+
     // a hash takes the members of a hash operand or of an object operand (+=), and an lvalue of another type is
     // assigned the operand by the operation, whose assignment binds outside the lock itself
     qore_type_t ot = operand.getType();
     if (!is_list && !(is_hash && (ot == NT_HASH || (merge && ot == NT_OBJECT)))) {
         return 0;
     }
-
-    // values that the check would make lists of by reading an iterator are converted with no lock held first
-    // (qore#9672)
-    const QoreTypeInfo* element = is_list ? list_elem : hash_value;
-    const signed char store_check = QoreTypeInfo::getStoreCheckIntern(hd ? hd->getTypeInfo() : element);
-    if (store_check != QoreTypeInfo::StoreCheckPlain
-            && !(lvh.getBindRetry() && lvh.getBindRetry()->isOperandConverted(is_list, element, hd))) {
+    const signed char store_check = QoreTypeInfo::getStoreCheckIntern(type);
+    const bool may_bind = store_check == QoreTypeInfo::StoreCheckBind;
+    bool may_run_code = !converted && lvh.holdsWeakWrite() && QoreTypeInfo::convertMayRunCode(type);
+    if (!converted && !lvh.holdsWeakWrite() && store_check != QoreTypeInfo::StoreCheckPlain && lvh.canRetry()) {
+        // with the lock of an lvalue alone: only an iterator is not read (qore#9672)
         QoreValue values = operand;
-        if (!is_list && ot == NT_OBJECT) {
+        if (ot == NT_OBJECT && !is_list) {
             ExceptionSink check_xsink;
             values = qore_container_store_object_members(lvh, operand, &check_xsink);
             check_xsink.clear();
@@ -8953,28 +9548,29 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
                 return -1;
             }
         }
-        if (!values.isNothing() && qore_container_store_reads_iterator(values, merge, is_list, element, hd)) {
-            if (!is_list && ot == NT_OBJECT) {
-                // the members of the object that holds the lvalue were read with its lock: they are copied for the next
-                // rounds as those of another object, so that the operation takes the object if the iterators change the
-                // target (qore_plus_equals_take_operand_copy())
-                lvh.deferOperandCopy(const_cast<QoreObject*>(operand.get<const QoreObject>()));
-                return -1;
-            }
-            if (lvh.deferOperandConversion(values, merge, is_list, element, hd, policy)) {
-                return -1;
-            }
-        }
+        may_run_code = !values.isNothing()
+            && qore_container_store_reads_iterator(values, merge, is_list, type, hd);
     }
-    if (store_check != QoreTypeInfo::StoreCheckBind) {
-        // nothing to bind
+    if (!may_bind && !may_run_code) {
         return 0;
     }
 
     probe.emplace(lvh.getBindRetry());
-    {
+    std::optional<QoreConversionProbe> code_probe;
+    if (may_run_code) {
+        code_probe.emplace(true);
+    }
+    // the check ends where a conversion would run code
+    auto needs_code = [&code_probe]() -> bool {
+        return code_probe && code_probe->needsCode();
+    };
+    if (!converted) {
+        // it releases what it has made up to that value
+        LValueHelper::CheckReleaseScope releases(may_run_code ? &lvh : nullptr);
         // the values are checked as the operation checks them, each on a reference of its own, which is released after
-        // the locks of the helper; the exceptions of this check are dropped: the operation raises them itself
+        // the locks of the helper; the exceptions of this check are dropped: the operation raises them itself, but for
+        // one of the thread: it can be gone when the operation is made, which would find another reason to refuse the
+        // value then, such as code that the conversion cannot run with the lock held
         ExceptionSink check_xsink;
         if (is_list) {
             auto check = [&](const QoreValue& value) {
@@ -9004,8 +9600,8 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
                 lvh.saveTemp(holder.release());
             };
             if (merge && ot == NT_LIST) {
-                ConstListIterator i(operand.get<const QoreListNode>());
-                while (!check_xsink && i.next()) {
+                ConstListIterator i(lvh.getOperandForRead<qore_list_private>(operand.get<const QoreListNode>()));
+                while (!check_xsink && !needs_code() && i.next()) {
                     check(i.getValue());
                 }
             } else {
@@ -9015,10 +9611,12 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
             // the members of an object operand are checked as those of a hash operand (qore#7391)
             const QoreHashNode* h = ot == NT_OBJECT
                 ? qore_container_store_object_members(lvh, operand, &check_xsink)
-                : operand.get<const QoreHashNode>();
+                : lvh.getOperandForRead<qore_hash_private>(operand.get<const QoreHashNode>());
             if (h) {
                 ConstHashIterator i(h);
-                while (!check_xsink && i.next()) {
+                // the operation goes on after a value that it refuses
+                while (!needs_code() && !qore_conversion_ended_by_thread(check_xsink) && i.next()) {
+                    check_xsink.clear();
                     const QoreTypeInfo* member_type;
                     if (hd) {
                         const HashDeclMemberInfo* m = typed_hash_decl_private::get(*hd)->findMember(i.getKey());
@@ -9042,9 +9640,35 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
                 }
             }
         }
+        if (!needs_code() && qore_conversion_ended_by_thread(check_xsink)) [[unlikely]] {
+            lvh.vl.xsink->assimilate(check_xsink);
+            code_probe.reset();
+            probe.reset();
+            return -1;
+        }
         check_xsink.clear();
     }
     probe->uninstall();
+    if (needs_code()) [[unlikely]] {
+        // the operand is converted as a whole with no lock held, and the store is made again (qore#9670)
+        code_probe.reset();
+        probe->pairs.releaseWith(lvh);
+        probe.reset();
+        if (ot == NT_OBJECT && !is_list) {
+            // the members of the object that holds the lvalue were read with its lock: they are copied for the next
+            // rounds as those of another object, so that the operation takes the object if the code changes the target
+            // (qore_plus_equals_take_operand_copy(), qore#9672)
+            lvh.deferOperandCopy(const_cast<QoreObject*>(operand.get<const QoreObject>()));
+            return -1;
+        }
+        QoreValue n = operand.refSelf();
+        try {
+            return lvh.deferConversion(n, kind, type, nullptr, nullptr, policy, false);
+        } catch (std::bad_alloc&) {
+            return lvh.failAllocationKeepingInput(n, "the conversion of a value for a container");
+        }
+    }
+    code_probe.reset();
     if (lvh.isRetryPending()) [[unlikely]] {
         // the members of the operand are copied first, and the store is made again with them (qore#9641)
         probe.reset();
@@ -9059,6 +9683,10 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
         lvh.deferBinds(none, probe->pairs, nullptr);
         probe.reset();
         return -1;
+    }
+    if (!may_bind) {
+        probe.reset();
+        return 0;
     }
     // installed again for the operation, whose check finds the same references, which need no bind or were bound
     // already; a reference that needs a bind anyway is refused by the operation's check before it stores the value
@@ -10129,7 +10757,7 @@ void LValueRemoveHelper::doRemove(QoreValue lvalue) {
 
     // remove a slice of the hash or object
     if (member->getType() == NT_LIST) {
-        const QoreListNode* l = member->get<const QoreListNode>();
+        const QoreListNode* l = lvh.getOperandForRead<qore_list_private>(member->get<const QoreListNode>());
 
         if (o) {
             qore_object_private::takeMembers(*o, rv, lvh, l, for_del);
@@ -10283,7 +10911,7 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
     const QoreListNode* rl = nullptr;
     bool negative_offsets = op->hasNegativeOffsets();
     if (rh.getType() == NT_LIST) {
-        rl = rh.get<const QoreListNode>();
+        rl = lvh.getOperandForRead<qore_list_private>(rh.get<const QoreListNode>());
     } else {
         ind = rh.getAsBigInt();
         original_ind = ind;
@@ -11405,6 +12033,9 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
 }
 
 void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, true, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep the variable ALLOCATED for the duration of the call, as qore_object_private::customDeref() does for an
     // object, and drain the DGC OOM retry list afterwards if an earlier dereference queued entries on it
     // (qore#9057, qore#9629).  This dereference has already released its own reference, and a scan started here holds

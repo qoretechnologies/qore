@@ -161,6 +161,20 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         }
     }
 
+    #! Returns the choices declared by this event's constructor options
+    *hash<string, bool> getSupportedReferenceData() {
+        return map {$1.value.ref_data: True}, getInfo().constructor_options.pairIterator(),
+            $1.value.ref_data.val();
+    }
+
+    #! Use the manifest's listing action with the event's client and the current form values
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        if (rest && getSupportedReferenceData(){type}) {
+            string action = GitHubManifest::ReferenceData{type}.action;
+            return new GitHubDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+        }
+    }
+
     #! Stops observing and deletes the object
     destructor() {
         # it cannot be started again while the webhook is deleted
@@ -477,8 +491,11 @@ class GitHubWebhooks {
                 rethrow;
             }
             if (logger) {
-                logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", id,
-                    repository, http_get_masked_exception_string(ex));
+                # this can also be a status of 404: GitHub gives it as well if the token may not see the hooks
+                string shown = DataProvider::WebhookTriggerState::getShownRegistration(id);
+                string text = http_get_masked_exception_string(ex);
+                logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", shown,
+                    repository, shown == id ? text : DataProvider::WebhookDelivery::getMaskedText(text, (id,)));
             }
         }
     }

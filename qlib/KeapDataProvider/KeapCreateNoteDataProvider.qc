@@ -63,6 +63,12 @@ public class KeapCreateNoteRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "Other"},
                 ),
             },
+            "user_id": {
+                "type": StringOrNothingType,
+                "display_name": "User ID",
+                "short_desc": "The user who creates the note",
+                "desc": "The ID of the user who creates the note. If it is empty, the user of the connection is used",
+            },
         };
     }
 
@@ -105,8 +111,14 @@ public class KeapCreateNoteDataProvider inherits KeapDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string cid = remove req.contact_id;
-        return doPost("contacts/" + cid + "/notes", req);
+        hash<auto> note = req - ("contact_id", "body");
+        if (exists req.body) {
+            note.text = req.body;
+        }
+        if (!note.user_id.val()) {
+            note.user_id = getOwnUserId();
+        }
+        return KeapRecords::read("notes", doPost("contacts/" + req.contact_id + "/notes", note));
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

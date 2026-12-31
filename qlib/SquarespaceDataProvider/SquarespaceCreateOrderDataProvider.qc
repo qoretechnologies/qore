@@ -98,10 +98,42 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Fulfillment status",
                 "short_desc": "PENDING or FULFILLED",
-                "desc": "`PENDING` or `FULFILLED`",
+                "desc": "`PENDING` or `FULFILLED`; `fulfilledOn` is required for `FULFILLED`",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "PENDING", "desc": "Order is pending fulfillment"},
                     <AllowedValueInfo>{"value": "FULFILLED", "desc": "Order has been fulfilled"},
+                ),
+            },
+            "fulfilledOn": {
+                "type": SoftDateOrNothingType,
+                "display_name": "Fulfilled on",
+                "short_desc": "When the order was fulfilled",
+                "desc": "The date and time when the order was fulfilled; required if the fulfillment status is "
+                    "`FULFILLED`",
+            },
+            "fulfillments": {
+                "type": new ListDataType("OrderFulfillmentList", new SquarespaceOrderFulfillmentDataType(), True),
+                "display_name": "Fulfillments",
+                "short_desc": "The shipments of the order",
+                "desc": "The list of shipments of the order (max 100); without shipments an empty list is sent, "
+                    "because Squarespace requires the list",
+            },
+            "shopperFulfillmentNotificationBehavior": {
+                "type": StringOrNothingType,
+                "display_name": "Fulfillment notification",
+                "short_desc": "Whether the customer gets a fulfillment email",
+                "desc": "Whether Squarespace sends a fulfillment notification email to the customer: `SEND` or `SKIP`",
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "value": "SEND",
+                        "display_name": "Send an email",
+                        "desc": "Send the email to the customer",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "SKIP",
+                        "display_name": "No email",
+                        "desc": "Do not send an email",
+                    },
                 ),
             },
             "inventoryBehavior": {
@@ -113,6 +145,18 @@ public class SquarespaceCreateOrderRequestDataType inherits HashDataType {
                     <AllowedValueInfo>{"value": "DEDUCT", "desc": "Deduct from inventory"},
                     <AllowedValueInfo>{"value": "SKIP", "desc": "Do not adjust inventory"},
                 ),
+            },
+            "shippingLines": {
+                "type": new ListDataType("ShippingLineList", new SquarespaceShippingLineDataType(), True),
+                "display_name": "Shipping lines",
+                "short_desc": "The shipping method chosen",
+                "desc": "The shipping method chosen at checkout; Squarespace accepts one entry",
+            },
+            "discountLines": {
+                "type": new ListDataType("DiscountLineList", new SquarespaceDiscountLineDataType(), True),
+                "display_name": "Discount lines",
+                "short_desc": "The discounts of the order",
+                "desc": "The list of discounts applied at checkout",
             },
             "subtotal": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
@@ -180,7 +224,14 @@ public class SquarespaceCreateOrderDataProvider inherits SquarespaceDataProvider
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doPost("1.0/commerce/orders", req);
+        if (req.fulfillmentStatus == "FULFILLED" && !req.fulfilledOn) {
+            throw "SQUARESPACE-ORDER-ERROR", "the field \"fulfilledOn\" is required if \"fulfillmentStatus\" is "
+                "\"FULFILLED\"";
+        }
+        # Squarespace requires the list also for an order without shipments
+        list<auto> fulfillments = map formatDates($1, "shipDate"), req.fulfillments ?? ();
+        return doPostOnce("1.0/commerce/orders", formatDates(req, ("createdOn", "fulfilledOn"))
+            + {"fulfillments": fulfillments});
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

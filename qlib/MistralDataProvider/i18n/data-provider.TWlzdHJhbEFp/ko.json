@@ -33438,6 +33438,806 @@
         "app.TWlzdHJhbEFp.action.YWRtaW4tZ2V0LXZpYmUtY29kZS11c2FnZS1ieS1vcmdhbml6YXRpb24.option.ZW5kX3RpbWU.desc": {
           "source": "End of the queried window, as a Unix timestamp in seconds.",
           "message": "조회 구간의 끝으로, 초 단위 Unix 타임스탬프입니다."
+        },
+        "app.TWlzdHJhbEFp.action.Y3JlYXRlLWNvbm5lY3Rvcg.option.Z2xvYmFsX2hlYWRlcnM.field.aXNfc2VjcmV0.display_name": {
+          "source": "Is secret",
+          "message": "시크릿 여부"
+        },
+        "app.TWlzdHJhbEFp.action.Y3JlYXRlLWNvbm5lY3Rvcg.option.Z2xvYmFsX2hlYWRlcnM.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1J2Y2c6R2xvYmFsSGVhZGVyVmFsdWUjMDMzYWRmNDVjMDI0NGFlZmE5OTIxYzA2NjliZTJmODJmZTUxNzIzZDliMzZhMzEwZDRjMmI5OTY3ZTJiOTNhMw.field.aXNfc2VjcmV0.display_name": {
+          "source": "Is secret",
+          "message": "시크릿 여부"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1J2Y2c6R2xvYmFsSGVhZGVyVmFsdWUjMDMzYWRmNDVjMDI0NGFlZmE5OTIxYzA2NjliZTJmODJmZTUxNzIzZDliMzZhMzEwZDRjMmI5OTY3ZTJiOTNhMw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhOcmFXeHM6U2tpbGxBc3NldENvbnRlbnRPbmVPZiM2NjAwYmU5NTc2YzU2Y2QzNmE4MDZjZWMxMjk4NDdhNDJhMTBmMmVhZWFhYzNlMzU3ODcyOTA4MTg5YzE2NzQ2.field.cmF3Q29udGVudA.display_name": {
+          "source": "Raw content",
+          "message": "원시 콘텐츠"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhOcmFXeHM6U2tpbGxBc3NldENvbnRlbnRPbmVPZiNjYzJmYWEwMTM0NTk0ZTZiMGM3Y2Q0MmMwZmIwNDVjY2ZmMDYyZWFhMmIwODMxMzhkYjE5ZDJhYjQyMjNkNDg0.field.dGV4dENvbnRlbnQ.display_name": {
+          "source": "Text content",
+          "message": "텍스트 내용"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhOcmFXeHNMWFpsY25OcGIyNDpTa2lsbEFzc2V0Q29udGVudE9uZU9mIzY2MDBiZTk1NzZjNTZjZDM2YTgwNmNlYzEyOTg0N2E0MmExMGYyZWFlYWFjM2UzNTc4NzI5MDgxODljMTY3NDY.field.cmF3Q29udGVudA.display_name": {
+          "source": "Raw content",
+          "message": "원시 콘텐츠"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhOcmFXeHNMWFpsY25OcGIyNDpTa2lsbEFzc2V0Q29udGVudE9uZU9mI2NjMmZhYTAxMzQ1OTRlNmIwYzdjZDQyYzBmYjA0NWNjZmYwNjJlYWEyYjA4MzEzOGRiMTlkMmFiNDIyM2Q0ODQ.field.dGV4dENvbnRlbnQ.display_name": {
+          "source": "Text content",
+          "message": "텍스트 내용"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
+          "source": "text",
+          "message": "텍스트"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.dHlwZQ.allowed-value.c3RyaW5nOmtleXdvcmQ.display_name": {
+          "source": "keyword",
+          "message": "키워드"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.dHlwZQ.allowed-value.c3RyaW5nOmludA.display_name": {
+          "source": "int",
+          "message": "int"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.dHlwZQ.allowed-value.c3RyaW5nOmxvbmc.display_name": {
+          "source": "long",
+          "message": "long"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.dHlwZQ.allowed-value.c3RyaW5nOmZsb2F0.display_name": {
+          "source": "float",
+          "message": "부동소수점"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2w.display_name": {
+          "source": "bool",
+          "message": "bool"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWVzdGFtcA.display_name": {
+          "source": "timestamp",
+          "message": "타임스탬프"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHRbXQ.display_name": {
+          "source": "text[]",
+          "message": "text[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.dHlwZQ.allowed-value.c3RyaW5nOmtleXdvcmRbXQ.display_name": {
+          "source": "keyword[]",
+          "message": "keyword[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.dHlwZQ.allowed-value.c3RyaW5nOmludFtd.display_name": {
+          "source": "int[]",
+          "message": "int[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.dHlwZQ.allowed-value.c3RyaW5nOmxvbmdbXQ.display_name": {
+          "source": "long[]",
+          "message": "long[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.dHlwZQ.allowed-value.c3RyaW5nOmZsb2F0W10.display_name": {
+          "source": "float[]",
+          "message": "float[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xbXQ.display_name": {
+          "source": "bool[]",
+          "message": "bool[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOlkzSmxZWFJsTFhObFlYSmphQzFwYm1SbGVBOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWVzdGFtcFtd.display_name": {
+          "source": "timestamp[]",
+          "message": "timestamp[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRGaWVsZERlZmluaXRpb24jMzI3YTk2MjFjZWE1ZDg3MzIzYWJjYmRiMTY2MmUxYWVlMTM3ZmNkZjQyZDNkOWI1MmY2ZDViZDUwNzQyNDQwYg.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHQ.display_name": {
+          "source": "text",
+          "message": "텍스트"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRGaWVsZERlZmluaXRpb24jYTdlNjczYTE5ZWNiYmQ4MTRiYjhlMmUyMTZjZmY2MmZkZjMwNTI4ZjI0NmUxMzk3NDA1N2IxYmI1NGJhOTUzZA.field.dHlwZQ.allowed-value.c3RyaW5nOmtleXdvcmQ.display_name": {
+          "source": "keyword",
+          "message": "키워드"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEZpZWxkRGVmaW5pdGlvbiM5YTRhZTllOTM0ZGFjZDE2YmE1ODQ5YmE5YWI0ZGQ5MTIxYmExYjkwZWY1N2MxOTA3YjA1MmFiNGIzOTlkNWY2.field.dHlwZQ.allowed-value.c3RyaW5nOmludA.display_name": {
+          "source": "int",
+          "message": "int"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdGaWVsZERlZmluaXRpb24jZDNmYWYyMmNiYWQwY2ZjYTZhYjhkYjA3Y2ExZWNmZTcxMGQ5N2Y2NThiODE3YmMyOTNjNDIyMGQwYzJkZjEwNg.field.dHlwZQ.allowed-value.c3RyaW5nOmxvbmc.display_name": {
+          "source": "long",
+          "message": "long"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0RmllbGREZWZpbml0aW9uIzE3Y2NmOThhMDZjOTBmNzJhOTZjODdlMTBiMGM2M2E4Zjk2MDFmMmYxYWQ1NmVkYjYwNTQ1ZTNmZmI1ZDhjNDA.field.dHlwZQ.allowed-value.c3RyaW5nOmZsb2F0.display_name": {
+          "source": "float",
+          "message": "부동소수점"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xGaWVsZERlZmluaXRpb24jZTczNThhZDZhYWU4NWE0M2Y1YjRjMjg0ZmVkMDBiOWY1OTEyZGIwZTNjMTcwOWI2ZTNmYjAyMjg4MGRkMjRhZg.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2w.display_name": {
+          "source": "bool",
+          "message": "bool"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEZpZWxkRGVmaW5pdGlvbiNlNmNlNDI5NmUyNDU1MjgyOTNmZmFlZTNjYjAyZTQzMWMzYjgwMTQ3YjQ1ZmM1NWIwYWVlNzQ0NzQ3YmNlYWY3.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWVzdGFtcA.display_name": {
+          "source": "timestamp",
+          "message": "타임스탬프"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkpzb25GaWVsZERlZmluaXRpb24jYmIwODVjY2Q5NTAxMmVmZDU2NmFkOTIxOTkxZGM5ZWVkMGU0YTcyZGMzY2U2MDc0YzU1OTExZTQ0ZmYxZWI0Zg.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkRlbnNlVmVjdG9yRmllbGREZWZpbml0aW9uIzdmOWQxYjM2OGQzMGY4Njk1MzYxYTkzNzQ5MDYyNDVmYzZmMzA5M2IxNjllYjVhZThhOWM1YzRjY2QwNDdkNjk.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRleHRBcnJheUZpZWxkRGVmaW5pdGlvbiM4OTU5N2Q1MmViNDZlNmIzNDMyYTZkMDFjMjU5YTg2YjM2NWRkNjQ4NjdjN2JkMGYwZjljMDNiZGExMmRkODk3.field.dHlwZQ.allowed-value.c3RyaW5nOnRleHRbXQ.display_name": {
+          "source": "text[]",
+          "message": "text[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOktleXdvcmRBcnJheUZpZWxkRGVmaW5pdGlvbiNkMTFjZmI2NzgzZDYzNDg2YTI5OTViZjhiMzJhMDFlMzRmYzZkNDkyZTQ3NGJkZWM5ZTA3MmQyZGRkMWRjYWJh.field.dHlwZQ.allowed-value.c3RyaW5nOmtleXdvcmRbXQ.display_name": {
+          "source": "keyword[]",
+          "message": "keyword[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkludEFycmF5RmllbGREZWZpbml0aW9uIzRiMWVlZTU0OGZhMTFkMGQ2ZjU4Nzg2NTNiOGZkYjE1ZmIzMjBiYjlmMjVkNGM3YWYwOWQ3NmNjMWQzOTdjNzI.field.dHlwZQ.allowed-value.c3RyaW5nOmludFtd.display_name": {
+          "source": "int[]",
+          "message": "int[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkxvbmdBcnJheUZpZWxkRGVmaW5pdGlvbiM0N2NjNjVjZTAxZGU0MDJkODMxMjJiYzI5Y2NkZmJiN2JhNjhkZmFmYWVkMGRmNWY3MjA4NjU4YTYxN2U1NzZi.field.dHlwZQ.allowed-value.c3RyaW5nOmxvbmdbXQ.display_name": {
+          "source": "long[]",
+          "message": "long[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkZsb2F0QXJyYXlGaWVsZERlZmluaXRpb24jMDFmYjNiN2ZlODI5YTVmMTVlZDI4MTRmNGU1NTFhYTBhYTExZGViN2Q5YzY5MGM4OWNmNzk3ZmM5N2EzNmJmZA.field.dHlwZQ.allowed-value.c3RyaW5nOmZsb2F0W10.display_name": {
+          "source": "float[]",
+          "message": "float[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOkJvb2xBcnJheUZpZWxkRGVmaW5pdGlvbiMzYjY3YjFlY2JhOGQ1NTI2NjI3NDgwNzU2YjFkNmY3ZTc5Y2NlNThhNmVmYzhiMzFlMzI1ZDQ4ZmJmNzdjYzEw.field.dHlwZQ.allowed-value.c3RyaW5nOmJvb2xbXQ.display_name": {
+          "source": "bool[]",
+          "message": "bool[]"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.ZGVmYXVsdA.display_name": {
+          "source": "Default",
+          "message": "기본값"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.aW5kZXhlZA.display_name": {
+          "source": "Indexed",
+          "message": "인덱싱됨"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.cmVxdWlyZWQ.display_name": {
+          "source": "Required",
+          "message": "필수"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.c3lzdGVt.display_name": {
+          "source": "System",
+          "message": "시스템"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.TWlzdHJhbEFp.type.YWN0aW9uOmRYQmtZWFJsTFhObFlYSmphQzFwYm1SbGVDMXpZMmhsYldFOlRpbWVzdGFtcEFycmF5RmllbGREZWZpbml0aW9uI2Q2MmU4Y2UxMDhjZjU1NWI3YzRhYWY1ZmQ3Mjg4MmRlNDU3YjVhMTljYWYwMzk4NDE3NzMxMTQwNmNlNjY2YWM.field.dHlwZQ.allowed-value.c3RyaW5nOnRpbWVzdGFtcFtd.display_name": {
+          "source": "timestamp[]",
+          "message": "timestamp[]"
         }
       }
     }

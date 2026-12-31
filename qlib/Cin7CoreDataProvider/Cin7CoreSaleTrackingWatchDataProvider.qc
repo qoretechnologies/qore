@@ -26,12 +26,12 @@
 public namespace Cin7CoreDataProvider {
 
 #! Watch provider for sale tracking changes
-public class Cin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreWatchDataProviderBase {
+public class Cin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreSaleWatchDataProviderBase {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_SALE_TRACKING_CHANGED,
-            "desc": "Triggers when sale tracking/shipment information changes",
+            "desc": "Triggers when a shipment of a sale gets a tracking number, or another one",
             "type": "Cin7CoreSaleTrackingWatchDataProvider",
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions,
@@ -40,16 +40,16 @@ public class Cin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreWatchDataPro
 
     #! Creates the object with a REST client
     constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(rest, options) {
+            : Cin7CoreSaleWatchDataProviderBase(rest, options) {
     }
 
     #! Creates the object with a connection
     constructor(Cin7CoreRestClient::Cin7CoreRestConnection conn, *hash<auto> options)
-            : Cin7CoreWatchDataProviderBase(conn, options) {
+            : Cin7CoreSaleWatchDataProviderBase(conn, options) {
     }
 
     #! Creates the object with options
-    constructor(*hash<auto> options) : Cin7CoreWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : Cin7CoreSaleWatchDataProviderBase(options) {
     }
 
     #! Returns the provider name
@@ -59,25 +59,47 @@ public class Cin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreWatchDataPro
 
     #! Returns the provider description
     *string getDesc() {
-        return "Triggers when sale tracking/shipment information changes";
+        return "Triggers when a shipment of a sale gets a tracking number, or another one";
     }
 
-    #! Poll for tracking changes
-    list<hash<auto>> pollOnceImpl() {
-        hash<auto> params = {
-            "ModifiedSince": since,
-            "Page": 1,
-            "Limit": MaxPageSize,
-        };
-
-        @debug(log(LoggerLevel::DEBUG, "pollOnce: polling for tracking changes since %y", since));
-        hash<auto> response = doGet("/SaleFulfilment", params);
-        return response.FulfilmentList ?? ();
+    #! Returns the values of a sale in the list that change with its tracking numbers
+    private *list<auto> getPartValues(hash<auto> sale) {
+        *string numbers = sale.CombinedTrackingNumbers;
+        if (!numbers.val()) {
+            return;
+        }
+        # the field has 256 characters: if it is full, it does not show each change
+        return (numbers, numbers.size() < 256 ? NOTHING : sale.Updated);
     }
 
-    #! Get the unique ID from a fulfilment record
-    string getRecordId(hash<auto> record) {
-        return record.TaskID ?? record.ID ?? "";
+    #! Reads the shipments of a sale that have a tracking number
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        *list<auto> fulfilments = doGet("/sale/fulfilment", {"SaleID": sale.SaleID}).Fulfilments;
+        list<hash<auto>> rv = ();
+        foreach hash<auto> fulfilment in (fulfilments) {
+            foreach hash<auto> shipment in (fulfilment.Ship.Lines) {
+                if (!shipment.TrackingNumber.val()) {
+                    continue;
+                }
+                rv += {
+                    # another number is a change to report
+                    "id": getRecordDigest({
+                        "shipment": shipment.ID ?? fulfilment.TaskID,
+                        "number": shipment.TrackingNumber,
+                    }).substr(0, 16),
+                    "time": getEndOfDay(shipment.ShipmentDate),
+                    "record": getFulfilment(fulfilment, sale.SaleID, sale.OrderNumber, shipment),
+                };
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the shipments that stay known
+    /** Only those that the sale has now: a tracking number that is replaced and then comes back is a change again
+    */
+    private list<string> getRemembered(list<string> done, list<string> current) {
+        return select done, inlist($1, current);
     }
 
     #! Get the event name
@@ -101,16 +123,19 @@ public class Cin7CoreSaleTrackingWatchDataProvider inherits Cin7CoreWatchDataPro
             "TaskID": "12345678-1234-1234-1234-123456789012",
             "SaleID": "abcdef12-3456-7890-abcd-ef1234567890",
             "SaleOrderNumber": "SO-00001",
-            "Status": "SHIP",
+            "Status": "FULFILLED",
             "Location": "Main Warehouse",
+            "Lines": (
+                {
+                    "ProductID": "0a1b2c3d-4e5f-6789-0abc-def123456789",
+                    "SKU": "WIDGET-001",
+                    "Name": "Standard Widget",
+                    "Quantity": 50.0,
+                },
+            ),
             "Carrier": "FedEx",
             "TrackingNumber": "794644790196",
-            "ShipDate": "2026-01-16",
-            "PackedBy": "John Smith",
-            "PackedDate": "2026-01-15",
-            "Customer": "Acme Corporation",
-            "ShipToAddress": "123 Main St, New York, NY 10001",
-            "LastModifiedOn": "2026-01-16T08:30:00Z",
+            "ShippedDate": "2026-01-16T00:00:00",
         };
     }
 }

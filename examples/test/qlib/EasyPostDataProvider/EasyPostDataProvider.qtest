@@ -76,6 +76,27 @@ class RateLimitedHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose requests raise an error
+class StoppedEasyPostRestClient inherits EasyPostRestClient::EasyPostRestClientIo {
+    public {
+        #! the number of requests
+        int count = 0;
+    }
+
+    private {
+        string err;
+    }
+
+    constructor(string err) : EasyPostRestClientIo({"apikey": "EZTKtest", "url": "http://127.0.0.1:1/v2"}) {
+        self.err = err;
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, auto body, *hash<auto> hdr) {
+        ++count;
+        throw err, "invented";
+    }
+}
+
 #! Answers requests to the EasyPost API, the first ones of them with 429 Too Many Requests
 class RateLimitingHandler inherits AbstractHttpRequestHandler {
     public {
@@ -171,10 +192,15 @@ class RecordingEasyPostTrackerCreatedEventDataProvider
 
     #! Delivers a webhook request, as the webhook endpoint would
     deliver(string body) {
-        webhook_secret = "test-secret";
+        string secret = "test-secret";
         handleWebhookEvent({"body": body, "hdr": {
-            SignatureHeader: SignaturePrefix + WebhookSignature::sign(webhook_secret, body),
-        }});
+            SignatureHeader: SignaturePrefix + WebhookSignature::sign(secret, body),
+        }}, secret);
+    }
+
+    #! Delivers a request as it is
+    deliverRaw(auto request, string secret) {
+        handleWebhookEvent(request, secret);
     }
 
     notifyObservers(string event_id, hash<auto> data) {
@@ -211,6 +237,7 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         addTestCase("watch event example data test", \watchEventExampleDataTest());
         addTestCase("sync client rate limit test", \syncClientRateLimitTest());
         addTestCase("rate-limited retry test", \rateLimitedRetryTest());
+        addTestCase("a request that is stopped", \stoppedRequestTest());
 
         addTestCase("create an address with verification", \createVerifiedAddressTest());
         addTestCase("PATCH request with extra members", \patchWrappedTest());
@@ -222,6 +249,7 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         addTestCase("integration: verify-address", \integrationVerifyAddress());
         addTestCase("integration: create-tracker", \integrationCreateTracker());
         addTestCase("webhook deliveries have a nesting limit", \webhookDepthTest());
+        addTestCase("the signature of a delivery", \webhookSignatureTest());
         addTestCase("integration: get-tracker (round-trip)", \integrationGetTracker());
         addTestCase("integration: list-trackers", \integrationListTrackers());
         addTestCase("integration: list-shipments", \integrationListShipments());
@@ -540,6 +568,20 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         assertEq("Basic " + make_base64_string("EZTKtest:"), handler.authorization, "the API key authenticates the request");
     }
 
+    #! What stops the calling code is no error of the API
+    stoppedRequestTest() {
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+                "SANDBOX-MEMORY-LIMIT")) {
+            StoppedEasyPostRestClient rest(err);
+            RecordingEasyPostAddressesDataProvider addresses(rest);
+            assertThrows(err, "invented", \addresses.doGet(), ("addresses",));
+            assertEq(1, rest.count);
+        }
+        StoppedEasyPostRestClient rest("SOME-ERROR");
+        RecordingEasyPostAddressesDataProvider addresses(rest);
+        assertThrows("EASYPOST-API-ERROR", "invented", \addresses.doGet(), ("addresses",));
+    }
+
     #! A rate-limited request is retried after the time given by the server, at most 60 seconds, or 5 seconds
     /** The providers record their waits instead of waiting, so the test does not wait for the rate limit
     */
@@ -621,6 +663,51 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
                 strmul("]", levels - 1)));
             assertEq(levels == 224 ? 1 : 0, events.notified.size(), sprintf("%d levels", levels));
         }
+    }
+
+    #! Only a delivery with one right signature of its bytes is reported
+    webhookSignatureTest() {
+        EasyPostRestClient::EasyPostRestClientIo rest({"url": "http://127.0.0.1:1", "apikey": "test"});
+        RecordingEasyPostTrackerCreatedEventDataProvider events(rest);
+        string body = "{\"id\": \"evt_1\", \"description\": \"tracker.created\"}";
+        string secret = "test-secret";
+        string signature = WebhookSignature::sign(secret, body);
+        string full = "hmac-sha256-hex=" + signature;
+        foreach hash<auto> row in (
+            {"label": "right", "hdr": {"X-Hmac-Signature": full}, "ok": True},
+            {"label": "other spelling", "hdr": {"x-hmac-signature": full}, "ok": True},
+            {"label": "without the prefix", "hdr": {"X-Hmac-Signature": signature}, "ok": True},
+            {"label": "none", "hdr": {}},
+            {"label": "empty", "hdr": {"X-Hmac-Signature": ""}},
+            {"label": "prefix alone", "hdr": {"X-Hmac-Signature": "hmac-sha256-hex="}},
+            {"label": "other secret", "hdr": {"X-Hmac-Signature":
+                "hmac-sha256-hex=" + WebhookSignature::sign("other", body)}},
+            {"label": "other prefix", "hdr": {"X-Hmac-Signature": "hmac-md5-hex=" + signature}},
+            {"label": "two headers", "hdr": {"X-Hmac-Signature": full, "x-hmac-signature": full}},
+            {"label": "other bytes", "hdr": {"X-Hmac-Signature": full}, "body": body + " "},
+            {"label": "parsed body", "hdr": {"X-Hmac-Signature": full}, "body": parse_json(body)},
+        ) {
+            events.notified = ();
+            events.deliverRaw({"hdr": row.hdr, "body": row.body ?? body}, secret);
+            assertEq(row.ok ? 1 : 0, events.notified.size(), row.label);
+        }
+        # events of other types, and a delivery that has none; EasyPost sends all of them to each webhook
+        events.notified = ();
+        foreach string other in (("{\"id\": \"evt_1\", \"description\": \"tracker.updated\"}",
+            "{\"id\": \"evt_1\", \"description\": true}", "{\"id\": \"evt_1\"}")) {
+            events.deliverRaw({"hdr": {"X-Hmac-Signature": WebhookSignature::sign(secret, other)}, "body": other},
+                secret);
+        }
+        assertEq((), events.notified);
+
+        # an infrastructure that gives the body alone
+        events.notified = ();
+        events.deliverRaw(parse_json(body), secret);
+        events.deliverRaw(body, secret);
+        events.deliverRaw(NOTHING, secret);
+        # no secret, so any signature would be made with an empty one
+        events.deliverRaw({"hdr": {"X-Hmac-Signature": full}, "body": body}, "");
+        assertEq((), events.notified);
     }
 
     #! The request has the address, a hash, and the list of verifications beside it (qore#10172)

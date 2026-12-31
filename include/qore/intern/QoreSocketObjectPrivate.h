@@ -32,6 +32,7 @@
 #ifndef _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 #define _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 
+#include <optional>
 #include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
@@ -45,6 +46,13 @@ class SocketPollOperationBase;
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
+class Http2Session;
+
+//! Returns the HTTP/2 session of the socket, or nullptr if it has none
+DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const QoreSocketObject* s);
+
+//! Wakes the asynchronous I/O controller for the socket; does nothing on an asynchronous I/O thread
+DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
@@ -198,6 +206,23 @@ public:
 
     DLLLOCAL QoreStringNode* getAlpnProtocolForAsyncPoll() const;
 
+    //! Returns true if ALPN protocols are set on the socket
+    DLLLOCAL bool hasAlpnProtocolsForAsyncPoll() const;
+
+    //! The result of checkServerKeyPairForAsyncPoll()
+    enum class ServerKeyPair {
+        Usable,     //!< there are a certificate and a private key that belong together
+        Missing,    //!< there is no certificate or no private key
+        Mismatch,   //!< the private key is not that of the certificate
+    };
+
+    //! Checks the certificate and the private key of a server's TLS handshake
+    /** @param c the certificate; if nullptr, that of the socket is checked
+        @param p the private key; if nullptr, that of the socket is checked
+    */
+    DLLLOCAL ServerKeyPair checkServerKeyPairForAsyncPoll(const QoreSSLCertificate* c,
+        const QoreSSLPrivateKey* p) const;
+
     DLLLOCAL bool isHttp2(ExceptionSink* xsink) const;
 
     //! Internal HTTP/2 client helper: enqueue request without waking the controller.
@@ -299,7 +324,7 @@ public:
     DLLLOCAL QoreHashNode* continuePollOnIoThread(SocketPollOperationBase* polled_op,
             bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
-    DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
+    DLLLOCAL int flushHttp2PendingDataOnClose(ExceptionSink* xsink);
     //! Submits a lightweight flush operation on the current I/O thread when HTTP/2 output remains after a step
     //! completes a request (qore#9967)
     DLLLOCAL void submitHttp2SessionFlushOnIoThread(int initial_events,
@@ -566,12 +591,13 @@ public:
 
         @param mode the verification mode, or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide mode; if nullptr,
         the socket keeps the one that it has
-        @param accept_all if true, all peer certificates are accepted
+        @param accept_all if true, all peer certificates are accepted; without a value, the socket keeps its setting
         @param xsink if the settings cannot be made, the exception is added here: the connection must not go on then
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int setSslVerificationForAsyncPoll(const int* mode, bool accept_all, ExceptionSink* xsink);
+    DLLLOCAL int setSslVerificationForAsyncPoll(const int* mode, std::optional<bool> accept_all,
+        ExceptionSink* xsink);
 
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 

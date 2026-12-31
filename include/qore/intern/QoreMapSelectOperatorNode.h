@@ -206,7 +206,8 @@ protected:
     ExceptionSink* xsink;
 
 public:
-    DLLLOCAL QoreFunctionalMapSelectListOperator(const QoreMapSelectOperatorNode* m, QoreListNode* l, ExceptionSink* xs) : ConstListIterator(l), map(m), xsink(xs) {
+    DLLLOCAL QoreFunctionalMapSelectListOperator(const QoreMapSelectOperatorNode* m, QoreListNode* l,
+            ExceptionSink* xs) : ConstListIterator(qore_weak_loop_list(l, xs)), map(m), xsink(xs) {
     }
 
     DLLLOCAL virtual ~QoreFunctionalMapSelectListOperator() {

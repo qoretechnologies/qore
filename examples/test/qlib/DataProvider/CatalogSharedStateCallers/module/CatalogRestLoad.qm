@@ -1,0 +1,30 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CatalogRestLoad.qm registers a REST application in its initialization, for the tests
+
+/*  CatalogRestLoad.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%requires DataProvider
+
+module CatalogRestLoad {
+    version = "1.0";
+    desc = "registers a REST application in its initialization, for tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": "CatalogRestApp",
+            "display_name": "Catalog REST App",
+            "short_desc": "an invented application",
+            "desc": "an invented application",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": "invented-rest",
+            "logo": "<svg/>",
+            "logo_file_name": "invented.svg",
+            "logo_mime_type": "image/svg+xml",
+        });
+    };
+}

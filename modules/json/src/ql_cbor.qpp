@@ -1356,11 +1356,11 @@ private:
         if (checkInterrupt() || !checkNode() || !checkBytes(value.size(), true)) {
             return abort(ec);
         }
-        BinaryNode* b = new BinaryNode();
+        SimpleRefHolder<BinaryNode> b(new BinaryNode());
         if (value.size()) {
             b->append(value.data(), value.size());
         }
-        return addValue(b, ec);
+        return addValue(b.release(), ec);
     }
 
     bool visit_uint64(uint64_t value,

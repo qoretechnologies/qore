@@ -927,6 +927,18 @@
           "source": "Starting document offset (default `0`). Needs to be non-negative and defaults to `0`.\n\nBy default, you cannot page through more than 10,000 hits using the from and size parameters. To page through more hits, use the `search_after` parameter",
           "message": "開始ドキュメントオフセット（デフォルトは `0`）。負以外の値である必要があり、デフォルトは `0` です。\n\nデフォルトでは、from および size パラメーターを使用して 10,000 件を超えるヒットをページングすることはできません。より多くのヒットをページングするには、`search_after` パラメーターを使用します"
         },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.display_name": {
+          "source": "Highlight",
+          "message": "ハイライト"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.short_desc": {
+          "source": "Highlight matching snippets",
+          "message": "一致するスニペットをハイライト"
+        },
+        "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aGlnaGxpZ2h0.desc": {
+          "source": "Retrieves highlighted snippets from one or more fields in the search results.\n\nCommon properties of the `highlight` object:\n- `fields`: (Required, object) Maps field names (wildcards supported) to per-field highlighter configuration objects (use `{}` for defaults)\n- `pre_tags`: (Optional, list of strings) Opening tags used to wrap highlighted text (default `[\"<em>\"]`)\n- `post_tags`: (Optional, list of strings) Closing tags used to wrap highlighted text (default `[\"</em>\"]`)\n- `fragment_size`: (Optional, integer) Size of each highlighted fragment in characters (default `100`)\n- `number_of_fragments`: (Optional, integer) Maximum number of fragments to return per field (default `5`; `0` returns the entire field)\n- `type`: (Optional, string) Highlighter type: `unified` (default), `plain`, or `fvh`\n- `order`: (Optional, string) Set to `score` to sort highlighted fragments by score\n- `encoder`: (Optional, string) Encoding for highlighted text: `default` or `html`\n- `require_field_match`: (Optional, boolean) If `true` (default), highlights only fields that matched the query\n- `highlight_query`: (Optional, object) Custom query to use for highlighting instead of the search query",
+          "message": "検索結果の1つ以上のフィールドからハイライトされたスニペットを取得します。\n\n`highlight` オブジェクトの主なプロパティ:\n- `fields`: (必須、オブジェクト) フィールド名 (ワイルドカード対応) をフィールドごとのハイライター設定オブジェクトにマップします (デフォルトは `{}`)\n- `pre_tags`: (任意、文字列のリスト) ハイライトされたテキストを囲む開始タグ (デフォルト `[\"<em>\"]`)\n- `post_tags`: (任意、文字列のリスト) ハイライトされたテキストを囲む終了タグ (デフォルト `[\"</em>\"]`)\n- `fragment_size`: (任意、整数) 各ハイライトフラグメントの文字数 (デフォルト `100`)\n- `number_of_fragments`: (任意、整数) フィールドごとに返すフラグメントの最大数 (デフォルト `5`、`0` はフィールド全体を返します)\n- `type`: (任意、文字列) ハイライターの種類: `unified` (デフォルト)、`plain`、または `fvh`\n- `order`: (任意、文字列) `score` に設定するとハイライトされたフラグメントをスコア順に並べ替えます\n- `encoder`: (任意、文字列) ハイライトされたテキストのエンコーディング: `default` または `html`\n- `require_field_match`: (任意、真偽値) `true` (デフォルト) の場合、クエリに一致したフィールドのみをハイライトします\n- `highlight_query`: (任意、オブジェクト) 検索クエリの代わりにハイライトに使用するカスタムクエリ"
+        },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
           "source": "Indices boost",
           "message": "インデックスのブースト"

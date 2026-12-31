@@ -150,6 +150,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreRetryableOnce.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreIRToLLVM.h"
@@ -4482,7 +4483,7 @@ struct ForkHoldTest {
     std::mutex m;
     std::condition_variable cv;
     const char* target = nullptr;
-    const std::mutex* target_lock = nullptr;
+    const void* target_lock = nullptr;
     bool held = false;
     bool release = false;
     bool hook_saw_held = false;
@@ -4507,7 +4508,7 @@ void fork_hold_hook(const char* name) {
 }
 
 //! called by qore_fork_acquire_mutex() when try_lock() finds the target mutex contended in prepare()
-void fork_contended_hook(const std::mutex* m) noexcept {
+void fork_contended_hook(const void* m) noexcept {
     ForkHoldTest* t = fork_hold_test.load();
     if (t && t->target_lock == m) {
         std::lock_guard<std::mutex> lg(t->m);
@@ -4609,7 +4610,7 @@ int QoreUtForkPipe::waitChild(pid_t pid) {
 */
 static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
     static const char* names[] = {
-        "signal_manager", "async_io_singleton", "aot_module_state", "plugin_registry", "time_zones",
+        "signal_manager", "async_io_singleton", "poll_op_stripes", "aot_module_state", "plugin_registry", "time_zones",
         "thread_counters", "exit_admission", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper",
         "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
@@ -42442,6 +42443,277 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     return rv.release();
 }
 
+//! Debug-only: creates a child process with fork() while another thread runs an action that is run once
+/** The other thread is inside the action of a QoreRetryableOnce (\a what is \c "once") or holds a QoreForkSafeMutex
+    (\c "mutex") when fork() is called; it does not exist in the child, which then runs the action, or takes the lock,
+    itself in two threads at the same time.  A child of the child, created in the same way, does so too.  A child that
+    waits is ended by SIGALRM after 30 seconds.
+
+    @return a hash: \c status: the exit status of the child: 0 if everything ran, 1: the action did not run exactly
+    once in the child, 2: the same in the child of the child, -1: the child was ended by a signal; \c runs: the
+    number of times that the action ran in this process, which is 1
+
+    @throw DBG-FORK-ERROR unknown value of \a what, or fork() failed
+*/
+static QoreValue f_dbg_fork_while_once_running(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringNodeValueHelper what(get_param_value(params, 0));
+    const bool once = !strcmp(what->c_str(), "once");
+    if (!once && strcmp(what->c_str(), "mutex")) {
+        xsink->raiseException("DBG-FORK-ERROR", "unknown kind of action '%s'", what->c_str());
+        return QoreValue();
+    }
+    // the state of the action
+    struct OnceState {
+        QoreRetryableOnce flag;
+        QoreForkSafeMutex lock;
+        //! stands for the result of the action when it is protected by the lock
+        bool made = false;
+        std::atomic<int> runs{0};
+    };
+    // runs the action, or takes the lock and makes the result if there is none; the hook is called inside
+    auto run = [once](OnceState& s, const std::function<void()>& hook) {
+        if (once) {
+            s.flag.call([&]() {
+                hook();
+                ++s.runs;
+                return true;
+            });
+            return;
+        }
+        std::lock_guard<QoreForkSafeMutex> lg(s.lock);
+        if (!s.made) {
+            hook();
+            ++s.runs;
+            s.made = true;
+        }
+    };
+    // a thread that stays inside the action until it is released
+    struct Holder {
+        std::mutex m;
+        std::condition_variable cv;
+        bool inside = false;
+        bool release = false;
+        std::thread t;
+
+        void start(const std::function<void(const std::function<void()>&)>& f) {
+            t = std::thread([this, f]() {
+                f([this]() {
+                    std::unique_lock<std::mutex> ul(m);
+                    inside = true;
+                    cv.notify_all();
+                    cv.wait(ul, [this]() { return release; });
+                });
+            });
+            std::unique_lock<std::mutex> ul(m);
+            cv.wait(ul, [this]() { return inside; });
+        }
+
+        void end() {
+            {
+                std::lock_guard<std::mutex> lg(m);
+                release = true;
+                cv.notify_all();
+            }
+            t.join();
+        }
+    };
+    // runs the action in two threads of a child
+    auto run_twice = [&run](OnceState& s) {
+        std::thread t([&run, &s]() { run(s, []() {}); });
+        run(s, []() {});
+        t.join();
+        return s.runs == 1;
+    };
+
+    OnceState first;
+    // for the child of the child: the thread that is inside belongs to the child
+    OnceState second;
+    Holder h;
+    h.start([&run, &first](const std::function<void()>& hook) { run(first, hook); });
+    pid_t pid = fork();
+    if (!pid) {
+        signal(SIGALRM, SIG_DFL);
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        alarm(30);
+        if (!run_twice(first)) {
+            _exit(1);
+        }
+        // not destroyed: the child ends without joining the thread
+        Holder* ch = new Holder;
+        ch->start([&run, &second](const std::function<void()>& hook) { run(second, hook); });
+        pid_t cpid = fork();
+        if (!cpid) {
+            alarm(30);
+            _exit(run_twice(second) && first.runs == 1 ? 0 : 1);
+        }
+        _exit(cpid < 0 || ut_wait_child(cpid) ? 2 : 0);
+    }
+    int fork_errno = errno;
+    h.end();
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    int status = ut_wait_child(pid);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("status", status, xsink);
+    rv->setKeyValue("runs", first.runs.load(), xsink);
+    return rv.release();
+}
+
+namespace {
+//! holds the thread that reaches a point where a result is made once, until fork() waits for it or has returned
+struct PrepareHold {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the point armed; read without the lock by the threads that pass a point
+    std::atomic<bool> armed{false};
+    std::string point;
+    //! true while a thread is held
+    bool held = false;
+    bool release = false;
+    //! true if fork() waited for the thread
+    bool contended = false;
+    //! true while the prepare handler with the name of the point runs; only used by the forking thread
+    bool at_handler = false;
+
+    void end() {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+};
+QoreNeverDestroyed<PrepareHold> prepare_hold_storage;
+PrepareHold& prepare_hold = prepare_hold_storage.value;
+
+void prepare_hold_fork_hook(const char* name) {
+    prepare_hold.at_handler = prepare_hold.point == name;
+}
+
+void prepare_hold_contended_hook(const void* m) noexcept {
+    if (prepare_hold.at_handler) {
+        {
+            std::lock_guard<std::mutex> lg(prepare_hold.m);
+            prepare_hold.contended = true;
+        }
+        prepare_hold.end();
+    }
+}
+}
+
+void qore_dbg_prepare_point(const char* point) {
+    if (!prepare_hold.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> ul(prepare_hold.m);
+    if (!prepare_hold.armed.load(std::memory_order_relaxed) || prepare_hold.point != point) {
+        return;
+    }
+    prepare_hold.armed.store(false, std::memory_order_relaxed);
+    prepare_hold.held = true;
+    prepare_hold.cv.notify_all();
+    prepare_hold.cv.wait(ul, []() { return prepare_hold.release; });
+    prepare_hold.held = false;
+    prepare_hold.cv.notify_all();
+}
+
+//! Debug-only: returns the number of times that this process made the names resolved for the contexts of an AOT module
+//! new, as a thread that does not exist in it was changing them at a fork() (qore#9941)
+static QoreValue f_dbg_aot_resolutions_renewed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_resolutions_renewed.load());
+}
+
+//! Debug-only: the next thread that reaches the point given is held there until dbg_fork_while_prepare_held() forks
+/** The points are places where a thread is making a result that is made once: \c "ir_analysis": the analysis of an IR
+    function for the interpreter, \c "ir_published": the IR of a function is stored, its flags and its tier are not,
+    \c "aot_context": the slots of a function of an AOT module are being resolved.
+
+    @throw DBG-FORK-ERROR another point is armed or a thread is held
+*/
+static QoreValue f_dbg_prepare_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper point(get_param_value(params, 0));
+    std::lock_guard<std::mutex> lg(prepare_hold.m);
+    if (prepare_hold.armed.load(std::memory_order_relaxed) || prepare_hold.held) {
+        xsink->raiseException("DBG-FORK-ERROR", "a hold of a preparation is in use already");
+        return QoreValue();
+    }
+    prepare_hold.point = point->c_str();
+    prepare_hold.release = false;
+    prepare_hold.contended = false;
+    prepare_hold.armed.store(true, std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: creates a child process with fork() while another thread is held at the point of dbg_prepare_hold()
+/** The thread goes on when fork() waits for it (the prepare handler with the name of the point finds its lock taken),
+    or when fork() has returned.  The child runs the code given and exits with the value it returns (99 if it raised an
+    exception); a child that waits is ended by SIGALRM after 30 seconds.
+
+    @return a hash: \c status: the exit status of the child (-1 if it was ended by a signal), \c waited: True if fork()
+    waited for the thread
+
+    @throw DBG-FORK-ERROR no thread reached the point within 60 seconds (the hold is then disarmed), or fork() failed
+*/
+static QoreValue f_dbg_fork_while_prepare_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* child_code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    {
+        std::unique_lock<std::mutex> ul(prepare_hold.m);
+        if (!prepare_hold.cv.wait_for(ul, std::chrono::seconds(60), []() { return prepare_hold.held; })) {
+            prepare_hold.armed.store(false, std::memory_order_relaxed);
+            xsink->raiseException("DBG-FORK-ERROR", "no thread reached the point '%s'", prepare_hold.point.c_str());
+            return QoreValue();
+        }
+    }
+    prepare_hold.at_handler = false;
+    qore_fork_prepare_hook = prepare_hold_fork_hook;
+    qore_fork_contended_hook = prepare_hold_contended_hook;
+    pid_t pid = fork();
+    if (!pid) {
+        // the thread held does not exist here: the child can hold one of its own
+        qore_fork_contended_hook = nullptr;
+        qore_fork_prepare_hook = nullptr;
+        new (&prepare_hold) PrepareHold;
+        signal(SIGALRM, SIG_DFL);
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        alarm(30);
+        ExceptionSink child_xsink;
+        int status;
+        {
+            ValueHolder rv(child_code->invoke(nullptr, &child_xsink), &child_xsink);
+            status = child_xsink ? 99 : static_cast<int>(rv->getAsBigInt());
+        }
+        // shown, so that a test that fails says why
+        child_xsink.handleExceptions();
+        _exit(status);
+    }
+    int fork_errno = errno;
+    qore_fork_contended_hook = nullptr;
+    qore_fork_prepare_hook = nullptr;
+    prepare_hold.end();
+    bool contended;
+    {
+        std::unique_lock<std::mutex> ul(prepare_hold.m);
+        prepare_hold.cv.wait(ul, []() { return !prepare_hold.held; });
+        contended = prepare_hold.contended;
+    }
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    int status = ut_wait_child(pid);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("status", status, xsink);
+    rv->setKeyValue("waited", contended, xsink);
+    return rv.release();
+}
+
 //! Debug-only: holds QoreProgramDestroyedGate's mutex in another thread while fork() runs (qore#10067)
 /** Runs \a child_code in the child if the lock is not inherited held (otherwise exits with 98). */
 static QoreValue f_dbg_fork_while_program_destroyed_gate_held(const QoreListNode* params, RuntimeConfig& rc,
@@ -62709,6 +62981,8 @@ namespace {
 struct DbgHttpHold {
     Counter* reached = nullptr;
     Counter* release = nullptr;
+    //! optional Counter decremented after the held thread leaves release->waitForZero() (or if disarmed unreached)
+    Counter* left = nullptr;
     //! the object for which the point is armed (compared only, not referenced), or nullptr for any
     const void* target = nullptr;
 };
@@ -62780,6 +63054,10 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     h.release->waitForZero(&xsink, 60000);
     h.reached->deref(&xsink);
     h.release->deref(&xsink);
+    if (h.left) {
+        h.left->dec(&xsink);
+        h.left->deref(&xsink);
+    }
     xsink.clear();
     return true;
 }
@@ -63074,18 +63352,22 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
 
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
-    @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
+    @param target if given, only a thread that reaches the point for this object is held: the poll operation (or
+    persistent HTTPClient, for \c "continue-poll" and \c "operation-closed") of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
     \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
     \c "h1-cancel-in-flight", \c "h1-stream-released", \c "h1-body-end-queued",
-    \c "h3-end-unclaimed", \c "h3-session-ended", \c "h2-write-pass" and \c "client-first-write" points, the HTTP/3
+    \c "h3-end-unclaimed", \c "h3-session-ended", \c "h2-write-pass" and \c "client-first-write" points, the persistent
+    HTTPClient of the \c "connection-closed" point, the HTTP/3
     client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
+    @param left if given, decremented after the held thread leaves its wait on \a release and releases its reference
+    to \a release (or when dbg_http_hold_clear() disarms the point before any thread reaches it)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
     (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed",
@@ -63335,6 +63617,50 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             "Counter must be 0", name->c_str());
         return QoreValue();
     }
+    ReferenceHolder<Counter> left(xsink);
+    QoreValue left_v = get_param_value(params, 4);
+    if (!left_v.isNothing()) {
+        left = get_counter_arg(params, 4, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    // resolve HTTPClient targets before taking dbg_http_hold_m (dbgPinned*Key takes the client's lock)
+    const void* target_key = nullptr;
+    QoreValue target = get_param_value(params, 3);
+    if (target.getType() == NT_OBJECT) {
+        QoreObject* target_obj = const_cast<QoreObject*>(target.get<const QoreObject>());
+        target_key = static_cast<const void*>(target_obj);
+        if ((point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)
+                || point == static_cast<int>(QoreDbgHttpHoldPoint::OperationClosed))
+                && target_obj->getClass()->getClass(CID_HTTPCLIENT)) {
+            PrivateDataRefHolder<QoreHttpClientObject> hc(target_obj, CID_HTTPCLIENT, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            target_key = hc ? qore_http_client_object_ops(*hc).dbgPinnedPollOpKey() : nullptr;
+            if (!target_key) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the HTTPClient target of point '%s' "
+                    "has no pinned connection poll operation", name->c_str());
+                return QoreValue();
+            }
+        } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)) {
+            const void* conn_key = nullptr;
+            if (target_obj->getClass()->getClass(CID_HTTPCLIENT)) {
+                PrivateDataRefHolder<QoreHttpClientObject> hc(target_obj, CID_HTTPCLIENT, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                conn_key = hc ? qore_http_client_object_ops(*hc).dbgPinnedConnectionKey() : nullptr;
+            }
+            if (!conn_key) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be a "
+                    "persistent HTTPClient with a pinned connection", name->c_str());
+                return QoreValue();
+            }
+            target_key = conn_key;
+        }
+    }
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
     DbgHttpHold& h = dbg_http_holds[point];
     if (h.reached) {
@@ -63344,8 +63670,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     h.reached = reached.release();
     h.release = release.release();
-    QoreValue target = get_param_value(params, 3);
-    h.target = target.getType() == NT_OBJECT ? static_cast<const void*>(target.get<const QoreObject>()) : nullptr;
+    h.target = target_key;
     if (h.target && point == static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered)) {
         // the action that reaches the point knows the Channel's private data, not its object; compared only
         ReferenceHolder<QoreChannel> ch(static_cast<QoreChannel*>(const_cast<QoreObject*>(
@@ -63404,6 +63729,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         }
         h.target = sock_key;
     }
+    h.left = left.release();
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall)) {
@@ -63631,24 +63957,36 @@ static QoreValue f_dbg_http1_set_recv_hold_min_bytes(const QoreListNode* params,
 }
 
 static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> l(dbg_http_hold_m);
-    for (DbgHttpHold& h : dbg_http_holds) {
-        if (h.reached) {
-            h.reached->deref(xsink);
-            h.release->deref(xsink);
-            h = DbgHttpHold();
+    std::vector<DbgHttpHold> cleared;
+    {
+        std::lock_guard<std::mutex> l(dbg_http_hold_m);
+        for (DbgHttpHold& h : dbg_http_holds) {
+            if (h.reached) {
+                cleared.push_back(h);
+                h = DbgHttpHold();
+            }
+        }
+        qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
+        qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
+    }
+    for (DbgHttpHold& h : cleared) {
+        h.reached->deref(xsink);
+        h.release->deref(xsink);
+        if (h.left) {
+            ExceptionSink lxsink;
+            h.left->dec(&lxsink);
+            lxsink.clear();
+            h.left->deref(xsink);
         }
     }
-    qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
-    qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
     return QoreValue();
 }
 
@@ -63706,15 +64044,28 @@ static QoreValue f_dbg_run_h3_connection_teardown_read_test(const QoreListNode* 
     reached->ref();
     release->ref();
     {
-        std::lock_guard<std::mutex> l(dbg_http_hold_m);
-        DbgHttpHold& h = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::TeardownRead)];
-        if (h.reached) {
-            h.reached->deref(xsink);
-            h.release->deref(xsink);
+        DbgHttpHold prev;
+        {
+            std::lock_guard<std::mutex> l(dbg_http_hold_m);
+            DbgHttpHold& h = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::TeardownRead)];
+            if (h.reached) {
+                prev = h;
+            }
+            h = DbgHttpHold();
+            h.reached = reached;
+            h.release = release;
+            h.target = base;
         }
-        h.reached = reached;
-        h.release = release;
-        h.target = base;
+        if (prev.reached) {
+            prev.reached->deref(xsink);
+            prev.release->deref(xsink);
+            if (prev.left) {
+                ExceptionSink lxsink;
+                prev.left->dec(&lxsink);
+                lxsink.clear();
+                prev.left->deref(xsink);
+            }
+        }
     }
 
     bool read_done = false;
@@ -63772,7 +64123,7 @@ Counter* dbg_submit_reached = nullptr;
 bool dbg_submit_reached_fired = false;
 }
 
-void qore_dbg_http_note_closed() {
+void qore_dbg_http_note_closed(const void* target) {
     {
         std::lock_guard<std::mutex> l(dbg_submit_after_close_m);
         if (dbg_submit_after_close && dbg_submit_reached_fired && dbg_submit_after_close->getCount()) {
@@ -63781,7 +64132,7 @@ void qore_dbg_http_note_closed() {
             xsink.clear();
         }
     }
-    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnectionClosed);
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnectionClosed, target);
 }
 
 void qore_dbg_http_wait_submit_after_close() {
@@ -67099,6 +67450,15 @@ static QoreValue f_dbg_registered_write_wait_hook(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Sets the code that the next write of the calling thread through a weak reference into a registered graph runs just
+//! before it compares the contents and makes the change (qore#9670)
+static QoreValue f_dbg_registered_write_commit_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registered_write_commit_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
 //! Makes the host marking walks of the thread ignore whether an object was created in a detached call (qore#7882)
 static QoreValue f_dbg_registration_ignore_created_detached(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -69557,6 +69917,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_write_commit_hook", f_dbg_registered_write_commit_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_ignore_created_detached", f_dbg_registration_ignore_created_detached,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "ignore");
     qns.addBuiltinVariant("dbg_registration_skip_in_any_walk", f_dbg_registration_skip_in_any_walk, QCF_NO_FLAGS,
@@ -70713,6 +71075,14 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "which", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_aot_resolutions_renewed", f_dbg_aot_resolutions_renewed, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_prepare_hold", f_dbg_prepare_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_fork_while_prepare_held", f_dbg_fork_while_prepare_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "child");
+    qns.addBuiltinVariant("dbg_fork_while_once_running", f_dbg_fork_while_once_running, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_fork_while_program_destroyed_gate_held",
         f_dbg_fork_while_program_destroyed_gate_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "child_code");
@@ -71058,10 +71428,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_simulate_stream_progress", f_dbg_quic_simulate_stream_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");
-    qns.addBuiltinVariant("dbg_http_hold_at", f_dbg_http_hold_at, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
+    qns.addBuiltinVariant("dbg_http_hold_at", f_dbg_http_hold_at, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "point", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "reached",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release", objectOrNothingTypeInfo, QORE_PARAM_NO_ARG,
-        "target");
+        "target", QC_COUNTER->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "left");
     qns.addBuiltinVariant("dbg_run_h3_connection_teardown_read_test", f_dbg_run_h3_connection_teardown_read_test,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http_hold_clear", f_dbg_http_hold_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

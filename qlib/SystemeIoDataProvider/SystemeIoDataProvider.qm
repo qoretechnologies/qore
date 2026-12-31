@@ -29,13 +29,13 @@
 
 %requires(reexport) DataProvider >= 3.70
 %requires(reexport) SystemeIoRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 %requires Logger >= 1.12
 
 module SystemeIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Systeme.io";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -770,6 +770,9 @@ module SystemeIoDataProvider {
     the Systeme.io API.
 
     @section systemeio_dataprovider_relnotes Release Notes
+
+    @subsection systemeio_dataprovider_v1_7 SystemeIoDataProvider v1.7
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection systemeio_dataprovider_v1_6 SystemeIoDataProvider v1.6
     - the event for new tags compares the complete list of tags, as a tag has no time, and so has no option

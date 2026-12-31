@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.75
 %requires(reexport) GrokRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.42
 
 %requires json
 %requires Logger >= 1.12
@@ -41,7 +41,7 @@ module GrokDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.3.1";
+    version = "1.4";
     desc = "user module providing a data provider API for xAI Grok services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -326,6 +326,15 @@ stream.doRequest({
     @endcode
 
     @section grokdataprovider_relnotes Release Notes
+
+    @subsection grokdataprovider_v1_4 GrokDataProvider v1.4
+    - fixed the thread that delivers the events of a streamed response (\c GrokResponseStreamDataProvider):
+      it gives up the data provider before it reports its end, so that a provider that is released after its events
+      have been stopped does not end in that thread; an observer can stop the events in that thread; the observers get
+      the event of an error also if the thread is cancelled; stopping or releasing a copy of the data provider does not
+      stop the events of the original
+      (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - guarded transport retries with @ref RestClientIo::RestClientIo::canRepeatRequest() so non-idempotent requests are not repeated after they may have reached the server (<a href="https://github.com/qoretechnologies/qore/issues/10441">issue 10441</a>)
 
     @subsection grokdataprovider_v1_3_1 GrokDataProvider v1.3.1
     - the action "Process request with a model" uses the model that is selected in the form; until now the request

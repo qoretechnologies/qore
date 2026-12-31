@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class WeakContainerConcurrentCopyTest
+
+#! the containers that two threads change through weak references while others make new values from them
+our hash<auto> ghash1;
+our hash<auto> ghash2;
+our list<auto> glist1;
+our list<auto> glist2;
+
+#! holds the same containers in members
+class WeakContainerBox {
+    public {
+        hash<auto> h1;
+        hash<auto> h2;
+        list<auto> l1;
+        list<auto> l2;
+    }
+}
+
+#! new values are made from lists and hashes that other threads change through weak references (qore#9670)
+/** Every new value must be consistent: it has the keys and elements that no thread removes, and a nested list has the
+    values that a writer stored there at one time.
+*/
+public class WeakContainerConcurrentCopyTest inherits QUnit::Test {
+    private {
+        #! the number of new values that each reading thread makes
+        const Rounds = 1500;
+
+        #! the nested list that the writers store before they remove its first element
+        const Nested = (10, 11, 12);
+    }
+
+    constructor() : Test("WeakContainerConcurrentCopyTest", "1.0", \ARGV) {
+        addTestCase("copies of global hashes", \globalHashTest());
+        addTestCase("copies of global lists", \globalListTest());
+        addTestCase("copies of containers in members", \memberTest());
+        addTestCase("copies of captured containers", \closureTest());
+        addTestCase("copies read through the weak references", \weakSourceTest());
+        addTestCase("a container copied into another one that is written", \crossStoreTest());
+        addTestCase("a copy keeps its value", \ownValueTest());
+
+        set_return_value(main());
+    }
+
+    #! runs the writers until the readers have finished, and returns the first error of a thread
+    private *string runThreads(list<code> writers, list<code> readers) {
+        bool stop = False;
+        Counter started(writers.size());
+        Counter writing(writers.size());
+        Counter reading(readers.size());
+        Queue errors();
+        # called for each thread, as each needs a variable of its own for its code
+        code start_writer = sub (code w) {
+            background sub () {
+                on_exit writing.dec();
+                try {
+                    {
+                        on_exit started.dec();
+                        w();
+                    }
+                    while (!stop) {
+                        w();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("writer: %s: %s", ex.err, ex.desc));
+                }
+            }();
+        };
+        map start_writer($1), writers;
+        started.waitForZero();
+        # called for each thread, as each needs a variable of its own for its code
+        code start_reader = sub (code r) {
+            background sub () {
+                on_exit reading.dec();
+                try {
+                    for (int i = 0; i < Rounds; ++i) {
+                        r();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("reader: %s: %s", ex.err, ex.desc));
+                }
+            }();
+        };
+        map start_reader($1), readers;
+        reading.waitForZero();
+        stop = True;
+        writing.waitForZero();
+        return errors.empty() ? NOTHING : errors.get();
+    }
+
+    #! raises an exception if \a h is not a value that the hash had at some time
+    private static checkHash(hash<auto> h) {
+        if (h.x !== 1 || h.q !== "a constant string") {
+            throw "INCONSISTENT-HASH", sprintf("%y", h);
+        }
+        if (exists h.m && h.m != Nested && h.m != (11, 12)) {
+            throw "INCONSISTENT-NESTED-LIST", sprintf("%y", h);
+        }
+    }
+
+    #! raises an exception if \a l is not a value that the list had at some time
+    private static checkList(list<auto> l) {
+        if (l[0] !== 1 || l[1] !== "a constant string") {
+            throw "INCONSISTENT-LIST", sprintf("%y", l);
+        }
+        if (exists l[2] && l[2] != Nested && l[2] != (11, 12)) {
+            throw "INCONSISTENT-NESTED-LIST", sprintf("%y", l);
+        }
+    }
+
+    private static hash<auto> newHash() {
+        return {"x": 1, "q": "a constant string"};
+    }
+
+    private static list<auto> newList() {
+        return (1, "a constant string");
+    }
+
+    #! changes the hash that the weak reference \a w designates
+    private static writeHash(reference<auto> w) {
+        w.n = {"z": 1};
+        w.n = 1;
+        w.m = Nested;
+        shift w.m;
+        remove w.n;
+    }
+
+    #! changes the list that the weak reference \a w designates
+    private static writeList(reference<auto> w) {
+        push w, Nested;
+        shift w[2];
+        push w, {"z": 1};
+        pop w;
+        pop w;
+    }
+
+    private static hash<auto> passHash(hash<auto> h) {
+        return h;
+    }
+
+    private static list<auto> passList(list<auto> l) {
+        return l;
+    }
+
+    #! the ways to make a new value from two hashes
+    private static readHashes(hash<auto> a, hash<auto> b) {
+        checkHash(a);
+        checkHash(b);
+    }
+
+    globalHashTest() {
+        ghash1 = newHash();
+        ghash2 = newHash();
+        auto w1 := ghash1;
+        auto w2 := ghash2;
+        list<code> writers = (sub () { writeHash(\w1); }, sub () { writeHash(\w2); });
+        hash<string, code> forms = {
+            "hash": sub () { hash<auto> v = {"a": ghash1, "b": ghash2}; checkHash(v.a); checkHash(v.b); },
+            "list": sub () { list<auto> v = (ghash1, ghash2); checkHash(v[0]); checkHash(v[1]); },
+            "assignment": sub () { hash<auto> v = ghash1; v.own = 1; checkHash(v); },
+            "arguments": sub () { readHashes(ghash1, ghash2); },
+            "return value": sub () { checkHash(passHash(ghash1)); },
+            "slice": sub () { checkHash(ghash1{"x", "q", "m"}); },
+            "keys": sub () {
+                list<auto> k = keys ghash1;
+                if (k[0] != "x" || k[1] != "q") {
+                    throw "INCONSISTENT-KEYS", sprintf("%y", k);
+                }
+            },
+            "values": sub () {
+                list<auto> v = ghash1.values();
+                if (v[0] !== 1 || v[1] !== "a constant string") {
+                    throw "INCONSISTENT-VALUES", sprintf("%y", v);
+                }
+            },
+            "plus, left": sub () { checkHash(ghash1 + {"own": 1}); },
+            "plus, right": sub () { checkHash({"own": 1} + ghash1); },
+            "plus equals": sub () { hash<auto> v = {"own": 1, "text": "own"}; v += ghash1; checkHash(v); },
+            "stripped": sub () { hash v = ghash1; checkHash(v); },
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            assertEq(NOTHING, runThreads(writers, (form.value, form.value)), form.key);
+        }
+    }
+
+    globalListTest() {
+        glist1 = newList();
+        glist2 = newList();
+        auto w1 := glist1;
+        auto w2 := glist2;
+        list<code> writers = (sub () { writeList(\w1); }, sub () { writeList(\w2); });
+        hash<string, code> forms = {
+            "hash": sub () { hash<auto> v = {"a": glist1, "b": glist2}; checkList(v.a); checkList(v.b); },
+            "assignment": sub () { list<auto> v = glist1; v[0] = 1; checkList(v); },
+            "return value": sub () { checkList(passList(glist1)); },
+            "range": sub () { checkList(glist1[0..2]); },
+            "plus, left": sub () { checkList((glist1 + ("own", 1))[0..1]); },
+            "plus, right": sub () { checkList((("own", 1) + glist1)[2..]); },
+            "plus equals": sub () { list<auto> v = ("own", 1); v += glist1; checkList(v[2..]); },
+            "splice": sub () { list<auto> v = ("own", 1); splice v, 2, 0, glist1; checkList(v[2..]); },
+            "stripped": sub () { list v = glist1; checkList(v); },
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            assertEq(NOTHING, runThreads(writers, (form.value, form.value)), form.key);
+        }
+    }
+
+    memberTest() {
+        WeakContainerBox box();
+        box.h1 = newHash();
+        box.h2 = newHash();
+        box.l1 = newList();
+        auto w1 := box.h1;
+        auto w2 := box.h2;
+        auto w3 := box.l1;
+        assertEq(NOTHING, runThreads(
+            (sub () { writeHash(\w1); }, sub () { writeHash(\w2); }, sub () { writeList(\w3); }),
+            (
+                sub () { hash<auto> v = {"a": box.h1, "b": box.h2}; checkHash(v.a); checkHash(v.b); },
+                sub () { checkList(passList(box.l1)); },
+            )));
+    }
+
+    closureTest() {
+        hash<auto> h = newHash();
+        list<auto> l = newList();
+        auto w1 := h;
+        auto w2 := l;
+        assertEq(NOTHING, runThreads(
+            (sub () { writeHash(\w1); }, sub () { writeList(\w2); }),
+            (
+                sub () { hash<auto> v = {"a": h, "b": l}; checkHash(v.a); checkList(v.b); },
+                sub () { checkHash(passHash(h)); },
+            )));
+    }
+
+    weakSourceTest() {
+        ghash1 = newHash();
+        glist1 = newList();
+        auto w1 := ghash1;
+        auto w2 := glist1;
+        assertEq(NOTHING, runThreads(
+            (sub () { writeHash(\w1); }, sub () { writeList(\w2); }),
+            (
+                sub () { hash<auto> v = {"a": w1, "b": w2}; checkHash(v.a); checkList(v.b); },
+                sub () { checkHash(passHash(w1)); checkList(passList(w2)); },
+            )));
+    }
+
+    #! two threads store each other's container through a weak reference: they must not wait for each other
+    crossStoreTest() {
+        ghash1 = newHash();
+        ghash2 = newHash();
+        auto w1 := ghash1;
+        auto w2 := ghash2;
+        assertEq(NOTHING, runThreads(
+            (
+                sub () { w1.other = ghash2; remove w1.other; },
+                sub () { w2.other = ghash1; remove w2.other; },
+            ),
+            (
+                sub () { w1.third = ghash2; },
+                sub () { checkHash(passHash(ghash2)); },
+            )));
+    }
+
+    #! a new holder has a value of its own, which later changes through the weak reference do not reach at any depth
+    ownValueTest() {
+        ghash1 = {"m": (1, 2), "n": {"o": (3, 4)}};
+        auto w := ghash1;
+        hash<auto> v = ghash1;
+        push w.m, 5;
+        push w.n.o, 6;
+        assertEq({"m": (1, 2), "n": {"o": (3, 4)}}, v);
+        push v.m, 7;
+        assertEq({"m": (1, 2, 5), "n": {"o": (3, 4, 6)}}, ghash1);
+    }
+}

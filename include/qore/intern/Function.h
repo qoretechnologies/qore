@@ -2506,10 +2506,10 @@ protected:
     //! created with the first specialization, under specializedIRMutex(); unregistered by the destructor
     mutable std::unique_ptr<SpecializedIRCache> specialized_ir_registration;
     //! Protects lazy source-stripped AOT debug IR materialization.
-    mutable std::mutex aot_debug_ir_mutex;
+    mutable QoreForkSafeMutex aot_debug_ir_mutex;
     //! Serialized fallback IR installed before AOT publication and protected during materialization.
     mutable std::shared_ptr<const QoreAOTLazyClosureIR> aot_lazy_closure_ir;
-    mutable std::mutex aot_lazy_closure_ir_mutex;
+    mutable QoreForkSafeMutex aot_lazy_closure_ir_mutex;
     //! Lock-free closure-call guard; publishes aot_lazy_closure_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_closure_ir{false};
     //! The serialized IR of a closure with a native body, compiled with debugging (qcc -g), which runs in the IR
@@ -2520,7 +2520,7 @@ protected:
     mutable std::shared_ptr<const QoreAOTLazyFunctionIR> aot_lazy_function_ir;
     //! Entry in the shared lazy-function descriptor table.
     mutable uint32_t aot_lazy_function_ir_index = 0;
-    mutable std::mutex aot_lazy_function_ir_mutex;
+    mutable QoreForkSafeMutex aot_lazy_function_ir_mutex;
     //! Lock-free call guard; publishes aot_lazy_function_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_function_ir{false};
     //! Initialized before cached_aot_ctx is published. cached_aot_fn remains the native symbol for lookup.
@@ -3136,6 +3136,16 @@ public:
         body is promoted, so that the release store of the tier also publishes the flags.
     */
     DLLLOCAL void publishIRContextFlags(const IRContextFlags& flags) const;
+
+    //! Publishes in a child process of fork() what belongs to the IR body of the variant again
+    /** The body can be that of a thread of the parent process, which does not exist here and may not have published the
+        flags or the tier after it; they are the same ones if it did.  Without the tier, a variant without statements
+        would not run its IR.  Does nothing in a process that was not created by fork().
+
+        @param ir the published body
+        @param promote_to_ir true if the variant runs on the IR tier once it has the body
+    */
+    DLLLOCAL void completeIRPublication(const QoreIRFunction* ir, bool promote_to_ir) const;
 
     //! Returns a pointer to the deopt counter for JIT guard failure tracking
     DLLLOCAL void* getDeoptCounterPtr() const {

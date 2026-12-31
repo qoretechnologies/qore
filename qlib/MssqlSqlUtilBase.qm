@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.39
+%requires SqlUtil >= 3.42
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.8";
+    version = "1.10";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,16 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev110 MssqlSqlUtilBase v1.10
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "MssqlTable::describeForeignConstraints()"
+      for SQL Server reading owners, referenced key names (key constraint or unique index), ordered column pairs,
+      \c enforced (\c !is_disabled), \c validated (\c !is_not_trusted), and referential actions from \c sys.foreign_keys;
+      Sybase raises \c UNSUPPORTED-OPERATION (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @subsection MssqlSqlUtilBasev19 MssqlSqlUtilBase v1.9
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @subsection MssqlSqlUtilBasev18 MssqlSqlUtilBase v1.8
     - startsWith, endsWith and contains now match literal text in values and columns
@@ -2829,6 +2839,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                 },
             ),
             COP_TRUNC_DATE: (
+                "column_uses": int sub (auto arg) {
+                    return MssqlTruncDateUses{arg} ?? 1;
+                },
                 "code": string sub(string arg1, auto arg) {
                     if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !MssqlTruncDate.hasKey(arg)) {
                         throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
@@ -2840,6 +2853,16 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
                     return replace(cmd, "%s", arg1);
                 }
             )
+        );
+
+        #! Number of times each MssqlTruncDate template references its column operand (qore#9798)
+        const MssqlTruncDateUses = (
+            DT_YEAR     : 1,
+            DT_MONTH    : 2,
+            DT_DAY      : 3,
+            DT_HOUR     : 4,
+            DT_MINUTE   : 5,
+            DT_SECOND   : 6,
         );
 
         #! Map @ref SqlUtil::cop_trunc_date() constants to Mssql internal masks
@@ -3712,6 +3735,75 @@ order by
         }
 
         return new ForeignConstraints(rv);
+    }
+
+    #! Returns read-only foreign constraint catalog descriptions from SQL Server catalog views
+    /** All identifiers are lower-cased symmetrically for source and target.  \c enforced reflects
+        \c !sys.foreign_keys.is_disabled and \c validated reflects \c !sys.foreign_keys.is_not_trusted.
+        Deferrability fields are @ref nothing.
+
+        @throw UNSUPPORTED-OPERATION on Sybase connections, which do not support foreign constraint catalog
+        descriptions
+
+        @since MssqlSqlUtilBase 1.10
+    */
+    private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+        if (is_sybase) {
+            throw "UNSUPPORTED-OPERATION", "foreign constraint catalog descriptions are not supported by the Sybase driver";
+        }
+        *hash<auto> qh = ds.select("select fk.name constraint_name, s.name source_schema, t.name source_table,
+    rs.name target_schema, rt.name target_table, coalesce(kc.name, ri.name) referenced_key,
+    fk.is_disabled, fk.is_not_trusted, sc.name source_column, tc.name target_column,
+    fk.delete_referential_action_desc on_delete, fk.update_referential_action_desc on_update
+from
+    sys.foreign_keys fk
+    join sys.tables t on (t.object_id = fk.parent_object_id)
+    join sys.schemas s on (s.schema_id = t.schema_id)
+    join sys.foreign_key_columns fkc on (fkc.constraint_object_id = fk.object_id)
+    join sys.columns sc on (sc.object_id = fkc.parent_object_id and sc.column_id = fkc.parent_column_id)
+    join sys.tables rt on (rt.object_id = fkc.referenced_object_id)
+    join sys.schemas rs on (rs.schema_id = rt.schema_id)
+    join sys.columns tc on (tc.object_id = fkc.referenced_object_id and tc.column_id = fkc.referenced_column_id)
+    left join sys.indexes ri on (ri.object_id = fk.referenced_object_id and ri.index_id = fk.key_index_id)
+    left join sys.key_constraints kc on (kc.parent_object_id = ri.object_id and kc.unique_index_id = ri.index_id)
+where
+    s.name = %v and t.name = %v
+order by
+    fk.name, fkc.constraint_column_id", schema, name);
+        hash<string, hash<ForeignConstraintInfo>> rv();
+        if (!qh.constraint_name) {
+            return rv;
+        }
+        foreach hash<auto> row in (qh.contextIterator()) {
+            string cname = string(row.constraint_name).lwr();
+            if (!rv.hasKey(cname)) {
+                *string ref_key = exists row.referenced_key && row.referenced_key !== NULL
+                    ? string(row.referenced_key).lwr() : NOTHING;
+                string target_owner = string(row.target_schema).lwr();
+                rv{cname} = <ForeignConstraintInfo>{
+                    "name": cname,
+                    "source_owner": string(row.source_schema).lwr(),
+                    "source_table": string(row.source_table).lwr(),
+                    "target_owner": target_owner,
+                    "target_table": string(row.target_table).lwr(),
+                    "referenced_key_owner": exists ref_key ? target_owner : NOTHING,
+                    "referenced_key": ref_key,
+                    "columns": (),
+                    "enforced": !boolean(row.is_disabled),
+                    "validated": !boolean(row.is_not_trusted),
+                    "deferrable": NOTHING,
+                    "initially_deferred": NOTHING,
+                    "on_delete": normalize_fk_action(row.on_delete, "on_delete"),
+                    "on_update": normalize_fk_action(row.on_update, "on_update"),
+                };
+            }
+            rv{cname}.columns += <ForeignConstraintColumnPairInfo>{
+                "source_column": string(row.source_column).lwr(),
+                "target_column": exists row.target_column && row.target_column !== NULL
+                    ? string(row.target_column).lwr() : NOTHING,
+            };
+        }
+        return rv;
     }
 
     private Constraints getConstraintsImpl() {
@@ -4728,7 +4820,7 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             throw "UNIMPLEMENTED", "offset not yet implemented";
         }
 
-        doSelectOrderBySqlIntern(info, \sql, coll);
+        doSelectOrderBySqlIntern(\info, \sql, coll);
 
         sql += " offset %v rows";
         info.args += info.query_hash.offset.toInt();

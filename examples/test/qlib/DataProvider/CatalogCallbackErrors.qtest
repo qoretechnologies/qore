@@ -232,6 +232,9 @@ public class CatalogCallbackErrorsTest inherits QUnit::Test {
         code cb;
         #! the sandboxed reader
         Program sb;
+
+        #! a reader that may not publish what it builds, and that no sandbox governs: it gets the retained failures
+        Program restricted;
         #! True once the module of the lazy values is loaded
         bool lazy_module_loaded;
 
@@ -345,6 +348,8 @@ hash<auto> sub readListenerFailures(int id) {
         sb = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
         sb.setSandboxManager(new SandboxManager());
         sb.parse(ReaderSource, "callback-error-reader");
+        restricted = new Program(PO_NEW_STYLE | PO_NO_DATABASE);
+        restricted.parse(ReaderSource, "callback-error-restricted-reader");
 
         addTestCase("dynamic options: a sandboxed reader first, then again", \optionsSandboxFirstTest());
         addTestCase("dynamic options: an error and a description that are not strings",
@@ -553,6 +558,70 @@ hash<auto> sub readListenerFailures(int id) {
         assertEq((), r.live, what + ": the error holds plain data only");
     }
 
+    #! asserts that a sandboxed caller got the general error for a failure of the options that another call got
+    private checkOptionsGeneral(hash<auto> r, string app, string what) {
+        checkPlain(r, what);
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", r.err, what);
+        assertEq(sprintf("action \"opts\" of application %y could not be initialized", app), r.desc, what);
+        assertNothing(r.arg, what);
+    }
+
+    #! asserts that a sandboxed reader got the callback's error if it was called for this reader, and the general one
+    #! if not; the retained failure has every detail, for a reader that may read them
+    private checkOptionsReader(hash<auto> r, string app, string what, string err, auto arg) {
+        if (what == "first reader") {
+            checkPlain(r, what);
+            assertEq(err, r.err, what);
+            assertEq(arg, r.arg, what);
+        } else {
+            checkOptionsGeneral(r, app, what);
+        }
+        checkOptionsRetained(app, what, err, arg);
+    }
+
+    #! asserts that the retained failure of the options has every detail, for a reader that may read them
+    private checkOptionsRetained(string app, string what, string err, auto arg) {
+        hash<auto> r = restricted.callFunction("readOptions", app, "opts");
+        checkPlain(r, what + ": the retained failure");
+        assertEq(err, r.err, what + ": the retained failure");
+        assertEq(arg, r.arg, what + ": the retained failure");
+    }
+
+    #! returns the retained failures of an app as the host reads them, which hold plain data only
+    /** A sandboxed caller gets the same failures with their names only, and none of an app that is not registered (its
+        registration failed): whether it may use such an app is not known
+    */
+    private hash<auto> initFailures(string app, bool registered = True) {
+        list<auto> all = DataProviderActionCatalog::getInitializationFailures((app,));
+        checkPlain(sb.callFunction("report", all), "the failure records");
+        hash<auto> r = sb.callFunction("readInitFailures", app);
+        checkPlain(r, "the failure records of the sandboxed reader");
+        assertEq(registered ? (map ($1.kind, $1.app, $1.action), all) : (),
+            (map ($1.kind, $1.app, $1.action), r.failures), "the sandboxed reader: names");
+        foreach hash<auto> failure in (r.failures) {
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error, "the sandboxed reader: a general error");
+            assertNothing(failure.argument, "the sandboxed reader: no argument");
+        }
+        return {"failures": all};
+    }
+
+    #! returns the failures of a listener as the host reads them, which hold plain data only
+    /** A sandboxed caller gets as many failures with a general error
+    */
+    private hash<auto> listenerFailures(int id) {
+        list<auto> all = DataProviderActionCatalog::getCatalogChangeListenerFailures(id);
+        checkPlain(sb.callFunction("report", all), "the listener's failures");
+        hash<auto> r = sb.callFunction("readListenerFailures", id);
+        checkPlain(r, "the listener's failures of the sandboxed reader");
+        assertEq(all.size(), r.failures.size(), "the sandboxed reader gets every failure");
+        foreach hash<auto> failure in (r.failures) {
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error.err,
+                "the sandboxed reader: a general error");
+            assertNothing(failure.error.arg, "the sandboxed reader: no argument");
+        }
+        return {"failures": all};
+    }
+
     optionsSandboxFirstTest() {
         string app = newApp();
         DataProviderActionCatalog::registerAction(action(app, "opts", {
@@ -566,11 +635,9 @@ hash<auto> sub readListenerFailures(int id) {
         assertEq("OPTIONS-ERROR", first.err);
         assertEq("options failure", first.desc);
         assertEq(PlainArg, first.arg);
-        # a later reader gets the failure that the catalog retained
-        hash<auto> second = sb.callFunction("readOptions", app, "opts");
-        checkPlain(second, "second reader");
-        assertEq("OPTIONS-ERROR", second.err);
-        assertEq(PlainArg, second.arg);
+        # the failure that the catalog retained is the one of another call for every later reader
+        checkOptionsReader(sb.callFunction("readOptions", app, "opts"), app, "second reader", "OPTIONS-ERROR",
+            PlainArg);
         # the host calls the callback itself: it gets its own error as it was raised
         try {
             DataProviderActionCatalog::checkAppActionOptions(app, "opts");
@@ -590,10 +657,10 @@ hash<auto> sub readListenerFailures(int id) {
         }));
         foreach string what in (("first reader", "second reader")) {
             hash<auto> r = sb.callFunction("readOptions", app, "opts");
-            checkPlain(r, what);
-            assertEq("<object of class Opaque>", r.err, what);
-            assertEq("<code>", r.desc, what);
-            assertEq("<object of class Mutex>", r.arg, what);
+            if (what == "first reader") {
+                assertEq("<code>", r.desc, what);
+            }
+            checkOptionsReader(r, app, what, "<object of class Opaque>", "<object of class Mutex>");
         }
     }
 
@@ -609,10 +676,8 @@ hash<auto> sub readListenerFailures(int id) {
         }));
         foreach string what in (("first reader", "second reader")) {
             hash<auto> r = sb.callFunction("readOptions", app, "opts");
-            checkPlain(r, what);
-            assertEq("ALLOWED-VALUES-ERROR", r.err, what);
-            assertEq({"allowed_values": ({"value": "a", "desc": "a", "metadata": {"c": "<code>",
-                "o": "<object of class Opaque>"}},)}, r.arg, what);
+            checkOptionsReader(r, app, what, "ALLOWED-VALUES-ERROR", {"allowed_values": ({"value": "a", "desc": "a",
+                "metadata": {"c": "<code>", "o": "<object of class Opaque>"}},)});
         }
     }
 
@@ -635,21 +700,25 @@ hash<auto> sub readListenerFailures(int id) {
             assertEq("CHAINED-ERROR", ex.next.err);
             assertTrue(ex.next.arg.obj == o, "the host gets its own chained error");
         }
-        # a sandboxed reader after it gets the retained failure
+        # the retained failure is the one of the host's call for a sandboxed reader after it
         hash<auto> r = sb.callFunction("readOptions", app, "opts");
-        checkPlain(r, "sandboxed reader after the host");
-        assertEq("OPTIONS-ERROR", r.err);
-        assertEq(PlainArg, r.arg);
+        checkOptionsGeneral(r, app, "sandboxed reader after the host");
+        checkOptionsRetained(app, "after the host", "OPTIONS-ERROR", PlainArg);
     }
 
-    #! asserts that the error of an output type that a sandboxed caller got gives the callback's error as plain data
+    #! asserts that the error of an output type that a sandboxed caller got names the actions without the details
+    /** The callbacks are those of trusted code; the details are in the retained failures (see initFailures())
+    */
     private checkOutputTypeError(hash<auto> r, string what, list<string> actions) {
         checkPlain(r, what);
         assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
         assertEq(actions, sort(map $1.action, r.arg), what);
+        assertRegex("DATA-PROVIDER-INITIALIZATION-FAILED", r.desc, what);
+        assertFalse(r.desc.regex("TYPE-ERROR: |JOB-ERROR|output type failure|job failure"), what + ": no details");
         foreach hash<auto> failure in (r.arg) {
-            assertEq("OUTPUT-TYPE-ERROR", failure.error, what);
-            assertEq(PlainArg, failure.argument, what);
+            assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", failure.error, what);
+            assertNothing(failure.argument, what);
+            assertNothing(failure.module_context, what);
         }
     }
 
@@ -663,8 +732,7 @@ hash<auto> sub readListenerFailures(int id) {
         foreach string what in (("first reader", "second reader")) {
             checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq(PlainArg, f.failures[0].argument);
     }
@@ -682,8 +750,7 @@ hash<auto> sub readListenerFailures(int id) {
         foreach string what in (("first reader", "second reader")) {
             checkOutputTypeError(sb.callFunction("readActions", app), what, ("a", "b", "c"));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(3, f.failures.size());
         map assertEq(PlainArg, $1.argument), f.failures;
     }
@@ -719,8 +786,7 @@ hash<auto> sub readListenerFailures(int id) {
             # the reader gets no app: the registration's failure is retained
             assertNothing(r.err, what);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(1, f.failures.size());
         assertEq("INIT-ERROR", f.failures[0].error);
         assertEq(PlainArg, f.failures[0].argument);
@@ -733,8 +799,7 @@ hash<auto> sub readListenerFailures(int id) {
         } catch (hash<ExceptionInfo> ex) {
             DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("REPORTED-ERROR", f.failures[0].error);
         assertEq(PlainArg, f.failures[0].argument);
@@ -747,8 +812,7 @@ hash<auto> sub readListenerFailures(int id) {
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         # a change of the catalog calls the listener
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0);
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);
@@ -785,16 +849,15 @@ hash<auto> sub readListenerFailures(int id) {
         }));
         foreach string what in (("first reader", "second reader")) {
             hash<auto> r = sb.callFunction("readOptions", app, "opts");
-            checkPlain(r, what + ": options");
-            assertEq("OPTIONS-ERROR", r.err, what);
-            assertEq(PlainArg, r.arg, what);
+            # the callback ran when the action was registered, not for a reader
+            checkOptionsGeneral(r, app, what + ": options");
+            checkOptionsRetained(app, what, "OPTIONS-ERROR", PlainArg);
 %ifdef QoreDebug
             clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1;
 %endif
             checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what + ": output type", ("out",));
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq(PlainArg, f.failures[0].argument);
     }
@@ -814,8 +877,7 @@ hash<auto> sub readListenerFailures(int id) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(1, f.failures.size());
         assertEq("[\"a\", \"b\"]", f.failures[0].error);
         assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
@@ -837,8 +899,7 @@ hash<auto> sub readListenerFailures(int id) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("[\"a\", \"b\"]", f.failures[0].error);
         assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
@@ -875,8 +936,7 @@ hash<auto> sub readListenerFailures(int id) {
                 DataProviderActionCatalog::reportInitializationFailure("action", app, i.name, ex);
             }
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         hash<string, auto> by_name = map {$1.action: $1.argument}, f.failures;
         # the copy of the deep value: depth lists, then the mark
         auto v = by_name.deep;
@@ -1145,9 +1205,7 @@ hash<auto> sub readListenerFailures(int id) {
         list<string> diag = diagnostics(sub () {
             foreach string what in (("first reader", "second reader", "third reader")) {
                 hash<auto> r = sb.callFunction("readOptions", app, "opts");
-                checkPlain(r, what);
-                assertEq("THROWER-OPTIONS-ERROR", r.err, what);
-                assertEq(CatalogCallbackErrorsTest::raisingPlain(), r.arg, what);
+                checkOptionsReader(r, app, what, "THROWER-OPTIONS-ERROR", CatalogCallbackErrorsTest::raisingPlain());
             }
         });
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
@@ -1196,12 +1254,11 @@ hash<auto> sub readListenerFailures(int id) {
         }));
         list<string> diag = diagnostics(sub () {
             foreach string what in (("first reader", "second reader", "third reader")) {
-                hash<auto> r = sb.callFunction("readOutputType", app, "out");
-                checkPlain(r, what);
-                assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-                assertEq(("THROWER-TYPE-ERROR",), map $1.error, r.arg, what);
-                assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, r.arg, what);
+                checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
             }
+            list<auto> retained = initFailures(app).failures;
+            assertEq(("THROWER-TYPE-ERROR",), (map $1.error, retained), "retained");
+            assertEq((CatalogCallbackErrorsTest::raisingPlain(),), (map $1.argument, retained), "retained");
         });
 %ifdef QoreDebug
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
@@ -1308,9 +1365,8 @@ hash<auto> sub readListenerFailures(int id) {
         assertReleaseReported(diag, "the callbacks run at registration");
         assertEq(("THROWER-TYPE-ERROR",), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)));
         hash<auto> r = sb.callFunction("readOptions", app, "opts");
-        checkPlain(r, "options");
-        assertEq("THROWER-OPTIONS-ERROR", r.err);
-        assertEq(CatalogCallbackErrorsTest::raisingPlain(), r.arg);
+        checkOptionsGeneral(r, app, "options");
+        checkOptionsRetained(app, "options", "THROWER-OPTIONS-ERROR", CatalogCallbackErrorsTest::raisingPlain());
     }
 
     releaseInventoryTest() {
@@ -1511,8 +1567,8 @@ public class StopValue {
         assertEq(0, boundedWait(done2, rtid), "the next reader gets a result");
         # the failure of the callback is recorded, although the stop ended the round of the worker (qore#9682): the
         # next reader, on another worker, gets it, and the callback is not run again before its retry
-        assertEq("ACTION-OUTPUT-TYPE-ERROR", res2.err);
-        assertEq(("CANCELLED-JOB-ERROR",), map $1.error, res2.arg);
+        checkOutputTypeError(res2, "the next reader", ("out",));
+        assertEq(("CANCELLED-JOB-ERROR",), (map $1.error, initFailures(app).failures));
 %ifdef QoreDebug
         assertEq(1, runs);
 %endif
@@ -1724,8 +1780,7 @@ printf(\"next: %s\\n\", sb.callFunction(\"read\", app));
         int id = DataProviderActionCatalog::addCatalogChangeListener(l);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0);
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);
@@ -2057,9 +2112,8 @@ code sub make_inner_reader(string a) {
         # interrupted the copy of its argument (a list, whose loop is a cancellation point), which was made again
         # with the cancellation deferred
         hash<auto> r = sb.callFunction("readOptions", app, "opts");
-        assertEq("STOP-OPTIONS-ERROR", r.err, "a sandboxed reader gets the failure retained");
-        assertEq("options failure", r.desc);
-        assertEq((1, 2, 3), r.arg, "the argument is complete");
+        checkOptionsGeneral(r, app, "a sandboxed reader");
+        checkOptionsRetained(app, "the argument is complete", "STOP-OPTIONS-ERROR", (1, 2, 3));
     }
 
     #! Cancels the current thread, with the request left pending (as another thread of the host cancels it)
@@ -2280,7 +2334,7 @@ code sub make_inner_reader(string a) {
     }
 
     #! On the catalog worker, a callback's own error with the name of a
-    #! stop is retained, as any other error: every sandboxed reader gets it, the first one included, and the
+    #! stop is retained, as any other error: the first sandboxed reader gets it, the others the general error, and the
     #! callback runs once
     optionsStopNameWorkerTest() {
         foreach string err in (("STACK-LIMIT-EXCEEDED", "SANDBOX-ERROR", "INVALID-FUNCTION-ACCESS",
@@ -2295,8 +2349,9 @@ code sub make_inner_reader(string a) {
                 },
             }));
             for (int i = 0; i < 5; ++i) {
-                assertEq(err, sb.callFunction("readOptions", app, "opts").err,
-                    sprintf("%s: reader %d gets the callback's error", err, i));
+                assertEq(i ? "DATA-PROVIDER-INITIALIZATION-FAILED" : err, sb.callFunction("readOptions", app,
+                    "opts").err, sprintf("%s: reader %d", err, i));
+                assertEq(err, restricted.callFunction("readOptions", app, "opts").err, err + ": the retained error");
             }
             assertEq(1, runs, err + ": the callback ran once");
         }
@@ -2336,8 +2391,9 @@ code sub make_inner_reader(string a) {
             assertEq(2, runs, what + ": the host's error is not kept for others");
             # the worker's own error is retained for the readers that may not call the callback
             for (int i = 0; i < 3; ++i) {
-                assertEq("STACK-LIMIT-EXCEEDED", sb.callFunction("readOptions", app, "opts").err,
-                    sprintf("%s: sandboxed reader %d", what, i));
+                assertEq(i ? "DATA-PROVIDER-INITIALIZATION-FAILED" : "STACK-LIMIT-EXCEEDED",
+                    sb.callFunction("readOptions", app, "opts").err, sprintf("%s: sandboxed reader %d", what, i));
+                assertEq("STACK-LIMIT-EXCEEDED", restricted.callFunction("readOptions", app, "opts").err, what);
             }
             assertEq(3, runs, what + ": the worker's error is retained");
         }
@@ -2718,9 +2774,7 @@ code sub make_inner_reader(string a) {
         # retained
         foreach string what in (("first reader", "second reader", "third reader")) {
             hash<auto> r = sb.callFunction("readOptions", app, "opts");
-            checkPlain(r, what);
-            assertEq("DEAD-OPTIONS-ERROR", r.err, what);
-            assertEq(DeadPlain, r.arg, what);
+            checkOptionsReader(r, app, what, "DEAD-OPTIONS-ERROR", DeadPlain);
         }
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
         # the host calls the callback itself, and gets its own error
@@ -2750,11 +2804,7 @@ code sub make_inner_reader(string a) {
             },
         }));
         foreach string what in (("first reader", "second reader", "third reader")) {
-            hash<auto> r = sb.callFunction("readOutputType", app, "out");
-            checkPlain(r, what);
-            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-            assertEq(("DEAD-TYPE-ERROR",), map $1.error, r.arg, what);
-            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
         }
 %ifdef QoreDebug
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
@@ -2771,8 +2821,7 @@ code sub make_inner_reader(string a) {
 %ifdef QoreDebug
         assertEq(2, runs, "the host reader ran the callback again");
 %endif
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(("DEAD-TYPE-ERROR",), map $1.error, f.failures);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
@@ -2790,8 +2839,7 @@ code sub make_inner_reader(string a) {
             assertNothing(r.err, what);
         }
         assertEq(1, runs, "the registration ran once");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app, False);
         assertEq(("DEAD-INIT-ERROR",), map $1.error, f.failures);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
@@ -2804,8 +2852,7 @@ code sub make_inner_reader(string a) {
         } catch (hash<ExceptionInfo> ex) {
             DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
         }
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq(1, f.failures.size());
         assertEq("<deleted object>", f.failures[0].error);
         assertEq("<deleted object>", f.failures[0].description);
@@ -2818,8 +2865,7 @@ code sub make_inner_reader(string a) {
         int id = DataProviderActionCatalog::addCatalogChangeListener(l);
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         newApp();
-        hash<auto> f = sb.callFunction("readListenerFailures", id);
-        checkPlain(f, "the listener's failures");
+        hash<auto> f = listenerFailures(id);
         assertTrue(f.failures.size() > 0, "the failure is recorded");
         foreach hash<auto> failure in (f.failures) {
             assertEq("LISTENER-ERROR", failure.error.err);
@@ -2858,18 +2904,13 @@ code sub make_inner_reader(string a) {
         assertEq(1, options_runs, "the options callback ran at registration");
         foreach string what in (("first reader", "second reader", "third reader")) {
             hash<auto> r = sb.callFunction("readOptions", app, "opts");
-            checkPlain(r, what + ": options");
-            assertEq("DEAD-OPTIONS-ERROR", r.err, what);
-            assertEq(DeadPlain, r.arg, what);
-            r = sb.callFunction("readOutputType", app, "out");
-            checkPlain(r, what + ": output type");
-            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
-            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+            checkOptionsGeneral(r, app, what + ": options");
+            checkOptionsRetained(app, what, "DEAD-OPTIONS-ERROR", DeadPlain);
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what + ": output type", ("out",));
         }
         assertEq(1, type_runs, "the output-type callback is not run again for the sandboxed readers");
         assertEq(1, options_runs, "the options callback is not run again for the sandboxed readers");
-        hash<auto> f = sb.callFunction("readInitFailures", app);
-        checkPlain(f, "the failure records");
+        hash<auto> f = initFailures(app);
         assertEq((DeadPlain,), map $1.argument, f.failures);
     }
 

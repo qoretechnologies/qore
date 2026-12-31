@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.36
+%requires SqlUtil >= 3.42
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.10";
+    version = "1.12";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,16 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv112 Sqlite3SqlUtil_1_12 Sqlite3SqlUtil Module v1.12
+    - implemented @ref SqlUtil::AbstractTable::describeForeignConstraints() "Sqlite3Table::describeForeignConstraints()"
+      reading ordered column pairs and referential actions from \c pragma \c foreign_key_list with synthetic hash keys
+      \c "sqlite_fk_<id>" and @ref SqlUtil::ForeignConstraintInfo::name set to @ref nothing
+      (<a href="https://github.com/qoretechnologies/qore/issues/9931">issue 9931</a>)
+
+    @section sqlite3sqlutilv111 Sqlite3SqlUtil_1_11 Sqlite3SqlUtil Module v1.11
+    - an alias of an expression with bound values gives its values in each place where it is used
+      (see @ref sqlutilv3_41 "SqlUtil v3.41"; <a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlite3sqlutilv110 Sqlite3SqlUtil_1_10 Sqlite3SqlUtil Module v1.10
     - the default value of a data field for a column is the value of the default, not its SQL text
@@ -1540,7 +1550,11 @@ string sql = pk.getTableConstraintSql();
                             }
                             in_exprs += sv;
                         }
-                        return in_exprs ? sprintf("%s in (%s)", cn, join(",", in_exprs)) : "1 != 1";
+                        if (!in_exprs) {
+                            info.where_col_dropped = True;
+                            return "1 != 1";
+                        }
+                        return sprintf("%s in (%s)", cn, join(",", in_exprs));
                     },
                 },
                 OP_SUBSTR: {
@@ -2181,6 +2195,112 @@ string sql = pk.getTableConstraintSql();
             return new ForeignConstraints(rv);
         }
 
+        #! Returns read-only foreign constraint catalog descriptions from pragma foreign_key_list
+        /** All identifiers are returned with their exact catalog case as reported by SQLite, symmetrically for source
+            and target.  Because SQLite does not store foreign constraint names in its catalog, each entry is keyed by
+            the synthetic name \c "sqlite_fk_<id>" while @ref SqlUtil::ForeignConstraintInfo::name is @ref nothing.
+            \c referenced_key_owner, \c referenced_key, \c enforced, \c validated, \c deferrable, and
+            \c initially_deferred are @ref nothing.
+
+            @since Sqlite3SqlUtil 1.12
+        */
+        private hash<string, hash<ForeignConstraintInfo>> describeForeignConstraintsImpl() {
+            *list<*string> parts = (name =~ x/^(\w+)\.(.+)$/s);
+            *string src_owner = parts ? parts[0] : NOTHING;
+            string src_table = parts ? parts[1] : name;
+            # Resolve exact catalog case of the source table so source_table is symmetric with target_table
+            # even when opened with different case (SQLite table names are case-insensitive in SQL)
+            *hash<auto> cat_row = exists src_owner
+                ? ds.selectRow(sprintf("select name from %s.sqlite_master where type = 'table' "
+                    "and lower(name) = lower(%%v) limit 1", sqlite3_get_sql_identifier(src_owner)), src_table)
+                : ds.selectRow("select name from sqlite_temp_master where type = 'table' "
+                    "and lower(name) = lower(%v) union all "
+                    "select name from sqlite_master where type = 'table' "
+                    "and lower(name) = lower(%v) limit 1", src_table, src_table);
+            if (exists cat_row.name && cat_row.name !== NULL) {
+                src_table = string(cat_row.name);
+            }
+            string pragma_sql = parts
+                ? sprintf("pragma %s.foreign_key_list(%s)", sqlite3_get_sql_identifier(parts[0]),
+                    sqlite3_get_sql_identifier(src_table))
+                : sprintf("pragma foreign_key_list(%s)", sqlite3_get_sql_identifier(src_table));
+            *hash<auto> qh = ds.select(pragma_sql);
+            hash<string, hash<auto>> fks = {};
+            foreach hash<auto> row in (qh.contextIterator()) {
+                string id = sprintf("%06d", row.id.toInt());
+                string pos = sprintf("%06d", row.seq.toInt());
+                fks{id}.table = string(row.table);
+                fks{id}.columns{pos} = string(row.from);
+                if (exists row.to && row.to !== NULL) {
+                    fks{id}.target_columns{pos} = string(row.to);
+                }
+                fks{id}.on_delete = Sqlite3ForeignConstraint::actionFromPragma(row.on_delete);
+                fks{id}.on_update = Sqlite3ForeignConstraint::actionFromPragma(row.on_update);
+            }
+            hash<string, list<string>> pk_cache();
+            hash<string, hash<ForeignConstraintInfo>> rv();
+            foreach string id in (sort(keys fks)) {
+                hash<auto> fk = fks{id};
+                list<string> positions = sort(keys fk.columns);
+                *list<string> target_pk_cols;
+                bool needs_pk = False;
+                foreach string pos in (positions) {
+                    if (!exists fk.target_columns{pos}) {
+                        needs_pk = True;
+                        break;
+                    }
+                }
+                if (needs_pk) {
+                    if (!pk_cache.hasKey(fk.table)) {
+                        string tinfo_sql = exists src_owner
+                            ? sprintf("pragma %s.table_info(%s)", sqlite3_get_sql_identifier(src_owner),
+                                sqlite3_get_sql_identifier(fk.table))
+                            : sprintf("pragma table_info(%s)", sqlite3_get_sql_identifier(fk.table));
+                        *hash<auto> tqh = ds.select(tinfo_sql);
+                        hash<string, string> pk_by_pos();
+                        foreach hash<auto> trow in (tqh.contextIterator()) {
+                            int pk_pos = trow.pk.toInt();
+                            if (pk_pos > 0) {
+                                pk_by_pos{sprintf("%06d", pk_pos)} = string(trow.name);
+                            }
+                        }
+                        pk_cache{fk.table} = map pk_by_pos{$1}, sort(keys pk_by_pos);
+                    }
+                    target_pk_cols = pk_cache{fk.table};
+                }
+                list<hash<ForeignConstraintColumnPairInfo>> pairs = ();
+                for (int i = 0; i < positions.size(); ++i) {
+                    string pos = positions[i];
+                    *string tcol = fk.target_columns{pos};
+                    if (!exists tcol && target_pk_cols && i < target_pk_cols.size()) {
+                        tcol = target_pk_cols[i];
+                    }
+                    pairs += <ForeignConstraintColumnPairInfo>{
+                        "source_column": fk.columns{pos},
+                        "target_column": tcol,
+                    };
+                }
+                string fk_key = sprintf("sqlite_fk_%d", id.toInt());
+                rv{fk_key} = <ForeignConstraintInfo>{
+                    "name": NOTHING,
+                    "source_owner": src_owner,
+                    "source_table": src_table,
+                    "target_owner": src_owner,
+                    "target_table": fk.table,
+                    "referenced_key_owner": NOTHING,
+                    "referenced_key": NOTHING,
+                    "columns": pairs,
+                    "enforced": NOTHING,
+                    "validated": NOTHING,
+                    "deferrable": NOTHING,
+                    "initially_deferred": NOTHING,
+                    "on_delete": fk.on_delete,
+                    "on_update": fk.on_update,
+                };
+            }
+            return rv;
+        }
+
         #! returns no SQL: the foreign constraints are created with the table (@ref getCreateTableSqlImpl())
         private *list<auto> getCreateForeignConstraintsSqlUnlocked(*hash<auto> opt, bool cache = True) {
         }
@@ -2742,7 +2862,7 @@ string str = table.getSqlValue(date);
         #! processes a string for use in SQL select statements when there is an "order by" and "offset" argument
         private doSelectOrderByWithOffsetSqlInternImpl(reference<hash<QueryInfo>> info, reference<string> sql,
                 list<auto> coll) {
-            doSelectOrderBySqlIntern(info, \sql, coll);
+            doSelectOrderBySqlIntern(\info, \sql, coll);
             if (info.query_hash.limit) {
                 sql += " limit %v";
                 info.args += info.query_hash.limit.toInt();

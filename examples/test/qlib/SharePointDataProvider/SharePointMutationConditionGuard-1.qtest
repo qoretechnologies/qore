@@ -26,8 +26,10 @@
 
 %exec-class SharePointMutationConditionGuardTest
 
-#! runs the cases without the common table
+#! runs part 1 of 6 of the cases of SharePointMutationConditionGuardBase
+/** all cases but the common table
+*/
 class SharePointMutationConditionGuardTest inherits SharePointMutationConditionGuardBase {
-    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-1") {
+    constructor() : SharePointMutationConditionGuardBase("SharePointMutationConditionGuardTest-1", 1) {
     }
 }

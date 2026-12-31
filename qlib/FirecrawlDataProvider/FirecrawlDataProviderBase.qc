@@ -131,7 +131,7 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
                 checkResponse(response.body);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry(ex, \retries, method)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -263,8 +263,9 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Returns True if the error indicates the operation should be retried
-    private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retry(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on I/O errors

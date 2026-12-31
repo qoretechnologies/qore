@@ -50,7 +50,7 @@ public class KeapNoteDataType inherits HashDataType {
                 "desc": "The body content of the note",
             },
             "contact_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The associated contact ID",
                 "desc": "The ID of the contact this note is associated with",
@@ -82,10 +82,40 @@ public class KeapNoteDataType inherits HashDataType {
                 "desc": "The timestamp when the note was last updated",
             },
             "user_id": {
-                "type": IntOrNothingType,
+                "type": SoftIntOrNothingType,
                 "display_name": "User ID",
                 "short_desc": "The user who created the note",
                 "desc": "The ID of the user who created the note",
+            },
+            "text": {
+                "type": StringOrNothingType,
+                "display_name": "Text",
+                "short_desc": "The note body",
+                "desc": "The body content of the note",
+            },
+            "assigned_to_user": {
+                "type": new KeapUserRefDataType(AutoHashOrNothingType),
+                "display_name": "Assigned user",
+                "short_desc": "The assigned user",
+                "desc": "The user assigned to this note",
+            },
+            "created_by_user_id": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Creator ID",
+                "short_desc": "The user who created the note",
+                "desc": "The ID of the user who created the note",
+            },
+            "create_time": {
+                "type": DateOrNothingType,
+                "display_name": "Create time",
+                "short_desc": "When the note was created",
+                "desc": "The timestamp when the note was created",
+            },
+            "update_time": {
+                "type": DateOrNothingType,
+                "display_name": "Update time",
+                "short_desc": "When the note was last updated",
+                "desc": "The timestamp when the note was last updated",
             },
         };
     }

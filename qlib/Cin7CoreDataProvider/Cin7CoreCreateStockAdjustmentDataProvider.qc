@@ -74,22 +74,20 @@ public class Cin7CoreCreateStockAdjustmentDataProvider inherits Cin7CoreDataProv
         @assert(req.Location.val(), "Location is required");
         @assert(req.Lines, "Lines is required");
 
-        hash<auto> body = {
-            "Location": req.Location,
-            "Lines": req.Lines,
-        };
-
-        # Optional fields
-        if (exists req.AdjustmentDate) body.AdjustmentDate = Cin7CoreDataProviderBase::formatDate(req.AdjustmentDate);
-        if (exists req.AdjustmentNumber) body.AdjustmentNumber = req.AdjustmentNumber;
-        if (exists req.Account) body.Account = req.Account;
-        if (exists req.Memo) body.Memo = req.Memo;
-        if (exists req.Status) body.Status = req.Status;
+        hash<auto> body = getWithValues({
+            "EffectiveDate": Cin7CoreDataProviderBase::formatDate(req.AdjustmentDate ?? now()),
+            "Status": getStockStatus(req.Status ?? "DRAFT"),
+            "Account": req.Account,
+            "Comment": req.Reason,
+            # without it, the service sets the available quantity
+            "UpdateOnHand": True,
+            "Lines": getStockLines(req.Lines, req.Location),
+        });
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating stock adjustment at %y", req.Location));
-        hash<auto> response = doPost("/StockAdjustment", body);
+        hash<auto> response = doPost("/stockadjustment", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: created stock adjustment %y", response.TaskID));
-        return response;
+        return getStockAdjustment(response);
     }
 
     #! Returns the request type

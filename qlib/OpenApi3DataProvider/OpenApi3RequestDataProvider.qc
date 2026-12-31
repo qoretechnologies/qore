@@ -551,6 +551,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                     self.uri_path, name);
             }
         }
+        # Keep the original query separate. Exploded objects add keys that are not parameter names.
+        hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         if (req.query) {
             list<string> qparts = ();
             foreach hash<auto> i in (req.query.pairIterator()) {
@@ -577,7 +579,6 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
         # perform validation
         hash<string, bool> mime_types;
-        hash<UriQueryInfo> uri_info = parse_uri_query(uri_path);
         # Validate the original typed values: re-parsing serialized arrays or allowReserved values loses separators.
         if (req.query) {
             uri_info.params = (uri_info.params ?? {}) + req.query;
@@ -772,6 +773,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         if (param.content) {
             return encoded_name + "=" + encode_url(param.serializeContent(value), True);
         }
+        if (param.schema.type == "object" && value.typeCode() == NT_HASH) {
+            return param.writeQueryObject(value);
+        }
         bool allow_reserved = param.allowReserved ?? False;
         if (value.typeCode() != NT_LIST) {
             *string fmt = getParamFormat(param);
@@ -802,7 +806,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
         string raw = getUriValue(v, format);
         if (allow_reserved) {
-            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+            # A form decoder splits on ampersands and reads a plus as a space.
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]&+");
         }
         return encode_url(raw, True);
     }

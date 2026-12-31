@@ -19,6 +19,16 @@
 
 %exec-class JotformWebhooksTest
 
+#! A trigger that gives the data of a payment to the test
+class PaymentReader inherits JotformPaymentEventDataProvider {
+    constructor(JotformRestClientIo rest) : JotformPaymentEventDataProvider(rest) {
+    }
+
+    *hash<auto> read(hash<auto> submission) {
+        return getEventFields(submission);
+    }
+}
+
 #! The JotForm API, with one form and its webhooks and submissions
 class ApiHandler inherits AbstractHttpRequestHandler {
     public {
@@ -325,8 +335,9 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a stop in a cancelled thread", \cancelledStopTest());
         foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
             addTestCase("a stop after " + limit, \limitTest(), (limit,));
-            addTestCase("the end of a trigger after " + limit, \limitTest(), (limit, True));
+            addTestCase("the end of a trigger after " + limit, \limitedEndTest(), (limit,));
         }
+        addTestCase("the end of a trigger whose service does not answer after a limit", \limitedEndSlowTest());
         addTestCase("a trigger that is stopped", \stopTest());
         addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
         addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
@@ -341,6 +352,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a client that returns errors as answers", \passthruTest());
         addTestCase("answers with a status in their body, and without a form", \bodyStatusTest());
         addTestCase("the payment of a submission", \paymentTest());
+        addTestCase("details of a payment that are too large for a sandbox", \largePaymentTest());
         set_return_value(main());
     }
 
@@ -1392,22 +1404,41 @@ sub run(string limit, code call) { use_up(limit); call(); }
         }
     }
 
-    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it, or the error tells of it
-    limitTest(string limit, bool end = False) {
+    #! Nothing is deleted when a limit of the sandbox was reached; the next stop does it
+    limitTest(string limit) {
         makeTrigger(EVENT_NEW_SUBMISSION);
-        string name = provider.className();
-        *hash<ExceptionInfo> ex = runLimited(limit, end ? sub () { delete provider; } : \provider.stopEvents());
+        *hash<ExceptionInfo> ex = runLimited(limit, \provider.stopEvents());
         assertEq(limit, ex.err);
         assertEq((OtherAddress, Address), api.hooks);
-        if (end) {
-            assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
-                ex.desc);
-            assertEq(-1, ex.desc.find(Address), ex.desc);
-            return;
-        }
         provider.stopEvents();
         assertEq((OtherAddress,), api.hooks);
         assertNothing(webhook.config);
+    }
+
+    #! The end of a trigger is the last try: the destructor is trusted code, which has time after a limit of its caller
+    limitedEndTest(string limit) {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertNothing(runLimited(limit, sub () { delete provider; }));
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! The time of a destructor after a limit ends too: the error tells of a webhook that a slow service still has
+    limitedEndSlowTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        string name = provider.className();
+        Counter held(1);
+        on_exit held.dec();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            held.waitForZero(60s);
+            return api.makeReply(500, "too late");
+        };
+        *hash<ExceptionInfo> ex = runLimited("SANDBOX-TIMEOUT", sub () { delete provider; });
+        assertEq("SANDBOX-TIMEOUT", ex.err);
+        assertRegex("; " + name + ": the webhook https?://[^/]+/<masked> may be left at the service: delete it",
+            ex.desc);
+        assertEq(-1, ex.desc.find(Address), ex.desc);
+        assertEq((OtherAddress, Address), api.hooks);
     }
 
     #! The stop does not know the webhook that is being registered; the start deletes it
@@ -1510,6 +1541,47 @@ sub run(string limit, code call) { use_up(limit); call(); }
             assertEq(i[2], event.paymentCurrency);
             assertEq(i[3], event.paymentStatus);
             assertEq(i[4], event.transactionID);
+        }
+    }
+
+    #! Details that are too large for the memory limit are so each time: the event comes without them
+    largePaymentTest() {
+        MemoryAppender appender();
+        Logger logger("test", LoggerLevel::getLevelWarn());
+        logger.addAppender(appender);
+        PaymentReader reader(new JotformClient({"url": "http://127.0.0.1:1", "apikey": "invented"}));
+        reader.setLogger(logger);
+        # each number has two bytes in the text, and more in the list that is made of it
+        string details = "{\"total\":\"3.00\",\"items\":[" + strmul("1,", 200000) + "1]}";
+        hash<auto> submission = {"answers": {"7": {"type": "control_square",
+            "answer": {"paymentArray": details, "transactionid": "TX-4"}}}};
+        *hash<auto> payment;
+        # with enough memory
+        assertNothing(runWithMemory(100000000, sub () { payment = reader.read(submission); }));
+        assertEq("3.00", payment.paymentAmount);
+        assertEq("", appender.text);
+        remove payment;
+        assertNothing(runWithMemory(1000000, sub () { payment = reader.read(submission); }));
+        assertEq({"paymentType": "square", "transactionID": "TX-4"}, map {$1.key: $1.value}, payment.pairIterator(),
+            exists $1.value);
+        assertRegex("cannot read the details of a payment", appender.text);
+        assertEq(-1, appender.text.find("1,1"), appender.text);
+    }
+
+    #! Runs a function in a sandbox with a memory limit; returns the exception that it raised
+    private *hash<ExceptionInfo> runWithMemory(int bytes, code call) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("sub run(code call) { call(); }", "sandbox");
+        sm.setMemoryLimit(bytes);
+        on_exit sm.setMemoryLimit(0);
+        try {
+            p.callFunction("run", call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
         }
     }
 

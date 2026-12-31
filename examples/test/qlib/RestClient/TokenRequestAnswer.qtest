@@ -1,0 +1,684 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that wait for a token request over loopback HTTP
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class TokenRequestAnswerTest
+
+#! A token server that accepts each refresh token once, and an API that accepts the last token
+class OneTimeServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called before a token request is answered
+        *code<nothing()> on_token;
+        #! called before a request to the API is answered
+        *code<nothing(string)> on_api;
+        #! refuses every token request
+        bool refuse = False;
+        #! the content type and the body of the answer to every token request
+        *softlist<string> broken;
+        #! the form of the answer to the next token request: "OAuth" or "refresh_token"; the usual form if not set
+        *string form;
+        #! the answer to a request without a login
+        hash<auto> open = {"open": True};
+    }
+
+    private {
+        Mutex m();
+        string refresh = "refresh-0";
+        string valid = "token-0";
+        int tokens = 0;
+        int refused = 0;
+    }
+
+    hash<auto> getState() {
+        AutoLock al(m);
+        return {"tokens": tokens, "refused": refused};
+    }
+
+    #! Returns True if the last token request has been answered with a login
+    bool isAnswered() {
+        AutoLock al(m);
+        return refresh != "refresh-0";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        if (cx.url.path =~ /token$/) {
+            if (on_token) {
+                on_token();
+            }
+            AutoLock al(m);
+            ++tokens;
+            if (broken) {
+                return makeResponse(200, broken[1], broken[0].val() ? {"Content-Type": broken[0]} : NOTHING);
+            }
+            if (refuse || (string(body) + "&").find("refresh_token=" + refresh + "&") < 0) {
+                ++refused;
+                return makeResponse(400, make_json({"error": "invalid_grant"}), json);
+            }
+            valid = "token-" + tokens;
+            refresh = "refresh-" + tokens;
+            hash<auto> answer = {"access_token": valid, "token_type": "bearer", "refresh_token": refresh,
+                "expires_in": 3600};
+            switch (remove form) {
+                case "OAuth":
+                    answer = {"OAuth": answer};
+                    break;
+                case "refresh_token":
+                    answer -= ("access_token", "token_type");
+                    break;
+            }
+            return makeResponse(200, make_json(answer), json);
+        }
+        if (on_api) {
+            on_api(cx.url.path);
+        }
+        if (cx.url.path =~ /open$/) {
+            return makeResponse(200, make_json(open), json);
+        }
+        AutoLock al(m);
+        return hdr.authorization == "Bearer " + valid
+            ? makeResponse(200, make_json({"ok": True}), json)
+            : makeResponse(401, make_json({"error": "invalid_token"}), json);
+    }
+}
+
+#! Calls code for each message; an exception of the code ends the call that logs
+class CallingAppender inherits LoggerAppenderWithLayout {
+    public {
+        *code<nothing(string)> on_message;
+    }
+
+    constructor() : LoggerAppenderWithLayout("calling", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && on_message) {
+            on_message(params);
+        }
+    }
+}
+
+#! A client that makes a token request of its own
+class ForgingClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts, bool do_not_connect = True) : RestClient(opts, do_not_connect) {
+    }
+
+    forge(hash<auto> answer) {
+        runTokenRequest(False, hash<auto> sub () { return answer; });
+    }
+
+    #! changes the headers of the requests, which can decide where they go
+    setHeader(string name) {
+        headers{name} = "other";
+    }
+}
+
+#! A client whose class makes a request of its own while a token request is prepared
+class NestedClient inherits RestClient::RestClient {
+    public {
+        #! the number of requests made
+        int nested = 0;
+        #! what they returned
+        auto found;
+        #! makes the request while the token request is sent, not while it is prepared
+        bool sending = False;
+        #! uses the method for requests that are complete
+        bool raw = False;
+        #! uses the method for requests with a target
+        bool target = False;
+    }
+
+    private {
+        bool active = False;
+    }
+
+    constructor(hash<auto> opts, bool do_not_connect = True) : RestClient(opts, do_not_connect) {
+    }
+
+    auto preprocessRequestBody(auto body) {
+        if (!sending && !active && body.typeCode() == NT_HASH && body.grant_type) {
+            makeRequest();
+        }
+        return body;
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry) {
+        if (sending && !active && m == "POST") {
+            makeRequest();
+        }
+        return RestClient::sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr,
+            signer, no_auth_retry);
+    }
+
+    private makeRequest() {
+        active = True;
+        on_exit active = False;
+        ++nested;
+        hash<auto> own = {"Authorization": "none"};
+        found = target
+            ? restDoRequestTarget("GET", <RestRequestTarget>{"path": "/open"}, NOTHING, own).body
+            : raw
+            ? restDoRawRequest("GET", "/open", NOTHING, own).body
+            : doRequest("GET", "/open", NOTHING, NOTHING, False, own).body;
+    }
+}
+
+#! As ForgingClient
+class ForgingClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr)
+            : RestClientIo(opts + {"skip_login": True}, mgr) {
+    }
+
+    forge(hash<auto> answer) {
+        runTokenRequest(False, hash<auto> sub () { return answer; });
+    }
+
+    setHeader(string name) {
+        headers{name} = "other";
+    }
+}
+
+#! A client whose class raises an exception once when it has the answer of the token server
+class RaisingClient inherits RestClient::RestClient {
+    private {
+        bool raised = False;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
+            *string real_url) {
+        hash<auto> answer = RestClient::doOAuth2LoginRequest(url, login, \info, real_url);
+        if (!raised) {
+            raised = True;
+            throw "TEST-CLASS-ERROR", "raised";
+        }
+        return answer;
+    }
+}
+
+#! As RaisingClient
+class RaisingClientIo inherits RestClientIo::RestClientIo {
+    private {
+        bool raised = False;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private hash<auto> doOAuth2TokenRequest(hash<auto> login) {
+        hash<auto> answer = RestClientIo::doOAuth2TokenRequest(login);
+        if (!raised) {
+            raised = True;
+            throw "TEST-CLASS-ERROR", "raised";
+        }
+        return answer;
+    }
+}
+
+class TokenRequestAnswerTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        OneTimeServer h;
+        int port;
+        list<hash<auto>> reports = ();
+        Mutex rm();
+        CallingAppender appender;
+
+        const Forged = {
+            "access_token": "own-token",
+            "token_type": "bearer",
+            "refresh_token": "own-refresh",
+            "expires_in": 3600,
+        };
+    }
+
+    constructor() : QUnit::Test("TokenRequestAnswer", "1.0") {
+        foreach bool io in ((False, True)) {
+            string name = io ? "RestClientIo: " : "RestClient: ";
+            addTestCase(name + "a token request of a subclass during a renewal is not the login of the others",
+                \ownRequestTest(), io);
+            addTestCase(name + "a logger raises an exception when the answer is there", \loggerTest(), (io, False));
+            foreach string form in ("OAuth", "refresh_token") {
+                addTestCase(name + "a logger raises an exception when an answer of the form " + form + " is there",
+                    \formTest(), (io, form));
+            }
+            addTestCase(name + "a logger raises an exception when the answer of a shared login is there",
+                \loggerTest(), (io, True));
+            addTestCase(name + "a subclass raises an exception when the answer is there", \overrideTest(), io);
+            addTestCase(name + "the client goes to another place while its token request runs", \settingsTest(), io);
+            addTestCase(name + "the client gets another header while its token request runs", \headerTest(), io);
+            addTestCase(name + "the wait for another thread ends with the time limit", \waitTest(), io);
+            addTestCase(name + "a poll operation gets an answer that cannot be read", \unreadableTest(), io);
+        }
+        foreach bool shared in ((False, True)) {
+            foreach string how in (("prepared", "sent", "sent raw", "sent to a target")) {
+                addTestCase(sprintf("RestClient: a subclass makes a request while the token request is %s (%s login)",
+                    how, shared ? "shared" : "own"), \nestedTest(), (shared, how));
+            }
+        }
+        addTestCase("RestClientIo: a renewal that failed while the request was on its way", \failedRenewalTest());
+
+        srv = new HttpServer(<HttpServerOptionInfo>{});
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete srv;
+    }
+
+    private start() {
+        h = new OneTimeServer();
+        srv.setDefaultHandler("h", h);
+        if (!port) {
+            port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        }
+        reports = ();
+        appender = new CallingAppender();
+    }
+
+    private AbstractRestClient getClient(bool io, *hash<auto> opts, bool raising = False, bool nested = False) {
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        opts = {
+            "url": getUrl(),
+            "data": "json",
+            "logger": logger,
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": "/token",
+            "oauth2_auth_url": "/auth",
+            "token": "token-old",
+            "token_type": "Bearer",
+            "oauth2_refresh_token": "refresh-0",
+            "update_options": sub (hash<auto> new_opts) {
+                AutoLock al(rm);
+                reports += new_opts;
+            },
+        } + opts;
+        if (raising) {
+            return io ? new RaisingClientIo(opts) : new RaisingClient(opts);
+        }
+        if (nested) {
+            return new NestedClient(opts);
+        }
+        if (io) {
+            return new ForgingClientIo(opts);
+        }
+        ForgingClient client(opts);
+        client.setLogger(logger);
+        return client;
+    }
+
+    private string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    private static hash<auto> getLogin(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).getOAuth2Options()
+            : cast<RestClient::RestClient>(client).getOAuth2Options();
+    }
+
+    private static auto request(AbstractRestClient client) {
+        return client instanceof RestClientIo::RestClientIo
+            ? cast<RestClientIo::RestClientIo>(client).restGet("/api").body
+            : cast<RestClient::RestClient>(client).get("api").body;
+    }
+
+    #! Returns the error of a request, or "ok"
+    private static string tryRequest(AbstractRestClient client) {
+        try {
+            request(client);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    ownRequestTest(bool io) {
+        # each message is another place in the renewal, up to the answer
+        int place = 0;
+        while (True) {
+            start();
+            AbstractRestClient a = getClient(io);
+            AbstractRestClient b = a.copyWithUrl(getUrl());
+            int count = 0;
+            bool forged = False;
+            appender.on_message = sub (string msg) {
+                if (forged || h.isAnswered() || count++ < place) {
+                    return;
+                }
+                forged = True;
+                if (io) {
+                    cast<ForgingClientIo>(a).forge(Forged);
+                } else {
+                    cast<ForgingClient>(a).forge(Forged);
+                }
+            };
+            # the client itself has the login that its class gives it
+            tryRequest(a);
+            remove appender.on_message;
+            if (!forged) {
+                break;
+            }
+            string info = "place " + place;
+            assertEq({"ok": True}, request(b), info);
+            hash<auto> login = getLogin(b);
+            assertRegex("^token-[12]$", login.token, info);
+            assertRegex("^refresh-[12]$", login.oauth2_refresh_token, info);
+            ++place;
+        }
+        assertGt(2, place);
+    }
+
+    loggerTest(bool io, bool shared) {
+        start();
+        AbstractRestClient a = getClient(io);
+        *AbstractRestClient b = shared ? a.copyWithUrl(getUrl()) : NOTHING;
+        int raised = 0;
+        int tid = gettid();
+        # every message that the client logs from then on
+        appender.on_message = sub (string msg) {
+            if (gettid() == tid && h.isAnswered()) {
+                ++raised;
+                throw "TEST-LOGGER-ERROR", "raised";
+            }
+        };
+        tryRequest(a);
+        remove appender.on_message;
+        assertGt(0, raised);
+        # the server does not accept the first refresh token again
+        assertEq({"tokens": 1, "refused": 0}, h.getState());
+        assertEq({"ok": True}, request(a));
+        if (b) {
+            # the others have the login of the answer
+            assertEq({"ok": True}, request(b));
+            assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+            assertEq("refresh-1", getLogin(b).oauth2_refresh_token);
+            assertEq({"tokens": 1, "refused": 0}, h.getState());
+            assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports));
+        } else {
+            # the client can get another token with the refresh token of the answer
+            assertEq(0, h.getState().refused);
+            assertEq(getLogin(a).oauth2_refresh_token, reports.last().oauth2_refresh_token);
+        }
+    }
+
+    #! The refresh token is kept also if the login is in another place of the answer, or if there is no login
+    formTest(bool io, string form) {
+        start();
+        h.form = form;
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = a.copyWithUrl(getUrl());
+        int raised = 0;
+        int tid = gettid();
+        appender.on_message = sub (string msg) {
+            if (gettid() == tid && h.isAnswered()) {
+                ++raised;
+                throw "TEST-LOGGER-ERROR", "raised";
+            }
+        };
+        tryRequest(a);
+        remove appender.on_message;
+        if (!io || form == "OAuth") {
+            assertGt(0, raised);
+        }
+        # else the client refuses the answer without a token before it logs anything in this thread
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        # the server does not accept the first refresh token again
+        assertEq({"ok": True}, request(b));
+        assertEq({"ok": True}, request(a));
+        assertEq({"tokens": form == "OAuth" ? 1 : 2, "refused": 0}, h.getState());
+    }
+
+    overrideTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io, NOTHING, True);
+        assertEq("TEST-CLASS-ERROR", tryRenew(a));
+        assertEq({"tokens": 1, "refused": 0}, h.getState());
+        # the server does not accept the first refresh token again
+        assertEq({"ok": True}, request(a));
+        assertEq(0, h.getState().refused);
+        assertEq(getLogin(a).oauth2_refresh_token, reports.last().oauth2_refresh_token);
+    }
+
+    settingsTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = a.copyWithUrl(getUrl());
+        h.on_token = sub () {
+            setHeader(b, "Host");
+        };
+        assertEq("ok", tryRequest(b));
+        remove h.on_token;
+        assertEq("token-1", getLogin(b).token);
+        assertNothing(getLogin(b).oauth2_refresh_token);
+        # the others keep the login that they have
+        assertEq("token-old", getLogin(a).token);
+        assertEq("refresh-0", getLogin(a).oauth2_refresh_token);
+        assertEq((), (map $1, reports, $1.oauth2_refresh_token));
+    }
+
+    #! The request had the refresh token of the others, so the answer is their login
+    headerTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io);
+        AbstractRestClient b = a.copyWithUrl(getUrl());
+        h.on_token = sub () { setHeader(b, "X-Trace"); };
+        assertEq("ok", tryRequest(b));
+        remove h.on_token;
+        assertEq({"ok": True}, request(a));
+        assertEq("token-1", getLogin(a).token);
+        assertEq("refresh-1", getLogin(a).oauth2_refresh_token);
+        assertEq(("refresh-1",), (map $1.oauth2_refresh_token, reports, $1.oauth2_refresh_token));
+        assertEq({"tokens": 1, "refused": 0}, h.getState());
+    }
+
+    private static setHeader(AbstractRestClient client, string name) {
+        if (client instanceof ForgingClientIo) {
+            cast<ForgingClientIo>(client).setHeader(name);
+        } else {
+            cast<ForgingClient>(client).setHeader(name);
+        }
+    }
+
+    #! The answer to the request of the subclass is not taken for that of the token server
+    nestedTest(bool shared, string how) {
+        foreach hash<auto> answer in ({"open": True}, Forged) {
+            foreach bool refuse in ((False, True)) {
+                string info = sprintf("answer: %y refuse: %y", keys answer, refuse);
+                start();
+                h.open = answer;
+                h.refuse = refuse;
+                NestedClient a = cast<NestedClient>(getClient(False, NOTHING, False, True));
+                a.sending = how != "prepared";
+                a.raw = how == "sent raw";
+                a.target = how == "sent to a target";
+                *AbstractRestClient b = shared ? a.copyWithUrl(getUrl()) : NOTHING;
+                string result = tryRequest(a);
+                assertEq(refuse, result != "ok", info);
+                assertEq(1, a.nested, info);
+                assertEq(answer, a.found.typeCode() == NT_HASH ? a.found : parse_json(a.found), info);
+                foreach *AbstractRestClient c in (a, b) {
+                    if (!c) {
+                        continue;
+                    }
+                    if (!refuse) {
+                        # takes the login over
+                        assertEq({"ok": True}, request(c), info);
+                    }
+                    hash<auto> login = getLogin(c);
+                    assertEq(refuse ? "refresh-0" : "refresh-1", login.oauth2_refresh_token, info);
+                    assertNeq("own-token", login.token, info);
+                }
+                assertEq(refuse ? () : ("refresh-1",),
+                    (map $1.oauth2_refresh_token, reports, $1.oauth2_refresh_token), info);
+                assertEq({"tokens": 1, "refused": refuse.toInt()}, h.getState(), info);
+            }
+        }
+    }
+
+    #! The answer can have a refresh token, which is not for one of the clients only, and its caller raises an error
+    unreadableTest(bool io) {
+        foreach list<string> answer in ((
+            (MimeTypeJson, '{"refresh_token": "hidden-1"'),
+            (MimeTypeFormUrlEncoded, "%hidden-1"),
+            ("text/other", '{"refresh_token": "hidden-1"}'),
+            # no Content-Type
+            ("", '{"refresh_token": "hidden-1"}'),
+            # the parameters can have any text
+            (MimeTypeJson + ";x=hidden-1", "{"),
+            # answers that can be read, but have no login; the error names the keys or the types
+            (MimeTypeJson, '[{"refresh_token": "hidden-1"}]', "RUNTIME-OVERLOAD-ERROR"),
+            (MimeTypeJson, '"hidden-1"', "RUNTIME-OVERLOAD-ERROR"),
+            (MimeTypeJson, '{"OAuth": {"token_type": "Bearer", "x": "hidden-1"}, "refresh_token": "hidden-1"}',
+                "REST-LOGIN-ERROR"),
+            (MimeTypeJson, '{"token_type": "Bearer", "data": {"refresh_token": "hidden-1"}}', "REST-LOGIN-ERROR"),
+        )) {
+            start();
+            h.broken = answer;
+            AbstractRestClient a = getClient(io);
+            AbstractRestClient b = a.copyWithUrl(getUrl());
+            *hash<auto> output;
+            string text;
+            string err = "none";
+            try {
+                AbstractPollOperation op = io
+                    ? cast<RestClientIo::RestClientIo>(a).startOAuth2PollRefreshToken().poll
+                    : cast<RestClient::RestClient>(a).startOAuth2PollRefreshToken();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                output = op.getOutput();
+                # the body can be binary data
+                string body = RestClient::getPollResponseBodyText(output);
+                text = sprintf("%y %s", output, body);
+                auto parsed = RestDiagnostics::parseTokenResponse(output.info."response-headers"."content-type",
+                    body, "OTHER-TYPE");
+                RestClient::RestClient own({"url": getUrl()}, True);
+                own.gotOAuth2LoginInfo(parsed);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                text += sprintf("%y %y %y", ex.err, ex.desc, ex.arg);
+            }
+            assertEq(1, h.getState().tokens, answer[0]);
+            assertEq(-1, text.find("hidden-1"), answer[0]);
+            assertEq(answer[2] ?? {
+                MimeTypeJson: "JSON-PARSE-ERROR",
+                MimeTypeJson + ";x=hidden-1": "JSON-PARSE-ERROR",
+                MimeTypeFormUrlEncoded: "URLENCODED-PARSE-ERROR",
+                "text/other": "OTHER-TYPE",
+                "": "OTHER-TYPE",
+            }{answer[0]}, err, answer[0]);
+            foreach AbstractRestClient c in (a, b) {
+                assertEq("refresh-0", getLogin(c).oauth2_refresh_token, answer[0]);
+            }
+        }
+    }
+
+    waitTest(bool io) {
+        start();
+        AbstractRestClient a = getClient(io, {"timeout": 1000});
+        Counter entered(1);
+        Counter hold(1);
+        bool held = False;
+        int tid = gettid();
+        # stops the renewal in the other thread before it sends its request
+        appender.on_message = sub (string msg) {
+            if (gettid() != tid && !held && msg =~ /token/i) {
+                held = True;
+                entered.dec();
+                hold.waitForZero(60s);
+            }
+        };
+        Queue q();
+        code<nothing ()> renewal = sub () { q.push(tryRenew(a)); };
+        background renewal();
+        on_error hold.dec();
+        assertEq(0, entered.waitForZero(30s));
+        date start = now_us();
+        string err = tryRenew(a);
+        date wait = now_us() - start;
+        remove appender.on_message;
+        hold.dec();
+        assertEq("REST-LOGIN-TIMEOUT", err);
+        assertGe(900ms, wait);
+        assertEq("ok", q.get(60s));
+        assertEq({"ok": True}, request(a));
+        assertEq({"tokens": 1, "refused": 0}, h.getState());
+    }
+
+    private static string tryRenew(AbstractRestClient client) {
+        try {
+            if (client instanceof RestClientIo::RestClientIo) {
+                cast<RestClientIo::RestClientIo>(client).getNewToken();
+            } else {
+                cast<RestClient::RestClient>(client).getNewToken();
+            }
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    failedRenewalTest() {
+        start();
+        h.refuse = True;
+        Counter asked(1);
+        Counter hold(1);
+        h.on_api = sub (string path) {
+            if (path =~ /slow/) {
+                asked.dec();
+                hold.waitForZero(60s);
+            }
+        };
+        RestClientIo::RestClientIo a = cast<RestClientIo::RestClientIo>(getClient(True));
+        on_exit a.close();
+        foreach bool async in ((False, True)) {
+            int before = h.getState().tokens;
+            Queue q();
+            if (async) {
+                asked.inc();
+                hold.inc();
+            }
+            code<nothing ()> slow = sub () {
+                try {
+                    if (async) {
+                        a.restGetAsync("/slow").get(60s);
+                    } else {
+                        a.restGet("/slow");
+                    }
+                    q.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            };
+            background slow();
+            assertEq(0, asked.waitForZero(30s));
+            assertNeq("ok", tryRequest(a));
+            assertEq(before + 1, h.getState().tokens);
+            hold.dec();
+            assertNeq("ok", q.get(60s));
+            # the login was refused after the request had been sent: it is not asked for again
+            assertEq(before + 1, h.getState().tokens, "async: " + async);
+        }
+    }
+}

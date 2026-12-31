@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.24";
+    version = "2.25";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_25 RestSchemaValidator v2.25
+    - added shared boolean formatting for query and header parameters and case-insensitive header override checks
+      (issue #10355).
 
     @subsection restschemavalidator_2_24 RestSchemaValidator v2.24
     - more forms of a published schema give their types to every user of the schema
@@ -3661,6 +3665,9 @@ public namespace RestSchemaValidator {
         }
 
         private {
+            #! A value schema or a prohibition on extra fields contributed by allOf
+            auto inherited_map_value;
+
             #! The data type of the schema (required), a cache read with getCachedDataType()
             /** The type caches of a shared schema can hold a type of a type build in progress, such as one of the
                 tenant of an isolation domain that its build undoes when it ends: they are therefore private (they were
@@ -3753,6 +3760,27 @@ public namespace RestSchemaValidator {
             return False;
         }
 
+        #! Returns the schema or boolean used to type additional fields of a data provider hash
+        /** A schema-valued \c additionalProperties supplies its full data provider type, including
+            object fields, alternatives and constraints. A composition can inherit a value schema.
+        */
+        private auto getMapValueSchema() {
+            if (inherited_map_value === False) {
+                return False;
+            }
+            return additionalProperties === True && inherited_map_value ? inherited_map_value : additionalProperties;
+        }
+
+        #! Collects the map type without changing the keywords used to validate or convert a value
+        private inheritMapValueSchema(AbstractRestSchemaObject member) {
+            auto other = member.getMapValueSchema();
+            # A closed member rules out additional fields in either order. Otherwise use the
+            # first value schema, unless this object supplies a more specific policy of its own.
+            if (other === False || (!exists inherited_map_value && other instanceof AbstractSchemaObject)) {
+                inherited_map_value = other;
+            }
+        }
+
         #! Factory method to create a HashDataType
         /** Override in modules that need specialized hash data types (e.g., OpenApi3HashDataType).
         */
@@ -3825,7 +3853,12 @@ public namespace RestSchemaValidator {
 
         # process-wide registry getter (qore#8245)
         #! Returns the data type for this schema
-        /** @param required @ref True for the mandatory type, @ref False for the "or nothing" type
+        /** For a map, the type of additional fields includes the fields, alternatives and constraints
+            of the value schema declared in \c additionalProperties. A data provider checking an input
+            against this type can reject a map value that lacks a required field or is outside an enumeration,
+            even if an earlier version of the provider accepted it.
+
+            @param required @ref True for the mandatory type, @ref False for the "or nothing" type
             @param rest a REST client object whose request body defaults (see
             @ref RestClient::AbstractRestClient::preprocessRequestBody() "AbstractRestClient::preprocessRequestBody()")
             become the default values of the fields of the type; for a schema that is shared by every Program (see
@@ -4829,16 +4862,13 @@ public namespace RestSchemaValidator {
                 }
             }
             getSchemaObjectFields(t, path, def_body);
-            if (additionalProperties === True) {
+            auto other = getMapValueSchema();
+            if (other === True) {
                 t.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
-            } else if (additionalProperties) {
-                string new_path = path == "/"
-                    ? "/" + additionalProperties.type
-                    : path + "/" + additionalProperties.type;
-                t.setDefaultOtherFieldType(getSchemaType(new_path,
-                    additionalProperties.type, additionalProperties.format,
-                    additionalProperties.items,
-                    !additionalProperties.nullable));
+            } else if (other) {
+                # Build the whole value schema as for a named field. A reference back to this map
+                # finds the type cached above, even before its fields are complete.
+                t.setDefaultOtherFieldType(other.getDataType(!other.nullable));
             } else if (hasCompositionKeywords()) {
                 # For schema composition (oneOf/anyOf/not), allow additional properties since
                 # the composition validation will handle checking
@@ -5572,6 +5602,21 @@ public namespace RestSchemaValidator {
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
     public class AbstractParameterObject inherits DataProvider::PublishedSchemaObject {
+        #! Write boolean query and header values in words, preserving string and numeric values.
+        static auto wireBooleans(auto value, *string separator) {
+            switch (value.typeCode()) {
+                case NT_BOOLEAN:
+                    return value ? "true" : "false";
+                case NT_LIST:
+                    if (!(map True, value, $1.typeCode() == NT_BOOLEAN)) {
+                        return value;
+                    }
+                    list<auto> parts = map $1.typeCode() == NT_BOOLEAN ? ($1 ? "true" : "false") : $1, value;
+                    return exists separator ? join(separator, parts) : parts;
+            }
+            return value;
+        }
+
         public {
             #! The name of the parameter (case sensitive)
             /** - If @ref inLoc is \c "path", the \c name field MUST correspond to the
@@ -5834,6 +5879,21 @@ public namespace RestSchemaValidator {
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
     public class AbstractOperationObject inherits DataProvider::PublishedSchemaObject {
+        #! An operation can override a parameter of the path. Only header names ignore case.
+        private bool overridesParameter(*hash<auto> child, string key, string location) {
+            if (child{key}.inLoc == location) {
+                return True;
+            }
+            if (location == "header" && child) {
+                foreach auto param in (child.iterator()) {
+                    if (param.inLoc == "header" && param.name.lwr() == key.lwr()) {
+                        return True;
+                    }
+                }
+            }
+            return False;
+        }
+
         public {
             #! The URI path for the operation
             string path;

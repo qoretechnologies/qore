@@ -19022,6 +19022,18 @@
         "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.desc": {
           "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation. The project must be active and belong to your AWS account and the AWS Region to which you send the request. Specify `default` or omit this field to use the default project for your account.\n\nFor a non-default project, the inference target must resolve to a foundation model or system-defined inference profile. Application inference profiles don't support non-default projects.",
           "message": "此次呼叫所用專案的 ID 或 Amazon 資源名稱（ARN）。專案必須啟用，且屬於您的 AWS 帳戶和請求目標 AWS 區域。指定 `default` 或省略此欄位即可使用帳戶的預設專案。\n\n對於非預設專案，推論目標必須解析為基礎模型或系統定義的推論設定檔。應用程式推論設定檔不支援非預設專案。"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.desc": {
+          "source": "The text value that the variable maps to.",
+          "message": "變數對應的文字值。"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "文字"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvbXB0VmFyaWFibGVz.field.dGV4dA.short_desc": {
+          "source": "The text value that the variable maps to",
+          "message": "變數對應的文字值"
         }
       }
     }

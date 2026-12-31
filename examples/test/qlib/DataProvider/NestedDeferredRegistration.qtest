@@ -231,7 +231,7 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
         assertEq("worked", NestedRuns::probe{inner}.work());
     }
 
-    #! An error of the callback is its own, and is the same for the other sandboxed readers, which don't call it again
+    #! An error of the callback is its own; the other sandboxed readers don't call it again, and get the general error
     callbackFailureTest(string how) {
         Program tenant = getReader(getSandbox());
         string inner = registerCallback(how, True);
@@ -243,7 +243,8 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
         string error = Callbacks{how} == "get_dynamic_options" ? "NESTED-ERROR" : "ACTION-OUTPUT-TYPE-ERROR";
         assertEq(error, NestedRuns::seen{outer});
         assertEq("", NestedRuns::file_error{inner}, "the host's rights");
-        assertEq(error, getReader(getSandbox()).callFunction(how.split("_")[0], inner));
+        assertEq(Callbacks{how} == "get_dynamic_options" ? "DATA-PROVIDER-INITIALIZATION-FAILED" : error,
+            getReader(getSandbox()).callFunction(how.split("_")[0], inner));
         assertEq(1, NestedRuns::runs{inner}, "runs once");
     }
 

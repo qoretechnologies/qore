@@ -12,9 +12,17 @@
 
 #! Tests the static initializers run by DataProvider::checkStaticInit()
 public class DataProviderStaticInitTest inherits QUnit::Test {
+    private {
+        #! the bound of every wait; a wait that ends by it is a failure
+        const Limit = 10s;
+    }
+
     constructor() : Test("DataProvider static initialization test", "1.0") {
         addTestCase("initializers after a failed initializer are run by the next check", \failureTest());
         addTestCase("an initializer that checks static initialization does not run the others", \nestedTest());
+        addTestCase("a thread cancelled before the first initializer", \cancelledTest(), False);
+        addTestCase("a thread cancelled between two initializers", \cancelledTest(), True);
+        addTestCase("deferred initializers", \deferTest());
         set_return_value(main());
     }
 
@@ -41,6 +49,14 @@ public class DataProviderStaticInitTest inherits QUnit::Test {
             "the remaining initializers are run once, in order; the failed one is not run again");
         DataProvider::checkStaticInit();
         assertEq(5, ran.size(), "no initializer is run twice");
+
+        # nothing is left to run when the last initializer fails
+        DataProvider::registerStaticInitializer(sub () { throw "STATIC-INIT-TEST-ERROR", "the initializer failed"; });
+        assertThrows("STATIC-INIT-TEST-ERROR", \DataProvider::checkStaticInit());
+        DataProvider::checkStaticInit();
+        DataProvider::registerStaticInitializer(sub () { ran += "last"; });
+        DataProvider::checkStaticInit();
+        assertEq(("first", "failing", "third", "fourth", "later", "last"), ran);
     }
 
     nestedTest() {
@@ -55,5 +71,76 @@ public class DataProviderStaticInitTest inherits QUnit::Test {
         DataProvider::registerStaticInitializer(sub () { ran += "second"; });
         DataProvider::checkStaticInit();
         assertEq(("outer-start", "outer-end", "second"), ran);
+    }
+
+    #! The thread that runs the initializers is cancelled: those that have not begun run at the next check, in order
+    /** @param started True if the first initializer runs when the thread is cancelled, False if none has begun
+    */
+    cancelledTest(bool started) {
+        DataProvider::checkStaticInit();
+
+        list<string> ran = ();
+        Queue ready();
+        Queue cancelled();
+        # returns when the request to cancel the thread has been made
+        code wait = sub () {
+            ready.push(True);
+            defer_thread_cancel(sub () { cancelled.get(Limit); });
+        };
+        DataProvider::registerStaticInitializer(sub () {
+            ran += "first";
+            if (started) {
+                DataProvider::registerStaticInitializer(sub () { ran += "meanwhile"; });
+                wait();
+            }
+        });
+        DataProvider::registerStaticInitializer(sub () { ran += "second"; });
+        DataProvider::registerStaticInitializer(sub () { ran += "third"; });
+
+        Queue result();
+        int tid = background sub () {
+            string rv = "done";
+            if (!started) {
+                wait();
+            }
+            try {
+                DataProvider::checkStaticInit();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            clear_thread_cancel();
+            result.push(rv);
+        }();
+        ready.get(Limit);
+        cancel_thread(tid);
+        cancelled.push(True);
+        assertEq("THREAD-CANCELLED", result.get(Limit));
+        assertEq(started ? ("first",) : (), ran, "nothing begins in the cancelled thread");
+
+        DataProvider::registerStaticInitializer(sub () { ran += "later"; });
+        DataProvider::checkStaticInit();
+        DataProvider::checkStaticInit();
+        assertEq(("first", "second", "third") + (started ? ("meanwhile",) : ()) + ("later",), ran,
+            "each has run once, in order");
+    }
+
+    #! Initializers that are deferred do not run; one registered meanwhile, also after a failure, is not lost
+    deferTest() {
+        DataProvider::checkStaticInit();
+
+        list<string> ran = ();
+        DataProvider::registerStaticInitializer(sub () { ran += "deferred"; });
+        {
+            DataProvider::deferStaticInitialization();
+            on_exit DataProvider::restoreStaticInitialization();
+            DataProvider::checkStaticInit();
+            assertEq((), ran);
+            DataProvider::registerStaticInitializer(sub () { throw "STATIC-INIT-TEST-ERROR", "failed"; });
+            DataProvider::registerStaticInitializer(sub () { ran += "after failed"; });
+            assertThrows("STATIC-INIT-TEST-ERROR", \DataProvider::checkStaticInit());
+            assertEq((), ran);
+        }
+        DataProvider::checkStaticInit();
+        assertEq(("after failed", "deferred"), ran);
     }
 }

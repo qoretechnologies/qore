@@ -41,6 +41,9 @@ public class SquareEventsDataProvider inherits SquareDataProviderBase {
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The options of the connection are not fields of an event action
+        const ConnectionOptions = keys SquareDataProviderBase::BaseConstructorOptions;
+
         #! Child provider map for triggers
         const ChildMap = {
             EVENT_CUSTOMER_CREATED: Class::forName("SquareWatchCustomersDataProvider"),
@@ -76,7 +79,7 @@ public class SquareEventsDataProvider inherits SquareDataProviderBase {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest);
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

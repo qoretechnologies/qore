@@ -73,7 +73,8 @@ public enum DataProviderShape {
 }
 
 #! Decides if a pipeline processor may keep another value until its next flush
-/** A processor that keeps data of the records that it gets until it is flushed asks an object of this class before it
+/** A processor that keeps data of the records that it gets until it is flushed, or a data provider that keeps the whole
+    data that it reads or writes, asks an object of this class before it
     keeps a value, and tells it when it no longer keeps values.  With it, the code that runs a pipeline can count what
     all the processors of the pipeline keep, and refuse more; see
     @ref AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()".
@@ -92,8 +93,9 @@ public enum DataProviderShape {
     @since %DataProvider 3.73
 */
 public class AbstractDataKeepLimit {
-    #! Called before a processor keeps a value
-    /** @param what the kind of the processor: \c "group-by" or \c "reranker"
+    #! Called before a processor or a data provider keeps a value
+    /** @param what the kind of the object that asks; see
+        @ref AbstractDataProcessor::setKeepLimit() "AbstractDataProcessor::setKeepLimit()" for all kinds
         @param value the value to be kept; it must not be changed or stored
 
         @return the size of the value in units of the object's choice, at least 0; the size is given back with
@@ -103,16 +105,17 @@ public class AbstractDataKeepLimit {
     */
     abstract int keep(string what, auto value);
 
-    #! Called in place of keep() for data of which only the size is known, before they are read
-    /** The data count as one value.
+    #! Called in place of keep() for a part of the data of a file or stream, before the part is kept
+    /** The part counts as one value.  Its size is that of the text; the records parsed from it need several times
+        as much memory: about 14 times for a JSON list of hashes with three short values, and about 7 times if
+        there are longer texts; EDIFACT data need 11 to 14 times as much while they are split into segments.
 
         @param what the kind of the object that asks, as for keep()
-        @param bytes the size of the data as they are stored, such as the size of a file; the parsed data can need
-        more memory
+        @param bytes the size of the part in bytes; if a file is unpacked while it is read, that of the unpacked data
 
         @return the size of the value, as for keep()
 
-        @throw any an exception refuses the data: they are not read
+        @throw any an exception refuses the part: reading ends, and the parts before it are given back
     */
     abstract int keepSize(string what, int bytes);
 
@@ -129,6 +132,94 @@ public class AbstractDataKeepLimit {
     abstract release(string what, int count, int size);
 }
 
+# checks the size that a limit returned
+sub check_kept_size(AbstractDataKeepLimit limit, string method, int size, string keeper) {
+    if (size < 0) {
+        throw "PROCESSOR-ERROR", sprintf("%s::%s() returned the invalid size %d for a value of %s; expecting at least "
+            "0", limit.className(), method, size, keeper);
+    }
+}
+
+# gives values back to a limit; never raises an exception
+sub release_kept_values(*AbstractDataKeepLimit limit, string what, int count, int size) {
+    try {
+        defer_thread_cancel(sub () {
+            limit.release(what, count, size);
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        # the values are no longer kept, whatever the limit does
+    }
+}
+
+# Counts data that belong to an object that can outlive the one that has the limit, such as the records of an iterator;
+# the data are given back once, when the last reference to this object ends
+class KeptData {
+    private:internal {
+        # the size of the parts that readAll() asks for
+        const PartSize = 1024 * 1024;
+
+        *AbstractDataKeepLimit limit;
+        string what;
+        string keeper;
+        int count = 0;
+        int size = 0;
+    }
+
+    constructor(*AbstractDataKeepLimit limit, string what, string keeper) {
+        self.limit = limit;
+        self.what = what;
+        self.keeper = keeper;
+    }
+
+    copy(KeptData old) {
+        # the destructor also runs for this object
+        count = size = 0;
+        throw "PROCESSOR-ERROR", "counted data cannot be copied";
+    }
+
+    destructor() {
+        if (count) {
+            release_kept_values(limit, what, count, size);
+        }
+    }
+
+    # returns True if nothing was accepted yet
+    bool empty() {
+        return !count;
+    }
+
+    # asks for data of the given size, which count as one value
+    add(int bytes) {
+        if (!limit) {
+            throw "PROCESSOR-ERROR", sprintf("the object that limits what %s keeps was deleted", keeper);
+        }
+        int rv = limit.keepSize(what, bytes);
+        check_kept_size(limit, "keepSize", rv, keeper);
+        ++count;
+        size += rv;
+    }
+
+    # reads the stream to its end; asks for each MiB before it is added to the data before it, and for the rest,
+    # however little the stream gives for each call; read with a StreamReader, as the data are without a limit: a stream
+    # made in another thread can be read, and a stream written in Qore that gives too much or nothing raises the same
+    # errors
+    binary readAll(Qore::InputStream is) {
+        binary rv = binary();
+        StreamReader reader(is);
+        while (True) {
+            *binary part = reader.readBinary(PartSize);
+            if (part) {
+                add(part.size());
+                rv += part;
+            }
+            # less is read only at the end of the stream
+            if (part.size() < PartSize) {
+                return rv;
+            }
+        }
+    }
+}
+
 #! Defines an abstract class for accepting data and outputting optionally transformed or filtered data
 public class AbstractDataProcessor inherits Qore::Serializable {
     private {
@@ -140,14 +231,19 @@ public class AbstractDataProcessor inherits Qore::Serializable {
 
         #! Recursion guard for bidirectional default dispatch between flushImpl and flushRecordsImpl
         transient bool in_flush_dispatch = False;
+
+        #! True if a limit is set, also if its object was deleted: then every value is refused
+        /** Set by setKeepLimit(); derived classes only read it, where a call of hasKeepLimit() for each record would
+            cost too much
+
+            @since %DataProvider 3.74
+        */
+        transient bool keep_limited = False;
     }
 
     private:internal {
         # the limit for what the processor keeps
         transient *AbstractDataKeepLimit keep_limit;
-
-        # True if a limit is set, also if its object was deleted: then every value is refused
-        transient bool limited = False;
 
         # the kind of the processor given to the limit
         transient string keep_what = "";
@@ -172,7 +268,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     copy(AbstractDataProcessor old) {
         # first of all: the destructor also runs for a copy that is refused, and must not give back what the original
         # keeps
-        limited = False;
+        keep_limited = False;
         remove keep_limit;
         old.checkNothingCounted("copied");
     }
@@ -191,12 +287,30 @@ public class AbstractDataProcessor inherits Qore::Serializable {
           DataFrame object; if its groups have to be formed later, it stays counted until all of them are accepted
         - @ref DataProviderML::QoreRerankerProcessor "QoreRerankerProcessor" (\c "reranker") asks once for each record
           that it keeps; a block that it can rank at once is not kept
+        - the data provider factory \c "json-file-write" asks once for each record, \c "yaml-document-write" once for
+          the text of each document.  Both keep them until the provider ends, also after they were written, as each
+          commit writes all of them
+        - \c "csv-write" asks once for each record if it was created without a path and a stream; it gives them back
+          when finishCreate() returns the data
+        - \c "json-file-read" asks with @ref AbstractDataKeepLimit::keepSize() "keepSize()" for each MiB that it has
+          read and for the rest, and once for all inline data; they are given back when the iterator with the records
+          ends, also if the provider ended before or has another limit then: such an iterator does not count as a kept
+          value here
+        - \c "edifact-read" asks for the text in the same way, as @ref EdifactUtil::EdifactReadDataProvider
+          "EdifactReadDataProvider" keeps all segments until the iterator ends
+        - \c "hl7v2-read" (@ref Hl7v2Util::Hl7v2ReadDataProvider "Hl7v2ReadDataProvider") asks in the same way
+        - \c "fixed-length-write" asks once for each record if it was created without a path and a stream; the text
+          stays in memory until the provider ends
+
+        A data provider raises the exception of the limit as it raises the others of the same call:
+        @ref AbstractDataProvider::createRecord() "createRecord()" raises \c CREATE-RECORD-ERROR with the text of the
+        limit.
 
         If the limit refuses a value, the record counts as not submitted, and the values asked for with it are given
         back; earlier records, also those of the same block, stay kept.  A block that is aggregated as a whole is
         accepted or refused group by group.  If a flush needs more values and the limit refuses them, the flush raises
         the exception, and the processor keeps what it had: only discardPending() or the end of the processor gives it
-        back.  Otherwise a flush gives everything back before it passes the first result on.
+        back.  Otherwise a flush of a processor gives everything back before it passes the first result on.
 
         The limit and the counts are not serialized, and a copy of the processor has no limit; while a processor with
         a limit keeps values, it cannot be copied or serialized.
@@ -223,14 +337,14 @@ public class AbstractDataProcessor inherits Qore::Serializable {
                 kept_count == 1 ? "" : "s");
         }
         keep_limit = limit;
-        limited = exists limit;
+        keep_limited = exists limit;
     }
 
     #! Returns @ref True if the processor has a limit for what it keeps
     /** @since %DataProvider 3.73
     */
     private final bool hasKeepLimit() {
-        return limited;
+        return keep_limited;
     }
 
     #! Asks the limit for a value of the record in work; call this before the value is kept
@@ -244,21 +358,34 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @since %DataProvider 3.73
     */
     private final int keepValue(string what, auto value) {
-        if (!limited) {
+        if (!keep_limited) {
             return 0;
         }
         if (!keep_limit) {
             throw "PROCESSOR-ERROR", sprintf("the object that limits what %s keeps was deleted", self.className());
         }
         int size = keep_limit.keep(what, value);
-        if (size < 0) {
-            throw "PROCESSOR-ERROR", sprintf("%s::keep() returned the invalid size %d for a value of %s; expecting at "
-                "least 0", keep_limit.className(), size, self.className());
-        }
+        check_kept_size(keep_limit, "keep", size, self.className());
         keep_what = what;
         ++record_count;
         record_size += size;
         return size;
+    }
+
+    #! Returns an object that asks the limit for data that another object keeps, such as an iterator
+    /** Call its method \c add() with the size in bytes of each part of the data before the part is kept; it raises the
+        exception of the limit.  Its method \c readAll() returns all data of an input stream, and asks for each MiB and
+        for the rest.  The data are given back when the last reference to the object ends, so the object that
+        keeps the data must hold it; this processor can end before.
+
+        @param what the kind of this object
+
+        @return the object, or no value if there is no limit
+
+        @since %DataProvider 3.74
+    */
+    private final *object countKeptData(string what) {
+        return keep_limited ? new KeptData(keep_limit, what, self.className()) : NOTHING;
     }
 
     #! Notes that the record in work replaces a kept value, which is given back once the record is accepted
@@ -267,8 +394,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @since %DataProvider 3.73
     */
     private final replaceKept(int size) {
-        # never more than what is counted
-        if (limited && replaced_count < kept_count + record_count) {
+        # never more than what is counted, and nothing without a limit
+        if (replaced_count < kept_count + record_count) {
             ++replaced_count;
             replaced_size = min(replaced_size + max(size, 0), kept_size + record_size);
         }
@@ -278,6 +405,12 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     /** @since %DataProvider 3.73
     */
     private final acceptKeptRecord() {
+        if (!replaced_count) {
+            kept_count += record_count;
+            kept_size += record_size;
+            record_count = record_size = 0;
+            return;
+        }
         int count = replaced_count;
         int size = replaced_size;
         kept_count += record_count - count;
@@ -316,22 +449,16 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         callRelease(all_count - kept_count, all_size - kept_size);
     }
 
-    # an exception of the limit is ignored; the counts are updated before the call
+    # an exception of the limit is ignored; the counts are updated before the call.  What is counted is given back
+    # whatever a derived class has set keep_limited to
     private:internal callRelease(int count, int size) {
-        if (!limited || !count) {
-            return;
-        }
-        try {
-            defer_thread_cancel(sub () {
-                keep_limit.release(keep_what, count, size);
-            });
-        } catch (hash<ExceptionInfo> ex) {
-            # the values are no longer kept, whatever the limit does
+        if (count) {
+            release_kept_values(keep_limit, keep_what, count, size);
         }
     }
 
     private:internal checkNothingCounted(string what) {
-        if (limited && (kept_count || record_count)) {
+        if (kept_count || record_count) {
             throw "PROCESSOR-ERROR", sprintf("%s cannot be %s while its limit counts %d kept value%s",
                 self.className(), what, kept_count, kept_count == 1 ? "" : "s");
         }
@@ -733,7 +860,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @since %DataProvider 3.3
     */
     static list<auto> hashListToRecords(hash<auto> hash_of_lists) {
-        list<auto> result;
+        list<auto> result = ();
         HashListIterator it(hash_of_lists);
         while (it.next()) {
             push result, it.getValue();

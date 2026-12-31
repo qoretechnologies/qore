@@ -265,6 +265,12 @@ public:
         head = tail = nullptr;
     }
 
+    //! exchanges the members of two lists
+    DLLLOCAL void swap(qhlist_t& other) noexcept {
+        std::swap(head, other.head);
+        std::swap(tail, other.tail);
+    }
+
 private:
     HashMember* head = nullptr;
     HashMember* tail = nullptr;
@@ -305,6 +311,14 @@ public:
     DLLLOCAL qore_hash_member_map() = default;
     DLLLOCAL qore_hash_member_map(const qore_hash_member_map&) = delete;
     DLLLOCAL qore_hash_member_map& operator=(const qore_hash_member_map&) = delete;
+
+    //! exchanges the members of two maps
+    DLLLOCAL void swap(qore_hash_member_map& other) noexcept {
+        std::swap(buckets, other.buckets);
+        std::swap(count, other.count);
+        std::swap(mask, other.mask);
+        std::swap(limit, other.limit);
+    }
 
     DLLLOCAL ~qore_hash_member_map() {
         delete[] buckets;
@@ -680,7 +694,8 @@ public:
     //! reference)
     //! the marks of the designation of the hash through a variable (QoreWeakSourceWord) are in the top bits; they are
     //! set only while the count is not zero and cleared with the release of the last one, so that the value is zero
-    //! exactly when the count is (the inline test of JIT and AOT code reads it as such; qore#9615)
+    //! exactly when the count is, but for the mark of a pinned container (QoreWeakSourceWord::Pinned), which the inline
+    //! test of JIT and AOT code leaves out (qore#9615, qore#9670)
     std::atomic<unsigned> weak_holders{0};
     QoreContainerWeakRefs weakRefs;
 #ifndef NDEBUG
@@ -958,6 +973,7 @@ public:
 
     DLLLOCAL QoreValue getReferencedKeyValueIntern(const char* key, bool& exists) const {
         assert(key);
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key);
         if (m) {
             exists = true;
@@ -971,6 +987,7 @@ public:
     //! returns the value of the key \a key of \a len bytes with a reference, or no value; \a exists is set if the
     //! key exists
     DLLLOCAL QoreValue getReferencedKeyValueIntern(const char* key, size_t len, bool& exists) const {
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key, len);
         if (m) {
             exists = true;
@@ -983,6 +1000,7 @@ public:
 
     //! returns the value of the key with a reference, or no value; \a exists is set if the key exists
     DLLLOCAL QoreValue getReferencedKeyValueIntern(const qore_hash_lookup_key& key, bool& exists) const {
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key);
         if (m) {
             exists = true;
@@ -996,12 +1014,38 @@ public:
     DLLLOCAL QoreValue getReferencedKeyValuePrehashedIntern(
             const char* key, size_t hash) const {
         assert(key);
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMemberPrehashed(key, hash);
         return m ? m->val.refSelf() : QoreValue();
     }
 
+    //! returns the value of the key with a reference as getKeyValue() finds it: raises an exception if the hash is a
+    //! hashdecl hash without such a member
+    /** The value is found and referenced with the lock of the changes through weak references held, if one designates
+        the hash (qore#9670): code that keeps or uses the value of a hash that other threads can change reads it so
+    */
+    DLLLOCAL QoreValue getReferencedKeyValue(const char* key, ExceptionSink* xsink) const {
+        if (checkKey(key, xsink)) {
+            return QoreValue();
+        }
+        return getReferencedKeyValueIntern(key);
+    }
+
+    //! as above, for a key in any encoding
+    DLLLOCAL QoreValue getReferencedKeyValue(const QoreString& key, ExceptionSink* xsink) const;
+
+    //! as above, for a key whose hash is known
+    DLLLOCAL QoreValue getReferencedKeyValuePrehashed(const char* key, size_t hash, ExceptionSink* xsink) const {
+        if (checkKey(key, xsink)) {
+            return QoreValue();
+        }
+        return getReferencedKeyValuePrehashedIntern(key, hash);
+    }
+
     DLLLOCAL int64 getKeyAsBigInt(const char* key, bool &found) const {
         assert(key);
+        // a change through a weak reference empties the member before it stores the new value (qore#9670)
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key);
 
         if (m) {
@@ -1015,6 +1059,7 @@ public:
 
     DLLLOCAL bool getKeyAsBool(const char* key, bool& found) const {
         assert(key);
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key);
 
         if (m) {
@@ -1028,11 +1073,13 @@ public:
 
     DLLLOCAL bool existsKey(const char* key) const {
         assert(key);
+        QoreWeakReadGuard guard(weak_holders);
         return findMember(key) != nullptr;
     }
 
     DLLLOCAL bool existsKeyValue(const char* key) const {
         assert(key);
+        QoreWeakReadGuard guard(weak_holders);
         const HashMember* m = findMember(key);
         return m && !m->val.isNothing();
     }
@@ -1325,6 +1372,7 @@ public:
 
     //! returns a copy of the hash with the type of its sum with \a other (ex: <tt>h + other</tt>)
     DLLLOCAL QoreHashNode* copyCheckNewType(const qore_hash_private& other) const {
+        QoreWeakReadGuard guard(weak_holders);
         // a new value, which can be changed also when this hash was freed (see copyFreedState())
         QoreHashNode* rv = getCopy();
         copyInternOrRelease(rv);
@@ -1360,6 +1408,7 @@ public:
     //! returns a copy of the hash converted to another type: a new hash, which can be changed also when this hash was
     //! freed under a weak reference (qore#7199; see copyFreedState())
     DLLLOCAL QoreHashNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
+        QoreWeakReadGuard guard(weak_holders);
         QoreHashNode* h = new QoreHashNode;
         h->priv->complexTypeInfo = newComplexTypeInfo;
         copyInternOrRelease(h);
@@ -1368,6 +1417,7 @@ public:
 
     // strip = copy without type information
     DLLLOCAL QoreHashNode* copy(bool strip = false) const {
+        QoreWeakReadGuard guard(weak_holders);
         // issue #2791: perform type stripping at the source
         if (!strip || (!complexTypeInfo && !hashdecl)) {
             QoreHashNode* h = getCopy();
@@ -1376,6 +1426,16 @@ public:
             return h;
         }
         return copyStripped();
+    }
+
+    //! returns a copy of the hash if a weak reference designates it, otherwise nullptr: for an operation that reads the
+    //! hash while it can run other code, so that it cannot hold the lock of the changes through weak references
+    //! (QoreWeakReadGuard, qore#9670)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* copyIfDesignated() const {
+        if (weak_holders.load(std::memory_order_seq_cst)) [[unlikely]] {
+            return copy();
+        }
+        return nullptr;
     }
 
     //! returns a copy without type information (copy() with \a strip); memory that cannot be allocated for a member
@@ -1870,6 +1930,18 @@ public:
 
     DLLLOCAL void setHashDecl(const TypedHashDecl* hd);
 
+    //! exchanges the types of the hash and of \a other
+    DLLLOCAL void swapType(qore_hash_private& other) noexcept {
+        std::swap(hashdecl, other.hashdecl);
+        complexTypeInfo.swap(other.complexTypeInfo);
+    }
+
+    //! gives \a h, which weak references designate and which its only holder converts to another type, the contents and
+    //! the type of \a converted, the converted copy of it, which gets the ones of \a h
+    /** See qore_list_private::takeConverted()
+    */
+    DLLLOCAL static void takeConverted(QoreHashNode& h, QoreHashNode& converted) noexcept;
+
     //! Returns a new reference to a hash that a weak reference holds, or a new empty hash that cannot be changed if
     //! its last reference was released (qore#7198; see WeakHashReferenceNode::lock() and qore_list_private::lockWeak())
     DLLLOCAL static QoreHashNode* lockWeak(QoreHashNode& h) {
@@ -2004,7 +2076,7 @@ public:
     //! returns true if a share of the hash gives the new holder a copy (see weak_holders); sequentially consistent
     //! (see qore_weak_container_holders)
     DLLLOCAL static bool weakShared(const QoreHashNode& c) {
-        return c.priv->weak_holders.load(std::memory_order_seq_cst);
+        return QoreWeakSourceWord::counted(c.priv->weak_holders);
     }
 
     //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the hash
@@ -2033,6 +2105,8 @@ public:
     //! pins the hash (see weak_pinned)
     DLLLOCAL static void pin(const QoreHashNode& h) {
         h.priv->weak_pinned.store(true, std::memory_order_relaxed);
+        // and in the word that the readers test (qore#9670)
+        QoreWeakSourceWord::pin(h.priv->weak_holders);
     }
 
     //! returns true if the hash is pinned (see weak_pinned)
@@ -2164,14 +2238,24 @@ public:
         h.priv->incScanCount(dt);
     }
 
-    DLLLOCAL static QoreValue getFirstKeyValue(const QoreHashNode* h) {
-        h->priv->assertNotReleasing();
-        return h->priv->member_list.empty() ? QoreValue() : h->priv->member_list.front()->val;
+    //! returns the first or the last key, or nullptr if the hash is empty
+    DLLLOCAL QoreStringNode* getEndKeyString(bool first) const {
+        assertNotReleasing();
+        QoreWeakReadGuard guard(weak_holders);
+        if (member_list.empty()) {
+            return nullptr;
+        }
+        return new QoreStringNode((first ? member_list.front() : member_list.back())->key);
     }
 
-    DLLLOCAL static QoreValue getLastKeyValue(const QoreHashNode* h) {
-        h->priv->assertNotReleasing();
-        return h->priv->member_list.empty() ? QoreValue() : h->priv->member_list.back()->val;
+    //! returns the first or the last value, with a reference of its own
+    DLLLOCAL QoreValue getReferencedEndValue(bool first) const {
+        assertNotReleasing();
+        QoreWeakReadGuard guard(weak_holders);
+        if (member_list.empty()) {
+            return QoreValue();
+        }
+        return (first ? member_list.front() : member_list.back())->val.refSelf();
     }
 };
 

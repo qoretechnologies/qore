@@ -4083,6 +4083,18 @@
           "source": "This event is triggered when a reply is received to a campaign email.",
           "message": "當收到活動電子郵件的回覆時觸發此事件。"
         },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "行銷活動 ID"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "要監看事件的行銷活動"
+        },
+        "app.SW5zdGFudGx5.action.cmVwbHktcmVjZWl2ZWQ.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "要監看事件的 Instantly 行銷活動 ID。若省略，會監看所有行銷活動。"
+        },
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.display_name": {
           "source": "Email bounced",
           "message": "電子郵件已退信"
@@ -4094,6 +4106,18 @@
         "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.desc": {
           "source": "This event is triggered when a campaign email bounces.",
           "message": "當行銷活動電子郵件退信時觸發此事件。"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "行銷活動 ID"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "要監看事件的行銷活動"
+        },
+        "app.SW5zdGFudGx5.action.ZW1haWwtYm91bmNlZA.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "要監看事件的 Instantly 行銷活動 ID。若省略，會監看所有行銷活動。"
         },
         "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.display_name": {
           "source": "Lead interested",
@@ -4107,6 +4131,18 @@
           "source": "This event is triggered when a lead's interest status changes to interested.",
           "message": "當潛在客戶的意向狀態變更為感興趣時觸發此事件。"
         },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "行銷活動 ID"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "要監看事件的行銷活動"
+        },
+        "app.SW5zdGFudGx5.action.bGVhZC1pbnRlcmVzdGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "要監看事件的 Instantly 行銷活動 ID。若省略，會監看所有行銷活動。"
+        },
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.display_name": {
           "source": "Campaign completed",
           "message": "行銷活動已完成"
@@ -4118,6 +4154,18 @@
         "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.desc": {
           "source": "This event is triggered when a campaign finishes sending all its emails.",
           "message": "當行銷活動完成傳送其所有電子郵件時會觸發此事件。"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.display_name": {
+          "source": "Campaign ID",
+          "message": "行銷活動 ID"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.short_desc": {
+          "source": "The campaign to watch for events",
+          "message": "要監看事件的行銷活動"
+        },
+        "app.SW5zdGFudGx5.action.Y2FtcGFpZ24tY29tcGxldGVk.option.Y2FtcGFpZ25faWQ.desc": {
+          "source": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
+          "message": "要監看事件的 Instantly 行銷活動 ID。若省略，會監看所有行銷活動。"
         }
       }
     }

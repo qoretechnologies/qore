@@ -187,6 +187,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     /** @param options provider options
 
         @throw YAML-WRITE-OPTION-ERROR if both <tt>path</tt> and <tt>stream</tt> are provided
+        @throw FILESYSTEM-ACCESS-DENIED the file-system policy in force does not allow the local file of \c path
     */
     constructor(hash<YamlDocumentWriteDataProviderOptions> options) {
         if (exists options.path && exists options.stream) {
@@ -195,12 +196,16 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         }
         opts = options;
         if (opts.path) {
-            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
-            prepared_path = opts.path;
+            prepareOutput();
         }
     }
 
     #! Creates the provider from untyped options
+    /** @param options provider options
+
+        @throw YAML-WRITE-OPTION-ERROR if both <tt>path</tt> and <tt>stream</tt> are provided
+        @throw FILESYSTEM-ACCESS-DENIED the file-system policy in force does not allow the local file of \c path
+    */
     constructor(*hash<auto> options) {
         opts = cast<hash<YamlDocumentWriteDataProviderOptions>>(options ?? {});
         if (exists opts.path && exists opts.stream) {
@@ -208,8 +213,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "provide one or the other, not both";
         }
         if (opts.path) {
-            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
-            prepared_path = opts.path;
+            prepareOutput();
         }
     }
 
@@ -237,7 +241,15 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # nothing is added if the record cannot be converted
-        buffer += "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+        if (keep_limited) {
+            string document = "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+            keepValue("yaml-document-write", document);
+            on_error cancelKeptRecord();
+            buffer += document;
+            acceptKeptRecord();
+        } else {
+            buffer += "---\n" + (opts.flow_style ? make_yaml(rec) : make_yaml(rec, YAML::BlockStyle));
+        }
         ++created;
         return rec;
     }
@@ -266,6 +278,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
           (see @ref filelocationhandler_cancel), and the call can be repeated
         - if writing to the output stream of the \c stream option fails, the stream may have a part of the data: only
           the code that owns the stream can know whether the call can be repeated
+
+        The documents stay in memory until the provider ends.
     */
     commit() {
         binary data = getData();
@@ -274,6 +288,17 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         } else if (opts.stream) {
             opts.stream.write(data);
         }
+    }
+
+    #! Checks the location of the \c path option and binds the access of the code that creates the provider
+    /** The file-system policy in force is applied to a local file already now.  The parse options of the code that
+        opens the output are not checked again then: those of the creator count
+    */
+    private:internal prepareOutput() {
+        # it must have a value, or the policy is not checked
+        bool local = False;
+        opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path, \local);
+        prepared_path = opts.path;
     }
 
     #! Opens a path that has no prepared opener: that of a deserialized provider or a path that a derived class set

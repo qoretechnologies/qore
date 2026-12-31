@@ -756,9 +756,10 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
     the container in the window of its designation (QoreWeakSourceWord, qore#9615), which a reader that takes its
     reference without the lock of the variable is not ordered with otherwise
 */
-//! set, once, by the first pin of a list or a hash as the target of a weak reference, and never cleared: a store into a
-//! registered member or captured variable marks the pinned containers of the value that it stores only if it is set
-//! (qore#8936)
+//! set, once, by the first weak assignment or pin of a list or a hash as the target of a weak reference, and never
+//! cleared: a store into a registered member or captured variable marks the pinned containers of the value that it
+//! stores only if it is set (qore#8936), and a reader that needs a container that does not change tests the container
+//! only if it is set (qore#9670): a pinned container can be designated again, so the count below is not enough for that
 DLLLOCAL extern std::atomic<bool> qore_weak_ever_pinned;
 DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
 
@@ -827,11 +828,15 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_store_needs_scan(QoreValue& v) {
     return true;
 }
 //! the weak_holders word of a list or hash (qore_list_private::weak_holders, qore_hash_private::weak_holders): the
-//! count of the weak references that designate the container in the low bits, and the marks of the designation of
-//! the container through a variable in the top three (qore#9615)
-/** The marks are set only while the count is not zero, and the release of the last count clears them in the same
-    step, so that the word is zero exactly when the count is: the share tests (qore_weak_shared(), and the inline test
-    of JIT and AOT code) read it as the count.
+//! count of the weak references that designate the container in the low bits, the marks of the designation of the
+//! container through a variable in the top three (qore#9615), and the mark of a container that was ever pinned below
+//! them (#Pinned, qore#9670)
+/** The marks of the designation are set only while the count is not zero, and the release of the last count clears them
+    in the same step, so that the word without #Pinned is zero exactly when the count is: the share tests
+    (qore_weak_shared(), and the inline test of JIT and AOT code) read it so.  #Pinned is never cleared: the tests of a
+    reader that needs a container that does not change (QoreWeakReadGuard, QoreWeakReadSnapshot) read the whole word, as
+    a container that was designated before can be designated again whatever holds it (see
+    qore_stable_view_needs_copy()).
 
     A container that weak references made from a variable that held it alone designate continuously is marked
     #Designated: a weak assignment from that variable designates it as it is, as the other references to it are held
@@ -873,8 +878,10 @@ struct QoreWeakSourceWord {
     static constexpr unsigned Copied = 1u << 30;
     //! a weak assignment is deciding whether the container is designated (open(), close())
     static constexpr unsigned Window = 1u << 29;
+    //! the container was pinned (qore_weak_target_pin()); never cleared (qore#9670)
+    static constexpr unsigned Pinned = 1u << 28;
     //! all marks
-    static constexpr unsigned Marks = Designated | Copied | Window;
+    static constexpr unsigned Marks = Designated | Copied | Window | Pinned;
 
     //! raises the count for a weak reference
     DLLLOCAL static void add(std::atomic<unsigned>& w) {
@@ -883,7 +890,7 @@ struct QoreWeakSourceWord {
 #endif
         w.fetch_add(1, std::memory_order_relaxed);
         // the count never reaches the marks
-        assert((old & ~Marks) < Window - 1);
+        assert((old & ~Marks) < Pinned - 1);
     }
 
     //! releases a count; the release of the last one clears the marks in the same step
@@ -893,18 +900,33 @@ struct QoreWeakSourceWord {
         do {
             assert(old & ~Marks);
             // the weak assignment that opened a window holds a count until it has closed it: the release of the last
-            // count, which clears the marks, never finds a window open, so the word is zero exactly when the count is
-            // also while a window is open
+            // count, which clears the marks, never finds a window open, so the word without #Pinned is zero exactly
+            // when the count is also while a window is open
             assert((old & ~Marks) != 1 || !(old & Window));
-            nv = (old & ~Marks) == 1 ? 0 : old - 1;
-        } while (!w.compare_exchange_weak(old, nv, std::memory_order_relaxed));
+            nv = (old & ~Marks) == 1 ? (old & Pinned) : old - 1;
+            // a thread that sees no count any more sees each reference that the holder of the weak reference has made
+            // from it (see qore_hash_private::weakShared())
+        } while (!w.compare_exchange_weak(old, nv, std::memory_order_release, std::memory_order_relaxed));
+    }
+
+    //! marks the container as pinned (qore#9670)
+    DLLLOCAL static void pin(std::atomic<unsigned>& w) {
+        // tested first, so that a further pin does not write the cache line
+        if (!(w.load(std::memory_order_relaxed) & Pinned)) {
+            w.fetch_or(Pinned, std::memory_order_seq_cst);
+        }
+    }
+
+    //! returns true if weak references designate the container, or a weak assignment is deciding whether one does
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool counted(const std::atomic<unsigned>& w) {
+        return w.load(std::memory_order_seq_cst) & ~Pinned;
     }
 
     //! raises the count for a weak assignment from a variable; returns true if the container is #Designated
     DLLLOCAL static bool hold(std::atomic<unsigned>& w) {
         unsigned old = w.fetch_add(1, std::memory_order_seq_cst);
         // the count never reaches the marks
-        assert((old & ~Marks) < Window - 1);
+        assert((old & ~Marks) < Pinned - 1);
         return old & Designated;
     }
 
@@ -1176,6 +1198,303 @@ private:
     bool window = false;
 };
 
+//! takes and releases the lock of the changes through weak references (qore_weak_write_lock(), QoreForkHandlers.h) for
+//! QoreWeakReadGuard; out of line, as only containers that weak references designate need them
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_lock();
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_unlock() noexcept;
+
+//! how often the calling thread holds the lock of the changes through weak references (qore_weak_write_lock())
+/** Counted as well while the check of a store hands its releases over with the lock of an lvalue alone
+    (LValueHelper::CheckReleaseScope)
+*/
+DLLLOCAL extern thread_local constinit unsigned qore_weak_lock_depth;
+
+class RObject;
+
+//! hands the release of a reference to an object or a captured variable over to the end of the lock of the changes
+//! through weak references, which the calling thread holds (qore_weak_lock_depth)
+/** The release can wait for the locks of other objects, scan and run a destructor, and every thread that reads a
+    designated container waits for the lock.
+
+    Called on the paths of the release that have something to decide (qore_object_private::customDerefSlow(),
+    ClosureVarValue::derefSlow()).  The release goes on where it was, as if the thread had been interrupted there: an
+    lvalue helper makes it after its own locks; the end of a QoreWeakReadGuard makes it at once, if no helper of the
+    thread does.
+
+    @param obj the object or the variable, kept allocated until then
+    @param closure_var true for a ClosureVarValue, false for a qore_object_private
+    @param real see RObject::tryFastDeref()
+    @param fast the result of RObject::tryFastDeref()
+
+    @return false if there is no memory to note it, and the reserve of the thread for this case is full: the caller
+    makes the release
+*/
+DLLLOCAL __attribute__((cold)) bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real,
+        int fast) noexcept;
+
+//! the depth of containers that qore_weak_target_detach() copies recursively; a value nested deeper is refused
+#define QORE_WEAK_DETACH_MAX_DEPTH 256
+
+//! keeps the changes that other threads make through weak references out of a list or hash while a new value is made
+//! from it: the lock of these changes is held if a weak reference designates the container (qore#9670)
+/** Such a change is made in place, whatever holds the container, so a reference to it does not keep it as it is, while
+    everything else that changes a container that has another holder copies it first.  The caller holds a reference to
+    the container that it took before: a container that nothing designates then is not designated while another holds it
+    (see QoreWeakSourceWord), so it needs no lock.
+
+    No code that can run Qore code or take the lock of a variable or an object runs while the guard exists: the values
+    are referenced or copied only.  A reference to an object that is given up meanwhile is released when the lock is
+    (qore_weak_defer_release()).
+*/
+class QoreWeakReadGuard {
+public:
+    //! \a holders is the weak_holders word of the container
+    DLLLOCAL explicit QORE_INTERN_ALWAYS_INLINE QoreWeakReadGuard(const std::atomic<unsigned>& holders)
+            : locked(holders.load(std::memory_order_seq_cst)) {
+        if (locked) [[unlikely]] {
+            qore_weak_read_lock();
+        }
+    }
+
+    //! takes the lock if \a lock is true: for a walk over containers that weak references may designate
+    DLLLOCAL explicit QoreWeakReadGuard(bool lock) : locked(lock) {
+        if (locked) {
+            qore_weak_read_lock();
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreWeakReadGuard() {
+        if (locked) [[unlikely]] {
+            qore_weak_read_unlock();
+        }
+    }
+
+    //! true if weak references designate the container
+    DLLLOCAL bool isLocked() const {
+        return locked;
+    }
+
+    QoreWeakReadGuard(const QoreWeakReadGuard&) = delete;
+    QoreWeakReadGuard& operator=(const QoreWeakReadGuard&) = delete;
+
+private:
+    const bool locked;
+};
+
+//! releases \a copy, the copy of a container that QoreWeakReadSnapshot made; \a xsink can be nullptr
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_release_copy(AbstractQoreNode* copy,
+        ExceptionSink* xsink);
+
+//! gives an operation that reads a whole list or hash, and can run other code meanwhile, a container that does not
+//! change
+/** A list or hash that weak references designate is changed in place by them, whatever holds it, and the lock of these
+    changes (QoreWeakReadGuard) cannot be held while Qore code, a conversion or the release of a value runs.  This class
+    gives a copy of such a container, which is released with this object, and any other container itself: no copy is
+    made then, as everything else that changes a container that has another holder copies it first (qore#9670).
+
+    The values in the copy are shared, so a list or hash in it that weak references designate can still change: a walk
+    into the nested containers uses this class for each of them.  The caller holds a reference to the container, or
+    borrows it from a holder that keeps it, while this object exists.
+
+    @tparam T the container: QoreListNode or QoreHashNode
+    @tparam P its private class: qore_list_private or qore_hash_private
+*/
+template <class T, class P>
+class QoreWeakReadSnapshot {
+public:
+    //! \a node can be nullptr; \a xsink is for the release of the copy
+    /** The copy can hold the last reference to a value that was removed from the container meanwhile, so its release
+        can run destructors, whose exceptions are raised in \a xsink.  It is optional, as in the comparison API: without
+        it, an exception of a destructor is reported as an unhandled exception.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreWeakReadSnapshot(const T* node, ExceptionSink* xsink)
+            : node(node), copy(node ? P::get(*node)->copyIfDesignated() : nullptr), xsink(xsink) {
+        if (copy) [[unlikely]] {
+            this->node = copy;
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreWeakReadSnapshot() {
+        if (copy) [[unlikely]] {
+            qore_weak_release_copy(copy, xsink);
+        }
+    }
+
+    DLLLOCAL const T* operator*() const {
+        return node;
+    }
+
+    DLLLOCAL const T* operator->() const {
+        return node;
+    }
+
+    QoreWeakReadSnapshot(const QoreWeakReadSnapshot&) = delete;
+    QoreWeakReadSnapshot& operator=(const QoreWeakReadSnapshot&) = delete;
+
+private:
+    const T* node;
+    T* const copy;
+    ExceptionSink* const xsink;
+};
+
+//! compares two lists as far as this runs no code, with the lock of the changes through weak references (qore#9670)
+/** Most comparisons of designated containers need no copy (see QoreWeakReadSnapshot) then: the sizes are different, or
+    the elements up to the first different one are ints, floats and short strings, which compare in the same way in a
+    soft and in a hard comparison.
+
+    @return 1 if the lists are equal, 0 if they are not equal, -1 if an element must be compared in another way
+*/
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) int qore_weak_compare_lists(const QoreListNode* l,
+        const QoreListNode* r);
+//! as qore_weak_compare_lists(), for the members of two hashes; the order of the members makes no difference
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) int qore_weak_compare_hashes(const QoreHashNode* l,
+        const QoreHashNode* r);
+
+//! compares two values if they are ints, floats, or short strings with the same bits
+/** It gives the result that the generic soft and hard comparisons give: two ints are compared as ints, two floats as
+    floats (so that NaN is not equal to anything, itself included), and two inline short strings with the same bits are
+    the same UTF-8 string.
+
+    @param l the left value
+    @param r the right value
+    @param rc set to the result of the comparison if the function returns true
+
+    @return true if the values were compared and \a rc is the result, false if they must be compared in another way
+*/
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_equal_same_scalar(const QoreValue& l, const QoreValue& r, bool& rc) {
+    if (l.isInt()) {
+        if (r.isInt()) {
+            rc = l.getInt() == r.getInt();
+            return true;
+        }
+        return false;
+    }
+    if (l.isFloat()) {
+        if (r.isFloat()) {
+            rc = l.getDouble() == r.getDouble();
+            return true;
+        }
+        return false;
+    }
+    // short strings with different bits can be equal after conversion; the generic comparison decides then
+    if (l.isShortString() && r.isShortString() && l.shortStringEquals(r)) {
+        rc = true;
+        return true;
+    }
+    return false;
+}
+
+//! returns a copy of \a l and releases \a l if weak references designate it, otherwise \a l: see qore_weak_loop_list()
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreListNode* qore_weak_loop_list_designated(QoreListNode* l,
+        ExceptionSink* xsink);
+//! as qore_weak_loop_list_designated(), for a hash
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreHashNode* qore_weak_loop_hash_designated(QoreHashNode* h,
+        ExceptionSink* xsink);
+
+//! returns the list that a loop over \a l walks: \a l, or a copy if weak references designate it
+/** A loop walks the contents that the container has when the loop starts, whatever the loop's code and other threads
+    change through a weak reference, as it does for every other change of the container (qore#9670).
+
+    @param l the list, whose reference the loop owns; can be nullptr
+    @param xsink for the release of \a l if it is replaced; it is optional
+
+    @return the list to walk, whose reference the loop owns
+*/
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_weak_loop_list(QoreListNode* l, ExceptionSink* xsink) {
+    return qore_weak_ever_pinned.load(std::memory_order_seq_cst) ? qore_weak_loop_list_designated(l, xsink) : l;
+}
+
+//! gives \a seq, the sequence whose elements a loop reads by index, a copy if it is a list that weak references
+//! designate (see qore_weak_loop_list())
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_loop_sequence_designated(ValueEvalRefHolder& seq);
+
+//! qore_weak_loop_sequence_designated() if there is a designated container
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_weak_loop_sequence(ValueEvalRefHolder& seq) {
+    if (qore_weak_ever_pinned.load(std::memory_order_seq_cst)) {
+        qore_weak_loop_sequence_designated(seq);
+    }
+}
+
+//! as qore_weak_loop_list(), for a hash
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_weak_loop_hash(QoreHashNode* h, ExceptionSink* xsink) {
+    return qore_weak_ever_pinned.load(std::memory_order_seq_cst) ? qore_weak_loop_hash_designated(h, xsink) : h;
+}
+
+//! qore_weak_loop_hash_of_lists() if a container was ever designated
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreHashNode* qore_weak_loop_hash_of_lists_designated(
+        QoreHashNode* h);
+
+//! as qore_weak_loop_hash(), for a loop that walks the lists in the hash together: they are not changed either
+/** @param h the hash, whose reference the loop owns; can be nullptr
+
+    @return the hash to walk, whose reference the loop owns
+*/
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_weak_loop_hash_of_lists(QoreHashNode* h) {
+    return qore_weak_ever_pinned.load(std::memory_order_seq_cst) ? qore_weak_loop_hash_of_lists_designated(h) : h;
+}
+
+//! returns the code of the error in \a xsink if it is that of the thread that ran the code, or nullptr
+/** The thread was cancelled, its Program was interrupted, or it reached a limit of its sandbox or its stack: this says
+    nothing about the value that the code worked on, such as the initializer of a constant, which another thread can
+    still compute, or a value that is converted
+*/
+DLLLOCAL const char* qore_thread_error_code(ExceptionSink& xsink);
+
+//! replaces \a v, which the caller owns, by a copy that no weak reference can change, at any depth, if one can
+/** For code that reads the whole value while other code runs (qore#9670); without a designated container this is one
+    test of the global count.
+
+    @param designated_copies if set, gets the copies made of the lists and hashes that weak references designate, for
+    QoreWeakCopyHolders; the new value of \a v holds them.  It has no meaning if an exception is raised
+
+    @return 0 for OK, -1 with an exception raised, and \a v unchanged
+*/
+DLLLOCAL int qore_weak_read_value(QoreValue& v, ExceptionSink* xsink,
+        std::vector<AbstractQoreNode*>* designated_copies = nullptr);
+
+//! while it exists, the copies that qore_weak_read_value() gave count as designated by a weak reference
+/** The conversion of a copied value stores the lists and hashes that it does not change again, and each kind of store
+    decides whether the new holder gets a copy of its own of a designated one (qore_store_needs_scan(), qore#7342).
+    With a count of its own on each of these copies, the conversion makes the same copies as one of the value itself
+    (qore#9670).  A copy that counts so need not be pinned, unlike a container that a weak reference designates.
+
+    The copies must be held by another reference until this object is destroyed.
+*/
+class QoreWeakCopyHolders {
+public:
+    DLLLOCAL explicit QoreWeakCopyHolders(const std::vector<AbstractQoreNode*>& copies);
+    DLLLOCAL ~QoreWeakCopyHolders();
+
+    QoreWeakCopyHolders(const QoreWeakCopyHolders&) = delete;
+    QoreWeakCopyHolders& operator=(const QoreWeakCopyHolders&) = delete;
+
+private:
+    const std::vector<AbstractQoreNode*>& copies;
+};
+
+//! returns true if \a v still holds what \a copy, which qore_weak_read_value() made of it, was copied from (qore#9670)
+/** @return false also with an exception raised (the thread was cancelled, a limit has passed or memory is missing)
+*/
+DLLLOCAL bool qore_weak_read_value_unchanged(QoreValue v, QoreValue copy, ExceptionSink* xsink);
+
+//! lets \a converted, a conversion of \a copy that the caller owns, hold the lists and hashes of \a v itself
+/** \a copy is the copy of \a v made by qore_weak_read_value(); a list or a hash that the conversion left as it was
+    keeps its identity then, and so the weak references that designate it, as in a conversion made in place (qore#9670).
+    Where such a conversion gives the converted value a copy of its own, it has one already (QoreWeakCopyHolders), or it
+    gets one here if the weak reference was taken after \a v was copied.  Lists and hashes below one that is kept are
+    shared with \a v, as in a store made after the weak reference was taken.
+
+    Nothing is done if \a v was changed after it was copied: the converted value has the lists and hashes of the copy
+    then, and a weak reference in it to a list or a hash of the value itself designates the one of the copy, which can
+    be gone after the store.
+
+    @param designated_copies the copies of lists and hashes that qore_weak_read_value() gave with \a copy
+
+    @return 0 for OK, -1 with an exception raised
+*/
+DLLLOCAL int qore_weak_restore_containers(QoreValue& converted, QoreValue v, QoreValue copy,
+        const std::vector<AbstractQoreNode*>& designated_copies, ExceptionSink* xsink);
+
 //! Raises the publication generation if a check of a published value that may mark objects started at the current
 //! one (qore#8992); called after a weak reference to a list or a hash was taken (its weak holder count raised), as the
 //! container can then be changed in place, without a write of the members of the object that holds it (see
@@ -1254,6 +1573,12 @@ struct QoreWeakTargetHolder {
             v.discard(xsink);
         }
     }
+
+    //! returns the list or hash \a n, or a copy of it, which this object holds, if weak references designate it
+    /** For a walk that borrows the values in it, which another thread could remove from it through a weak reference
+        meanwhile (qore#9670); may throw std::bad_alloc
+    */
+    DLLLOCAL const AbstractQoreNode* readable(const AbstractQoreNode* n);
 
     DLLLOCAL ~QoreWeakTargetHolder() {
         for (QoreValue& v : values) {

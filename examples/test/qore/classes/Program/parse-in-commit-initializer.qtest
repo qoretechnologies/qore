@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The value of a switch case that uses a constant is computed when the parse is committed, after the constants.  The
+# initializer of the constant runs when its code has been committed: with PO_ALLOW_REPARSE it can parse, commit and roll
+# back other code in the same Program, which can have such cases too.  Each commit computes the values of its own cases.
+# One process, a few seconds; run it with limits of 600 seconds and 8 GB.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ParseInCommitInitializerTest
+
+#! what work() does; set by the test
+class Work {
+    public {
+        #! the Program whose code calls work()
+        static *Program target;
+        #! called by work()
+        static *code action;
+        #! the errors that work() has handled
+        static list<string> errors = ();
+        #! the number of calls of work()
+        static int calls = 0;
+    }
+}
+
+#! imported into the Programs and called by the initializers of constants
+int sub work() {
+    ++Work::calls;
+    try {
+        Work::action();
+    } catch (hash<ExceptionInfo> ex) {
+        Work::errors += ex.err;
+    }
+    return 1;
+}
+
+public class ParseInCommitInitializerTest inherits QUnit::Test {
+    private {
+        #! the value of the case needs the constant whose initializer calls work()
+        const Source = "int sub before() { return 2; }
+const C = work();
+int sub sw(int i) {
+    switch (i) {
+        case C: return 10;
+    }
+    return 0;
+}
+int sub div(int i) {
+    return 1 / i;
+}
+";
+        #! the code that the initializer parses: it has a case of the same kind
+        const Inner = "int sub inner_value() { return 7; }
+const InnerC = inner_value();
+int sub inner(int i) {
+    switch (i) {
+        case InnerC: return 20;
+    }
+    return 0;
+}
+";
+    }
+
+    constructor() : QUnit::Test("ParseInCommitInitializer", "1.0", \ARGV) {
+        foreach int options in (PO_NEW_STYLE, PO_MODERN) {
+            string label = options == PO_MODERN ? "modern: " : "new-style: ";
+            addTestCase(label + "a committed parse", \committedTest(), options);
+            addTestCase(label + "a parse left pending", \pendingTest(), options);
+            addTestCase(label + "a parse left pending and rolled back later", \pendingRollbackTest(), options);
+            addTestCase(label + "a parse that is rolled back", \absentTest(), (options, (), sub () {
+                Work::target.parsePending(Inner, "inner");
+                Work::target.parseRollback();
+            }));
+            addTestCase(label + "a failed parse", \absentTest(), (options, ("PARSE-EXCEPTION",), sub () {
+                Work::target.parse(Inner + "int sub bad( {", "inner");
+            }));
+            addTestCase(label + "a commit with nothing pending", \absentTest(), (options, (), sub () {
+                Work::target.parseCommit();
+            }));
+            addTestCase(label + "a rollback with nothing pending", \absentTest(), (options, (), sub () {
+                Work::target.parseRollback();
+            }));
+            addTestCase(label + "a parse without PO_ALLOW_REPARSE", \onceTest(), options);
+            addTestCase(label + "a parse in another Program", \otherProgramTest(), options);
+        }
+        set_return_value(main());
+    }
+
+    #! parses Source in a new Program with the given action of the initializer, and returns the Program
+    private Program getProgram(int options, code action, bool reparse = True) {
+        Program p(options | PO_NO_CHILD_PO_RESTRICTIONS | (reparse ? PO_ALLOW_REPARSE : 0));
+        p.importFunction("work");
+        Work::target = p;
+        Work::action = action;
+        Work::errors = ();
+        Work::calls = 0;
+        on_exit {
+            remove Work::target;
+            remove Work::action;
+        }
+        p.parse(Source, "source");
+        assertEq(1, Work::calls, "the number of calls of the initializer");
+        return p;
+    }
+
+    #! checks the code of Source: the value of its case, and the label and the line of an exception
+    private checkSource(Program p) {
+        assertEq((2, 10, 0), (p.callFunction("before"), p.callFunction("sw", 1), p.callFunction("sw", 2)));
+        try {
+            p.callFunction("div", 0);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("DIVISION-BY-ZERO", "source", 10), (ex.err, ex.file, ex.line));
+        }
+        assertEq(1, Work::calls, "the initializer has not run again");
+    }
+
+    #! checks the code of Inner
+    private checkInner(Program p) {
+        assertEq((20, 0), (p.callFunction("inner", 7), p.callFunction("inner", 1)));
+    }
+
+    #! checks that the Program does not have the code of Inner, and has it once it is parsed again
+    private checkWithoutInner(Program p) {
+        assertFalse(p.existsFunction("inner"));
+        p.parse(Inner, "again");
+        checkInner(p);
+        checkSource(p);
+    }
+
+    committedTest(int options) {
+        Program p = getProgram(options, sub () { Work::target.parse(Inner, "inner"); });
+        assertEq((), Work::errors);
+        checkInner(p);
+        checkSource(p);
+    }
+
+    #! the commit of Source leaves the cases of the pending code to the commit of that code
+    pendingTest(int options) {
+        Program p = getProgram(options, sub () { Work::target.parsePending(Inner, "inner"); });
+        assertEq((), Work::errors);
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), ("sw", 1));
+        p.parseCommit();
+        checkInner(p);
+        checkSource(p);
+    }
+
+    pendingRollbackTest(int options) {
+        Program p = getProgram(options, sub () { Work::target.parsePending(Inner, "inner"); });
+        assertEq((), Work::errors);
+        p.parseRollback();
+        checkSource(p);
+        checkWithoutInner(p);
+    }
+
+    #! what the initializer does leaves no code
+    absentTest(int options, list<string> errors, code action) {
+        Program p = getProgram(options, action);
+        assertEq(errors, Work::errors);
+        checkSource(p);
+        checkWithoutInner(p);
+    }
+
+    #! without PO_ALLOW_REPARSE, a Program is parsed once
+    onceTest(int options) {
+        Program p = getProgram(options, sub () { Work::target.parse(Inner, "inner"); }, False);
+        assertEq(("PARSE-ERROR",), Work::errors);
+        assertFalse(p.existsFunction("inner"));
+        checkSource(p);
+    }
+
+    otherProgramTest(int options) {
+        Program other(options | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        Program p = getProgram(options, sub () {
+            other.parse(Inner, "inner");
+            other.parsePending("int sub dropped() { return 8; }", "dropped");
+            other.parseRollback();
+        });
+        assertEq((), Work::errors);
+        checkInner(other);
+        assertFalse(other.existsFunction("dropped"));
+        assertFalse(p.existsFunction("inner"));
+        checkSource(p);
+    }
+}

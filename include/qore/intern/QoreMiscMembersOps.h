@@ -756,6 +756,18 @@ public:
     DLLLOCAL int64 dbgStreamHold(int64 action, ExceptionSink* xsink) {
         return dbgStreamHoldImpl(b, action, xsink);
     }
+
+    //! Test hook of dbg_http_hold_at(): returns the pinned connection's poll operation object pointer (compared only)
+    DLLLOCAL static const void* dbgPinnedPollOpKeyImpl(const QoreHttpClientObject* b);
+    DLLLOCAL const void* dbgPinnedPollOpKey() const {
+        return dbgPinnedPollOpKeyImpl(b);
+    }
+
+    //! Test hook of dbg_http_hold_at(): returns the pinned connection's AbstractHttpPollConnectionPriv* (compared only)
+    DLLLOCAL static const void* dbgPinnedConnectionKeyImpl(const QoreHttpClientObject* b);
+    DLLLOCAL const void* dbgPinnedConnectionKey() const {
+        return dbgPinnedConnectionKeyImpl(b);
+    }
 #endif
 };
 

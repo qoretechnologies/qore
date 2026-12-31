@@ -863,6 +863,10 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
         class_ctx = nullptr;
     bool has_public_members = theclass->hasPublicMembersInHierarchy();
 
+    // the keys can be converted; a copy is released after the object's lock (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> key_list(l, xsink);
+    l = *key_list;
+
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
@@ -1570,6 +1574,13 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy, uint8_t checked_state, bool walk, uint8_t prepared_state) {
+    // the members are read more than once; the copy is released after the locks (qore#9670)
+    if (QoreHashNode* copy = qore_hash_private::get(*h)->copyIfDesignated()) [[unlikely]] {
+        ReferenceHolder<QoreHashNode> holder(copy, xsink);
+        // std::bad_alloc
+        sdh.add(copy);
+        h = holder.release();
+    }
     // a constant of the whole process gets no member from any code (qore#6749)
     if (!h->empty() && checkMemberWrite(nullptr, h, runtime_get_class(), xsink)) {
         return;
@@ -4460,9 +4471,9 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int mergeCheckBoundMember(const Qor
 template <bool Lexical>
 int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, ReferenceHolder<QoreHashNode>& converted,
         const qore_class_private* class_ctx, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-    // returns the type of the member if its value must be converted, otherwise nullptr; the errors of the access are
-    // raised by the merge itself
-    auto get_type = [&](const char* key, const QoreValue& value, QoreStoreContainers& found) -> const QoreTypeInfo* {
+    // returns the type of the member if its value can hold an iterator that the type reads, otherwise nullptr; the
+    // errors of the access are raised by the merge itself
+    auto get_type = [&](const char* key, const QoreValue& value) -> const QoreTypeInfo* {
         // the value is looked at first, as finding the type of the member costs more
         const qore_type_t t = value.getType();
         if (t == NT_OBJECT) {
@@ -4487,16 +4498,25 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
         if (check == QoreTypeInfo::StoreCheckPlain || (check == QoreTypeInfo::StoreCheckIterator && t != NT_OBJECT)) {
             return nullptr;
         }
-        return (t == NT_OBJECT || QoreTypeInfo::storeMayReadIterator(ti, value))
-            && QoreTypeInfo::storeReadsIterator(ti, value, found) ? ti : nullptr;
+        return t == NT_OBJECT || QoreTypeInfo::storeMayReadIterator(ti, value) ? ti : nullptr;
     };
     const qhlist_t& members = qore_hash_private::get(*h)->member_list;
-    // for all members together, as this ends at the first one that has to be converted
-    QoreStoreContainers searched;
-    if (std::none_of(members.begin(), members.end(), [&](const HashMember* m) {
-            return get_type(m->key.c_str(), m->val, searched);
-        })) {
-        return 0;
+    {
+        // the types first: no access is checked while the changes through weak references are kept out
+        std::vector<std::pair<const QoreTypeInfo*, const HashMember*>> todo;
+        for (const HashMember* m : members) {
+            if (const QoreTypeInfo* ti = get_type(m->key.c_str(), m->val)) {
+                todo.emplace_back(ti, m);
+            }
+        }
+        // for all members together, as this ends at the first one that has to be converted; forgotten before any
+        // conversion runs code
+        QoreStoreContainers found;
+        if (std::none_of(todo.begin(), todo.end(), [&found](const auto& i) {
+                return QoreTypeInfo::storeReadsIterator(i.first, i.second->val, found);
+            })) {
+            return 0;
+        }
     }
     // without a type: the values converted are not of the type that the members of the operand have
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -4508,8 +4528,8 @@ int qore_object_private::mergeConvertIterators(const QoreHashNode*& h, Reference
         if ((t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1)) {
             return -1;
         }
-        QoreStoreContainers found;
-        if (const QoreTypeInfo* ti = get_type(hi.getKey(), *qv, found)) {
+        const QoreTypeInfo* ti = get_type(hi.getKey(), *qv);
+        if (ti && QoreTypeInfo::storeReadsIterator(ti, *qv)) {
             // a sink of its own tells the errors of the conversion from an exception that the caller's sink holds
             ExceptionSink convert_xsink;
             if constexpr (Lexical) {
@@ -5134,6 +5154,9 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
         }
         return;
     }
+    // copies of the lists and hashes that weak references designate, which other threads can change meanwhile: they
+    // hold the values visited until the scans are made (qore#9670)
+    QoreWeakTargetHolder copies(xsink);
     std::vector<const AbstractQoreNode*> todo;
     std::unordered_set<const AbstractQoreNode*> visited;
     auto add = [&todo, &visited] (QoreValue val) {
@@ -5159,14 +5182,14 @@ void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* 
                 break;
             }
             case NT_LIST: {
-                ConstListIterator li(static_cast<const QoreListNode*>(n));
+                ConstListIterator li(static_cast<const QoreListNode*>(copies.readable(n)));
                 while (li.next()) {
                     add(li.getValue());
                 }
                 break;
             }
             case NT_HASH: {
-                ConstHashIterator hi(static_cast<const QoreHashNode*>(n));
+                ConstHashIterator hi(static_cast<const QoreHashNode*>(copies.readable(n)));
                 while (hi.next()) {
                     add(hi.get());
                 }
@@ -7247,6 +7270,9 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
 }
 
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep this object ALLOCATED for the duration of the call, and if an earlier dereference queued objects on the
     // DGC OOM retry list, drain it once this dereference finishes releasing all locks, helpers, and its weak
     // reference (qore#9057, qore#9629).
@@ -8797,7 +8823,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
 
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -8829,7 +8855,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
         ConstHashIterator hi(*h);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
             ++count;
@@ -8876,7 +8902,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             //if (!class_ctx && priv->checkMemberAccessIntern(hi.getKey(), false, false) == QOA_PRIV_ERROR)
             //   continue;
 
-            if (fbh.elideElements(str, count, h->size())) {
+            if (fbh.elideElements(str, count, h->size()) || fbh.elideKey(str, hi.getKey(), false)) {
                 break;
             }
             ++count;

@@ -3136,6 +3136,12 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // the network fixture lease class (qore#8854): before SandboxManager, whose leaseNetworkFixture() returns one
     qns.addSystemClass(initSandboxNetworkLeaseClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
+    // the lists and hashes that they mark as registered, or check, are the ones that the caller stores (qore#9670)
+    for (const char* name : {"checkProcessWideRegistrationOf", "markProcessWideRegistrationOf",
+            "isProcessWideRegistrationAllowedFor", "freezePublishedObjects", "checkPublication",
+            "checkPublishedObjects", "checkUnrestrictedOrigin"}) {
+        qore_set_method_args_by_identity(QC_SANDBOXMANAGER->findLocalStaticMethod(name));
+    }
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));
     preinitBreakpointClass();  // to resolve circular dependency Program/Breakpoint class
@@ -3268,6 +3274,11 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     init_alloc_tracking_functions(qns);
 #endif
     init_misc_functions(qns);
+    // the lists and hashes that they register are the ones that the caller has, as the objects in the value can hold
+    // weak references to them (qore#9670)
+    for (const char* name : {"set_app_registry", "set_module_option"}) {
+        qore_set_function_args_by_identity(qns, name);
+    }
     init_websocket_functions(qns);
     init_list_functions(qns);
     init_type_functions(qns);

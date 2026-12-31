@@ -177,7 +177,9 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - `SseObservable::stopEvents()` does wait for a running observer of its stream, on every thread: two observers must
     not stop each other's stream.
   - A pool made before `fork()` has no threads in the child: the registry forgets it there with the deliveries of the
-    parent, and makes a new one for the first delivery.
+    parent, and makes a new one for the first delivery.  The registry's lock can be held by a thread of the parent at
+    the moment of the fork, so the child uses a lock of its own (`DeliveryPools::getLock()`), and a ticket is claimed
+    with one atomic operation instead of a lock.
   - A delivery task that wants to give way to others keeps the delivery slot of its connection or stream until the next
     task is submitted, and goes on itself if the submission fails.
   - At the end of the process, the module's `del` code ends the threads, also those of deliveries that follow each

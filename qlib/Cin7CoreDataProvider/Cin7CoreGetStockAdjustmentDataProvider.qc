@@ -75,13 +75,12 @@ public class Cin7CoreGetStockAdjustmentDataProvider inherits Cin7CoreDataProvide
         @assert(task_id.val(), "TaskID is required");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting stock adjustment %y", task_id));
-        hash<auto> response = doGet("/StockAdjustment", {"TaskID": task_id});
-        # Cin7Core returns a StockAdjustmentList array even for single ID lookup
-        if (response.StockAdjustmentList && response.StockAdjustmentList.size() > 0) {
-            @debug(log(LoggerLevel::DEBUG, "doRequestImpl: retrieved stock adjustment"));
-            return response.StockAdjustmentList[0];
+        hash<auto> response = doGet("/stockadjustment", {"TaskID": task_id});
+        if (!response.TaskID.val()) {
+            throw "CIN7CORE-NOT-FOUND", sprintf("Stock adjustment %y not found", task_id);
         }
-        throw "CIN7CORE-NOT-FOUND", sprintf("Stock adjustment %y not found", task_id);
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: retrieved stock adjustment"));
+        return getStockAdjustment(response);
     }
 
     #! Returns the request type

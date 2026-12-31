@@ -1298,28 +1298,25 @@ public class TableauDataProviderTest inherits QUnit::Test {
         EventObserver observer();
         trigger.registerObserver(observer);
 
-        # the request is made again, and the first webhook is deleted at once
+        # a lost answer to POST webhooks must NOT be retried (no documented idempotency key, qore#10441);
+        # the trigger fails and deletes the orphaned webhook at once
         handler.lost_answers = 1;
         handler.requests = ();
-        trigger.observersReady();
-        assertEq(("POST webhooks", "POST webhooks", "GET webhooks", "DELETE webhooks/webhook-1"), getLines(handler));
-        assertEq(("other", "webhook-2"), sort(keys handler.webhooks));
-        assertEq(handler.requests[0].body, handler.requests[1].body, "the same name");
-        # the first request can arrive in Tableau later than the list
-        handler.webhooks.late = handler.webhooks."webhook-2";
-        handler.requests = ();
-        trigger.stopEvents();
-        assertEq(("DELETE webhooks/webhook-2", "GET webhooks", "DELETE webhooks/late"), getLines(handler));
+        assertThrows("HTTPCLIENT-TIMEOUT", "cannot create a Tableau webhook", sub () {
+            trigger.observersReady();
+        });
+        assertEq(("POST webhooks", "GET webhooks", "DELETE webhooks/webhook-1"), getLines(handler));
         assertEq(Other, handler.webhooks);
 
-        # if the list is refused, the trigger works, and the webhook is deleted when the trigger stops
+        # if the list is refused on cleanup, the trigger fails and logs the cleanup failure
         handler.lost_answers = 1;
         handler.refuse_list = True;
-        trigger.observersReady();
-        assertEq(3, handler.webhooks.size(), "the list is refused");
+        assertThrows("HTTPCLIENT-TIMEOUT", "cannot create a Tableau webhook", sub () {
+            trigger.observersReady();
+        });
+        assertEq(2, handler.webhooks.size(), "the list is refused");
         handler.refuse_list = False;
-        trigger.stopEvents();
-        assertEq(Other, handler.webhooks, "deleted at the stop");
+        handler.webhooks = Other;
 
         # a webhook that Tableau does not delete is not logged as deleted, also if the client passes error responses on
         foreach int variant in (xrange(0, 4)) {
@@ -1339,28 +1336,28 @@ public class TableauDataProviderTest inherits QUnit::Test {
             handler.lost_answers = 1;
             string lost = "webhook-" + (handler.webhook_count + 1);
             handler.keep_webhooks = (lost,);
-            other_trigger.observersReady();
+            assertThrows("HTTPCLIENT-TIMEOUT", "cannot create a Tableau webhook", sub () {
+                other_trigger.observersReady();
+            }, NOTHING, label);
             assertEq((), (map $1, appender.messages, $1 =~ /Deleted the webhook/), label);
             assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*"
                 "(HTTP 403|HTTP status 403|Forbidden)", appender.messages.last(), label);
-            # it is deleted when the trigger stops
             handler.keep_webhooks = ();
-            other_trigger.stopEvents();
-            assertRegex("Deleted the webhook \"" + lost, appender.messages.last(), label);
-            assertEq(Other, handler.webhooks, label);
+            handler.webhooks = Other;
 
             # the log also has a list that Tableau refuses
             handler.lost_answers = 1;
             handler.refuse_list = True;
-            other_trigger.observersReady();
+            assertThrows("HTTPCLIENT-TIMEOUT", "cannot create a Tableau webhook", sub () {
+                other_trigger.observersReady();
+            }, NOTHING, label);
             assertRegex("^WARN .*Cannot find or delete a webhook with the name .* that is not used: .*403",
                 appender.messages.last(), label);
             handler.refuse_list = False;
-            other_trigger.stopEvents();
-            assertEq(Other, handler.webhooks, label);
+            handler.webhooks = Other;
         }
 
-        # the trigger does not start
+        # the trigger does not start (none of these repeat POST webhooks)
         foreach string reason in ("no answer at all", "gateway", "no ID") {
             handler.lost_answers = reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 0;
             handler.gateway_status = reason == "gateway" ? 504 : NOTHING;
@@ -1373,8 +1370,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
                 error = ex;
             }
             assertRegex("cannot create a Tableau webhook", error.desc, reason);
-            assertEq(reason == "no answer at all" ? TableauDataProvider::MaxRetries + 1 : 1,
-                (map $1, getLines(handler), $1 == "POST webhooks").size(), reason);
+            assertEq(1, (map $1, getLines(handler), $1 == "POST webhooks").size(), reason);
             assertEq(Other, handler.webhooks, reason + ": no webhook stays");
         }
 

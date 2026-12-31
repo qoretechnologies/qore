@@ -195,22 +195,47 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
     /** @param stream_id the stream ID to cancel
     */
     cancelRequest(int stream_id) {
-        if (!self.cancelStream(stream_id)) {
+        *hash<ExceptionInfo> err;
+        # True until the stream is known to have ended
+        bool open = True;
+        {
+            # also if the end of the request raises an exception here: the stream is not found a second time
+            on_exit if (open) {
+                err = resetStream(stream_id);
+            }
+            open = self.cancelStream(stream_id);
+        }
+        if (!open) {
             log(LoggerLevel::DEBUG, "cancel ignored: stream %d not found (already completed)", stream_id);
             return;
         }
-        # Cancel at the nghttp2 level; the RST_STREAM enqueue is safe from any thread, including
-        # a continuePoll worker delivering events, so a failure here is a real error worth
-        # reporting rather than something to swallow silently
-        Socket sock = Http2ClientPollOperationBase::getSocket();
-        try {
-            sock.cancelHttp2Stream(stream_id);
-        } catch (hash<ExceptionInfo> ex) {
+        if (err) {
             # a failed RST_STREAM means the peer keeps streaming into a stream nobody is
             # reading, so this is a resource leak worth surfacing, not diagnostic noise
-            log(LoggerLevel::WARN, "cancel stream %d failed: %s", stream_id, log_get_masked_exception_summary(ex));
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s", stream_id, log_get_masked_exception_summary(err));
         }
         log(LoggerLevel::DEBUG, "cancelled request: stream_id=%d", stream_id);
+    }
+
+    #! Resets a stream; returns the exception if that fails
+    /** The I/O thread takes the reset, and the call waits for it: a wait that a cancellation or a sandbox limit ended
+        would take the reset back, and the server would never learn that the stream has ended.  Both are deferred; the
+        wait does not depend on the server.  Only the reset is made here, no log call: nothing could stop the code of
+        a logger meanwhile.
+    */
+    private:internal *hash<ExceptionInfo> resetStream(int stream_id) {
+        *hash<ExceptionInfo> err;
+        defer_thread_cancel(sub () {
+            try {
+                # Cancel at the nghttp2 level; the RST_STREAM enqueue is safe from any thread, including
+                # a continuePoll worker delivering events, so a failure here is a real error worth
+                # reporting rather than something to swallow silently
+                Http2ClientPollOperationBase::getSocket().cancelHttp2Stream(stream_id);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        });
+        return err;
     }
 
     #! Internal: creates and configures a TCP socket for HTTP/2

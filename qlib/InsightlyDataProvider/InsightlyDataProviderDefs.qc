@@ -119,12 +119,13 @@ public namespace InsightlyDataProvider {
                 "`X-Total-Count` response header",
         },
         "updated_after_utc": <ActionOptionInfo>{
-            "display_name": "Updated after (UTC)",
-            "short_desc": "Only return records updated after this UTC timestamp",
+            "display_name": "Updated after",
+            "short_desc": "Only return records updated after this timestamp",
             "type": AbstractDataProviderTypeMap."*date",
-            "desc": "Only return records that were updated after the given UTC timestamp. "
+            "desc": "Only return records that were updated after the given timestamp. "
                 "Routes the request through Insightly's `/Search` endpoint. "
-                "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
+                "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`. A time without a time zone is in "
+                "the server's time zone",
             "example_value": "2026-04-09T16:58:14Z",
         },
         "field_name": <ActionOptionInfo>{

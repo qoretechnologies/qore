@@ -1160,7 +1160,7 @@ private:
     //! Closes the socket; a socket with no descriptor gets none from a connection being made (qore#7003)
     DLLLOCAL void closeIoLocked() {
         if (!priv->endConnectIfNoDescriptor()) {
-            priv->shutdown_direct();
+            priv->shutdownForClose();
             priv->close();
         }
     }
@@ -1996,6 +1996,7 @@ public:
         qore_socket_close_private_from_controller(priv);
         assert(priv->sock == QORE_INVALID_SOCKET);
         priv->sock = accepted_priv->sock.load();
+        priv->sock_fork_generation = accepted_priv->sock_fork_generation;
         priv->fd_nonblocking.store(accepted_priv->fd_nonblocking.load(std::memory_order_relaxed),
             std::memory_order_relaxed);
         accepted_priv->sock = QORE_INVALID_SOCKET;
@@ -6286,10 +6287,7 @@ qore_socket_private::SslRef qore_socket_private::getSsl() {
 qore_socket_private::IoUseHelper::IoUseHelper(qore_socket_private& priv) : priv(priv) {
     CloseLockHelper cl(priv);
     if (priv.sock != QORE_INVALID_SOCKET) {
-        if (!priv.shared_fd || priv.shared_fd->fd != priv.sock) {
-            priv.shared_fd = std::make_shared<SharedDescriptor>(priv.sock);
-        }
-        fd = priv.shared_fd;
+        fd = priv.getSharedDescriptorLocked();
     }
     if (SSLSocketHelper* s = priv.ssl.load(std::memory_order_relaxed)) {
         s->ref();
@@ -6303,11 +6301,8 @@ std::shared_ptr<qore_socket_private::DescriptorHold> qore_socket_private::Descri
     if (priv.sock == QORE_INVALID_SOCKET || priv.sock != fd) {
         return nullptr;
     }
-    if (!priv.shared_fd || priv.shared_fd->fd != priv.sock) {
-        priv.shared_fd = std::make_shared<SharedDescriptor>(priv.sock);
-    }
     // made with its own deleter, which identifies it (see qore_descriptor_hold_set_close_wake())
-    return std::shared_ptr<DescriptorHold>(new DescriptorHold(priv, priv.shared_fd), Deleter());
+    return std::shared_ptr<DescriptorHold>(new DescriptorHold(priv, priv.getSharedDescriptorLocked()), Deleter());
 }
 
 std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void()> wake, bool open) {
@@ -6472,9 +6467,13 @@ void qore_socket_private::closeIfMatchingSsl(SSLSocketHelper* expected_ssl) {
 
         ssl.store(nullptr, std::memory_order_relaxed);
         if (sock >= 0) {
-            ::shutdown(sock, SHUTDOWN_ARG);
+            // a connection inherited from the parent process, and the file of its socket, are the parent's too
+            const bool inherited = isInheritedLocked();
+            if (!inherited) {
+                ::shutdown(sock, SHUTDOWN_ARG);
+            }
             if (!socketname.empty()) {
-                if (del) {
+                if (del && !inherited) {
                     if (socket_dirfd >= 0) {
                         unlinkat(socket_dirfd, socket_leaf.c_str(), 0);
                     } else {
@@ -26373,6 +26372,10 @@ void SocketHttp2SendStreamingResponsePollOperation::endForRate(Http2Session& ses
         (int64)bytes_sent);
 }
 
+bool SocketHttp2SendStreamingResponsePollOperation::hasInheritedSession() const {
+    return h2_session && h2_session->isInherited();
+}
+
 void SocketHttp2SendStreamingResponsePollOperation::endRateWaitOnRelease() {
     if (rate_waiting) {
         rate_waiting = false;
@@ -27282,10 +27285,12 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
     };
 
     // after a GOAWAY (received from the peer or sent by the client), the connection ends once the session is done
-    // (RFC 9113 section 6.8): nghttp2 still finishes streams accepted before a graceful GOAWAY, and wants neither
-    // read nor write once every accepted stream has ended or immediately after flushing a connection-error GOAWAY
+    // (RFC 9113 section 6.8) and no buffered streaming body data remains to drain: nghttp2 still finishes streams
+    // accepted before a graceful GOAWAY, and wants neither read nor write once every accepted stream has ended or
+    // immediately after flushing a connection-error GOAWAY
     auto goaway_done = [&]() -> bool {
-        return h2_session->isSessionDone();
+        int32_t pending_streaming_id = 0;
+        return h2_session->isSessionDone() && !h2_session->hasStreamingData(pending_streaming_id);
     };
 
     // Check if the socket was closed by another thread (e.g., connection
@@ -27453,7 +27458,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
 #else
                     const bool held = false;
 #endif
-                    while (!held && batch < max_batch
+                    while (!held && (batch < max_batch || h2_session->isSessionDone())
                             && h2_session->hasStreamingData(streaming_id)) {
                         // Take body data from the streaming stream
                         // delivered through the stream's action, whose Channel or Queue reports the consumption (issue #5820)

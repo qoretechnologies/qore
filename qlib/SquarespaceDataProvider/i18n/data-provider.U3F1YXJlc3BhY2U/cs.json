@@ -464,32 +464,36 @@
           "message": "Typ položky řádku"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.desc": {
-          "source": "The type of line item (e.g., `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)",
-          "message": "Typ položky řádku (např. `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)"
+          "source": "The type of line item: `PHYSICAL_PRODUCT` for a variant of a physical product of the shop, or `CUSTOM` for any other item",
+          "message": "Typ položky: `PHYSICAL_PRODUCT` pro variantu fyzického produktu obchodu, nebo `CUSTOM` pro jakoukoli jinou položku"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.display_name": {
-          "source": "Quantity",
-          "message": "Množství"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOlBIWVNJQ0FMX1BST0RVQ1Q.display_name": {
+          "source": "Physical product",
+          "message": "Fyzický produkt"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.short_desc": {
-          "source": "The quantity ordered",
-          "message": "Množství objednané"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOlBIWVNJQ0FMX1BST0RVQ1Q.desc": {
+          "source": "A variant of a physical product of the shop; `variantId` is required",
+          "message": "Varianta fyzického produktu obchodu; pole `variantId` je povinné"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.desc": {
-          "source": "The quantity of this line item",
-          "message": "Množství této položky řádku"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOkNVU1RPTQ.display_name": {
+          "source": "Custom item",
+          "message": "Vlastní položka"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
-          "source": "Unit price paid",
-          "message": "Cena za jednotku zaplacená"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bGluZUl0ZW1UeXBl.allowed-value.c3RyaW5nOkNVU1RPTQ.desc": {
+          "source": "An item that is not a product of the shop; `title` is its name",
+          "message": "Položka, která není produktem obchodu; jejím názvem je `title`"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
-          "source": "The unit price paid",
-          "message": "Jednotková cena zaplacená"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.display_name": {
+          "source": "Non-sale unit price",
+          "message": "Jednotková cena bez slevy"
         },
-        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.desc": {
-          "source": "The unit price paid for this line item",
-          "message": "Jednotková cena zaplacená za tuto položku"
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.short_desc": {
+          "source": "The regular unit price",
+          "message": "Běžná jednotková cena"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.bm9uU2FsZVVuaXRQcmljZQ.desc": {
+          "source": "The unit price of this line item without a sale",
+          "message": "Jednotková cena této položky bez slevy"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6U3F1YXJlc3BhY2VNb25leURhdGFUeXBlOk1vbmV5IzJjNjNkYWJjNzZmYWU0MmE3MGE4MjczNTRlMTg4MjY0MDdmZDY1ZjZmODY2N2UwYzc3MDIwMDYyYTFmYWRlMGQ.field.Y3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -514,6 +518,54 @@
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6U3F1YXJlc3BhY2VNb25leURhdGFUeXBlOk1vbmV5IzJjNjNkYWJjNzZmYWU0MmE3MGE4MjczNTRlMTg4MjY0MDdmZDY1ZjZmODY2N2UwYzc3MDIwMDYyYTFmYWRlMGQ.field.dmFsdWU.desc": {
           "source": "The monetary amount as a string (e.g., \"9.99\")",
           "message": "Hodnota peněžní částky jako řetězec (např. \"9.99\")"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "Množství"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.short_desc": {
+          "source": "The quantity ordered",
+          "message": "Množství objednané"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of this line item",
+          "message": "Množství této položky řádku"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "Název"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.short_desc": {
+          "source": "The title of a custom line item",
+          "message": "Název vlastní položky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dGl0bGU.desc": {
+          "source": "The title of a line item of the type `CUSTOM`",
+          "message": "Název položky typu `CUSTOM`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
+          "source": "Unit price paid",
+          "message": "Cena za jednotku zaplacená"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
+          "source": "The unit price paid",
+          "message": "Jednotková cena zaplacená"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.desc": {
+          "source": "The unit price paid for this line item",
+          "message": "Jednotková cena zaplacená za tuto položku"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.display_name": {
+          "source": "Variant ID",
+          "message": "ID varianty"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.short_desc": {
+          "source": "The product variant ordered",
+          "message": "Objednaná varianta produktu"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dmFyaWFudElk.desc": {
+          "source": "The ID of the product variant; Squarespace requires it for the line item type `PHYSICAL_PRODUCT`",
+          "message": "ID varianty produktu; Squarespace je vyžaduje pro typ položky `PHYSICAL_PRODUCT`"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3VzdG9tZXJFbWFpbA.display_name": {
           "source": "Customer email",
@@ -776,8 +828,8 @@
           "message": "PENDING nebo FULFILLED"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.desc": {
-          "source": "`PENDING` or `FULFILLED`",
-          "message": "`PENDING` nebo `FULFILLED`"
+          "source": "`PENDING` or `FULFILLED`; `fulfilledOn` is required for `FULFILLED`",
+          "message": "`PENDING` nebo `FULFILLED`; pro `FULFILLED` je povinné pole `fulfilledOn`"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.allowed-value.c3RyaW5nOlBFTkRJTkc.desc": {
           "source": "Order is pending fulfillment",
@@ -786,6 +838,118 @@
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.allowed-value.c3RyaW5nOkZVTEZJTExFRA.desc": {
           "source": "Order has been fulfilled",
           "message": "Objednávka byla vyřízena"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.display_name": {
+          "source": "Fulfilled on",
+          "message": "Vyřízeno dne"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.short_desc": {
+          "source": "When the order was fulfilled",
+          "message": "Kdy byla objednávka vyřízena"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbGVkT24.desc": {
+          "source": "The date and time when the order was fulfilled; required if the fulfillment status is `FULFILLED`",
+          "message": "Datum a čas vyřízení objednávky; povinné, pokud je stav vyřízení `FULFILLED`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.display_name": {
+          "source": "Fulfillments",
+          "message": "Vyřízení"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.short_desc": {
+          "source": "The shipments of the order",
+          "message": "Zásilky objednávky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.desc": {
+          "source": "The list of shipments of the order (max 100); without shipments an empty list is sent, because Squarespace requires the list",
+          "message": "Seznam zásilek objednávky (max. 100); bez zásilek se odešle prázdný seznam, protože Squarespace seznam vyžaduje"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.display_name": {
+          "source": "Carrier name",
+          "message": "Název dopravce"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.short_desc": {
+          "source": "The shipping carrier name",
+          "message": "Název dopravce"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.Y2Fycmllck5hbWU.desc": {
+          "source": "The name of the shipping carrier (max 100 chars); Squarespace requires it",
+          "message": "Název dopravce (max. 100 znaků); Squarespace jej vyžaduje"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.display_name": {
+          "source": "Service",
+          "message": "Služba"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.short_desc": {
+          "source": "The shipping service",
+          "message": "Dopravní služba"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2VydmljZQ.desc": {
+          "source": "The shipping service used (max 100 chars); Squarespace requires it",
+          "message": "Použitá dopravní služba (max. 100 znaků); Squarespace ji vyžaduje"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Datum odeslání"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.short_desc": {
+          "source": "The shipment date",
+          "message": "Datum odeslání zásilky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.c2hpcERhdGU.desc": {
+          "source": "The date the shipment was sent",
+          "message": "Datum odeslání zásilky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking number",
+          "message": "Sledovací číslo"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "The tracking number",
+          "message": "Číslo sledování zásilky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "The shipment tracking number (max 100 chars); Squarespace requires it",
+          "message": "Číslo pro sledování zásilky (max. 100 znaků); Squarespace je vyžaduje"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.display_name": {
+          "source": "Tracking URL",
+          "message": "Sledovací URL"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.short_desc": {
+          "source": "The tracking URL",
+          "message": "Sledovací URL"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRz.field.dHJhY2tpbmdVcmw.desc": {
+          "source": "The URL for tracking the shipment",
+          "message": "URL pro sledování zásilky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.display_name": {
+          "source": "Fulfillment notification",
+          "message": "Oznámení o vyřízení"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.short_desc": {
+          "source": "Whether the customer gets a fulfillment email",
+          "message": "Zda zákazník dostane e-mail o vyřízení"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.desc": {
+          "source": "Whether Squarespace sends a fulfillment notification email to the customer: `SEND` or `SKIP`",
+          "message": "Zda Squarespace odešle zákazníkovi e-mail s oznámením o vyřízení: `SEND` nebo `SKIP`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNFTkQ.display_name": {
+          "source": "Send an email",
+          "message": "Odeslat e-mail"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNFTkQ.desc": {
+          "source": "Send the email to the customer",
+          "message": "Odeslat e-mail zákazníkovi"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.display_name": {
+          "source": "No email",
+          "message": "Žádný e-mail"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hvcHBlckZ1bGZpbGxtZW50Tm90aWZpY2F0aW9uQmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.desc": {
+          "source": "Do not send an email",
+          "message": "Neodesílat e-mail"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.display_name": {
           "source": "Inventory behavior",
@@ -806,6 +970,90 @@
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.allowed-value.c3RyaW5nOlNLSVA.desc": {
           "source": "Do not adjust inventory",
           "message": "Neupravovat zásoby"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.display_name": {
+          "source": "Shipping lines",
+          "message": "Položky dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.short_desc": {
+          "source": "The shipping method chosen",
+          "message": "Zvolený způsob dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.desc": {
+          "source": "The shipping method chosen at checkout; Squarespace accepts one entry",
+          "message": "Způsob dopravy zvolený při dokončení objednávky; Squarespace přijímá jednu položku"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.display_name": {
+          "source": "Shipping price",
+          "message": "Cena dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.short_desc": {
+          "source": "The price of the shipping method",
+          "message": "Cena způsobu dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.YW1vdW50.desc": {
+          "source": "The price of the shipping method with `currency` and `value`",
+          "message": "Cena způsobu dopravy s poli `currency` a `value`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.display_name": {
+          "source": "Shipping method",
+          "message": "Způsob dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.short_desc": {
+          "source": "The name of the shipping method",
+          "message": "Název způsobu dopravy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdMaW5lcw.field.bWV0aG9k.desc": {
+          "source": "The name of the shipping method chosen at checkout (max 100 chars)",
+          "message": "Název způsobu dopravy zvoleného při dokončení objednávky (max. 100 znaků)"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.display_name": {
+          "source": "Discount lines",
+          "message": "Položky slev"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.short_desc": {
+          "source": "The discounts of the order",
+          "message": "Slevy objednávky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.desc": {
+          "source": "The list of discounts applied at checkout",
+          "message": "Seznam slev uplatněných při dokončení objednávky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.display_name": {
+          "source": "Discount amount",
+          "message": "Výše slevy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.short_desc": {
+          "source": "The amount of the discount",
+          "message": "Částka slevy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.YW1vdW50.desc": {
+          "source": "The amount of the discount with `currency` and `value`",
+          "message": "Částka slevy s poli `currency` a `value`"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.display_name": {
+          "source": "Discount name",
+          "message": "Název slevy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.short_desc": {
+          "source": "The name of the discount",
+          "message": "Název této slevy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.bmFtZQ.desc": {
+          "source": "The name of the discount applied at checkout",
+          "message": "Název slevy uplatněné při dokončení objednávky"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.display_name": {
+          "source": "Promo code",
+          "message": "Slevový kód"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.short_desc": {
+          "source": "The promo code of the discount",
+          "message": "Slevový kód této slevy"
+        },
+        "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZGlzY291bnRMaW5lcw.field.cHJvbW9Db2Rl.desc": {
+          "source": "The promo code entered at checkout",
+          "message": "Slevový kód zadaný při dokončení objednávky"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1008,8 +1256,8 @@
           "message": "Název dopravce"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.Y2Fycmllck5hbWU.desc": {
-          "source": "The name of the shipping carrier",
-          "message": "Název dopravce"
+          "source": "The name of the shipping carrier (max 100 chars); Squarespace requires it",
+          "message": "Název dopravce (max. 100 znaků); Squarespace jej vyžaduje"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2VydmljZQ.display_name": {
           "source": "Service",
@@ -1020,8 +1268,8 @@
           "message": "Dopravní služba"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2VydmljZQ.desc": {
-          "source": "The shipping service used",
-          "message": "Použitá dopravní služba"
+          "source": "The shipping service used (max 100 chars); Squarespace requires it",
+          "message": "Použitá dopravní služba (max. 100 znaků); Squarespace ji vyžaduje"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.c2hpcERhdGU.display_name": {
           "source": "Ship date",
@@ -1044,8 +1292,8 @@
           "message": "Číslo sledování zásilky"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.dHJhY2tpbmdOdW1iZXI.desc": {
-          "source": "The shipment tracking number",
-          "message": "Sledovací číslo zásilky"
+          "source": "The shipment tracking number (max 100 chars); Squarespace requires it",
+          "message": "Číslo pro sledování zásilky (max. 100 znaků); Squarespace je vyžaduje"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hpcG1lbnRz.field.dHJhY2tpbmdVcmw.display_name": {
           "source": "Tracking URL",
@@ -2476,8 +2724,8 @@
           "message": "Název souboru obrázku nebo URL"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBsb2FkLXByb2R1Y3QtaW1hZ2U.option.ZmlsZU5hbWU.desc": {
-          "source": "The image file name or URL",
-          "message": "Název souboru obrázku nebo URL"
+          "source": "The image file name or URL; only this text is sent to Squarespace, not the content of the file",
+          "message": "Název souboru obrázku nebo URL; do Squarespace se odesílá pouze tento text, nikoli obsah souboru"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBsb2FkLXByb2R1Y3QtaW1hZ2U.option.YWx0VGV4dA.display_name": {
           "source": "Alt text",
@@ -2707,6 +2955,10 @@
           "source": "Filter by modification date",
           "message": "Filtrovat podle data změny"
         },
+        "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYWZ0ZXI.desc": {
+          "source": "Inventory modified after this datetime. Squarespace does not document this filter for the inventory and can ignore or refuse it",
+          "message": "Inventář změněný po tomto datu a čase. Squarespace tento filtr pro inventář nedokumentuje a může jej ignorovat nebo odmítnout"
+        },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.display_name": {
           "source": "Modified before",
           "message": "Upraveno před"
@@ -2714,6 +2966,10 @@
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.short_desc": {
           "source": "Filter by modification date",
           "message": "Filtrovat podle data změny"
+        },
+        "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bW9kaWZpZWRfYmVmb3Jl.desc": {
+          "source": "Inventory modified before this datetime. Squarespace does not document this filter for the inventory and can ignore or refuse it",
+          "message": "Inventář změněný před tímto datem a časem. Squarespace tento filtr pro inventář nedokumentuje a může jej ignorovat nebo odmítnout"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1pbnZlbnRvcnk.option.bGltaXQ.display_name": {
           "source": "Limit",
