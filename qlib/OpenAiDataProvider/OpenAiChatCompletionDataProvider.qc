@@ -705,7 +705,7 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
                 "display_name": "Creation timestamp",
                 "short_desc": "The date and time the response was created",
                 "desc": "The date and time the response was created",
-                "type": AbstractDataProviderTypeMap."date",
+                "type": AbstractDataProviderTypeMap.epoch,
             },
             "model": {
                 "display_name": "Model ID",
@@ -713,11 +713,17 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
                 "desc": "Model used to create the response",
                 "type": AbstractDataProviderTypeMap."string",
             },
+            "service_tier": {
+                "display_name": "Service tier",
+                "short_desc": "Specifies the latency tier to use for processing the request",
+                "desc": "Specifies the latency tier to use for processing the request",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
             "system_fingerprint": {
                 "display_name": "System fingerprint",
                 "short_desc": "A code for the configuration of the OpenAI model",
                 "desc": "A code for the configuration of the OpenAI model",
-                "type": AbstractDataProviderTypeMap."string",
+                "type": AbstractDataProviderTypeMap."*string",
             },
             "choices": {
                 "display_name": "Choices",
@@ -729,7 +735,7 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
                 "display_name": "Usage",
                 "short_desc": "Usage statistics for the completion request",
                 "desc": "Usage statistics for the completion request",
-                "type": OpenAiChatCompletionUsageDataType,
+                "type": OpenAiChatCompletionUsageDataType.getOrNothingType(),
             },
         };
     }

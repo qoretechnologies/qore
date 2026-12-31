@@ -276,6 +276,7 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         addTestCase("transcribe audio", \transcribeAudioTest());
         addTestCase("transcribe audio action catalog", \transcribeAudioActionCatalogTest());
         addTestCase("simple-chat loopback response handling", \simpleChatLoopbackTest());
+        addTestCase("chat completion response type matches OpenAI schema", \chatCompletionResponseTypeTest());
         addTestCase("all OpenAI action output types match provider response types", \allActionOutputTypesTest());
 
         try {
@@ -2058,6 +2059,84 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         hash<auto> with_choice = base_typed + {"choice": first_choice};
         assertEq(with_choice, OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(with_choice),
             "simple-chat ResponseType must accept a response with choice");
+    }
+
+    chatCompletionResponseTypeTest() {
+        # Verify OpenAiChatCompletionResponseType field definitions against OpenAI CreateChatCompletionResponse
+        AbstractDataProviderType resp_type = OpenAiChatCompletionDataProvider::ResponseType;
+        assertEq("epoch", resp_type.getField("created").getType().getName(),
+            "created field must use epoch type for Unix timestamp seconds");
+        assertTrue(resp_type.getField("created").isMandatory(), "created field is required");
+        assertFalse(resp_type.getField("system_fingerprint").isMandatory(),
+            "system_fingerprint field must be optional");
+        assertFalse(resp_type.getField("usage").isMandatory(),
+            "usage field must be optional");
+        assertTrue(exists resp_type.getField("service_tier"),
+            "service_tier field must be declared");
+        assertFalse(resp_type.getField("service_tier").isMandatory(),
+            "service_tier field must be optional");
+
+        hash<auto> sample_choice = {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello!"},
+            "logprobs": NOTHING,
+            "finish_reason": "stop",
+        };
+        int ts = 1741570283;
+        # Minimal required OpenAI response: integer created, no system_fingerprint, no usage, no service_tier
+        hash<auto> minimal = {
+            "id": "chatcmpl-min",
+            "object": "chat.completion",
+            "created": ts,
+            "model": "gpt-4o",
+            "choices": (sample_choice,),
+        };
+        hash<auto> validated_min = resp_type.acceptsValue(minimal);
+        assertEq(localtime(ts), validated_min.created,
+            "integer Unix timestamp created must be accepted and converted to date");
+        assertEq("chatcmpl-min", validated_min.id);
+        assertEq("gpt-4o", validated_min.model);
+
+        # Full OpenAI response with service_tier, system_fingerprint, usage, and integer created
+        hash<auto> full_resp = minimal + {
+            "service_tier": "default",
+            "system_fingerprint": "fp_fc9f1d7035",
+            "usage": {"prompt_tokens": 19, "completion_tokens": 10, "total_tokens": 29},
+        };
+        hash<auto> validated_full = resp_type.acceptsValue(full_resp);
+        assertEq(localtime(ts), validated_full.created);
+        assertEq("default", validated_full.service_tier);
+        assertEq("fp_fc9f1d7035", validated_full.system_fingerprint);
+        assertEq(29, validated_full.usage.total_tokens);
+
+        # Date value for created and null optional fields are also accepted
+        date dt = 2026-01-01T00:00:00Z;
+        hash<auto> with_date_and_nulls = {
+            "id": "chatcmpl-dt",
+            "object": "chat.completion",
+            "created": dt,
+            "model": "gpt-4o",
+            "choices": (sample_choice,),
+            "service_tier": NOTHING,
+            "system_fingerprint": NOTHING,
+            "usage": NOTHING,
+        };
+        hash<auto> validated_dt = resp_type.acceptsValue(with_date_and_nulls);
+        assertEq(dt, validated_dt.created, "date value for created must still be accepted");
+
+        # OpenAiSimpleChatCompletionResponseType inherits the same fixes from OpenAiChatCompletionResponseType
+        hash<auto> simple_wire = {
+            "id": "chatcmpl-simple-wire",
+            "object": "chat.completion",
+            "created": ts,
+            "model": "gpt-4o",
+            "service_tier": "scale",
+            "choice": sample_choice,
+        };
+        hash<auto> validated_simple = OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(simple_wire);
+        assertEq(localtime(ts), validated_simple.created);
+        assertEq("scale", validated_simple.service_tier);
+        assertEq(sample_choice, validated_simple.choice);
     }
 
     allActionOutputTypesTest() {
