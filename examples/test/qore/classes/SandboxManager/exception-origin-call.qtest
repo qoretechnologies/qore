@@ -641,7 +641,6 @@ list<auto> sub change(int count) {
 auto sub changeLater(int count) {
     try { return change(count); } catch (hash<ExceptionInfo> ex) { return ex.err; }
 }
-auto sub same(auto v) { return v; }
 # a list and a hash that a weak reference designated before; there is none when the error is raised or read
 hash<auto> sub askDesignatedBefore(code cap) {
     weak = {};
@@ -655,14 +654,16 @@ hash<auto> sub askDesignatedBefore(code cap) {
     }
     return HostApi::askWithCode(cap, sub () { throw 'E', 'd', {'x': strong.l, 'y': strong.h}; });
 }
-# makes new weak references to them, from the result of a function, and changes them; returns their sizes
+# makes new weak references to them and changes them; returns their sizes
 list<auto> sub changeDesignatedBefore() {
-    weak.l := same(strong.l);
-    weak.h := same(strong.h);
+    weak.l := strong.l;
+    weak.h := strong.h;
     push weak.l, 1;
     weak.h.later = 1;
     return (strong.l.size(), strong.h.size());
 }
+# gives them up after the weak references to them have been released; nothing else holds the hash that has them
+hash<auto> sub strongAlone() { weak = {}; return remove strong; }
 # a list with a list or hash that a weak reference designates: size elements, or one key of -size bytes
 hash<auto> sub askWeakSize(code cap, int size, string kind, bool designated) {
     weak = {};
@@ -1462,12 +1463,24 @@ string sub ask() {
         eachProgram(sub (Program p, string l) {
             HostApi::changer = auto sub () { return p.callFunction("changeDesignatedBefore"); };
             hash<auto> r = p.callFunction("askDesignatedBefore", cap);
-            # the premise: the new weak references changed the list and the hash themselves
+            # the changes that the code made; the checks of the marks below show that the callback got copies
             assertEq((3, 2), r.answer.changed, l);
             # the two members, two elements and one key
             assertEq(5, r.answer.before.count, l);
             assertEq(r.answer.before, r.answer.after, l + ": during the callback");
             assertEq(r.answer.before, shape(HostApi::kept), l + ": kept");
+            # the callback got copies: the mark of a container that a weak reference designated once is never cleared,
+            # and a copy has none
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                hash<auto> strong = p.callFunction("strongAlone");
+                hash<auto> kept = remove HostApi::kept;
+                foreach hash<auto> i in ({"x": "l", "y": "h"}.pairIterator()) {
+                    assertFalse(call_function("dbg_weak_source_word", \kept{i.key}).pinned,
+                        l + ": " + i.key);
+                    assertTrue(call_function("dbg_weak_source_word", \strong{i.value}).pinned,
+                        l + ": the premise: " + i.value);
+                }
+            }
             assertEq((), r.ran, l + ": the code that ran");
         });
     }

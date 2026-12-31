@@ -5509,6 +5509,22 @@ QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink) {
     }
 }
 
+QoreValue qore_weak_assignment_source_read(QoreValue v, ExceptionSink* xsink) {
+    qore_type_t t = v.getType();
+    if ((t != NT_HASH && t != NT_LIST) || v.getInternalNode()->is_unique()) {
+        return v;
+    }
+    ValueHolder strong(v, xsink);
+    {
+        // held until the weak reference is made; released before the value is
+        QoreWeakSourceHold hold;
+        if (hold.takeCounted(v.getInternalNode())) {
+            return qore_weak_assignment_source_borrowed(v, xsink);
+        }
+    }
+    return qore_weak_share_copy(strong.release(), xsink);
+}
+
 QoreValue qore_value_copy_on_write(QoreValue& v) {
     // an enum value does not own its base value's node: its callers replace it with an owned copy instead
     assert(!v.isEnum());

@@ -126,10 +126,6 @@ class ReturnsHashAgain inherits Serializable {
     }
 }
 
-auto sub same_value(auto v) {
-    return v;
-}
-
 class StaticOwner inherits Serializable {
     public {
         static hash<auto> sdata;
@@ -301,11 +297,15 @@ public class SerializeChangedContainersTest inherits QUnit::Test {
     referenceFromValue() {
         needCheckedLibrary();
         code add = sub (auto o, string way, bool is_list) {
+            auto w;
+            if (o instanceof ReturnsHashAgain) {
+                w := o.kept;
+            } else {
+                w := o.data;
+            }
             switch (way) {
                 case "variable": o.weak := o.data; break;
                 case "method result": o.weak := o.get(); break;
-                case "function argument": o.weak := same_value(o.get()); break;
-                case "list element": o.weak := (o.get(), 1)[0]; break;
             }
             if (is_list) {
                 o.weak += "added";
@@ -313,9 +313,12 @@ public class SerializeChangedContainersTest inherits QUnit::Test {
                 o.weak.added = 1;
             }
         };
-        foreach string way in (("variable", "method result", "function argument", "list element")) {
-            # with and without a weak reference to the container made and released before.  Without one, a weak reference
-            # made from a value that is not a variable designates a temporary copy, which cannot be changed later
+        # a parameter and a list get a copy of a container that a weak reference designates, so the value of a function
+        # that returns its argument and an element of a list are not among them
+        foreach string way in ("variable", "method result") {
+            # with and without a weak reference to the container made and released before.  A weak reference made from a
+            # value that is not a variable designates the container only while another one does, which the action makes
+            # first; otherwise it would designate a temporary copy, which cannot be changed later
             foreach bool before in (way == "variable" ? (False, True) : (True,)) {
                 string label = sprintf("%s, designated before: %y", way, before);
                 ValueOwner o();

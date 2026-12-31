@@ -1,0 +1,87 @@
+run 1
+call, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, never: after the statement: [] {}
+call, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, before: after the statement: [] {}
+call, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+call, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+call, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+path, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, never: after the statement: [] {}
+path, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, before: after the statement: [] {}
+path, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+path, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+path, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+member, never: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, never: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, before: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, before: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, now: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, now: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+released, call: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, block: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, loop: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, assignment: list held: [1, 2, 3], given: [1, 2, 3, 9]
+run 2
+call, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, never: after the statement: [] {}
+call, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, before: after the statement: [] {}
+call, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+call, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+call, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+path, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, never: after the statement: [] {}
+path, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, before: after the statement: [] {}
+path, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+path, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+path, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+member, never: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, never: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, before: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, before: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, now: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, now: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+released, call: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, block: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, loop: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, assignment: list held: [1, 2, 3], given: [1, 2, 3, 9]
+run 3
+call, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, never: after the statement: [] {}
+call, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+call, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+call, before: after the statement: [] {}
+call, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+call, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+call, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+path, never: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, never: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, never: after the statement: [] {}
+path, before: list held: [1, 2, 3], given: [1, 2, 3, 9]
+path, before: hash held: {a: 1, b: 2}, given: {a: 1, b: 2, x: 9}
+path, before: after the statement: [] {}
+path, now: list held: [1, 2, 3, 9], given: [1, 2, 3, 9]
+path, now: hash held: {a: 1, b: 2, x: 9}, given: {a: 1, b: 2, x: 9}
+path, now: after the statement: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+member, never: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, never: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, before: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, before: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+member, now: held: [1, 2, 3, 9] {a: 1, b: 2, x: 9}
+local, now: held: {l: [1, 2, 3, 4, 9], h: {a: 1, b: 2, c: 3, x: 9}}
+released, call: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, block: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, loop: list held: [1, 2, 3], given: [1, 2, 3, 9]
+released, assignment: list held: [1, 2, 3], given: [1, 2, 3, 9]

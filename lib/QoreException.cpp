@@ -1128,7 +1128,7 @@ static void qore_dbg_host_path_scrub_hold_point() {
     that are read, each way is scrubbed and counted instead.
 
     A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
-    here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
+    here, and one that a weak reference designated before is treated as one: a copy of it is scrubbed, and the
     receiving code gets a copy in any case, made with the lock of these changes, so that no later change through a
     weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
     that it is in.
@@ -1354,8 +1354,7 @@ private:
     DLLLOCAL QoreValue scrubValueIntern(const QoreValue v, unsigned depth, bool& changed) {
         const qore_type_t t = v.getType();
         if (t == NT_LIST || t == NT_HASH) {
-            // also one that is not designated now, but was before: another thread can designate it again while it is
-            // read here
+            // also one that is not designated now, but was before (see there)
             if (qore_stable_view_needs_copy(v)) {
                 const AbstractQoreNode* n = t == NT_LIST
                     ? static_cast<const AbstractQoreNode*>(v.get<const QoreListNode>()) : v.get<const QoreHashNode>();

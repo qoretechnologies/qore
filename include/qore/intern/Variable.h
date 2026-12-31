@@ -161,9 +161,9 @@ DLLLOCAL inline bool qore_try_ref_unique_container(QoreValue value, QoreValue& r
 }
 
 //! Reads a uniquely owned list or hash from a simple thread-local lvalue path (qore#7301).
-/** Only a container that is already pinned (qore#7318) is read; \a result is then a weak hold of it, as the lvalue
-    helper gives the source of a weak assignment (qore#7405); true is also returned without a value when the release
-    of the container read raises an exception in \a xsink
+/** Only a container that a weak reference designates already (qore#7318, qore#9670) is read; \a result is then a weak
+    hold of it, as the lvalue helper gives the source of a weak assignment (qore#7405); true is also
+    returned without a value when the release of the container read raises an exception in \a xsink
 */
 DLLLOCAL bool qore_try_read_unique_weak_path(const struct LVPathStep* steps, size_t size,
         QoreValue& result, ExceptionSink* xsink);

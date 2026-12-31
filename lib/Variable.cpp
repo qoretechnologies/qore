@@ -2890,12 +2890,9 @@ bool LValueHelper::finishWeakSourceRead(QoreValue& res) {
         }
     }
     // a list or a hash that the path holds is held weakly while the target is resolved, as the source of a weak
-    // assignment that an lvalue holds is; one that the read made, which only the operand holds once the read's value
-    // is released, is the statement's own (qore#7405)
-    qore_type_t t = res.getType();
-    if ((t == NT_HASH || t == NT_LIST) && !res.getInternalNode()->is_unique()) {
-        res = qore_weak_assignment_source(res, xsink);
-    }
+    // assignment that an lvalue holds is, or copied if no weak reference designates it; one that the read made, which
+    // only the operand holds once the read's value is released, is the statement's own (qore#7405)
+    res = qore_weak_assignment_source_read(res, xsink);
     return true;
 }
 
@@ -6115,7 +6112,7 @@ bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
         return false;
     }
     // a weak reference reads and changes the container without a reference that the count shows, with the lock of
-    // these changes only, and a pinned one can be designated again without the object's lock: such a container is
+    // these changes only, and a pinned one is treated as one (qore_stable_view_needs_copy()): such a container is
     // changed in a copy, whose contents it gets under that lock (restoreOwnerContainers(), qore#9670)
     if (qore_weak_designated_container(n) || qore_weak_target_is_pinned(n)) {
         return false;
@@ -7459,18 +7456,20 @@ bool qore_try_read_unique_weak_path(const LVPathStep* steps, size_t size, QoreVa
         return false;
     }
     // the container that the weak reference designates is pinned, and the lvalue helper writes the change of its state
-    // up the path (qore#7318): a container that is not pinned yet takes the path of the helper; one that is is held
-    // weakly while the target is resolved, as by the helper (qore#7405)
-    bool pinned = v.getType() == NT_HASH
-        ? qore_hash_private::isPinned(*v.get<const QoreHashNode>())
-        : qore_list_private::isPinned(*v.get<const QoreListNode>());
-    if (!pinned) {
+    // up the path (qore#7318): a container that no weak reference designates now takes the path of the helper, which
+    // decides on it under the locks of the path (pinWeakSource()), also if it was pinned before: another thread can
+    // have taken a reference since the test above, and reads it without a guard (qore#9670); one that is designated
+    // is held weakly while the target is resolved, as by the helper (qore#7405)
+    // released after the count
+    ValueHolder strong(v, xsink);
+    QoreWeakSourceHold hold;
+    if (!hold.takeCounted(v.getInternalNode())) {
         // another thread can have released the member of an object that held the container meanwhile: an exception
         // that its release raises ends the read, without a value
-        v.discard(xsink);
+        strong.release().discard(xsink);
         return static_cast<bool>(*xsink);
     }
-    result = qore_weak_assignment_source(v, xsink);
+    result = qore_weak_assignment_source_borrowed(v, xsink);
     return true;
 }
 
@@ -8940,7 +8939,9 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     // n no longer holds the value once it is saved, so that a failure that follows does not keep it
                     // again
                     saveTempRef(n);
-                    QoreValue target = qore_weak_source_container(old);
+                    // held until the weak reference is made
+                    QoreWeakSourceHold hold;
+                    QoreValue target = qore_weak_source_container(old, hold);
                     saveTemp(target);
                     n = target.getType() == NT_HASH
                         ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>(), weak_source_sandbox_made))

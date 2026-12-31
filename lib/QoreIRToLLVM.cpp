@@ -68,7 +68,7 @@ static const char* qore_assignment_mode_value_helper(AssignmentMode mode) {
     assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
     return mode == AssignmentMode::Opaque
         ? "qore_rt_make_opaque_value"
-        : "qore_rt_make_weak_value_from";
+        : "qore_rt_make_weak_value";
 }
 
 //! Returns true if a store in the given mode builds its representation with qore_assignment_mode_value_helper()
@@ -2724,11 +2724,9 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     // Boxing helpers
     module.getOrInsertFunction("qore_rt_box_big_int",
             llvm::FunctionType::get(i64_type, {i64_type}, false));
-    module.getOrInsertFunction("qore_rt_make_weak_value_from",
-            llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+    module.getOrInsertFunction("qore_rt_make_weak_value",
+            llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_make_opaque_value",
-            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-    module.getOrInsertFunction("qore_rt_weak_source_container",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_weak_share_copy",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
@@ -12697,12 +12695,17 @@ bool QoreIRToLLVM::dominates(llvm::BasicBlock* candidate, llvm::BasicBlock* targ
 
 // documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
-        llvm::Module& module) {
+        llvm::Value*& container, llvm::Module& module) {
     const char* helper = qore_assignment_mode_value_helper(mode);
     if (mode == AssignmentMode::Weak) {
+        llvm::BasicBlock* entry = &builder->GetInsertBlock()->getParent()->getEntryBlock();
+        llvm::IRBuilder<> alloca_builder(entry, entry->begin());
+        llvm::AllocaInst* container_ptr = alloca_builder.CreateAlloca(i64_type, nullptr, "weak_container");
         auto weak_fn = module.getOrInsertFunction(helper,
-                llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
-        return builder->CreateCall(weak_fn, {value, operand, xsink_arg});
+                llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type, ptr_type}, false));
+        llvm::Value* rv = builder->CreateCall(weak_fn, {value, operand, container_ptr, xsink_arg});
+        container = builder->CreateLoad(i64_type, container_ptr);
+        return rv;
     }
     auto opaque_fn = module.getOrInsertFunction(helper,
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
@@ -31874,17 +31877,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     registerInvokeCleanupAlloca(cleanup);
                 }
                 if (qore_assignment_mode_converts_value(linst->mode)) {
-                    if (linst->mode == AssignmentMode::Weak) {
-                        // the container that the weak reference designates: pinned, or a pinned copy of the
-                        // container of an expression, held until the end of the statement as the value of the
-                        // assignment (qore#7318)
-                        auto source_fn = module.getOrInsertFunction("qore_rt_weak_source_container",
-                                llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                        llvm::Value* source = builder->CreateCall(source_fn, {boxed, xsink_arg});
+                    // the container that the weak reference designates: pinned, or a pinned copy of the
+                    // container of an expression, held until the end of the statement as the value of the
+                    // assignment (qore#7318)
+                    llvm::Value* source = nullptr;
+                    llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, source,
+                        module);
+                    if (source) {
                         track_owned_value_cleanup(source, "weak_source_cleanup_outer");
                         boxed = source;
                     }
-                    llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, module);
                     track_owned_value_cleanup(weak_boxed, "weak_cleanup_outer");
                     // neither the value assigned nor its conversion is consumed: a temporary lives until the end of
                     // the statement, which releases it, so that the weak reference designates it until then
@@ -32655,18 +32657,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
             }
             if (qore_assignment_mode_converts_value(linst->mode) && !mode_store_through_runtime) {
-                if (linst->mode == AssignmentMode::Weak) {
-                    // see the store of an outer-scope local above (qore#7318)
-                    auto source_fn = module.getOrInsertFunction("qore_rt_weak_source_container",
-                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                    llvm::Value* source = builder->CreateCall(source_fn, {boxed, xsink_arg});
+                // see the store of an outer-scope local above (qore#7318)
+                llvm::Value* source = nullptr;
+                llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, source, module);
+                if (source) {
                     llvm::AllocaInst* source_cleanup = track_owned_value_cleanup(source, "weak_source_cleanup");
                     if (block_scoped_locals.count(key)) {
                         local_cleanup_allocas[key].push_back(source_cleanup);
                     }
                     boxed = source;
                 }
-                llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, module);
                 llvm::AllocaInst* weak_cleanup = track_owned_value_cleanup(weak_boxed, "weak_cleanup");
                 if (block_scoped_locals.count(key)) {
                     local_cleanup_allocas[key].push_back(weak_cleanup);

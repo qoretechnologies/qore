@@ -59675,30 +59675,46 @@ static QoreValue f_dbg_weak_reference_reads(const QoreListNode* params, RuntimeC
 }
 
 //! returns the count of the weak references that designate the list or hash of the weak reference in the first entry
-//! of a list, given as it is held, and the marks of its designation through a variable (QoreWeakSourceWord, qore#9615)
+//! of a list, given as it is held, or the list or hash that a reference leads to, and the marks of its designation
+//! through a variable (QoreWeakSourceWord, qore#9615)
 /** The count includes the weak reference in \a holder and the count that a weak assignment in progress holds
     (QoreWeakSourceHold); a test reads it after its weak assignments have completed to check that each of them
     released the count that it held.
 
-    @param holder a list whose first entry is a weak reference to a list or a hash
+    @param holder a list whose first entry is a weak reference to a list or a hash, or a reference to a list or a hash,
+    which is not copied, as the value of an expression can be
 
-    @return a hash: \c count: the count; \c designated, \c copied, \c window: the marks
+    @return a hash: \c count: the count; \c designated, \c copied, \c window, \c pinned: the marks; \c registered: true
+    if the container is part of a registered graph (qore_container_is_registered())
 
-    @throw DBG-ARGUMENT-ERROR the first entry is not a weak reference to a list or a hash
+    @throw DBG-ARGUMENT-ERROR the first entry is not a weak reference to a list or a hash, or the reference does not
+    lead to one or to a weak reference to one
     @throw DEBUG-ERROR the build is not a debug build
 */
 static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
-    const QoreListNode* holder = get_hard_value_param(params, 0).get<const QoreListNode>();
-    QoreValue v = holder->retrieveEntry(0);
+    QoreValue holder = get_param_value(params, 0);
+    // holds the lock of the lvalue until the marks have been read
+    QoreTypeSafeReferenceHelper ref(xsink);
+    QoreValue v;
+    if (holder.getType() == NT_REFERENCE) {
+        if (ref.set(holder.get<const ReferenceNode>())) {
+            return QoreValue();
+        }
+        v = ref.getValue();
+    } else {
+        v = holder.get<const QoreListNode>()->retrieveEntry(0);
+    }
     const AbstractQoreNode* n;
     if (v.getType() == NT_WEAKREF_LIST) {
         n = v.get<const WeakListReferenceNode>()->borrow();
     } else if (v.getType() == NT_WEAKREF_HASH) {
         n = v.get<const WeakHashReferenceNode>()->borrow();
+    } else if (holder.getType() == NT_REFERENCE && (v.getType() == NT_LIST || v.getType() == NT_HASH)) {
+        n = v.getInternalNode();
     } else {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "the first entry is a value of type '%s', not a weak reference to "
-            "a list or a hash", v.getFullTypeName());
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is of type '%s', not a weak reference to a list or a "
+            "hash, or a reference to one of them", v.getFullTypeName());
         return QoreValue();
     }
     unsigned word = qore_dbg_weak_source_word(n);
@@ -59707,6 +59723,8 @@ static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfi
     rv->setKeyValue("designated", static_cast<bool>(word & QoreWeakSourceWord::Designated), xsink);
     rv->setKeyValue("copied", static_cast<bool>(word & QoreWeakSourceWord::Copied), xsink);
     rv->setKeyValue("window", static_cast<bool>(word & QoreWeakSourceWord::Window), xsink);
+    rv->setKeyValue("pinned", static_cast<bool>(word & QoreWeakSourceWord::Pinned), xsink);
+    rv->setKeyValue("registered", qore_container_is_registered(n), xsink);
     return rv.release();
 #else
     xsink->raiseException("DEBUG-ERROR", "dbg_weak_source_word() is available in debug builds only");
@@ -72147,6 +72165,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
     qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
+    qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, referenceTypeInfo, QORE_PARAM_NO_ARG, "holder");
     qns.addBuiltinVariant("dbg_hash_access_during_release", f_dbg_hash_access_during_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "access", boolTypeInfo,
         QORE_PARAM_NO_ARG, "deep");

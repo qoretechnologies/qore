@@ -347,9 +347,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_assign_local_throwing", reinterpret_cast<void*>(&qore_rt_assign_local_throwing) },
     { "qore_rt_assign_local_no_coerce_throwing",
         reinterpret_cast<void*>(&qore_rt_assign_local_no_coerce_throwing) },
-    { "qore_rt_make_weak_value_from", reinterpret_cast<void*>(&qore_rt_make_weak_value_from) },
+    { "qore_rt_make_weak_value", reinterpret_cast<void*>(&qore_rt_make_weak_value) },
     { "qore_rt_make_opaque_value", reinterpret_cast<void*>(&qore_rt_make_opaque_value) },
-    { "qore_rt_weak_source_container", reinterpret_cast<void*>(&qore_rt_weak_source_container) },
     { "qore_rt_weak_share_copy", reinterpret_cast<void*>(&qore_rt_weak_share_copy) },
     { "qore_rt_weak_share_copy_store", reinterpret_cast<void*>(&qore_rt_weak_share_copy_store) },
     { "qore_rt_take_store_value", reinterpret_cast<void*>(&qore_rt_take_store_value) },
@@ -4344,28 +4343,6 @@ extern "C" DLLEXPORT void qore_rt_sync_local(LocalVar* var, uint64_t value) {
     }
 }
 
-//! the container that a weak assignment of \a value designates, owned by the caller (see
-//! qore_weak_source_container(), qore#7318)
-extern "C" DLLEXPORT uint64_t qore_rt_weak_source_container(uint64_t value, ExceptionSink* xsink) {
-    QoreValue v = fromBits(value);
-    switch (v.getType()) {
-        // the source of a weak assignment, held weakly while its target was resolved (qore#7405): its container, as
-        // LValueHelper::assign() gives it, or a new empty one if another thread released it meanwhile (qore#7163)
-        case NT_WEAKREF_HASH: {
-            // the reference taken is released with the exception sink of the code: another thread can have released
-            // the container's last owner meanwhile
-            ValueHolder target(v.get<const WeakHashReferenceNode>()->lock(), xsink);
-            return toBits(qore_weak_source_container(*target));
-        }
-        case NT_WEAKREF_LIST: {
-            ValueHolder target(v.get<const WeakListReferenceNode>()->lock(), xsink);
-            return toBits(qore_weak_source_container(*target));
-        }
-        default:
-            return toBits(qore_weak_source_container(v));
-    }
-}
-
 //! takes \a value, a weakly designated container that the compiled code stores in a local variable, and returns it if
 //! nothing else holds it (a move), or a copy of its own (see qore_weak_shared_local(), qore#7342)
 extern "C" DLLEXPORT uint64_t qore_rt_weak_share_copy(uint64_t value, ExceptionSink* xsink) {
@@ -4387,32 +4364,61 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_share_copy_store(uint64_t value, uint
     return qore_rt_weak_share_copy(value, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value_from(uint64_t value, uint64_t source, ExceptionSink* xsink) {
-    if (xsink && *xsink) {
-        return toBits(QoreValue());
-    }
-    QoreValue val = fromBits(value);
-    if (!val.hasNode()) {
-        // a value without a node can still own a reference: an enum member, or an opaque reference; the caller owns
-        // the value returned, so it is referenced as any other value (qore#7781)
-        return toBits(val.refSelf());
-    }
-    switch (val.getType()) {
-        case NT_OBJECT:
-            return toBits(QoreValue(new WeakReferenceNode(val.get<QoreObject>())));
-        case NT_HASH:
-            return toBits(QoreValue(new WeakHashReferenceNode(val.get<QoreHashNode>(),
-                qore_weak_reference_is_sandbox_made(fromBits(source)))));
-        case NT_LIST:
-            return toBits(QoreValue(new WeakListReferenceNode(val.get<QoreListNode>(),
-                qore_weak_reference_is_sandbox_made(fromBits(source)))));
+// documented in JITRuntime.h
+extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value(uint64_t value, uint64_t source, uint64_t* container,
+        ExceptionSink* xsink) try {
+    // the caller releases it also after an exception
+    *container = toBits(QoreValue());
+    QoreValue v = fromBits(value);
+    // held until the weak reference is made: the last other one can be released meanwhile (qore#9670)
+    QoreWeakSourceHold hold;
+    ValueHolder target(xsink);
+    switch (v.getType()) {
+        // the source of a weak assignment, held weakly while its target was resolved (qore#7405): its container, as
+        // LValueHelper::assign() gives it, or a new empty one if another thread released it meanwhile (qore#7163)
+        case NT_WEAKREF_HASH: {
+            // the reference taken is released with the exception sink of the code: another thread can have released
+            // the container's last owner meanwhile
+            ValueHolder locked(v.get<const WeakHashReferenceNode>()->lock(), xsink);
+            target = qore_weak_source_container(*locked, hold);
+            break;
+        }
+        case NT_WEAKREF_LIST: {
+            ValueHolder locked(v.get<const WeakListReferenceNode>()->lock(), xsink);
+            target = qore_weak_source_container(*locked, hold);
+            break;
+        }
         default:
-            return toBits(val.refSelf());
+            target = qore_weak_source_container(v, hold);
+            break;
     }
-}
+    QoreValue rv;
+    if (!xsink || !*xsink) {
+        switch (target->getType()) {
+            case NT_OBJECT:
+                rv = new WeakReferenceNode(target->get<QoreObject>());
+                break;
+            case NT_HASH:
+                rv = new WeakHashReferenceNode(target->get<QoreHashNode>(),
+                    qore_weak_reference_is_sandbox_made(fromBits(source)));
+                break;
+            case NT_LIST:
+                rv = new WeakListReferenceNode(target->get<QoreListNode>(),
+                    qore_weak_reference_is_sandbox_made(fromBits(source)));
+                break;
+            default:
+                // a value without a node can still own a reference: an enum member, or an opaque reference; the caller
+                // owns the value returned, so it is referenced as any other value (qore#7781)
+                rv = target->refSelf();
+                break;
+        }
+    }
+    *container = toBits(target.release());
+    return toBits(rv);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_opaque_value(uint64_t value, ExceptionSink* xsink) {
-    // The opaque counterpart of qore_rt_make_weak_value_from(), with the same contract: the value
+    // The opaque counterpart of qore_rt_make_weak_value(), with the same contract: the value
     // returned is owned by the caller and the input keeps its own reference.  An opaque reference
     // needs no wrapper node -- the representation is a tag in the QoreValue -- but it does take a
     // reference of its own, because unlike ':=' it owns its target.
@@ -4421,7 +4427,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_opaque_value(uint64_t value, Exceptio
     }
     QoreValue val = fromBits(value);
     if (!val.hasNode()) {
-        // as in qore_rt_make_weak_value_from(): an enum member or an opaque reference owns a reference (qore#7781)
+        // as in qore_rt_make_weak_value(): an enum member or an opaque reference owns a reference (qore#7781)
         return toBits(val.refSelf());
     }
     switch (val.getType()) {

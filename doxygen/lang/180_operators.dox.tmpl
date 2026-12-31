@@ -2723,10 +2723,11 @@ if (x || y)
     or through accessors, an index of a string, a binary or a buffer) and the steps after it are read as the operators
     read them, with their keys and indexes evaluated once.\n<br>
     Any other rvalue, such as the value of a call, of another expression or of a path read as above, is a value of its
-    own: a hash or a list that no weak reference designates yet is copied, and the weak reference designates the copy,
-    which is a temporary value (see below), so that a change made through the weak reference never changes another
-    holder of the value (ex: <tt>w := obj.getHash()</tt> does not designate the member that the method returns), and a
-    change through it after the statement raises \c HASH-ERROR or \c LIST-ERROR.  A hash or a list that a weak
+    own: a hash or a list that no weak reference designates at that time is copied, and the weak reference designates
+    the copy, which is a temporary value (see below), so that a change made through the weak reference does not change
+    another holder of the value (ex: <tt>w := obj.getHash()</tt> does not designate the member that the method
+    returns), and a change through it after the statement raises \c HASH-ERROR or \c LIST-ERROR; while another weak
+    reference designates the hash or list, the new one designates it, too.  A hash or a list that a weak
     reference designates needs a scan by the garbage collector whatever it holds, so that a change made through a weak
     reference keeps the object counts of the containers and objects that hold it, and a recursive reference made
     through it is collected if it runs through an object or a captured variable (see @ref garbage_collection).\n<br>

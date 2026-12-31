@@ -1153,12 +1153,9 @@ static QoreValue qore_weak_source_value(const QoreValue& src, QoreProgram* pgm, 
     }
     if (read_rest) {
         rv = read_rest->read(pgm, xsink);
-        // a list or a hash that the path holds is held weakly as well; one that the read made, which only the
-        // assignment holds, is the statement's own (qore#7405)
-        qore_type_t t = rv.getType();
-        if ((t == NT_HASH || t == NT_LIST) && !rv.getInternalNode()->is_unique()) {
-            rv = qore_weak_assignment_source(rv, xsink);
-        }
+        // a list or a hash that the path holds is held weakly as well, or copied if no weak reference designates it;
+        // one that the read made, which only the assignment holds, is the statement's own (qore#7405)
+        rv = qore_weak_assignment_source_read(rv, xsink);
     }
     return rv;
 }

@@ -760,7 +760,7 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
 //! set, once, by the first weak assignment or pin of a list or a hash as the target of a weak reference, and never
 //! cleared: a store into a registered member or captured variable marks the pinned containers of the value that it
 //! stores only if it is set (qore#8936), and a reader that needs a container that does not change tests the container
-//! only if it is set (qore#9670): a pinned container can be designated again, so the count below is not enough for that
+//! only if it is set (qore#9670): it treats a pinned container as a designated one (see qore_stable_view_needs_copy())
 DLLLOCAL extern std::atomic<bool> qore_weak_ever_pinned;
 DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
 
@@ -835,9 +835,8 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_store_needs_scan(QoreValue& v) {
 /** The marks of the designation are set only while the count is not zero, and the release of the last count clears them
     in the same step, so that the word without #Pinned is zero exactly when the count is: the share tests
     (qore_weak_shared(), and the inline test of JIT and AOT code) read it so.  #Pinned is never cleared: the tests of a
-    reader that needs a container that does not change (QoreWeakReadGuard, QoreWeakReadSnapshot) read the whole word, as
-    a container that was designated before can be designated again whatever holds it (see
-    qore_stable_view_needs_copy()).
+    reader that needs a container that does not change (QoreWeakReadGuard, QoreWeakReadSnapshot) read the whole word:
+    they treat a container that was designated before as one that is (see qore_stable_view_needs_copy()).
 
     A container that weak references made from a variable that held it alone designate continuously is marked
     #Designated: a weak assignment from that variable designates it as it is, as the other references to it are held
@@ -1023,9 +1022,23 @@ DLLLOCAL bool qore_weak_reference_is_sandbox_made(const QoreValue v);
     and it is released only after the weak reference of the assignment is made (QoreWeakSourceHold), so that the
     release of the last weak reference to it in another thread meanwhile, after which another owner can share it as
     any other value, cannot clear the mark before the weak reference is made.  The global count
-    (qore_weak_container_holders) is raised first.  Released with qore_weak_holder(\a n, -1).
+    (qore_weak_container_holders) is raised first.  Released with qore_weak_source_unhold().
 */
 DLLLOCAL bool qore_weak_source_hold(const AbstractQoreNode* n);
+
+//! releases the count that qore_weak_source_hold() or qore_weak_source_hold_counted() raised
+DLLLOCAL void qore_weak_source_unhold(const AbstractQoreNode* n);
+
+//! raises the count of the list or hash \a n, as qore_weak_source_hold(), if a weak reference that exists designates it
+/** For a source that is not decided on by its variable (see LValueHelper::pinWeakSource()): a container that no weak
+    reference designates now can have readers that found it so and read it without a guard, and gets no first one there
+    (qore#9670).  The count that another weak assignment holds is not enough: it can still find the container shared
+    and designate a copy.  The count is raised before the weak references are looked for: if there is one, the count
+    has not been zero since it was made, and will not be until the caller has made its own.
+
+    @return false if no weak reference designates the container; nothing is held then
+*/
+DLLLOCAL bool qore_weak_source_hold_counted(const AbstractQoreNode* n);
 //! opens the window of the designation of the list or hash \a n, which the caller holds a count of (see
 //! QoreWeakSourceWord::open(), qore#9615)
 DLLLOCAL bool qore_weak_source_open(const AbstractQoreNode* n);
@@ -1138,6 +1151,17 @@ public:
         return qore_weak_source_hold(c);
     }
 
+    //! takes the count for the list or hash \a c if a weak reference that exists designates it; returns false, with
+    //! nothing held, if none does (see qore_weak_source_hold_counted())
+    DLLLOCAL bool takeCounted(const AbstractQoreNode* c) {
+        assert(!n);
+        if (!qore_weak_source_hold_counted(c)) {
+            return false;
+        }
+        n = c;
+        return true;
+    }
+
     //! takes over the count for the list or hash \a c that another hold gave up (leave())
     DLLLOCAL void adopt(const AbstractQoreNode* c) noexcept {
         assert(!n);
@@ -1174,7 +1198,7 @@ public:
                 window = false;
                 qore_weak_source_close(n, false);
             }
-            qore_weak_holder(n, -1);
+            qore_weak_source_unhold(n);
             n = nullptr;
         }
     }
@@ -1507,12 +1531,22 @@ DLLLOCAL void qore_publication_note_weak_holder();
 */
 DLLLOCAL void qore_weak_target_pin(const QoreValue& v);
 //! returns the list or hash that a weak assignment of \a v designates (qore#7318), with a reference of its own
-/** \a v itself if a weak reference pins it (the source of the assignment was made unique through a path or in a
-    variable), otherwise a copy of \a v, which is pinned: the container of an expression can have holders that a
-    pin would not count right, and a weak reference made from an expression designates a value of its own.  A value
-    of another type is returned with a new reference.
+/** \a v itself if a weak reference designates it now, otherwise a copy of \a v, which is pinned: the container of an
+    expression can have holders that a pin would not count right, and a weak reference made from an expression
+    designates a value of its own.  That a weak reference designated it before (the container stays pinned) is not
+    enough: threads that found it without weak references can be reading it without a guard (qore#9670).
+
+    A source that was made unique through a path or in a variable is always returned as it is: it is held weakly from
+    the step that made it unique (QoreWeakSourceHold, then the weak reference of qore_weak_assignment_source()) until
+    after this call, so that a weak reference designates it.
+
+    A value of another type is returned with a new reference.
+
+    @param v the value
+    @param hold holds nothing; takes the count of the container if this is \a v itself, which the caller
+    releases once it has made the weak reference: the last other one can be released meanwhile
 */
-DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v);
+DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v, QoreWeakSourceHold& hold);
 //! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318); marks it as part of a
 //! registered graph if \a orig is and \a registered_path is true, as the copy then replaces \a orig in that graph
 //! (qore#8936): a copy that code made of a container of the graph for itself is not part of it
@@ -2272,6 +2306,17 @@ inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
     @param v the value read from the source, with a reference that the call takes over
 */
 DLLLOCAL QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink);
+
+//! Returns the value that a weak assignment holds of a source that a read outside the lvalue's locks gave
+/** For the rest of a path that an lvalue cannot take (WeakSourceRead).  A list or a hash that only the read gave is
+    the statement's own and is returned as it is.  One that something else holds is held weakly, as by
+    qore_weak_assignment_source(), if a weak reference designates it already; otherwise a copy is returned: the weak
+    hold would be its first weak reference, made while other threads can read it without a guard, and the store
+    (qore_weak_source_container()) could not tell it from another one (qore#9670).
+
+    @param v the value read, with a reference that the call takes over
+*/
+DLLLOCAL QoreValue qore_weak_assignment_source_read(QoreValue v, ExceptionSink* xsink);
 
 //! qore_weak_assignment_source() for the value that a local with IR storage holds, which the caller keeps
 /** The value returned has a reference of its own.  A weak reference to a list or a hash is given as it is; a

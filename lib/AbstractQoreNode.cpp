@@ -1469,6 +1469,32 @@ bool qore_weak_source_hold(const AbstractQoreNode* n) {
     return QoreWeakSourceWord::hold(weak_source_word(n));
 }
 
+void qore_weak_source_unhold(const AbstractQoreNode* n) {
+    QoreWeakSourceWord::release(weak_source_word(n));
+    assert(qore_weak_container_holders.load(std::memory_order_relaxed));
+    qore_weak_container_holders.fetch_sub(1, std::memory_order_relaxed);
+}
+
+//! returns true if a weak reference that exists designates the list or hash \a n
+static bool weak_source_designated(const AbstractQoreNode* n) {
+    return n->getType() == NT_LIST ? qore_list_private::weakDesignated(*static_cast<const QoreListNode*>(n))
+        : qore_hash_private::weakDesignated(*static_cast<const QoreHashNode*>(n));
+}
+
+bool qore_weak_source_hold_counted(const AbstractQoreNode* n) {
+    // without a write for a container that no weak reference designates
+    if (!weak_source_designated(n)) {
+        return false;
+    }
+    qore_weak_source_hold(n);
+    // read again, as the last weak reference can have been released before the count was raised
+    if (weak_source_designated(n)) {
+        return true;
+    }
+    qore_weak_source_unhold(n);
+    return false;
+}
+
 bool qore_weak_source_open(const AbstractQoreNode* n) {
     return QoreWeakSourceWord::open(weak_source_word(n));
 }
@@ -1519,12 +1545,13 @@ QoreValue qore_weak_share_copy(QoreValue v, ExceptionSink* xsink) {
     return v.get<const QoreHashNode>()->copy();
 }
 
-QoreValue qore_weak_source_container(const QoreValue& v) {
+QoreValue qore_weak_source_container(const QoreValue& v, QoreWeakSourceHold& hold) {
     AbstractQoreNode* copy;
     switch (v.getType()) {
         case NT_LIST: {
             const QoreListNode* l = v.get<const QoreListNode>();
-            if (qore_list_private::isPinned(*l)) {
+            // designated now, not only pinned by an earlier weak reference (qore#9670)
+            if (qore_list_private::isPinned(*l) && hold.takeCounted(l)) {
                 return v.refSelf();
             }
             copy = l->realCopy();
@@ -1532,7 +1559,7 @@ QoreValue qore_weak_source_container(const QoreValue& v) {
         }
         case NT_HASH: {
             const QoreHashNode* h = v.get<const QoreHashNode>();
-            if (qore_hash_private::isPinned(*h)) {
+            if (qore_hash_private::isPinned(*h) && hold.takeCounted(h)) {
                 return v.refSelf();
             }
             copy = h->realCopy();
@@ -1725,8 +1752,8 @@ void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
 static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, ExceptionSink* xsink = nullptr,
         size_t* visited = nullptr) {
     assert(!visited || xsink);
-    // for a value that is only read (\a prune), a container that was ever pinned too: it can be designated again while
-    // it is read, whatever holds it (qore_stable_view_needs_copy(), qore#9670)
+    // for a value that is only read (\a prune), a container that was ever pinned too, as for every view that must not
+    // change (qore_stable_view_needs_copy(), qore#9670)
     auto found = [prune](const AbstractQoreNode* n) {
         return prune ? qore_weak_target_is_pinned(n) || qore_weak_designated_container(n)
             : qore_weak_designated_container(n);

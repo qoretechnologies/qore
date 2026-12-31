@@ -698,6 +698,12 @@ public:
     //! test of JIT and AOT code leaves out (qore#9615, qore#9670)
     std::atomic<unsigned> weak_holders{0};
     QoreContainerWeakRefs weakRefs;
+    //! the number of weak references that exist and designate the hash, without the counts that weak assignments hold
+    //! before they have decided or made theirs (QoreWeakSourceHold), which weak_holders has too (qore#9670)
+    /** Raised after weak_holders and released before it, so that it is never more than that.  The answer lasts only for
+        a thread that holds a count in weak_holders (qore_weak_source_hold_counted())
+    */
+    std::atomic<unsigned> weak_designations{0};
 #ifndef NDEBUG
     //! the number of lvalue helpers changing the container through a weak reference that it is designated by, which
     //! its other owners share (qore#7297): the assertions of uniqueness of its changes accept it then
@@ -2108,9 +2114,17 @@ public:
     DLLLOCAL static void weakHolder(const QoreHashNode& c, int dt) {
         if (dt > 0) {
             QoreWeakSourceWord::add(c.priv->weak_holders);
+            c.priv->weak_designations.fetch_add(1, std::memory_order_release);
         } else {
+            assert(c.priv->weak_designations.load(std::memory_order_relaxed));
+            c.priv->weak_designations.fetch_sub(1, std::memory_order_relaxed);
             QoreWeakSourceWord::release(c.priv->weak_holders);
         }
+    }
+
+    //! returns true if a weak reference that exists designates the hash; the caller holds a count in weak_holders
+    DLLLOCAL static bool weakDesignated(const QoreHashNode& c) {
+        return c.priv->weak_designations.load(std::memory_order_acquire);
     }
 
     //! returns the weak_holders word of the hash, for the designation of a weak assignment (QoreWeakSourceWord,
