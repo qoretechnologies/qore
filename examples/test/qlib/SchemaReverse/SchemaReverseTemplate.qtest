@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# SchemaReverse::toString() writes the texts of a schema as they are, also a text that has the name of a placeholder of
+# the template
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+%requires SchemaReverse
+
+%exec-class SchemaReverseTemplateTest
+
+#! a datasource without a server: only the name of its driver is used
+class StandInDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "mtest"; }
+    *string getUserName() { return "muser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return "mysql"; }
+    auto getServerVersion() {}
+    auto getClientVersion() {}
+    string getConfigString() { return "mysql:muser@mtest"; }
+    hash<auto> getConfigHash() { return {"type": "mysql", "user": "muser", "db": "mtest"}; }
+    auto getOption(string opt) {}
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+
+    auto exec(string sql, ...) { return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    auto execRaw(string sql) { return 0; }
+    auto select(string sql, ...) {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto selectRow(string sql, ...) {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto selectRows(string sql, ...) {}
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+}
+
+#! a schema with one table; the source code of the objects comes from the test, not from a database
+class StandInReverse inherits SchemaReverse::SchemaReverse {
+    public {
+        #! the object types asked for
+        list<string> types = ();
+        const Tables = {
+            "t": {"comment": "see <SCHEMA_VIEWS>, <SCHEMA_TABLES> and <X_SCHEMA_NAME>"},
+        };
+    }
+
+    constructor() : SchemaReverse(new StandInDatasource(), "MySchema") {
+    }
+
+    private string getObjectsSource(string object_type) {
+        push types, object_type;
+        return object_type == "tables" ? qorize_val(Tables) : "{}";
+    }
+}
+
+class SchemaReverseTemplateTest inherits QUnit::Test {
+    constructor() : Test("SchemaReverseTemplateTest", "1.0") {
+        addTestCase("a comment with the name of a placeholder", \placeholderTest());
+        set_return_value(main());
+    }
+
+    private placeholderTest() {
+        StandInReverse rev();
+        string code = rev.toString();
+        assertEq(("sequences", "tables", "types", "views", "mviews", "functions", "procedures", "packages"), rev.types);
+        assertTrue(code.find("const TABLES = " + qorize_val(StandInReverse::Tables) + ";") > 0, "the comment");
+        assertTrue(code.find("const VIEWS = {};") > 0, "views");
+        assertTrue(code.find("class MySchema inherits AbstractSchema {") > 0, "class name");
+        assertTrue(code.find("const SchemaName = \"MySchema\";") > 0, "schema name");
+    }
+}

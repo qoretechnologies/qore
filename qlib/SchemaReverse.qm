@@ -76,6 +76,11 @@ Currently it can handle only database object types.
 
 Not all database object types are available in all DBMS.
 
+Functions, procedures, packages, views and materialized views are not exported: their sections of an exported schema
+are left out or empty, and a single view or materialized view is empty as well.  The source of a single function,
+procedure or package is given by @ref SchemaReverse::FunctionReverse "FunctionReverse",
+@ref SchemaReverse::ProcedureReverse "ProcedureReverse" and @ref SchemaReverse::PackageReverse "PackageReverse".
+
 Simple example (to get one table definition):
 
 @code{.py}
@@ -965,27 +970,26 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         string toString() {
-            string ret = TEMPLATE;
-            ret = replace(ret, "<X_SCHEMA_NAME>", m_class_name);
+            # one pass over the template: a text of the schema that has the name of a placeholder is not replaced
+            return regex_subst(TEMPLATE, "<X_SCHEMA_NAME>|<SCHEMA_[A-Z]+>", string sub (hash<RegexMatchInfo> m) {
+                return m.match == "<X_SCHEMA_NAME>" ? m_class_name : getObjectsSource(m.match.substr(8, -1).lwr());
+            }, RE_Global);
+        }
 
-            softlist toReplace = regex_extract(TEMPLATE, "(<SCHEMA_.*>)", Qore::RE_MultiLine|Qore::RE_Global);
-            ListIterator<string> it(toReplace);
-            while (it.next()) {
-                string key = regex_extract(it.getValue(), "<SCHEMA_(.*)>")[0];
-                AbstractReverseObject o = key.lwr() == "tables"
-                    ? get_object(key.lwr(), m_ds, ".*", m_options)
-                    : get_object(key.lwr(), m_ds);
-                string out = o.toString();
-                # HACK: let's guess that SchemaDescriptionOptions contains
-                #       objects supported in all DB servers/dialects.
-                #       All other objects must go to the driver specific sub-hash.
-                if (!SqlUtil::AbstractDatabase::SchemaDescriptionOptions.hasKey(key.lwr())) {
-                    out = sprintf("(\"driver\" : (\"%s\" :\n%s\n ), ); # end of driver/%s", m_ds.getDriverName(), out, m_ds.getDriverName());
-                }
-                ret = replace(ret, it.getValue(), out);
+        # returns the source code for all objects of a type; object_type is a key of MULTI_TO_CLASS
+        private string getObjectsSource(string object_type) {
+            AbstractReverseObject o = object_type == "tables"
+                ? get_object(object_type, m_ds, ".*", m_options)
+                : get_object(object_type, m_ds);
+            string out = o.toString();
+            # HACK: let's guess that SchemaDescriptionOptions contains
+            #       objects supported in all DB servers/dialects.
+            #       All other objects must go to the driver specific sub-hash.
+            if (!SqlUtil::AbstractDatabase::SchemaDescriptionOptions.hasKey(object_type)) {
+                out = sprintf("(\"driver\" : (\"%s\" :\n%s\n ), ); # end of driver/%s", m_ds.getDriverName(), out,
+                    m_ds.getDriverName());
             }
-
-            return ret;
+            return out;
         }
 
         #! Returns a hash with schema objects suitable for YAML/JSON serialization (data-schema format)
