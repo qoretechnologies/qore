@@ -118,13 +118,13 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
     ExceptionSink xsink;
     ReferenceHolder<QoreFuture> holder(future, &xsink);
     const QoreTypeInfo* type_info = QC_FUTUREIMPL->getTypeInfo(type_args);
-    QoreObject* rv = new QoreObject(QC_FUTUREIMPL, pgm, future);
+    ReferenceHolder<QoreObject> rv(new QoreObject(QC_FUTUREIMPL, pgm, future), &xsink);
     // the object's now
     holder.release();
     rv->setInstantiatedTypeInfo(type_info);
     // every store of the state is checked against the Future object, whoever makes it (qore#6948)
-    qore_future_private::getFromFuture(future)->setFutureObject(rv);
-    return rv;
+    qore_future_private::getFromFuture(future)->setFutureObject(*rv);
+    return rv.release();
 }
 
 //! Concrete Future implementation backed by a QoreFuture (Promise/Future pair)

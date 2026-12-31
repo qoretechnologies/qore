@@ -2265,7 +2265,8 @@ list<auto> results = map $1.get(), futures;
     @endcode
 
     @throw THREAD-CREATION-FAILURE the thread could not be created
-    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated
+    @throw MEMORY-ALLOCATION-ERROR the memory for the start of the thread could not be allocated; the code does not run
+    then
 
     @see @ref Qore::Thread::Future "Future"
     @see @ref Qore::Thread::Promise "Promise"
@@ -2313,6 +2314,8 @@ Future call_async(code callable, ...) [dom=THREAD_CLASS,THREAD_CONTROL;flags=MOD
     if (!future) {
         return QoreValue();
     }
+    // the result is created before the thread starts: the code does not run if there is no result to return
+    ReferenceHolder<QoreObject> rv(qore_new_future_impl_object(getProgram(), future.release()), xsink);
 
     // Create thread params, which take over the references to the code and to the arguments
     CallAsyncParams* params = new CallAsyncParams(*code, *call_args, priv);
@@ -2328,7 +2331,7 @@ Future call_async(code callable, ...) [dom=THREAD_CLASS,THREAD_CONTROL;flags=MOD
     }
 
     // the thread has its own reference to the state of the promise
-    return qore_new_future_impl_object(getProgram(), future.release());
+    return rv.release();
 }
 
 // ===== parallel_map / parallel_foreach internal implementation =====

@@ -126,9 +126,9 @@ int sub start_reference() {
 }
 
 # the closure is the only owner of the object when the function returns
-auto sub start_async(int failure, Queue released) {
+auto sub start_async(int failure, Queue released, Counter ran) {
     AsyncArg a(released);
-    code c = AsyncArg sub (int i) { return a; };
+    code c = AsyncArg sub (int i) { ran.inc(); return a; };
     dbg_fail_allocation(failure, 1);
     on_exit dbg_fail_allocation(0);
     return call_async(c, 1);
@@ -244,18 +244,19 @@ int sub start_holder() {
             bool done;
             for (int n = 1; n < 20 && !done; ++n) {
                 Queue released();
+                Counter ran();
                 try {
-                    auto future = pgm.callFunction("start_async", n, released);
+                    auto future = pgm.callFunction("start_async", n, released, ran);
                     # the result holds the object of the closure
                     future.get(60s);
                     done = True;
                 } catch (hash<ExceptionInfo> ex) {
                     assertEq("MEMORY-ALLOCATION-ERROR", ex.err, i.key);
                     ++failed;
-                    # the thread runs already if its result cannot be returned, and then releases the object itself
+                    # nothing runs: the starting code has released the object of the closure
                     string label = sprintf("%s: failure %d", i.key, n);
-                    assertTrue(released.get(60s), label);
-                    assertEq(0, released.size(), label + ": once");
+                    assertEq(1, released.size(), label);
+                    assertEq(0, ran.getCount(), label + ": the code has not run");
                 }
             }
             assertTrue(done, i.key + ": the thread starts without a failure");
