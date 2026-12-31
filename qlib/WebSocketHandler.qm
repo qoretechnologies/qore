@@ -4053,7 +4053,9 @@ class WebSocketStreamProcessor {
     #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close) inside the handler's per-frame thread-local
     #! context, ignoring its return value and logging any exception; returns False if the connection or its handler
     #! was deleted (qore#9072)
-    private bool callGotRawMessageControl(hash<WsMsgInfo> raw, AsyncSocketIo::AbstractStreamContext ctx) {
+    /** A frame method (see @ref processFrames()): only the code of this class calls it
+    */
+    private:internal bool callGotRawMessageControl(hash<WsMsgInfo> raw, AsyncSocketIo::AbstractStreamContext ctx) {
         *hash<auto> tld_save;
         *ServerFrameMarker tld_marker;
         if (tld_frame) {
