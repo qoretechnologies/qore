@@ -130,17 +130,10 @@
     transaction is rolled back.
 
     @par Clearing Fields in DataProvider Updates
-    In %Qore 2.2.1, a key with @ref nothing in \a set of
-    @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" or
-    @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" wrote the field's default;
-    now @ref nothing and @ref NULL set the field to empty (mandatory fields raise an error).
-    Leave the key out to keep the field's value:
-    @code{.py}
-# empties "status", also if the field has a default value
-provider.updateRecords({"status": NOTHING}, {"id": 1});
-# changes "name" only; "status" keeps its value
-provider.updateRecords({"name": "x"}, {"id": 1});
-    @endcode
+    @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" and
+    @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" empty a field given as
+    @ref nothing or @ref NULL; 2.2.1 wrote its default for @ref nothing.  Ex: <tt>{"status": NOTHING}</tt> empties
+    \c status; without the key, the field keeps its value.  A mandatory field raises an error.
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
