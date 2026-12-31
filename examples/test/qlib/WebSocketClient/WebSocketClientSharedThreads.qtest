@@ -15,6 +15,7 @@
 %requires HttpClientIo
 %requires AsyncSocketIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketClientSharedThreadsTest
 
@@ -302,16 +303,18 @@ public class WebSocketClientSharedThreadsTest inherits QUnit::Test {
         server.setDefaultHandler("ws", handler);
         url = sprintf("ws://127.0.0.1:%d/",
             server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
-        foreach string proto in ("h2", "h3") {
-            ports{proto} = server.addListener(<HttpListenerOptionInfo>{
-                "node": "127.0.0.1",
-                "service": 0,
-                "cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem),
-                "http_version": "auto",
-                "enable_h3": proto == "h3",
-            }).port;
-        }
+        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        };
+        # the clients also try HTTP/3: the UDP port of the listener without it is held, so that no HTTP/3 server of a
+        # test that runs at the same time answers them
+        TcpOnlyHttpsListenerGuard h2_guard(server, tls);
+        ports.h2 = h2_guard.port;
+        ports.h3 = server.addListener(tls).port;
         server.waitForAsyncIo();
         set_return_value(main());
     }
