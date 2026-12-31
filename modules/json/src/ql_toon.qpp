@@ -4584,14 +4584,15 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
                     "'spec_version' option must be a string (\"3.0\" or \"4.4\")");
                 return QoreValue();
             }
-            const QoreStringNode* sv = v.get<const QoreStringNode>();
-            if (*sv == "3.0") {
+            // a short string can be stored in the value itself, without a node
+            QoreStringDataHelper sv(v);
+            if (sv == "3.0") {
                 v44 = false;
-            } else if (*sv == "4.4") {
+            } else if (sv == "4.4") {
                 v44 = true;
             } else {
                 xsink->raiseException("TOON-SERIALIZATION-ERROR",
-                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv->c_str());
+                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv.c_str());
                 return QoreValue();
             }
         }
@@ -4602,13 +4603,13 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
                     "'delimiter' option must be a string (\",\", \"\\t\", or \"|\")");
                 return QoreValue();
             }
-            const QoreStringNode* dv = v.get<const QoreStringNode>();
-            if (dv->size() != 1 || (dv->c_str()[0] != ',' && dv->c_str()[0] != '\t' && dv->c_str()[0] != '|')) {
+            QoreStringDataHelper dv(v);
+            if (dv.size() != 1 || (dv.c_str()[0] != ',' && dv.c_str()[0] != '\t' && dv.c_str()[0] != '|')) {
                 xsink->raiseException("TOON-SERIALIZATION-ERROR",
                     "'delimiter' option must be \",\", \"\\t\", or \"|\"");
                 return QoreValue();
             }
-            delim = dv->c_str()[0];
+            delim = dv.c_str()[0];
         }
         v = options->getKeyValue("indent");
         if (!v.isNothing()) {
@@ -4763,14 +4764,15 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
                     "'spec_version' option must be a string (\"3.0\" or \"4.4\")");
                 return QoreValue();
             }
-            const QoreStringNode* sv = v.get<const QoreStringNode>();
-            if (*sv == "3.0") {
+            // a short string can be stored in the value itself, without a node
+            QoreStringDataHelper sv(v);
+            if (sv == "3.0") {
                 v44 = false;
-            } else if (*sv == "4.4") {
+            } else if (sv == "4.4") {
                 v44 = true;
             } else {
                 xsink->raiseException("TOON-PARSE-ERROR",
-                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv->c_str());
+                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv.c_str());
                 return QoreValue();
             }
         }

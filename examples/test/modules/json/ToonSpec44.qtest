@@ -32,6 +32,7 @@ public class ToonSpec44Test inherits QUnit::Test {
         addTestCase("TOON 4.4 official decode conformance fixtures", \decodeFixturesTest());
         addTestCase("TOON 4.4 official encode conformance fixtures", \encodeFixturesTest());
         addTestCase("spec_version and delimiter option validation", \optionsValidationTest());
+        addTestCase("options whose string is stored in the value itself", \shortStringOptionsTest());
         addTestCase("default 3.0 compatibility and quoting safety", \default30CompatTest());
         addTestCase("32-level header nested field group limit", \headerGroupDepthLimitTest());
         addTestCase("combined indentation and header group max_depth limit", \combinedMaxDepthTest());
@@ -284,6 +285,35 @@ public class ToonSpec44Test inherits QUnit::Test {
         foreach string d in ((",", "\t", "|")) {
             assertEq(data, parse_toon(make_toon(data, {"spec_version": "4.4", "delimiter": d}), {"spec_version": "4.4"}));
             assertEq(data, parse_toon(make_toon(data, {"spec_version": "3.0", "delimiter": d})));
+        }
+    }
+
+    #! A debug library stores a string of up to 6 bytes in the value itself on request, without a string object
+    shortStringOptionsTest() {
+        if (!exists_function("dbg_make_short_string")) {
+            testSkip("a string is stored in the value itself on request only in a debug build");
+        }
+        code inline = string sub (string str) {
+            string rv = call_function("dbg_make_short_string", str);
+            assertTrue(call_function("dbg_is_short_string", rv), str);
+            return rv;
+        };
+        hash<auto> data = {"k": {"r": {"x": 1, "y": "a|b"}, "s": {"x": 2, "y": "c,d"}}};
+        foreach string version in ("3.0", "4.4") {
+            foreach string delimiter in (",", "\t", "|") {
+                hash<auto> opts = {"spec_version": version, "delimiter": delimiter};
+                string text = make_toon(data, opts);
+                hash<auto> short_opts = map {$1.key: inline($1.value)}, opts.pairIterator();
+                assertEq(text, make_toon(data, short_opts), sprintf("%y", opts));
+                assertEq(data, parse_toon(text, {"spec_version": short_opts.spec_version}), sprintf("%y", opts));
+            }
+        }
+        assertThrows("TOON-SERIALIZATION-ERROR", "got \"4.0\"", \make_toon(),
+            ({"a": 1}, {"spec_version": inline("4.0")}));
+        assertThrows("TOON-PARSE-ERROR", "got \"4.0\"", \parse_toon(), ("a: 1", {"spec_version": inline("4.0")}));
+        foreach string delimiter in (";", "||") {
+            assertThrows("TOON-SERIALIZATION-ERROR", "delimiter", \make_toon(),
+                ({"a": 1}, {"delimiter": inline(delimiter)}));
         }
     }
 
