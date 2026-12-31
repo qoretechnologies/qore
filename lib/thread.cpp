@@ -13274,14 +13274,19 @@ QORE_INTERN_NOINLINE bool ProgramThreadCountContextHelper::enterSandboxBudgets(T
     if (destructor) {
         td->destructor_pgm = nullptr;
     }
+    // the governed code that the deletion of a Program of these sandboxes runs shares the budgets of the deletion
+    // (qore#9751): they are attached first, and no budget is started then for their sandboxes below.  For a destructor
+    // they are attached before their second budgets, as in QoreObjectDestructorBudgets; another entry is refused by the
+    // budget of the call that makes it, if that one is over
+    if (destructor && td->deletion_budget) {
+        QoreProgramDeletionBudgetScope::attachFor(td, *own, *creator, this, false);
+    }
     if (qore_sandbox_has_over_on_thread_td(td)
             && td->sandbox_budgets.attachCleanupOrCheckRefuse(td->tid, *own, *creator, this, td->deletion_budget,
                 xsink, !destructor, "entering a Program")) {
         return true;
     }
-    // the governed code that the deletion of a Program of these sandboxes runs shares the budgets of the deletion
-    // (qore#9751): they are attached first, and no budget is started then for their sandboxes below
-    if (td->deletion_budget) {
+    if (!destructor && td->deletion_budget) {
         QoreProgramDeletionBudgetScope::attachFor(td, *own, *creator, this, false);
     }
     // the sandbox of the code that created the Program has call budgets in it as well: a call into the Program by

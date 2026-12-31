@@ -775,7 +775,10 @@ public:
 
     //! Attaches the one-time cleanup budget if an uncontrolled sandbox's first budget expired, or refuses if the
     //! cleanup budget is also over (or failed to allocate) and \a refuse_on_cleanup_over is true (qore#9788)
-    /** @return true if the operation was refused (SANDBOX-TIMEOUT raised in \a xsink)
+    /** With \a refuse_on_cleanup_over the innermost expired budget of each sandbox decides; otherwise (the destructor
+        of an existing object) the cleanup budget of each expired budget is attached
+
+        @return true if the operation was refused (SANDBOX-TIMEOUT raised in \a xsink)
     */
     DLLLOCAL bool attachCleanupOrCheckRefuse(int tid, const QoreSandboxManager* own,
             const QoreSandboxManager* creator, const void* owner, const QoreProgramDeletionBudgetScope* del_scope,
@@ -1124,6 +1127,22 @@ private:
     DLLLOCAL size_t findInnermostEntry(size_t first, size_t top) const;
     //! Returns true if another budget of the sandbox of \a budget on the thread's frames has expired (qore#9751)
     DLLLOCAL bool otherExpired(const QoreSandboxCallBudget* budget) const;
+
+    //! Returns true if \a b is an expired or used-up budget of \a own or \a creator that is not one for the cleanup
+    DLLLOCAL static bool isExpiredFor(const QoreSandboxCallBudget* b, const QoreSandboxManager* own,
+            const QoreSandboxManager* creator);
+
+    //! The results of attachCleanup()
+    enum class CleanupAttach { Done, Refused, Lost };
+
+    //! Attaches the budget for the cleanup after \a b1, which has expired, if there is one (qore#9788)
+    /** @param over set to the budget that refuses the operation with Refused, which is returned only with
+        \a refuse_on_cleanup_over
+
+        @return Lost if the budget could not be recorded: the call of \a owner is a lost one then
+    */
+    DLLLOCAL CleanupAttach attachCleanup(int tid, QoreSandboxCallBudget* b1, const void* owner,
+            bool refuse_on_cleanup_over, QoreSandboxCallBudget*& over);
     //! a trusted build that the thread runs (see suspendCharge())
     struct BuildFloor {
         //! the number of frames when the build started
