@@ -39,7 +39,7 @@ class JsonNestingDepthTest inherits QUnit::Test {
         addTestCase("the text of a JSON Schema", \schemaText());
         addTestCase("in a sandbox the option does not raise the limit", \sandbox());
         addTestCase("in a sandbox the option lowers the limit", \sandboxLower());
-        addTestCase("make_json() writes deeper values", \writer());
+        addTestCase("make_json() has the same limit", \writer());
         set_return_value(main());
     }
 
@@ -75,14 +75,14 @@ class JsonNestingDepthTest inherits QUnit::Test {
     }
 
     #! Asserts that a call is refused with the given limit
-    private assertRefused(string err, int limit, code call, string name) {
+    private assertRefused(string err, int limit, code call, string name, bool has_option = True) {
         try {
             call();
             fail(name + ": the document was accepted");
         } catch (hash<ExceptionInfo> ex) {
             assertEq(err, ex.err, name);
             assertTrue(ex.desc.find(sprintf("maximum nesting depth (%d) exceeded", limit)) >= 0, name + ": the limit");
-            assertTrue(ex.desc.find("\"max_depth\" option") >= 0, name + ": the option");
+            assertEq(has_option, ex.desc.find("max_depth") >= 0, name + ": the option, where the caller has it");
         }
     }
 
@@ -184,7 +184,7 @@ class JsonNestingDepthTest inherits QUnit::Test {
         assertEq(Limit, depthOf(call_function("parseJSON", documents(Limit).mixed)));
         assertRefused("JSON-PARSE-ERROR", Limit, sub () {
             call_function("parseJSON", documents(Limit + 1).mixed);
-        }, "parseJSON()");
+        }, "parseJSON()", False);
     }
 
     jwt() {
@@ -203,7 +203,7 @@ class JsonNestingDepthTest inherits QUnit::Test {
         assertEq("HS256", jwt_decode(token(Limit), NOTHING, False).header.alg);
         assertRefused("JSON-PARSE-ERROR", Limit, sub () {
             jwt_decode(token(Limit + 1), NOTHING, False);
-        }, "jwt_decode()");
+        }, "jwt_decode()", False);
     }
 
     #! Returns the greatest depth of the events
@@ -282,7 +282,7 @@ class JsonNestingDepthTest inherits QUnit::Test {
             for (int i = 0; i < levels; ++i) {
                 l = (l,);
             }
-            return make_toon({"a": l}, {"indent": 1});
+            return make_toon({"a": l}, {"indent": 1, "max_depth": 299});
         };
         assertEq(121, depthOf(parse_toon(arrays(120), {"indent": 1})));
         assertRefused("TOON-PARSE-ERROR", Limit, sub () { parse_toon(arrays(140), {"indent": 1}); }, "arrays");
@@ -363,12 +363,14 @@ sub sax(string doc, hash<auto> opts) { JsonSaxParser p(opts); p.parse(doc, sub (
     }
 
     writer() {
-        # the writer has no limit of its own outside a sandbox: what it writes can be read with the option
+        # the writer has the same limit as the reader (JsonWriteDepth.qtest); a document written with its option can be
+        # read with the option of the reader
         auto v = 1;
         for (int i = 0; i < Raised; ++i) {
             v = (v,);
         }
-        string doc = make_json(v);
+        assertRefused("JSON-SERIALIZATION-ERROR", Limit, sub () { string str = make_json(v); }, "writer");
+        string doc = make_json(v, {"max_depth": Raised});
         assertRefused("JSON-PARSE-ERROR", Limit, sub () { parse_json(doc); }, "default");
         assertEq(v, parse_json(doc, {"max_depth": Raised}));
     }

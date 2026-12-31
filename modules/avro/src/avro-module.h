@@ -33,7 +33,7 @@
 #include <qore/qore_thread.h>
 
 //! maximum schema and datum nesting depth
-/** Unlike JSON_MAX_NESTING_DEPTH this is enforced unconditionally, not only under sandboxing:
+/** This is enforced in every Program, as JSON_MAX_NESTING_DEPTH, and no option raises it:
     a recursive Avro schema lets the *datum* drive recursion depth without limit, so a few bytes
     of crafted input could otherwise overflow the C stack.  See design/avro-module.md.
 */

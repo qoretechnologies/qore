@@ -73,7 +73,7 @@
 #include <algorithm>
 #include <utility>
 
-// Maximum TOON nesting depth (sandbox only) - same as JSON
+// Maximum TOON nesting depth, if no other limit is given - same as JSON
 #define TOON_MAX_NESTING_DEPTH JSON_MAX_NESTING_DEPTH
 
 // Interrupt check interval (iterations between checks) - same as JSON
@@ -476,9 +476,22 @@ struct ToonEncCtx {
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
     unsigned iteration;
+    int max_depth;
 
-    DLLLOCAL ToonEncCtx(QoreString& o, int ind, bool tab, bool sk, QoreSandboxManager* s, ExceptionSink* xs)
-        : out(o), indent(ind), tabular(tab), sort_keys(sk), sm(s), xsink(xs), iteration(0) {
+    DLLLOCAL ToonEncCtx(QoreString& o, int ind, bool tab, bool sk, int max_depth, QoreSandboxManager* s,
+            ExceptionSink* xs)
+        : out(o), indent(ind), tabular(tab), sort_keys(sk), sm(s), xsink(xs), iteration(0),
+            max_depth(json_get_nesting_limit(max_depth, s)) {
+    }
+
+    // checks the level of an array or object as the parser does; returns true if an exception was raised
+    DLLLOCAL bool checkDepth(int depth) {
+        if (depth < max_depth) {
+            return false;
+        }
+        xsink->raiseException("TOON-SERIALIZATION-ERROR", "maximum nesting depth (%d) exceeded during serialization; "
+            "%s", max_depth, json_get_nesting_hint(max_depth, sm));
+        return true;
     }
 
     DLLLOCAL bool checkCancel(const char* op) {
@@ -788,9 +801,7 @@ static int toon_emit_array_header(ToonEncCtx& c, size_t n, ToonArrayForm form,
 // at header_depth + 1.
 static int toon_emit_array(ToonEncCtx& c, const char* key, size_t keylen, bool has_key,
         const QoreListNode* l, int header_depth) {
-    if (c.sm && header_depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(header_depth)) {
         return -1;
     }
     // each nested array or object uses stack space
@@ -874,9 +885,7 @@ static int toon_emit_field(ToonEncCtx& c, const char* key, size_t keylen, const 
 
 // emit all fields of an object at the given depth (encounter or sorted order)
 static int toon_emit_object(ToonEncCtx& c, const QoreHashNode* h, int depth) {
-    if (c.sm && depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(depth)) {
         return -1;
     }
     // each nested array or object uses stack space
@@ -928,9 +937,7 @@ static int toon_emit_listitem_rest(ToonEncCtx& c, const QoreHashNode* h,
 
 // emit a list item at the given depth (the "- " marker is written here)
 static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
-    if (c.sm && depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(depth)) {
         return -1;
     }
     // each nested array or object uses stack space
@@ -947,6 +954,10 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
             c.out.concat('-');
             c.out.concat('\n');
             return 0;
+        }
+        // the fields are one level deeper than the item
+        if (c.checkDepth(depth + 1)) {
+            return -1;
         }
         std::vector<std::string> keys;
         if (toon_hash_keys(c, h, c.sort_keys, keys)) {
@@ -1033,7 +1044,10 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
     }
 
     if (t == NT_LIST) {
-        // array as a list item: "- [..]..." with body at depth+2
+        // array as a list item: "- [..]..." with body at depth+2; the array is one level deeper than the item
+        if (c.checkDepth(depth + 1)) {
+            return -1;
+        }
         const QoreListNode* fl = v.get<const QoreListNode>();
         std::vector<std::string> tf;
         ToonArrayForm ff = toon_array_form(c, fl, tf);
@@ -2164,6 +2178,10 @@ string sql_toon = make_toon(rows, {"sort_keys": True});
     - \c sort_keys: (bool, default \c False) when \c True, object keys and
       tabular field names are sorted lexically for deterministic output;
       otherwise insertion order is preserved
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays
+      may be nested, counted as parse_toon() does: an array directly in an
+      array is two levels deeper; in a sandbox, at most 256 levels are allowed,
+      and a greater value has the same effect as 256 (since json 3.0)
 
     @return the TOON string corresponding to the arguments passed (UTF-8
     encoding, LF line endings, no trailing newline)
@@ -2198,7 +2216,11 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
     int indent = 2;
     bool tabular = true;
     bool sort_keys = false;
+    int max_depth = TOON_MAX_NESTING_DEPTH;
     if (options) {
+        if (json_get_max_depth_option(options, "TOON-SERIALIZATION-ERROR", max_depth, xsink)) {
+            return QoreValue();
+        }
         QoreValue v = options->getKeyValue("indent");
         if (!v.isNothing()) {
             if (v.getType() != NT_INT || v.getAsBigInt() < 1 || v.getAsBigInt() > 32) {
@@ -2231,7 +2253,7 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
     QoreStringNodeHolder str(new QoreStringNode(QCS_UTF8));
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    ToonEncCtx ctx(*(*str), indent, tabular, sort_keys, smh.get(), xsink);
+    ToonEncCtx ctx(*(*str), indent, tabular, sort_keys, max_depth, smh.get(), xsink);
     if (toon_emit_document(ctx, data)) {
         return QoreValue();
     }
