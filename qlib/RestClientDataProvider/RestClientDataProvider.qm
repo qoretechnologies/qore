@@ -299,7 +299,7 @@ BufferedDebugInfoCollector collector();
 provider.setDebugCollector(collector);
 
 # Make REST calls
-auto result = provider.getChildProvider("users").doRequest({"method": "GET"});
+auto result = provider.getChildProviderEx("users").doRequest({"method": "GET"});
 
 # Analyze debug info
 list<hash<DataProviderDebugInfo>> info = collector.getAll();

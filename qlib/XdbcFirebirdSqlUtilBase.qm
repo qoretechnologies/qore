@@ -218,7 +218,7 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 %requires SqlUtil
 %requires DataProvider
 # select id from orders where created > dateadd(-(cast(%v as bigint)) day to current_timestamp)
-*list<hash<auto>> rows = table.selectRows({
+*list<auto> rows = table.selectRows({
     "columns": ("id",),
     "where": <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (
         <DataProviderFieldReference>{"field": "created"},

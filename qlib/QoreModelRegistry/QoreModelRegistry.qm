@@ -306,7 +306,7 @@ printf("valid=%y avg=%fms match=%y\n",
     validation.valid, benchmark.average_ms, comparison.outputs_match);
 
 QoreModelRegistry::ModelRegistryDataProvider dp(reg);
-AbstractDataProvider versions = dp.getChildProvider("customer-score");
+AbstractDataProvider versions = dp.getChildProviderEx("customer-score");
 AbstractDataProviderRecordIterator it =
     versions.searchRecords({"version_id": vid});
 if (it.next()) {

@@ -1042,7 +1042,6 @@ public class WebSocketConnection {
 
         @par Example:
         @code{.py}
-%requires WebSocketUtil
 # the client's rights were withdrawn: it gets no further message, and is told why
 conn.refuseMessages();
 conn.stop(WSCC_PolicyViolation, "access rights changed");
@@ -7245,7 +7244,6 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
     #! Closes the given connection with a close code and a reason after delivering the messages already sent on it
     /** @par Example:
         @code{.py}
-%requires WebSocketUtil
 handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
         @endcode
 
