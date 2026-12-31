@@ -454,6 +454,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             \testXmlResponsesAndSysIdChecks());
         addTestCase("paged searches", \testPages());
         addTestCase("normal searchRecords stays unchanged", \testSearchUnchanged());
+        addTestCase("the ID of a record in a table whose description does not list it", \testUnlistedId());
         set_return_value(main());
     }
 
@@ -526,7 +527,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
         };
     }
 
-    private ServiceNowTableDataProvider getTable(*int page_limit) {
+    private ServiceNowTableDataProvider getTable(*int page_limit, *hash<auto> table_meta) {
         ServiceNowRestClientIo rest({"url": url, "apikey": "test-key"});
         hash<auto> access = {
             "read_access": True, "create_access": True, "update_access": True, "delete_access": True,
@@ -534,7 +535,7 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
         if (exists page_limit) {
             return new SmallPageServiceNowTableDataProvider(rest, "incident", access, tableMeta(), page_limit);
         }
-        return new ServiceNowTableDataProvider(rest, "incident", access, tableMeta());
+        return new ServiceNowTableDataProvider(rest, "incident", access, table_meta ?? tableMeta());
     }
 
     private hash<DataProviderExpression> expr(string op, string field, auto val) {
@@ -1276,5 +1277,37 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
         # Normal searchRecords still works with operators that mutations refuse (e.g. LIKE, !=, OR)
         list<string> ids = sort(map $1.sys_id, tbl.searchRecords(expr(QUERY_OP_LIKE, "short_description", "plain")));
         assertEq((ID1,), ids, "normal searchRecords with LIKE stays unchanged");
+    }
+
+    testUnlistedId() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        ServiceNowTableDataProvider tbl = getTable(NOTHING, tableMeta() - "sys_id");
+        assertFalse(tbl.getRecordType().hasKey("sys_id"), "the record type has no ID");
+        hash<string, hash<auto>> data = makeDataset();
+        hash<DataProviderExpression> by_id = expr(QUERY_OP_EQ, "sys_id", ID1);
+
+        # the ID of a record cannot be set, and a hash condition cannot name it; nothing is sent
+        handler.resetRecords(data);
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \tbl.updateRecords(), ({"sys_id": ID2}, by_id),
+            "set the ID, expression");
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \tbl.updateRecords(),
+            ({"sys_id": ID2}, {"category": "net"}), "set the ID, hash condition");
+        assertThrows("INVALID-FIELD", "sys_id", \tbl.searchRecords(), ({"sys_id": ID1},), "search, hash condition");
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \tbl.updateRecords(),
+            ({"category": "x"}, {"sys_id": ID1}), "update, hash condition");
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", \tbl.deleteRecords(), ({"sys_id": ID1},),
+            "delete, hash condition");
+        assertEq(0, handler.requests.size(), "no request is sent");
+        assertEq(data, handler.records, "no record is changed");
+
+        # an expression can name it
+        assertEq((ID1,), (map $1.sys_id, tbl.searchRecords(by_id)), "search, expression");
+        assertEq(1, tbl.updateRecords({"category": "changed"}, by_id), "update, expression");
+        assertEq((ID1,), (map $1.key, handler.records.pairIterator(), $1.value.category == "changed"),
+            "only this record is updated");
+        assertEq(1, tbl.deleteRecords(by_id), "delete, expression");
+        assertEq(sort(keys (data - ID1)), sort(keys handler.records), "only this record is deleted");
     }
 }

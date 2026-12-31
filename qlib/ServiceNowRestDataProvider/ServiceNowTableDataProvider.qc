@@ -355,8 +355,10 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
     }
 
     #! Each record has the ID field \c sys_id, also when the description of the table does not list it
-    bool searchAcceptsForeignField(string field) {
-        return field == "sys_id";
+    /** Only a search expression can name it then; as a field to set and in a hash condition it stays an unknown field
+    */
+    bool searchAcceptsForeignPath(list<string> path) {
+        return path[0] == "sys_id";
     }
 
     private *hash<string, DataProvider::AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
