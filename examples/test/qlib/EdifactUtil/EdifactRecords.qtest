@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires EdifactUtil
+%requires DataProvider
+%include ../ProviderRecordChecks.qc
+%exec-class EdifactRecordsTest
+
+class EdifactRecordsTest inherits ProviderRecordChecks {
+    private {
+        const Party = {"id": "BUYER"};
+        const Supplier = {"id": "SUPPLIER"};
+        const Meta = {
+            "sender_id": "BUYER", "recipient_id": "SUPPLIER", "control_reference": "C1",
+            "test_indicator": True, "message_reference": "M1", "standard": "D96A",
+        };
+    }
+
+    constructor() : ProviderRecordChecks("EdifactRecords") {
+        addTestCase("interchange and trading partners", \metaTest());
+        addTestCase("orders", \orderTest());
+        addTestCase("order responses", \responseTest());
+        addTestCase("despatch advice", \despatchTest());
+        addTestCase("profile and limits", \optionsTest());
+        addTestCase("provider factories", \factoryTest());
+        set_return_value(main());
+    }
+
+    metaTest() {
+        checkRecord(new EdiInterchangeMetaDataType(), Meta, ("sender_qualifier", "recipient_qualifier", "prepared_at"));
+        checkRecord(new EdiPartyDataType(), Party, ("id_qualifier", "name", "street", "city", "postal_code",
+            "country_code"));
+        checkRecord(new EdiReferenceDataType(), {"qualifier": "ON", "value": "PO1"});
+    }
+
+    orderTest() {
+        hash<auto> line = {"line_number": "1", "quantity_ordered": 2n, "unit_of_measure": "piece"};
+        checkRecord(new EdiOrderLineDataType(), line, ("gtin", "supplier_sku", "buyer_sku", "description",
+            "raw_unit_of_measure", "unit_price", "price_basis", "price_unit", "requested_delivery_date",
+            "references", "notes"));
+        checkRecord(new EdiOrderDataType(), {
+            "order_number": "PO1", "document_type": "order", "buyer": Party, "lines": (line,), "interchange": Meta,
+        }, ("raw_document_type", "order_date", "requested_delivery_date", "earliest_delivery_date",
+            "latest_delivery_date", "currency", "supplier", "ship_to", "invoice_to", "references", "notes"));
+    }
+
+    responseTest() {
+        hash<auto> line = {"line_number": "1", "line_status": "accepted", "quantity_confirmed": 2n};
+        checkRecord(new EdiOrderResponseLineDataType(), line, ("gtin", "supplier_sku", "buyer_sku",
+            "quantity_ordered", "quantity_backordered", "unit_of_measure", "raw_unit_of_measure", "unit_price",
+            "price_basis", "price_unit", "line_amount", "confirmed_delivery_date", "reason"));
+        checkRecord(new EdiOrderResponseDataType(), {
+            "response_number": "R1", "order_number": "PO1", "response_status": "accepted",
+            "buyer": Party, "supplier": Supplier, "lines": (line,),
+        }, ("response_date", "confirmed_delivery_date", "currency", "ship_to", "notes", "interchange"));
+    }
+
+    despatchTest() {
+        checkRecord(new EdiPackageDataType(), {"package_id": "P1"}, ("parent_package_id", "sscc", "package_type",
+            "gross_weight", "weight_unit"));
+        hash<auto> line = {"line_number": "1", "quantity_despatched": 2n};
+        checkRecord(new EdiDespatchLineDataType(), line, ("gtin", "supplier_sku", "buyer_sku", "unit_of_measure",
+            "raw_unit_of_measure", "order_number", "order_line_number", "package_id", "batch_number", "expiry_date"));
+        checkRecord(new EdiDespatchAdviceDataType(), {
+            "shipment_number": "S1", "despatch_date": 2026-05-05Z, "buyer": Party, "supplier": Supplier,
+            "ship_to": {"id": "WAREHOUSE"}, "lines": (line,),
+        }, ("estimated_delivery_date", "order_number", "carrier", "tracking_number", "packages", "interchange"));
+    }
+
+    optionsTest() {
+        checkRecord(new EdiPartnerProfileDataType(), {}, ("party_qualifiers", "party_id_qualifier",
+            "item_id_qualifiers", "price_qualifier", "date_qualifiers", "quantity_qualifiers", "check_quantity_sum"),
+            {"party_qualifiers": "BY"});
+        checkRecord(new EdifactReadLimitsDataType(), {}, ("max_input_bytes", "max_segment_bytes", "max_segments",
+            "max_messages", "max_lines_per_message", "max_decoded_elements"), {"max_input_bytes": {}});
+        checkRecord(new EdifactWriteLimitsDataType(), {}, ("max_output_bytes", "max_messages", "max_lines_per_message"),
+            {"max_output_bytes": {}});
+    }
+
+    factoryTest() {
+        checkFactory(new EdifactReadDataProviderFactory(), "edifactread");
+        checkFactory(new EdifactWriteDataProviderFactory(), "edifactwrite");
+        checkFactory(new EdifactOrdersReadDataProviderFactory(), "edifactordersread");
+        checkFactory(new EdifactOrderResponseWriteDataProviderFactory(), "edifactordrspwrite");
+        checkFactory(new EdifactDespatchAdviceWriteDataProviderFactory(), "edifactdesadvwrite");
+    }
+}
