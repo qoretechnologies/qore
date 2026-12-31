@@ -175,6 +175,26 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             : GoogleCloudStorageDataProviderBase(rest, auth) {}
     constructor(*hash<auto> options) : GoogleCloudStorageDataProviderBase(options) {}
 
+    #! Sets the logger of the data provider and of its REST clients (storage and IAM)
+    /** Each client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
+        # give it to them, and the logger of the provider, which its child providers get: all or nothing
+        *RestClientIo::RestClientIo client = iam;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, client));
+        # an IAM client that getIamClient() stored meanwhile can have the previous logger
+        if (!client && (client = iam)) {
+            syncLazyClientLogger(client, NOTHING, True);
+        }
+    }
+
     string getName() { return ProviderInfo.name; }
     private *DataProvider::AbstractDataProviderType getRequestTypeImpl() { return RequestType; }
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
@@ -365,10 +385,20 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             opts += RestClient::rest_credential_tls_options(auth.tls_trust);
             opts += getProxyOption();
             # errors are masked as those of the client whose proxy is used
-            iam = new GcsIamClient(RestClient::rest_service_tls_options(opts)
+            GcsIamClient client = new GcsIamClient(RestClient::rest_service_tls_options(opts)
                 + {"url_path_mask_source": rest});
+            # the client is created on first use: once it is stored, where setLogger() reaches it, it gets the logger
+            # that the provider has, or that of the provider's client, unless the calling code may not give it to the
+            # client
+            storeIamClient(client);
+            syncLazyClientLogger(client, rest, True);
         }
         return iam;
+    }
+
+    #! Stores the IAM Credentials client, which setLogger() gives a new logger from then on
+    private storeIamClient(RestClientIo::RestClientIo client) {
+        iam = client;
     }
 }
 }

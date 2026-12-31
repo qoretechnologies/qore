@@ -49,12 +49,31 @@ public class HuggingFaceChatCompletionsDataProvider inherits HuggingFaceDataProv
         self.hub_rest = hub_rest;
     }
     constructor(*hash<auto> options) : HuggingFaceDataProviderCommon(options) {}
+
+    #! Sets the logger of the data provider and of its REST clients (inference and Hub)
+    /** Each client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise; a client that was given to the data provider gets the logger too, for all of its users
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
+        # give it to them, and the logger of the provider, which its child providers get: all or nothing
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, hub_rest));
+    }
+
     string getName() { return ProviderInfo.name; }
     private *DataProvider::AbstractDataProviderType getRequestTypeImpl() { return RequestType; }
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     #! Returns reference data; uses the inference router for models, Hub client for other types
+    /** A type that is not handled here has no reference data in this data provider: the method of the parent class is not
+        called, so a type that is added there must be added here too, with the client that its requests need
+    */
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         switch (type) {
             # query the inference router directly for actually-deployed models

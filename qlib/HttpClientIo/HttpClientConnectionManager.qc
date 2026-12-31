@@ -298,6 +298,12 @@ thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred
 */
 thread_local *string http_client_manager_logger_pass;
 
+#! @ref True while the thread makes a request with the \c hide_target option; module-private
+/** See HttpClientRequestOptions::hide_target; set only by HttpClientConnectionManager::requestHiddenIntern(), and read
+    by http_client_diagnostic_target()
+*/
+thread_local *bool http_client_target_hidden;
+
 #! The reason recorded for a connection that the checkout scan of getConnection() evicts; module-private
 const CheckoutEvictionReason = "it was evicted at checkout (closed, failed, idle or too old)";
 
@@ -3480,7 +3486,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
-        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative, or the \c hide_target
+        option is set
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
         method follows redirects, up to the \c max_redirects option of the request (see
@@ -3488,6 +3495,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            # the messages of the request are logged on other threads too
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         checkRequestBody(method, headers, body);
         hash<UrlInfo> url_info = parseRequestUrl(url);
         # the origin and the request target are given separately: a target joined to the origin and parsed with it
@@ -3594,6 +3605,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            return requestHiddenIntern(url, method, path, headers, body, timeout_ms, decode_text, options);
+        }
         checkRequestBody(method, headers, body);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -3605,8 +3619,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
         # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
         # octets received, as they arrive, without the limit of the connection, which applies to a body received
-        # whole (qore#8896)
-        if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
+        # whole (qore#8896); so is a request with the hide_target option, whose messages are made on this thread only
+        if (exists options.max_response_body_size && !http_client_target_hidden
+                && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
@@ -3693,6 +3708,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             return resp;
         }
+    }
+
+    #! Makes a request with the \c hide_target option (see HttpClientRequestOptions::hide_target)
+    private:internal hash<auto> requestHiddenIntern(string url, string method, string path, *hash<auto> headers,
+            *data body, *timeout timeout_ms, bool decode_text, hash<HttpClientRequestOptions> options) {
+        *bool prev = http_client_target_hidden;
+        on_exit http_client_target_hidden = prev;
+        http_client_target_hidden = True;
+        remove options.hide_target;
+        # the method of this class: an override in a subclass has called it already
+        return HttpClientConnectionManager::request(url, method, path, headers, body, timeout_ms, decode_text, options);
     }
 
     #! Sends a request and returns the response with a body that is read as it is received
@@ -4335,9 +4361,14 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
 
         @return the state of the request
 
+        @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which only @ref request() takes
+
         @since HttpClientIo 1.0
     */
     hash<auto> newRequestState(*hash<HttpClientRequestOptions> options) {
+        if (options.hide_target) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
+        }
         # the state holds values of any type; a hash literal would be typed by its values
         hash<auto> rv();
         rv.cookie_jar = options.cookie_jar;

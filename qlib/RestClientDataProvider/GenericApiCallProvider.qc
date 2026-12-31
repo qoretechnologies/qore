@@ -171,7 +171,8 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        # AbstractRestClient does not expose a uniform setLogger; subclasses opt-in via constructor
+        # the REST client is the caller's: it keeps its logger, which the caller sets before it creates the provider
+        # (the provider's own copy of a synchronous client gets that logger in the constructor)
         LoggerWrapper::setLogger(logger);
     }
 

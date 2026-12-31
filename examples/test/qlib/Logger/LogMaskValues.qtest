@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+
+%exec-class LogMaskValuesTest
+
+public class LogMaskValuesTest inherits QUnit::Test {
+    constructor() : Test("LogMaskValues", "1.0", \ARGV) {
+        addTestCase("values in a text", \valuesTest());
+        addTestCase("values that overlap", \overlapTest());
+        addTestCase("occurrences of a value that overlap each other", \selfOverlapTest());
+        addTestCase("a long periodic text", \periodicTextTest());
+        addTestCase("texts that are not valid", \invalidTextTest());
+        addTestCase("short values", \shortValuesTest());
+        addTestCase("the text of the replacement", \replacementTextTest());
+        addTestCase("encodings", \encodingTest());
+        addTestCase("a long text with many values", \longTextTest());
+        set_return_value(main());
+    }
+
+    valuesTest() {
+        assertEq("a <masked> b <masked>", log_mask_values("a SECRET-1 b SECRET-2", ("SECRET-1", "SECRET-2")));
+        assertEq("<masked>", log_mask_values("SECRET-1", "SECRET-1"), "the whole text, one value");
+        assertEq("<masked> and <masked>.", log_mask_values("SECRET-1 and SECRET-1.", ("SECRET-1", "SECRET-1")),
+            "at the start, repeated, and the same value twice");
+        # characters that have a meaning in a regular expression
+        assertEq("a <masked> b", log_mask_values("a x.*(y)[$1]\\ b", "x.*(y)[$1]\\"));
+        assertEq("secret-1", log_mask_values("secret-1", "SECRET-1"), "case matters");
+        assertEq("a text", log_mask_values("a text", "SECRET-1"), "not found");
+        assertEq("a text", log_mask_values("a text"), "no values");
+        assertEq("a text", log_mask_values("a text", ()), "an empty list");
+        assertEq("", log_mask_values("", "SECRET-1"), "an empty text");
+    }
+
+    overlapTest() {
+        list<string> l = ("SECRET-1", "SECRET-1-LONGER");
+        foreach list<string> values in ((l, reverse(l))) {
+            assertEq("a <masked> b <masked> c", log_mask_values("a SECRET-1 b SECRET-1-LONGER c", values),
+                "the start of another one");
+            assertEq("a <masked> c", log_mask_values("a NO-SECRET-1-LONGER c", values + "NO-SECRET-1"),
+                "one in the other one and beyond it");
+        }
+        # the first value ends in the second one
+        l = ("ABCDEFGH", "EFGHIJKLMN");
+        foreach list<string> values in ((l, reverse(l))) {
+            assertEq("x<masked>y", log_mask_values("xABCDEFGHIJKLMNy", values), "a common part");
+        }
+        assertEq("x<masked>y", log_mask_values("xABCDEFGHSECRET-1y", ("SECRET-1", "ABCDEFGH")), "side by side");
+        # a value in the middle of a longer one, which goes on after it
+        assertEq("x<masked>y", log_mask_values("x12SECRET-134y", ("SECRET-1", "12SECRET-134")), "in the middle");
+    }
+
+    #! occurrences of one value that overlap each other
+    selfOverlapTest() {
+        assertEq("id <masked> end", log_mask_values("id abcabcabcabc end", "abcabcabc"), "one more period");
+        assertEq("x<masked>ay<masked>z", log_mask_values("xabababababay" + "ababababz", "abababab"), "a rest and none");
+        # with another value that overlaps the last occurrence, or the first one
+        foreach list<string> values in ((("abcabcabc", "abc-SECRET"), ("abc-SECRET", "abcabcabc"))) {
+            assertEq("id <masked> end", log_mask_values("id abcabcabcabc-SECRET end", values), "and another value");
+        }
+        foreach list<string> values in ((("abcabcabc", "SECRET-ab"), ("SECRET-ab", "abcabcabc"))) {
+            assertEq("id <masked> end", log_mask_values("id SECRET-abcabcabcabc end", values), "after another value");
+        }
+
+        # compared with a search at every position, for texts with many periods
+        list<string> pieces = ("a", "ab", "aba", "abaab", "b", "-");
+        int state = 1;
+        code<int(int)> next = int sub (int limit) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return (state >> 8) % limit;
+        };
+        int overlaps = 0;
+        for (int i = 0; i < 500; ++i) {
+            string text = "";
+            string piece = pieces[next(pieces.size())];
+            while (text.size() < 60) {
+                text += piece;
+                if (!next(6)) {
+                    piece = pieces[next(pieces.size())];
+                }
+            }
+            list<string> values = map text.substr(next(48), 8 + next(5)), xrange(0, 2);
+            hash<auto> expected = search(text, values);
+            overlaps += expected.overlaps;
+            if (log_mask_values(text, values) != expected.text) {
+                assertEq(expected.text, log_mask_values(text, values), sprintf("%y in %y", values, text));
+            }
+        }
+        assertGt(100, overlaps, "the texts have values that overlap themselves");
+    }
+
+    #! the masked text, by a search at every position, and how often an occurrence overlaps the last one of its value
+    private static hash<auto> search(string text, list<string> values) {
+        list<bool> covered = map False, xrange(0, text.size());
+        int overlaps = 0;
+        foreach string value in (values) {
+            int last = -value.size();
+            for (int i = 0; i + value.size() <= text.size(); ++i) {
+                if (text.substr(i, value.size()) == value) {
+                    if (i < last + value.size()) {
+                        ++overlaps;
+                    }
+                    last = i;
+                    for (int j = i; j < i + value.size(); ++j) {
+                        covered[j] = True;
+                    }
+                }
+            }
+        }
+        string rv = "";
+        for (int i = 0; i < text.size(); ++i) {
+            if (!covered[i]) {
+                rv += text.substr(i, 1);
+            } else if (!i || !covered[i - 1]) {
+                rv += "<masked>";
+            }
+        }
+        return {"text": rv, "overlaps": overlaps};
+    }
+
+    #! the work is linear in the size of the text: a search that goes on at the next character of this text looks at two
+    #! million occurrences of 20,000 characters, which takes minutes
+    periodicTextTest() {
+        date start = now_us();
+        assertEq("x<masked>y", log_mask_values("x" + strmul("a", 2000000) + "y", strmul("a", 20000)), "one character");
+        assertEq("x<masked>y", log_mask_values("x" + strmul("abc", 700000) + "y", strmul("abc", 7000)),
+            "a period of 3");
+        # each part ends before the value is complete once more
+        assertEq(strmul("<masked>-", 1000), log_mask_values(strmul(strmul("ab", 1000) + "-", 1000), strmul("ab", 600)),
+            "many parts");
+        assertTrue(now_us() - start < 20s, "the time");
+    }
+
+    #! nothing is masked in a text that is not valid: the caller must not use it
+    invalidTextTest() {
+        string bad = binary_to_string(<61ff62> + binary("SECRET-1"), "UTF-8");
+        assertFalse(bad.isEncodingValid(), "the text is not valid");
+        assertThrows("INVALID-ENCODING", \log_mask_values(), (bad, "SECRET-1"), "an invalid text");
+        assertThrows("INVALID-ENCODING", \log_mask_values(), (bad,), "also without a value");
+        assertThrows("INVALID-ENCODING", \log_mask_values(), ("a SECRET-1", bad), "an invalid value");
+        # a high surrogate without a low one
+        string bad16 = binary_to_string(<00d86100>, "UTF-16LE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \log_mask_values(), (bad16, "SECRET-1"), "an invalid UTF-16 text");
+        # the masks of a logger give nothing of such a text
+        code<string(string)> mask = string sub (string text) { return log_mask_values(text, "SECRET-1"); };
+        assertEq("a <masked>", MaskingLoggerWrapper::maskText("a SECRET-1", (mask,)), "a valid text");
+        assertEq("<masked>", MaskingLoggerWrapper::maskText(bad, (mask,)), "an invalid one");
+        hash<ExceptionInfo> ex;
+        try {
+            throw "SERVER-ERROR", bad, {"body": bad, "note": "SECRET-1"};
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = MaskingLoggerWrapper::maskException(ex0, (mask,));
+        }
+        assertEq(("SERVER-ERROR", "<masked>", "<masked>", "<masked>"), (ex.err, ex.desc, ex.arg.body, ex.arg.note),
+            "an exception");
+    }
+
+    shortValuesTest() {
+        assertEq(LogMaskValueMinLength, "<masked>".length(), "the length of the replacement");
+        string text = "a masked text; 1234567";
+        assertEq(text, log_mask_values(text, ("", "m", "a", "s", "k", "e", "d", "masked", "1234567")));
+        # the text of the replacement is not searched
+        assertEq("<masked> 1", log_mask_values("SECRET-1 1", ("SECRET-1", "<masked>", "masked", "m")));
+        assertEq("<masked>", log_mask_values("12345678", "12345678"), "the minimum length");
+        # characters count, not octets
+        assertEq("\u00e4\u00f6\u00fc\u00e4", log_mask_values("\u00e4\u00f6\u00fc\u00e4", "\u00e4\u00f6\u00fc\u00e4"),
+            "eight octets");
+    }
+
+    replacementTextTest() {
+        # a value with the text of the replacement in it
+        assertEq("a <masked> b <masked>", log_mask_values("a id-<masked>-1 b SECRET-1", ("id-<masked>-1", "SECRET-1")));
+        # one that is in the masked text but not in the original text is not looked for
+        foreach list<string> values in ((("SECRET-1", "id-<masked>-1"), ("id-<masked>-1", "SECRET-1"))) {
+            assertEq("a id-<masked>-1 b", log_mask_values("a id-SECRET-1-1 b", values));
+        }
+        # a text that was masked before stays as it is, also when a value next to it is masked
+        assertEq("a <masked> b", log_mask_values("a <masked> b", "SECRET-1"));
+        assertEq("a <masked><masked> b", log_mask_values("a <masked>SECRET-1 b", "SECRET-1"));
+    }
+
+    encodingTest() {
+        string value = "SECR\u00c4T-1";
+        string text = "gr\u00fcn " + value + " gr\u00fcn";
+        assertEq("gr\u00fcn <masked> gr\u00fcn", log_mask_values(text, value), "UTF-8");
+
+        string latin1 = convert_encoding(text, "ISO-8859-1");
+        foreach string v in ((value, convert_encoding(value, "ISO-8859-1"))) {
+            string masked = log_mask_values(latin1, v);
+            assertEq("ISO-8859-1", masked.encoding(), "the encoding of the text");
+            assertEq(convert_encoding("gr\u00fcn <masked> gr\u00fcn", "ISO-8859-1"), masked, "ISO-8859-1");
+        }
+        # a value that the encoding of the text does not have is not in the text
+        assertEq(latin1, log_mask_values(latin1, "\u4e00\u4e00\u4e00\u4e00\u4e00\u4e00\u4e00\u4e00"));
+        # after a character of several octets, all positions are those of the text
+        assertEq("\u4e00<masked>\u4e00", log_mask_values("\u4e00SECRET-1\u4e00", "SECRET-1"));
+    }
+
+    longTextTest() {
+        # as many values as a server can give, each of them many times in the text
+        list<string> values = map sprintf("VALUE-%02d", $1), xrange(0, 24);
+        string line = values.join(" ") + "\n";
+        string text = log_mask_values(strmul(line, 500), values);
+        assertEq(strmul(strmul("<masked> ", 23) + "<masked>\n", 500), text, "each value is replaced once");
+
+        string plain = strmul("a masked text ", 1000);
+        # values below the minimum length are ignored: single letters are also parts of ordinary words
+        string masked = "<masked>";
+        list<string> letters = map masked.substr($1, 1), xrange(0, masked.length());
+        assertEq(8, letters.size(), "each letter is a value of its own");
+        foreach string letter in (letters) {
+            assertEq(1, letter.length(), "a single letter");
+        }
+        assertEq(plain, log_mask_values(plain, letters), "single letters");
+    }
+}

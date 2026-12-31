@@ -699,6 +699,10 @@ public final class HttpClientCreatorProof {
     /** The connection manager created with the proof is that code's: the code of that Program takes the sockets of its
         connections (see @ref HttpClientIo::HttpClientConnection::getSocket() "HttpClientConnection::getSocket()")
 
+        For trusted code of which the Program is not known, as in a trusted build, this is
+        @ref HttpClientIo::HttpClientOwnerIdentity::TrustedOwnerId "HttpClientOwnerIdentity::TrustedOwnerId", which is
+        the ID of no Program.
+
         @since HttpClientIo 1.0
     */
     *int getOwnerProgramId() {

@@ -166,6 +166,7 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         addTestCase("text before ://", \schemeTest());
         addTestCase("words of the rules", \ruleWordTest());
         addTestCase("the names of PKCE and CAS", \standardNameTest());
+        addTestCase("the ID of a resumable upload", \uploadIdTest());
         addTestCase("parts of names", \partTest());
         addTestCase("cancelled threads", \cancelTest());
         addTestCase("known names", \knownTest());
@@ -510,6 +511,39 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         # the target of a login in the value of a parameter
         assertFalse(log_mask_url_query_values("/login?next=%2Fcb%3Fticket%3DZQX").find(Secret) >= 0);
         assertFalse(log_mask_url_query_values("/login?next=%2Fcb%3FpgtId%3DZQX").find(Secret) >= 0);
+    }
+
+    #! the ID of the session URI of a resumable upload
+    uploadIdTest() {
+        # each spelling alone in a target, so that no other name makes the check of the target necessary
+        foreach string name in (("upload_id", "upload-id", "Upload_Id", "UPLOAD_ID", "x[upload_id]", "upload[id]",
+            "x.upload_id")) {
+            assertTrue(log_is_sensitive_query_param(name), name);
+            assertTrue(http_is_sensitive_query_param(name), name);
+            foreach string sep in (("?", "?a=1&", "#")) {
+                assertEq("/p" + sep + name + "=<masked>&b=2", log_mask_url_query_values("/p" + sep + name
+                    + "=ZQX&b=2"), name);
+            }
+        }
+        # the name percent-encoded, in part and whole
+        foreach string name in (("upload%5Fid", "upload%5fid", "%75pload_id", "UPLOAD%5FID",
+            "%75%70%6C%6F%61%64%5F%69%64", "upload%255Fid")) {
+            string masked = log_mask_url_query_values("/p?a=1&" + name + "=ZQX&b=2");
+            assertFalse(masked.find(Secret) >= 0, name + ": " + masked);
+            assertTrue(masked.find("a=1") >= 0, name + ": " + masked);
+        }
+        # a session URI, as a target, as a URL, in the value of a parameter and in a text
+        string session = "/upload/drive/v3/files?uploadType=resumable&upload_id=ZQX";
+        assertEq("/upload/drive/v3/files?uploadType=resumable&upload_id=<masked>", log_mask_url_query_values(session));
+        assertEq("https://h.example" + "/upload/drive/v3/files?uploadType=resumable&upload_id=<masked>",
+            log_mask_url_query_values("https://h.example" + session));
+        assertFalse(log_mask_url_query_values("/p?next=" + encode_url(session, True)).find(Secret) >= 0);
+        # names that are like it; the ID of an S3 multipart upload gives no access without a signature
+        foreach string name in (("uploadType", "upload", "uploads", "uploadId", "upload_ids", "my_upload_id_type")) {
+            assertFalse(log_is_sensitive_query_param(name), name);
+            string target = "/p?a=1&" + name + "=ZQX&b=2";
+            assertEq(target, log_mask_url_query_values(target), name);
+        }
     }
 
     #! a name with parts is sensitive exactly if one of its parts, or two adjacent ones joined, are

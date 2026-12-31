@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.13";
+    version = "1.14";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -349,6 +349,11 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_14 v1.14
+    - the values of the query parameter \c upload_id are masked by default; see
+      @ref Logger::LogSensitiveQueryParamNames "LogSensitiveQueryParamNames"
+    - added @ref Logger::log_mask_values() "log_mask_values()", which masks known values in a text
 
     @section logger_v1_13 v1.13
     - @ref Logger::log_mask_value() "log_mask_value()" and the functions and classes that use it give only a masked
@@ -3395,8 +3400,8 @@ public class LoggerOwnerDelegation inherits private:internal Qore::Serializable 
         thread cancellation not deferred (it waits for locks of the object that code of a sandbox can hold): when that
         thread is cancelled or its %Program is interrupted, the error of the restore is raised in that thread, not to
         the code that revoked the delegation, which is not told, and the object then logs nothing until the host sets
-        a logger.  A REST client whose logger is removed without its lock, as the lock could not be taken (such as in a
-        thread that is being cancelled, or a lock error), can race a writer that holds the lock: a
+        a logger.  A REST client removes its logger with its lock held also in a thread that is being cancelled; only
+        after a lock error it is removed without the lock, and can race a writer that holds it: a
         @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()" call that read the borrower's
         logger before then rebuilds the client's masking logger with it.  The sandbox keeps the right when the object is
         later handed to other code without such a call; host code therefore does not take over an object that it
@@ -6172,13 +6177,16 @@ public enum LogQueryMasking : string {
     \c code_challenge is the parameter of PKCE (RFC 7636), which is the verifier itself with the method \c plain, and
     \c ticket, \c pgt and \c pgtId are those of the tickets of the CAS protocol (since Logger 1.10)
 
+    \c upload_id is the parameter of the session URI of a resumable upload, which needs no other login (since Logger
+    1.14)
+
     @since Logger 1.3, as the implementation of \c HttpSensitiveQueryParamNames of the \c HttpServerUtil module
 */
 public const LogSensitiveQueryParamNames = (
     "code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret", "password", "pwd",
     "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature", "X-Amz-Credential",
     "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt", "auth", "qorus-token", "passwd",
-    "code_challenge", "ticket", "pgt", "pgtId",
+    "code_challenge", "ticket", "pgt", "pgtId", "upload_id",
 );
 
 # the names of LogSensitiveQueryParamNames in the form in which they are compared (log_query_param_cmp_name())
@@ -6189,7 +6197,7 @@ const LogSensitiveQueryParamSet = {
     "key": True, "sig": True, "signature": True, "x_amz_signature": True, "x_amz_credential": True,
     "x_amz_security_token": True, "x_goog_signature": True, "awsaccesskeyid": True, "session": True, "jwt": True,
     "auth": True, "qorus_token": True, "passwd": True, "code_challenge": True, "ticket": True, "pgt": True,
-    "pgtid": True,
+    "pgtid": True, "upload_id": True,
 };
 
 #! returns @ref True "True" if the value of a query parameter with the given name is masked in logs
@@ -7152,7 +7160,7 @@ bool sub log_url_is_plain(string work) {
 # (LoggerUrlNames.qtest masks a target with each word of the rules)
 bool sub log_url_can_have_sensitive_text(string text) {
     return text =~ /[^ -?A-~]|key|pass|pw|token|auth|code|state|secret|sig|sess|sid|jwt|cred|headers|cookie|bearer|otp
-        |pin|dsn|hmac|assertion|verifier|sensitive|saml|mnemonic|seed|conn|ur[il]|ticket|pgt
+        |pin|dsn|hmac|assertion|verifier|sensitive|saml|mnemonic|seed|conn|ur[il]|ticket|pgt|upload
         |(?:[\[\].+\x20][^\[\].+\x20&;#=?\/]*+){32}/ix;
 }
 
@@ -7302,6 +7310,87 @@ binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all
         rv += binary(part);
     }
     return rv;
+}
+
+#! The minimum length of a value that @ref Logger::log_mask_values() "log_mask_values()" masks, in characters
+/** The length of \c "<masked>", which replaces a value: a masked text is never longer than the original text.  Shorter
+    values, such as single letters, are also parts of ordinary words, which stay readable.
+
+    @since %Logger 1.14
+*/
+public const LogMaskValueMinLength = 8;
+
+#! Replaces every occurrence of the given values in a text with \c "<masked>"
+/** For a text from outside, such as the answer of a server, which can repeat known secrets.
+
+    All values are looked for in the original text, never in a text with replacements, so the result does not depend on
+    their order.  Values that overlap or touch in the text are replaced together: also when a value is a part of
+    another one, or overlaps with itself, nothing of either stays readable.
+
+    A text from outside can be invalid in its encoding: nothing is masked then, and an exception is raised.  The caller
+    must not use the text in this case, as @ref MaskingLoggerWrapper::maskText() does, which gives \c "<masked>" when
+    a mask raises an exception.
+
+    @par Example:
+    @code{.py}
+string text = log_mask_values("no upload first-id-tail", ("first-id", "first-id-tail"));
+# text is "no upload <masked>"
+    @endcode
+
+    @param text the text to mask
+    @param values the values to mask; values shorter than @ref LogMaskValueMinLength are ignored
+
+    @return the masked text, which is never longer than \a text; if no value is found, \a text itself
+
+    @throw INVALID-ENCODING \a text or a value is not valid in its encoding, UTF-8
+    @throw ENCODING-CONVERSION-ERROR \a text or a value is not valid in its encoding, another one than UTF-8
+
+    @since %Logger 1.14
+*/
+public string sub log_mask_values(string text, *softlist<string> values) {
+    # the octets of the UTF-8 forms are compared, as an offset in a text of single octets needs no search for it
+    string octets = force_encoding(convert_encoding(text, "UTF-8"), "ISO-8859-1");
+    # the start and the end of each occurrence, in one integer, so that they are sorted by their start
+    list<int> found();
+    hash<string, bool> done;
+    foreach string value in (values) {
+        if (value.length() < LogMaskValueMinLength || done{value}) {
+            continue;
+        }
+        done{value} = True;
+        string part = force_encoding(convert_encoding(value, "UTF-8"), "ISO-8859-1");
+        string reversed = reverse(part);
+        int size = part.size();
+        int pos = octets.find(part);
+        while (pos >= 0) {
+            int first = pos;
+            int last = pos + size;
+            # occurrences that overlap or touch are one range.  Of those that start in the last one or directly after
+            # it, only the last is looked at: two turns go on by more than the size of the value, so that the work is
+            # linear in the size of the text also for a text such as "aaaa..."
+            while ((pos = octets.find(part, pos + 1)) >= 0 && pos <= last) {
+                string window = octets.substr(pos, last - pos + size);
+                pos += window.size() - size - reverse(window).find(reversed);
+                last = pos + size;
+            }
+            found += (first << 32) | last;
+        }
+    }
+    if (!found) {
+        return text;
+    }
+    string rv = force_encoding("", "ISO-8859-1");
+    # the end of the text that is in the result or replaced
+    int end = 0;
+    foreach int range in (sort(found)) {
+        int start = range >> 32;
+        if (start > end || !end) {
+            rv += octets.substr(end, start - end) + "<masked>";
+        }
+        end = max(end, range & 0xffffffff);
+    }
+    rv += octets.substr(end);
+    return convert_encoding(force_encoding(rv, "UTF-8"), text.encoding());
 }
 
 #! this function can be used to mask data in log messages

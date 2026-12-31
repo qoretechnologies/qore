@@ -49,7 +49,7 @@ module AwsS3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Amazon S3 object storage";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -616,6 +616,13 @@ module AwsS3DataProvider {
     none: <tt>conn://s3/bucket/key</tt>.
 
     @section awss3dataprovider_relnotes Release Notes
+
+    @subsection awss3dataprovider_v1_9 AwsS3DataProvider v1.9
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @subsection awss3dataprovider_v1_7 AwsS3DataProvider v1.7
     - the triggers use the poll interval and the start date of their form; before, they always used the default

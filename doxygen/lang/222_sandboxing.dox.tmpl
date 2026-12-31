@@ -1944,8 +1944,14 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     types for every caller, for example), a callback that runs as the code of another %Program or a frame that
     cannot be identified is between, and what the
     code of another module that the build calls has built (also by calling these modules again) is classified as
-    before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the tenant's code,
-    and one that trusted code shares, is not the tenant's: a type build of the tenant there opens no scope and fails
+    before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the code of a trusted
+    sandbox (one that allows uncontrolled APIs, whose code creates shared objects; see
+    @ref Qore::SandboxManager::createsSharedObjects() "SandboxManager::createsSharedObjects()"),
+    one that trusted code shares, and one that a loader creates for library code that the tenant's code called, is not
+    the tenant's (one that restricted code of a tenant loads itself at the enforcement level of tenant isolation is
+    the tenant's, unless it cannot be handed over; see
+    @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()"): a type
+    build of the tenant there opens no scope and fails
     closed (\c SANDBOX-REGISTRATION-ERROR) unless the schema is published process-wide (see
     @ref sandbox_published_objects): the types that a type build of a published schema creates for the tenant belong
     to nobody.

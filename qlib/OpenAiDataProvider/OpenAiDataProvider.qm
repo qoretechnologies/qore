@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.16";
+    version = "1.17";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -481,6 +481,13 @@ module OpenAiDataProvider {
     - @subpage openaidataprovider_relnotes "Release Notes": the changes in each version
 */
 /** @page openaidataprovider_relnotes Release Notes
+
+    @section openaidataprovider_v1_17 OpenAiDataProvider v1.17
+    - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
+      client that they were given, for all users of that client, if the
+      calling code may give it to the client; the log messages of the client now appear in that logger, and
+      the client has no logger once that of the data provider is cleared
+      (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
 
     @section openaidataprovider_v1_16 OpenAiDataProvider v1.16
     - fixed the thread that delivers the events of a streamed response (\c OpenAiResponseStreamDataProvider):

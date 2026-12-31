@@ -33,6 +33,17 @@ check, and does not store the logger that the object itself and its child object
 classes are not found in qlib (a builtin class) is not checked, nor a class of the same name as another one, whose
 base classes are joined.
 
+It also fails for each setLogger() method of a class of qlib that holds an asynchronous REST client (a member of the
+class RestClientIo or of a class whose name ends in it, or a hash or list of such clients) and does not name the member
+(qore#10242), unless ALLOWED_CLIENT_MEMBERS lists it with its reason: the client would not log with the logger of the
+object.  Not seen, so the review of the change checks it:
+- a class with such a member that has no setLogger() method of its own, also when it inherits the method of a base class
+  that gives the logger only to the clients that the base class holds (test_provider_logger_forwarding.py checks the
+  classes of the data provider modules for this);
+- a client in a member of another type (such as object);
+- a client that is created on first use without the logger that the object has by then: only the member is looked for.
+A class that is a REST client itself is not checked.
+
 A logger that is given to another object in another way (an option of a constructor, a member assigned directly) is
 not seen; such code also gives the logger with getLoggerForObject().
 
@@ -42,6 +53,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 from pathlib import Path
 import re
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
@@ -60,6 +72,14 @@ SET_OBJECT_LOGGER_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?s
 #: qualified) whose last argument is the receiver
 FORWARD_RE = re.compile(r"^(?:(?:Logger::)?LoggerWrapper::)?getLoggerForObject\s*\((?P<args>.*)\)$", re.S)
 
+#: a member of an asynchronous REST client class, or a hash or list of such clients: the declaration at the start of a
+#: line
+CLIENT_MEMBER_RE = re.compile(r"(?m)^[ \t]*(?:transient\s+)?\*?"
+    r"(?:(?:\w+::)*\w*RestClientIo|(?:hash<\s*string\s*,|(?:soft)?list<)\s*\*?(?:\w+::)*\w*RestClientIo\s*>)"
+    r"\s+(?P<name>\w+)\s*[;=]")
+#: the start of a block of member declarations: the text before its opening bracket
+MEMBER_BLOCK_RE = re.compile(r"(?:^|[\s;}])(?:public|private(?::internal|:hierarchy)?)\s*$")
+
 #: calls of setLogger() on another object that the check accepts: (file relative to qlib, the function or method that
 #: makes the call, the call without white space) -> reason
 ALLOWED = {
@@ -74,6 +94,14 @@ ALLOWED_OVERRIDES = {
         "always refuses: the logger of the masking logger of a connection manager is set only by the manager",
     ("HttpClientIo/HttpClientConnectionManager.qc", "HttpClientDeferringLogger"):
         "always refuses: the logger of the deferring logger of a connection manager is its masking logger",
+}
+
+#: members with a REST client that setLogger() does not give the logger: (file relative to qlib, class, member) ->
+#: reason
+ALLOWED_CLIENT_MEMBERS = {
+    ("GoogleDocumentAiDataProvider/GoogleDocumentAiDataProviderCommon.qc", "GoogleDocumentAiDataProviderCommon",
+            "source_rest"):
+        "kept only to keep the connection manager of the client that was given open; requests go through rest",
 }
 
 #: a class declaration: its name, and the list of its base classes
@@ -276,6 +304,31 @@ def class_bodies(code):
         yield m.group("name"), bases, m.end(), len(code) if end < 0 else end
 
 
+def check_client_members(rel, code):
+    """Returns the errors of the setLogger() methods of the classes of a file that do not name an asynchronous REST
+    client that the class holds"""
+    errors = []
+    for name, bases, start, end in class_bodies(code):
+        body = code[start:end]
+        m = next((m for m in SET_LOGGER_DEF_RE.finditer(body)
+            if body.count("{", 0, m.start()) == body.count("}", 0, m.start())), None)
+        # a client gives the logger to the copies of itself that it holds in its own way
+        if not m or name.endswith("RestClientIo"):
+            continue
+        mend = closing(body, m.end())
+        method = body[m.end():len(body) if mend < 0 else mend]
+        for c in CLIENT_MEMBER_RE.finditer(body):
+            member = c.group("name")
+            # a member is declared in a block of the class's body (``private { ... }``), not in a method
+            if (MEMBER_BLOCK_RE.search(body[:body.rfind("{", 0, c.start())])
+                    and not re.search(r"(?<![\w.])(?:self\.)?%s\b" % member, method)
+                    and (rel, name, member) not in ALLOWED_CLIENT_MEMBERS):
+                errors.append("%s:%d: %s::setLogger() does not give the logger to the REST client that the member %s "
+                    "holds (see LoggerWrapper::setLoggerAndGiveTo())" % (rel, code.count("\n", 0, start) + 1, name,
+                    member))
+    return errors
+
+
 def check_overrides(sources):
     """Returns the errors of the setLogger() methods of the classes that inherit LoggerWrapper; sources: (file relative
     to qlib, code without comments and strings)"""
@@ -334,6 +387,7 @@ def check_all():
         text = path.read_text(errors="replace")
         errors += check_text(rel, text)
         code = strip_code(text)
+        errors += check_client_members(rel, code)
         count += len(SET_OBJECT_LOGGER_RE.findall(code)) + len(GIVE_AND_SET_RE.findall(code))
         sources.append((rel, code))
     errors += check_overrides(sources)
@@ -509,6 +563,48 @@ class LoggerForwardersTest(unittest.TestCase):
         for src in good:
             self.assertEqual([], check_overrides((("X.qc", strip_code(base)), ("Y.qc", strip_code(src)))), src)
 
+    def test_client_members(self):
+        held = "    private {\n        *RestClientIo::RestClientIo rest;\n    }\n"
+        second = "    private:internal {\n        transient AbcRestClientIo iam;\n    }\n"
+        method = "    setLogger(*LoggerInterface logger) {\n        LoggerWrapper::%s;\n    }\n"
+        plain = method % "setLogger(logger)"
+        one = method % "setLoggerAndGiveTo(logger, (rest,))"
+        both = method % "setLoggerAndGiveTo(logger, (rest, iam))"
+        # a hash or list of clients, as SendCloudDataProviderBase holds
+        many = "    private {\n        %s clients;\n    }\n"
+        all_of = method % "setLoggerAndGiveTo(logger, (rest,) + clients)"
+        local = "    f() {\n        RestClientIo::RestClientIo c;\n    }\n"
+        for cls, body, count in (
+            ("P", held + plain, 1),
+            ("P", held + second + one, 1),
+            ("P", held + second + plain, 2),
+            ("P", held + one, 0),
+            ("P", held + second + both, 0),
+            ("P", held + many % "hash<string, RestClientIo::RestClientIo>" + one, 1),
+            ("P", held + many % "*hash<string, *AbcRestClientIo>" + one, 1),
+            ("P", held + many % "list<RestClientIo::RestClientIo>" + one, 1),
+            ("P", held + many % "transient *list<*RestClientIo>" + one, 1),
+            ("P", held + many % "softlist<RestClientIo>" + one, 1),
+            ("P", held + many % "hash<string, RestClientIo>" + all_of, 0),
+            # a member with an initial value
+            ("P", "    private {\n        *RestClientIo rest = NOTHING;\n    }\n" + plain, 1),
+            # not a hash of clients
+            ("P", held + many % "hash<string, string>" + one, 0),
+            # a local variable is not a member, a class without a method of its own and a client are not checked
+            ("P", local + plain, 0),
+            ("P", held, 0),
+            ("AbcRestClientIo", held + plain, 0),
+        ):
+            src = "class %s inherits LoggerWrapper {\n%s}\n" % (cls, body)
+            self.assertEqual(count, len(check_client_members("Y.qc", strip_code(src))), src)
+
+    def test_allowed_client_members_exist(self):
+        # every entry of ALLOWED_CLIENT_MEMBERS is still needed
+        for key in ALLOWED_CLIENT_MEMBERS:
+            code = strip_code((QLIB / key[0]).read_text(errors="replace"))
+            with unittest.mock.patch.dict(ALLOWED_CLIENT_MEMBERS, clear=True):
+                self.assertEqual(1, sum("member %s " % key[2] in e for e in check_client_members(key[0], code)), key)
+
     def test_strip_code(self):
         # lines are kept, and code after a string, a comment or a regular expression is kept
         src = "a = 'x\"y'; b();\n# c.setLogger(x)\nif (s =~ /\"#/i) { d(); }\ne =~ tr/a/b/; f();\n"
@@ -517,6 +613,9 @@ class LoggerForwardersTest(unittest.TestCase):
         for name in ("b()", "d()", "f()"):
             self.assertIn(name, code)
         self.assertNotIn("setLogger", code)
+        # the text "/*" in a string or a regular expression starts no comment
+        for text in ('"image/*"', "'image/*'", '"a \\" /* b"', "x =~ /a\\/*b/"):
+            self.assertIn("c.setLogger(x)", strip_code("a = %s;\nc.setLogger(x);\nb = \"*/\";\n" % text), text)
 
 
 if __name__ == "__main__":
