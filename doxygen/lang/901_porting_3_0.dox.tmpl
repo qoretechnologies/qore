@@ -253,7 +253,7 @@
 
     @par No Destructor Call After a Failed copy()
     The destructor of an object whose \c copy() failed is no longer called; its members are released.  Give back what the
-    \c copy() method itself acquired before the exception in the method (see
+    \c copy() method, or that of a base class, acquired before the exception in the method (see
     @ref copy_failure "Exceptions in copy() Methods").
 
     @par A Return in a try Statement in a Handler Replaces the Return Value
