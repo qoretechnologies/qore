@@ -731,8 +731,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         if (offset) {
                             data.send(strmul("testing abcdefghijklmnopqrstuvwxyz 0123456789\n", 200).substr(offset));
                         } else {
-                            for (int i = 0; i < 200; ++i)
-                                data.send("testing abcdefghijklmnopqrstuvwxyz 0123456789\n");
+                            # in several pieces, but few: each one costs a system call and a thread switch
+                            for (int i = 0; i < 10; ++i) {
+                                data.send(strmul("testing abcdefghijklmnopqrstuvwxyz 0123456789\n", 20));
+                            }
                         }
                     }
                 } catch (hash<ExceptionInfo> ex) {

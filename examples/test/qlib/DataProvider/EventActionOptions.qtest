@@ -177,6 +177,51 @@ public class TestEvent inherits TestEventBase {
     }
 }
 
+#! An event whose options have types that convert a text
+public class TestSoftEvent inherits TestEventBase {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "TestSoftEvent",
+            "name": "test",
+            "constructor_options": {
+                "text": <DataProviderOptionInfo>{
+                    "display_name": "text",
+                    "short_desc": "text",
+                    "type": AbstractDataProviderTypeMap."*softstring",
+                    "desc": "An option of type *softstring",
+                },
+                "seconds": <DataProviderOptionInfo>{
+                    "display_name": "seconds",
+                    "short_desc": "seconds",
+                    "type": AbstractDataProviderTypeMap."*softint",
+                    "desc": "An option of type *softint",
+                },
+                "since": <DataProviderOptionInfo>{
+                    "display_name": "since",
+                    "short_desc": "since",
+                    "type": AbstractDataProviderTypeMap."*softdate",
+                    "desc": "An option of type *softdate",
+                },
+                "flag": <DataProviderOptionInfo>{
+                    "display_name": "flag",
+                    "short_desc": "flag",
+                    "type": AbstractDataProviderTypeMap."*softbool",
+                    "desc": "An option of type *softbool",
+                },
+                "count": <DataProviderOptionInfo>{
+                    "display_name": "count",
+                    "short_desc": "count",
+                    "type": AbstractDataProviderTypeMap."*int",
+                    "desc": "An option of type *int",
+                },
+            },
+        };
+    }
+
+    constructor(*TestClient client, *hash<auto> options) : TestEventBase(client, options) {
+    }
+}
+
 #! An event that declares no options and whose constructor takes only the client
 public class TestClientOnlyEvent inherits TestEventBase {
     public {
@@ -241,6 +286,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
 
         const Event = Class::forName("TestEvent");
         const ClientOnlyEvent = Class::forName("TestClientOnlyEvent");
+        const SoftEvent = Class::forName("TestSoftEvent");
 
         #! Options that do not change which records an event returns, with the reason, by application and option
         /** The poll interval is such an option for every event.  An action in the key limits the entry to that action.
@@ -392,6 +438,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
     private typesTest() {
         # the event decides about a value that the type does not accept
         assertEq({"interval": "x"}, create({"interval": "x"}).options);
+        emptyValues();
 
         ClickFunnelsEventsDataProvider parent(
             new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
@@ -407,6 +454,28 @@ public class EventActionOptionsTest inherits QUnit::Test {
             }
             assertNothing(m.getValue(parent.getChildProviderEx(i.key)), i.key);
         }
+    }
+
+    # an empty field of a form is a value of an option with text only
+    private emptyValues() {
+        hash<auto> empty = map {$1: ""}, ("text", "seconds", "since", "flag", "count");
+        {
+            DataProviderDataContextHelper dch(empty);
+            assertEq({"text": ""}, DataProviderActionCatalog::getEventOptionValues(SoftEvent));
+            # the values of the connection are kept
+            assertEq({"text": "", "seconds": 60, "since": 2026-12-01, "flag": True},
+                DataProviderActionCatalog::getEventOptionValues(SoftEvent, NOTHING,
+                    {"text": "a", "seconds": 60, "since": 2026-12-01, "flag": True}));
+        }
+        {
+            DataProviderDataContextHelper dch(map {$1: NULL}, keys empty);
+            assertEq({"seconds": 60}, DataProviderActionCatalog::getEventOptionValues(SoftEvent, NOTHING,
+                {"seconds": 60}));
+        }
+        # values that are equal to what a soft type makes of an empty text
+        DataProviderDataContextHelper dch({"text": "0", "seconds": "0", "since": "1970-01-01", "flag": False});
+        assertEq({"text": "0", "seconds": 0, "since": 1970-01-01, "flag": False},
+            DataProviderActionCatalog::getEventOptionValues(SoftEvent));
     }
 
     private clientOnlyTest() {

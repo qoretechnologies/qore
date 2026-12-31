@@ -105,7 +105,7 @@ class ForkExitTest inherits QUnit::Test {
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
         }
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        inEachMode(test_case, sub (string mode) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s %s %s "
                 "%s", qore_bin, mode, scenario, test_case, qore_bin, mode));
             on_error printf("%s %s output:\n%s\n", test_case, mode, r.out);
@@ -116,6 +116,27 @@ class ForkExitTest inherits QUnit::Test {
             }
             assertTrue(has(out, sprintf("children=%d ended=%d", children, children)),
                 sprintf("%s %s: every child ended with its status", test_case, mode));
+        });
+    }
+
+    #! runs the check in every execution mode, also when it fails in one; the first failure is raised at the end
+    private inEachMode(string test_case, code<nothing(string)> check) {
+        *hash<ExceptionInfo> first;
+        list<string> failed();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            try {
+                check(mode);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "TEST-EXCEPTION") {
+                    rethrow;
+                }
+                push failed, mode;
+                first = first ?? ex;
+            }
+        }
+        if (first) {
+            printf("%s failed in: %s\n", test_case, failed.join(", "));
+            throw first.err, first.desc, first.arg;
         }
     }
 
@@ -202,7 +223,7 @@ class ForkExitTest inherits QUnit::Test {
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
         }
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        inEachMode(test_case, sub (string mode) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s %s %s "
                 "%s", qore_bin, mode, scenario, test_case, qore_bin, mode));
             on_error printf("%s %s output:\n%s\n", test_case, mode, r.out);
@@ -216,6 +237,6 @@ class ForkExitTest inherits QUnit::Test {
             # the exit-time code of the parent runs
             assertTrue(has(out, "forkexita-parent"), sprintf("%s %s: the parent's atexit() handler", test_case, mode));
             assertTrue(has(out, "forkexitb-parent"), sprintf("%s %s: the parent's static destructor", test_case, mode));
-        }
+        });
     }
 }

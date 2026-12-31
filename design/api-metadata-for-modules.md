@@ -480,6 +480,11 @@ have descriptions and declarations of their own or not.
 `source_line` is zero-based for functions and methods. `SymbolMerger` sets it on a method from reflection only when the
 method has one variant in the source.
 
+`DocumentationChecker` (the check of `qdx --check`) uses the same functions to find public declarations without comments
+and incomplete comments. It walks the declarations of the syntax tree and not the extracted metadata, which has neither
+the `public` flags nor the positions of all declarations, nor the `@param` names that are not in the signature. `qdx`
+loads QoreApiMetadata only for the check, so that documentation builds do not depend on the modules that it requires.
+
 ### QLS Discovery
 
 `QppDocIndex::buildFromDirectory()` recursively scans the metadata directory and
@@ -576,6 +581,7 @@ set(QORE_QM_METADATA_DEPENDS qore astparser)
 | `qlib/QoreApiMetadata/QppDocIndex.qc` | Recursive directory scanning for metadata files |
 | `qlib/QoreApiMetadata/MetadataStore.qc` | `fromSourceFile()` used by extraction script |
 | `qlib/QoreApiMetadata/AstMetadataExtractor.qc` | QM/QC source metadata extraction from astparser/tree-sitter output |
+| `qlib/QoreApiMetadata/DocumentationChecker.qc` | Check for missing documentation comments (`qdx --check`) |
 | `qlib/QoreApiMetadata/ReflectionMetadataExtractor.qc` | Runtime reflection metadata extraction |
 | `qlib/QoreApiMetadata/SymbolMerger.qc` | Merges reflection, AST, and qpp metadata while preserving structural fields |
 | `lib/qpp.cpp` | qpp `.meta.json` emission for builtin and binary module APIs |
