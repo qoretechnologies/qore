@@ -1836,6 +1836,35 @@ int RObject::tryFastDeref(bool real) {
     return rv;
 }
 
+bool RObject::tryDerefNotLast() {
+    // the same decisions as those of tryFastDeref() for a reference that is no real reference; see there
+    if (rset.load(std::memory_order_acquire)) {
+        return false;
+    }
+    RObjectHazardSlot* slot = t_hazard_slot;
+    if (!slot) {
+        return false;
+    }
+    if ((deferred_scan.load(std::memory_order_acquire) || private_scan_tries.load(std::memory_order_seq_cst))
+            && !rrefs.load(std::memory_order_acquire)) {
+        return false;
+    }
+    hazard_publish(slot, this);
+    if (rset.load(std::memory_order_acquire) || collect_pending.load(std::memory_order_relaxed)) {
+        hazard_clear(slot);
+        return false;
+    }
+    int r = references.load(std::memory_order_relaxed);
+    do {
+        if (r <= 1) {
+            hazard_clear(slot);
+            return false;
+        }
+    } while (!references.compare_exchange_weak(r, r - 1, std::memory_order_acq_rel, std::memory_order_relaxed));
+    hazard_clear(slot);
+    return true;
+}
+
 // The objects this thread is currently dereferencing, innermost first.
 //
 // RObject::derefDone() waits for in-progress dereferences to finish before deleting, so that a

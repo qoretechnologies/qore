@@ -471,6 +471,15 @@ public:
     */
     DLLLOCAL int tryFastDeref(bool real);
 
+    //! Releases a reference that is no real reference only if the release decides nothing
+    /** As tryFastDeref(), but the last reference is not released either, for a thread that must not run the object's
+        destructor (see AsyncIoControllerPriv::releaseObject()).
+
+        @return true if the reference was released, in which case the caller must not touch the object again; false if
+        nothing was released, as the release can delete the object: the caller still holds the reference
+    */
+    DLLLOCAL bool tryDerefNotLast();
+
 #ifdef DEBUG
     //! Test hook run by tryFastDeref() between releasing a real reference and releasing the reference itself
     typedef void (*dbg_after_fast_real_release_t)(RObject* o);

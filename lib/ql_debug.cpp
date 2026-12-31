@@ -10650,6 +10650,39 @@ public:
         return 0;
     }
 
+    //! Makes a running I/O thread stop and waits until it is held on its way
+    /** @param after_cancel true: held after it canceled the operations that it had; false: while it still accepts
+        commands, which its last drain finds
+
+        @return 0 if the thread is held, -1 if the controller has no running I/O thread with the index
+    */
+    static int quitHeldIoThread(AsyncIoControllerPriv& ctrl, int index, bool after_cancel) {
+        AutoLocker al(ctrl.m);
+        if (index < 0 || index >= static_cast<int>(ctrl.io_threads.size()) || !ctrl.io_threads[index]->tid) {
+            return -1;
+        }
+        AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[index];
+        (after_cancel ? t.dbg_hold_after_cancel : t.dbg_hold_before_close) = true;
+        AsyncIoControllerPriv::Command cmd;
+        cmd.cmd = AsyncIoControllerPriv::IoCommand::Quit;
+        t.cmdq.push(std::move(cmd));
+        t.notifier->notify();
+        while (!(after_cancel ? t.dbg_held_after_cancel : t.dbg_held_before_close)) {
+            t.dbg_cond.wait(ctrl.m);
+        }
+        return 0;
+    }
+
+    //! Ends the hold of quitHeldIoThread()
+    static void releaseHeldIoThreads(AsyncIoControllerPriv& ctrl) {
+        AutoLocker al(ctrl.m);
+        for (auto& tp : ctrl.io_threads) {
+            tp->dbg_hold_after_cancel = false;
+            tp->dbg_hold_before_close = false;
+            tp->dbg_cond.broadcast();
+        }
+    }
+
     //! Returns the index of the I/O thread that the operations on the pollable object are routed to
     static int routeThread(AsyncIoControllerPriv& ctrl, const AbstractPollableIoObjectBase* sock) {
         return ctrl.getThreadIndex(AsyncIoControllerPriv::getRouteKey(sock));
@@ -37314,6 +37347,50 @@ static QoreValue f_dbg_async_io_quit_io_thread(const QoreListNode* params, Runti
             index);
     }
     return QoreValue();
+}
+
+//! Debug-only: makes one I/O thread of the global async I/O controller stop and returns when it is held on its way
+/** With @a after_cancel true, the thread is held after it canceled the operations that it had, with @a after_cancel
+    false while it still accepts commands, which its last drain finds.  A test must end the hold with
+    dbg_async_io_release_quit_io_threads(), also when it fails.  DEBUG builds only.
+*/
+static QoreValue f_dbg_async_io_quit_io_thread_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int index = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(
+        static_cast<AsyncIoControllerPriv*>(ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (*xsink || !ctrl) {
+        return QoreValue();
+    }
+    if (AsyncIoCloseTest::quitHeldIoThread(**ctrl, index, get_param_value(params, 1).getAsBool())) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the async I/O controller has no running I/O thread %d",
+            index);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: ends the hold of dbg_async_io_quit_io_thread_held()
+static QoreValue f_dbg_async_io_release_quit_io_threads(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(
+        static_cast<AsyncIoControllerPriv*>(ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (!*xsink && ctrl) {
+        AsyncIoCloseTest::releaseHeldIoThreads(**ctrl);
+    }
+    return QoreValue();
+}
+
+//! Debug-only: returns True if the calling thread is an I/O thread of an async I/O controller
+static QoreValue f_dbg_on_async_io_thread(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_on_async_io_thread();
 }
 
 //! Debug-only: waits until a waitForProcessing() call of the global async I/O controller waits, then queues a Quit
@@ -70431,6 +70508,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_async_io_quit_io_thread", f_dbg_async_io_quit_io_thread,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
+    qns.addBuiltinVariant("dbg_async_io_quit_io_thread_held", f_dbg_async_io_quit_io_thread_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "index",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "after_cancel");
+    qns.addBuiltinVariant("dbg_async_io_release_quit_io_threads", f_dbg_async_io_release_quit_io_threads,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_on_async_io_thread", f_dbg_on_async_io_thread,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_quit_held_after_processing_wait",
         f_dbg_async_io_quit_held_after_processing_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");

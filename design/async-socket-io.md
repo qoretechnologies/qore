@@ -56,7 +56,14 @@ whose callbacks in turn issue controller commands) can never be satisfied on the
 every other controller user, including shutdown.  The I/O thread therefore never drops such references itself:
 `PollInfo::cleanup()`, abandoned submissions, results that are dropped in `deliverResult()`, owner-barrier discards
 in `QoreCallDispatchLane::enqueue()` and timer user data go through `AsyncIoControllerPriv::releaseOffIoThread()`,
-which hands them to a callback worker as a `DT_RELEASE` item.  A release item is not owner-tracked, so no owner
+which hands them to a callback worker as a `DT_RELEASE` item.  So do the registration of an object in the event loop
+(also when the thread ends: these references go before those of the operations), the poll info and the exception of a
+step whose operation is gone, a timer callback that was replaced while the thread called it, and the private data of
+an object that was deleted meanwhile (`releaseObject()`, `releaseStepResult()`, `releasePollable()`,
+`releasePollOperation()`).  To save the worker, `releaseObject()` and the last two release a reference at once if it
+is not the last one; for an object only `RObject::tryDerefNotLast()` can tell, as an object in a cycle can be
+destroyed by the release of any reference.  Without memory for the hand-over a reference is left unreleased.  A
+release item is not owner-tracked, so no owner
 barrier waits for or discards it; it is released on the calling thread only when the dispatcher is stopping (after
 the I/O threads have exited) or the objects' program is shutting down.  Builtin objects whose destruction is pure
 C++ (e.g. `Promise`, `EventNotifier`) may still be released on the I/O thread.

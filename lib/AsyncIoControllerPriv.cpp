@@ -1332,6 +1332,13 @@ QoreProgram* AsyncIoDeferredRelease::getProgram() const {
     if (op_ex) {
         return op_ex->getProgram();
     }
+    // the poll info of a step whose operation is gone: the Program of the object that it waits for
+    if (poll_info) {
+        QoreValue v = poll_info->getKeyValue("socket");
+        if (v.getType() == NT_OBJECT) {
+            return v.get<const QoreObject>()->getProgram();
+        }
+    }
     return nullptr;
 }
 
@@ -1769,6 +1776,7 @@ struct AsyncIoDebugHeldStepResults {
         std::string state;
         bool module_cleanup_delegate;
         AsyncIoExceptionRef op_ex;
+        AsyncIoSandboxContext ctx;
     };
     std::vector<Held> held;
 
@@ -1814,7 +1822,7 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldStepResults(ExceptionSink* xsink) {
         // a failure to queue it or to release the controller ends the process
         [&]() noexcept {
             h.ctrl->enqueueContinuePollResultIntern(h.key, h.op_id, h.thread_idx, h.new_poll_info, h.ex_hash,
-                h.end, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate, std::move(h.op_ex));
+                h.end, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate, std::move(h.op_ex), h.ctx);
             h.new_poll_info = nullptr;
             h.ex_hash = nullptr;
             AsyncIoControllerPriv* ctrl = h.ctrl;
@@ -2056,7 +2064,7 @@ void qore_dbg_release_held_module_cleanup_work(const char* by, bool end_hold) {
 
 bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-        const AsyncIoExceptionRef& op_ex) {
+        const AsyncIoExceptionRef& op_ex, const AsyncIoSandboxContext& ctx) {
     AsyncIoDebugHeldStepResults& hstate = AsyncIoDebugHeldStepResults::get();
     if (!hstate.hold.load(std::memory_order_acquire)) {
         return false;
@@ -2070,7 +2078,7 @@ bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t o
     // a result that cannot be held is sent as usual
     try {
         hstate.held.push_back({this, key, op_id, thread_idx, new_poll_info, ex_hash, end, state != nullptr,
-            state ? *state : std::string(), delegate, op_ex});
+            state ? *state : std::string(), delegate, op_ex, ctx});
     } catch (std::bad_alloc&) {
         return false;
     }
@@ -2646,6 +2654,105 @@ void AsyncIoControllerPriv::releaseOffIoThread(AsyncIoDeferredRelease& refs, Exc
     releaseOffIoThread(refs, xsink);
 }
 
+void AsyncIoControllerPriv::releaseObject(QoreObject* obj, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink) {
+    if (!obj) {
+        return;
+    }
+    if (on_async_io_thread && qore_object_private::get(*obj)->tryDerefNotLast()) {
+        return;
+    }
+    AsyncIoDeferredRelease refs;
+    refs.sock_obj = obj;
+    refs.setModuleCleanup(ctx);
+    refs.caller_restrictions = async_io_caller_restrictions(ctx);
+    refs.lent_to_restrictions = async_io_lent_to_restrictions(ctx);
+    try {
+        releaseOffIoThread(refs, xsink);
+    } catch (const std::bad_alloc&) {
+        // it cannot be handed to another thread, and must not be released on the I/O thread: it is left unreleased
+    }
+}
+
+namespace {
+//! Gives access to the reference count of private data
+struct AsyncIoRefCount : public QoreReferenceCounter {
+    //! Releases a reference if it is not the last one; returns true if it was released
+    static bool derefNotLast(QoreReferenceCounter& o) {
+        std::atomic_int& refs = o.*(&AsyncIoRefCount::references);
+        int r = refs.load(std::memory_order_relaxed);
+        while (r > 1) {
+            if (refs.compare_exchange_weak(r, r - 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+}
+
+void AsyncIoControllerPriv::releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink) {
+    if (!on_async_io_thread) {
+        sock->deref(xsink);
+        return;
+    }
+    if (AsyncIoRefCount::derefNotLast(*sock)) {
+        return;
+    }
+    AsyncIoDeferredRelease refs;
+    refs.sock = sock;
+    releasePrivateData(refs, xsink);
+}
+
+void AsyncIoControllerPriv::releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink) {
+    if (!on_async_io_thread) {
+        spop->deref(xsink);
+        return;
+    }
+    if (AsyncIoRefCount::derefNotLast(*spop)) {
+        return;
+    }
+    AsyncIoDeferredRelease refs;
+    refs.spop_base = spop;
+    releasePrivateData(refs, xsink);
+}
+
+void AsyncIoControllerPriv::releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink) {
+    // the controller lives as long as its thread runs
+    AsyncIoControllerPriv* ctrl = const_cast<AsyncIoControllerPriv*>(current_io_controller);
+    assert(ctrl);
+    try {
+        ctrl->releaseOffIoThread(refs, xsink);
+    } catch (const std::bad_alloc&) {
+        // as in releaseObject()
+    }
+}
+
+void AsyncIoControllerPriv::releaseStepResult(QoreHashNode*& poll_info, QoreHashNode*& ex_hash,
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink, bool module_cleanup_delegate) {
+    if (!poll_info && !ex_hash) {
+        return;
+    }
+    AsyncIoDeferredRelease refs;
+    refs.poll_info = poll_info;
+    refs.other = ex_hash;
+    poll_info = nullptr;
+    ex_hash = nullptr;
+    refs.module_cleanup_delegate = module_cleanup_delegate || async_io_module_cleanup_delegate(ctx);
+    refs.module_cleanup_canceled = async_io_module_cleanup_canceled(ctx);
+    refs.caller_restrictions = async_io_caller_restrictions(ctx);
+    refs.lent_to_restrictions = async_io_lent_to_restrictions(ctx);
+    try {
+        releaseOffIoThread(refs, xsink);
+    } catch (const std::bad_alloc&) {
+        // as in releaseObject()
+    }
+}
+
+AsyncIoSandboxContext AsyncIoControllerPriv::getOperationContext(IoThreadContext& t, uint64_t op_id) {
+    const OpCache::node_t* node = t.cache.findId(op_id);
+    return node ? node->second.sandbox_ctx : AsyncIoSandboxContext();
+}
+
 void AsyncIoControllerPriv::releaseOpPollInfo(PollInfo& pinfo, ExceptionSink* xsink) {
     if (!pinfo.poll_info) {
         return;
@@ -2737,7 +2844,7 @@ void AsyncIoControllerPriv::snapshotSocketWaitGeneration(PollInfo& pinfo, QoreHa
         }
     }
 
-    sock->deref(&xsink);
+    releasePollable(sock, &xsink);
     if (xsink) {
         xsink.clear();
     }
@@ -2807,12 +2914,13 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
         // builtin class has freed its private data, is gone as a deleted object is, and no event comes for it
         // (qore#8116); isCurrent() is true for a live object, so a healthy operation makes no lookup for this
         if (!obj->isCurrent()) {
-            AbstractPrivateData* pd = obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE);
+            AbstractPollableIoObjectBase* pd = static_cast<AbstractPollableIoObjectBase*>(
+                obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
             if (!pd) {
                 pinfo.socket_wait_generation_valid = false;
                 return makeSocketObjectDeletedException(xsink);
             }
-            pd->deref(&local_xsink);
+            releasePollable(pd, &local_xsink);
             if (local_xsink) {
                 local_xsink.clear();
             }
@@ -2822,7 +2930,7 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
     }
 
     if (!pinfo.socket_wait_generation_valid) {
-        sock->deref(&local_xsink);
+        releasePollable(sock, &local_xsink);
         if (local_xsink) {
             local_xsink.clear();
         }
@@ -2837,7 +2945,7 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
             || sp->sock != pinfo.socket_wait_fd;
     }
 
-    sock->deref(&local_xsink);
+    releasePollable(sock, &local_xsink);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -2889,7 +2997,7 @@ bool AsyncIoControllerPriv::hasSocketWaitGenerationChanged(PollInfo& pinfo, Qore
             || sp->sock != pinfo.socket_wait_fd;
     }
 
-    sock->deref(&local_xsink);
+    releasePollable(sock, &local_xsink);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -2946,7 +3054,7 @@ bool AsyncIoControllerPriv::refreshSocketWaitGeneration(PollInfo& pinfo, QoreHas
         }
     }
 
-    sock->deref(&local_xsink);
+    releasePollable(sock, &local_xsink);
     if (local_xsink) {
         local_xsink.clear();
     }
@@ -3097,14 +3205,9 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
             break;
         }
         case IoCommand::ContinuePollResult: {
-            if (cmd.continue_poll_result) {
-                cmd.continue_poll_result->deref(xsink);
-                cmd.continue_poll_result = nullptr;
-            }
-            if (cmd.continue_poll_ex) {
-                cmd.continue_poll_ex->deref(xsink);
-                cmd.continue_poll_ex = nullptr;
-            }
+            // the operation is gone or goes with this thread: these can be the last references to objects of the step
+            releaseStepResult(cmd.continue_poll_result, cmd.continue_poll_ex, cmd.continue_poll_ctx, xsink,
+                cmd.module_cleanup_delegate);
             // its values can have destructors (see AsyncIoHeldException; qore#9181); with the submitter's context kept
             // with it and the command's module cleanup delegation
             releaseHeldException(cmd.continue_poll_op_ex, AsyncIoSandboxContext(), xsink, cmd.module_cleanup_delegate);
@@ -3133,7 +3236,7 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
             // the socket is closed before its waiter is signaled, as when the command is processed
             if (cmd.close_sock) {
                 cmd.close_sock->closeIo(xsink);
-                cmd.close_sock->deref(xsink);
+                releasePollable(cmd.close_sock, xsink);
                 cmd.close_sock = nullptr;
             }
             AutoLocker al(m);
@@ -5899,7 +6002,7 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                     async_item.controller->enqueueContinuePollResult(
                         async_item.key, async_item.op_id, async_item.thread_idx, new_poll_info, ex_hash,
                         completed ? AsyncIoStepEnd::Completed : AsyncIoStepEnd::Pending, has_state ? &state : nullptr,
-                        std::move(op_ex));
+                        std::move(op_ex), async_item.sandbox_ctx);
 #ifdef DEBUG
                     if (dbg_pause) {
                         AsyncIoControllerPriv::dbgWaitAfterDelivery(AsyncIoControllerPriv::DBG_PAUSE_STEP_RESULT);
@@ -7931,7 +8034,7 @@ void AsyncIoControllerPriv::completePendingSocketCancel(IoThreadContext& t,
     for (auto& pc : closes) {
         pc.sock->closeIo(xsink);
         wakeSocketAfterClose(pc.sock_hash, pc.sock);
-        pc.sock->deref(xsink);
+        releasePollable(pc.sock, xsink);
     }
 
     AutoLocker al(m);
@@ -11888,6 +11991,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             //! the exception for the code of the operation's object, which its onComplete() converts where it runs;
             //! ex_hash is the exception for the submitter's receivers (qore#9181)
             AsyncIoExceptionRef op_ex;
+            //! the context of the operation's submitter, for the release of the result of an operation that is gone
+            AsyncIoSandboxContext sandbox_ctx;
         };
         std::vector<PollResult> poll_results;
 
@@ -11933,6 +12038,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             PollResult result;
             result.op_id = op.op_id;
             result.spop_obj = op.spop_obj;
+            result.sandbox_ctx = node->second.sandbox_ctx;
             result.new_poll_info = nullptr;
             result.ex_hash = nullptr;
             result.timed_out = op.timed_out;
@@ -12198,14 +12304,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 if (!node || node->second.spop_obj != result.spop_obj) {
                     // Operation was canceled (or replaced by another poll operation) during Phase 2; the result
                     // must not keep what is freed here
-                    if (result.new_poll_info) {
-                        result.new_poll_info->deref(xsink);
-                        result.new_poll_info = nullptr;
-                    }
-                    if (result.ex_hash) {
-                        result.ex_hash->deref(xsink);
-                        result.ex_hash = nullptr;
-                    }
+                    releaseStepResult(result.new_poll_info, result.ex_hash, result.sandbox_ctx, xsink);
                     // its values can have destructors (see AsyncIoHeldException; qore#9181)
                     releaseHeldException(result.op_ex, AsyncIoSandboxContext(), xsink);
                     continue;
@@ -12290,10 +12389,14 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     QoreHashNode* result_hash = deliver_result
                         ? buildResultHash(pinfo, false, result.ex_hash, xsink)
                         : nullptr;
-                    // Deref our copy of ex_hash — buildResultHash already refSelf'd it when used
-                    if (result.ex_hash) {
+                    // Deref our copy of ex_hash — buildResultHash already refSelf'd it when used; the last reference
+                    // can hold objects with destructors
+                    if (result.ex_hash && result_hash && !result.ex_hash->is_unique()) {
                         result.ex_hash->deref(xsink);
                         result.ex_hash = nullptr;
+                    } else if (result.ex_hash) {
+                        QoreHashNode* no_poll_info = nullptr;
+                        releaseStepResult(no_poll_info, result.ex_hash, pinfo.sandbox_ctx, xsink);
                     }
 
                     // the exception for onComplete(), which converts it for the code of the operation's object
@@ -12442,7 +12545,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                     needs_full_update = true;
                                     force_fd_reregister = true;
                                 }
-                                spop->deref(xsink);
+                                releasePollOperation(spop, xsink);
                             }
                         }
 
@@ -12489,7 +12592,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                         if (h2s && !h2s->hasIoUring()) {
                                             h2s->setIoUring(t.loop->getIoUring());
                                         }
-                                        so->deref(&uring_xsink);
+                                        releasePollable(so, &uring_xsink);
                                     }
                                     if (uring_xsink) {
                                         uring_xsink.clear();
@@ -12570,7 +12673,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                     pinfo.spop_obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink));
                                 if (spop) {
                                     renew = spop->renewsTimeout();
-                                    spop->deref(xsink);
+                                    releasePollOperation(spop, xsink);
                                 }
                             }
                             if (renew) {
@@ -12974,7 +13077,24 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #endif
         }
         if (cb_snapshot) {
-            cb_snapshot->deref(xsink);
+            {
+                AutoLocker al(m);
+                // not the last reference while the controller has it
+                if (cb_snapshot == timer_callback) {
+                    cb_snapshot->deref(xsink);
+                    cb_snapshot = nullptr;
+                }
+            }
+            // the callback was replaced meanwhile: the last reference releases the values that the closure captured
+            if (cb_snapshot) {
+                AsyncIoDeferredRelease refs;
+                refs.udata = cb_snapshot;
+                try {
+                    releaseOffIoThread(refs, xsink);
+                } catch (const std::bad_alloc&) {
+                    // as in releaseObject()
+                }
+            }
         }
 
 #if defined(__linux__) && defined(HAVE_IO_URING)
@@ -12994,6 +13114,21 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #ifdef DEBUG
     // a test sends a command that this thread finds in its last drain
     dbgTakeCancelPause(DBG_CANCEL_BEFORE_EXIT_DRAIN);
+#endif
+
+#ifdef DEBUG
+    {
+        // test hook: holds the stopping thread while it still accepts commands, which its last drain finds
+        AutoLocker al(m);
+        if (t.dbg_hold_before_close) {
+            t.dbg_held_before_close = true;
+            t.dbg_cond.broadcast();
+            while (t.dbg_hold_before_close) {
+                t.dbg_cond.wait(m);
+            }
+            t.dbg_held_before_close = false;
+        }
+    }
 #endif
 
     // Stop accepting new commands before draining
@@ -13411,6 +13546,20 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     for (size_t i = t.quit_batch_start; i < t.quit_batch.size(); ++i) {
         attach_program_cancel(t.quit_batch[i], true);
     }
+    // before the operations give up their references, so that these are normally not the last ones
+    if (!exit_registered_sockets.empty()) {
+        // the contexts of the operations by ID
+        std::unordered_map<uint64_t, AsyncIoSandboxContext> contexts;
+        for (const auto& pinfo : exit_cancel_pinfos) {
+            if (pinfo.sandbox_ctx) {
+                contexts.emplace(pinfo.op_id, pinfo.sandbox_ctx);
+            }
+        }
+        for (auto& [op_id, sock_obj] : exit_registered_sockets) {
+            auto it = contexts.find(op_id);
+            releaseObject(sock_obj, it != contexts.end() ? it->second : AsyncIoSandboxContext(), xsink);
+        }
+    }
     for (auto& pinfo : exit_cancel_pinfos) {
         // a caller of cancelByProgram() that waits for the operation cancels it itself (qore#6703)
         if (handBackDeferredCancel(pinfo, exit_abort_cancel_hash.find(pinfo.op_id) != exit_abort_cancel_hash.end(),
@@ -13420,13 +13569,22 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         doCancelIntern(pinfo, xsink);
         pinfo.cleanup(xsink);
     }
+#ifdef DEBUG
+    {
+        // test hook: the references that the operations and their registrations had are released or handed over now
+        AutoLocker al(m);
+        if (t.dbg_hold_after_cancel) {
+            t.dbg_held_after_cancel = true;
+            t.dbg_cond.broadcast();
+            while (t.dbg_hold_after_cancel) {
+                t.dbg_cond.wait(m);
+            }
+            t.dbg_held_after_cancel = false;
+        }
+    }
+#endif
     for (auto& cmd : abandoned_cmds) {
         cleanupAbandonedCommand(cmd, xsink);
-    }
-    for (auto& [op_id, sock_obj] : exit_registered_sockets) {
-        if (sock_obj) {
-            sock_obj->deref(xsink);
-        }
     }
     for (size_t i = t.quit_batch_start; i < t.quit_batch.size(); ++i) {
         if (t.quit_batch[i].cmd == IoCommand::CancelTimer) {
@@ -13442,7 +13600,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     // the closes come first: the completions are what a waiter for the closed sockets wakes on
     for (auto& pc : exit_closes) {
         pc.sock->closeIo(xsink);
-        pc.sock->deref(xsink);
+        releasePollable(pc.sock, xsink);
     }
     // completeOne() needs m: its waiter reads the completion state under m, so a signal without m can be missed
     if (!exit_completions.empty()) {
@@ -13962,7 +14120,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         if (close_sock) {
                             close_sock->closeIo(xsink);
                             wakeSocketAfterClose(cmd.sock_hash, close_sock);
-                            close_sock->deref(xsink);
+                            releasePollable(close_sock, xsink);
                         }
                         AutoLocker al(m);
                         completion->completeOne();
@@ -13979,7 +14137,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     if (cmd.close_sock) {
                         cmd.close_sock->closeIo(xsink);
                         wakeSocketAfterClose(cmd.sock_hash, cmd.close_sock);
-                        cmd.close_sock->deref(xsink);
+                        releasePollable(cmd.close_sock, xsink);
                         cmd.close_sock = nullptr;
                     }
                     if (cmd.completion) {
@@ -14597,12 +14755,8 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         OpCache::node_t* it = t.cache.findId(cmd.continue_poll_op_id);
                         if (!it) {
                             // Operation was canceled (or replaced) while continuePoll was in flight
-                            if (cmd.continue_poll_result) {
-                                cmd.continue_poll_result->deref(xsink);
-                            }
-                            if (cmd.continue_poll_ex) {
-                                cmd.continue_poll_ex->deref(xsink);
-                            }
+                            releaseStepResult(cmd.continue_poll_result, cmd.continue_poll_ex, cmd.continue_poll_ctx,
+                                xsink, cmd.module_cleanup_delegate);
                             // If Cancel / CancelOwner deferred the abort while
                             // this continuePoll was in flight, the worker has
                             // now returned — run the deferred abort here so
@@ -14685,8 +14839,14 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             QoreHashNode* result_hash = deliver_result
                                 ? buildResultHash(pinfo, canceled, cmd.continue_poll_ex, xsink)
                                 : nullptr;
-                            if (cmd.continue_poll_ex) {
+                            // as in Phase 3
+                            if (cmd.continue_poll_ex && result_hash && !cmd.continue_poll_ex->is_unique()) {
                                 cmd.continue_poll_ex->deref(xsink);
+                                cmd.continue_poll_ex = nullptr;
+                            } else if (cmd.continue_poll_ex) {
+                                QoreHashNode* no_poll_info = nullptr;
+                                releaseStepResult(no_poll_info, cmd.continue_poll_ex, pinfo.sandbox_ctx, xsink,
+                                    cmd.module_cleanup_delegate);
                             }
 
                             if (deliver_result) {
@@ -14814,7 +14974,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                                 pinfo.cached_fd_gen = gen;
                                                 force_fd_reregister = true;
                                             }
-                                            spop->deref(xsink);
+                                            releasePollOperation(spop, xsink);
                                         }
                                     }
                                     pinfo.cached_sock_hash = sock_hash;
@@ -16018,7 +16178,7 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
         return WaitRegistration::Registered;
     }
     int fd = s->getPollableDescriptor();
-    s->deref(xsink);
+    releasePollable(s, xsink);
     if (fd >= 0) {
         // the hold of the descriptor failed: the object was closed or its descriptor replaced after it was read, and
         // its operations run again (see addSocketFd())
@@ -16156,7 +16316,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
             if (curr_fd >= 0 && union_events) {
                 t.loop->rearmAlwaysReady(curr_fd);
             }
-            s->deref(xsink);
+            releasePollable(s, xsink);
         }
         if (!fd_changed) {
             applyEventUnion(t, socket, sock_hash, xsink);
@@ -16195,7 +16355,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                         if (pfd >= 0) {
                             releaseFdIfOwner(t, pfd, prev_sock_hash, xsink);
                         }
-                        ps->deref(xsink);
+                        releasePollable(ps, xsink);
                     }
                 }
                 t.registered_events.erase(prev_sock_hash);
@@ -16208,7 +16368,8 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
             }
         }
 
-        prev_sock->deref(xsink);
+        // the operation has given up the poll info that it waited with: this can be the last reference
+        releaseObject(prev_sock, getOperationContext(t, op_id), xsink);
     }
 
     // Add key to new socket's reverse index
@@ -16234,7 +16395,7 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                 // the descriptor is held open while it is registered; see addSocketFd()
                 addSocketFd(t, s, socket, sock_hash, fd, union_events, xsink);
             }
-            s->deref(xsink);
+            releasePollable(s, xsink);
         } else {
             ASYNC_IO_TRACE("updateEventLoop NEW op=%llu sock='%s' NO_FD (not pollable)\n",
                 (unsigned long long)op_id, sock_hash.c_str());
@@ -16313,7 +16474,7 @@ void AsyncIoControllerPriv::unregisterFromEventLoop(IoThreadContext& t, uint64_t
         }
     }
 
-    prev_sock->deref(xsink);
+    releaseObject(prev_sock, getOperationContext(t, op_id), xsink);
 }
 
 int AsyncIoControllerPriv::computeEventUnion(const IoThreadContext& t,
@@ -16377,7 +16538,7 @@ void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* sock
                         t.wake_socket_hashes.insert(sock_hash);
                     }
                 }
-                s->deref(xsink);
+                releasePollable(s, xsink);
             }
         }
         t.registered_events[sock_hash] = union_events;
@@ -16454,7 +16615,7 @@ static int qore_extra_poll_entry_fd(const QoreHashNode* h, AbstractPollableIoObj
         if (pollable_out && fd >= 0) {
             *pollable_out = s;
         } else {
-            s->deref(xsink);
+            AsyncIoControllerPriv::releasePollable(s, xsink);
         }
         return fd >= 0 ? fd : QEPE_CLOSED;
     }
@@ -16640,7 +16801,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
         ExceptionSink* xsink;
         ~PollablesHelper() {
             for (auto& [fd, s] : m) {
-                s->deref(xsink);
+                releasePollable(s, xsink);
             }
         }
     } pollables_helper{new_fd_pollables, xsink};
@@ -16675,7 +16836,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
                 if (pit == new_fd_pollables.end()) {
                     new_fd_pollables[fd] = pollable;
                 } else {
-                    pollable->deref(xsink);
+                    releasePollable(pollable, xsink);
                 }
             }
             int ev = (int)h->getKeyValue("events").getAsBigInt();
@@ -16788,7 +16949,7 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
             socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
         if (s) {
             t.wake_socket_hashes.insert(getSocketHash(s));
-            s->deref(xsink);
+            releasePollable(s, xsink);
         }
     }
 }
@@ -16854,7 +17015,8 @@ void AsyncIoControllerPriv::removeOrphanRegistration(IoThreadContext& t, int fd,
                         QoreObject* sock_obj = rit->second;
                         t.registered_sockets.erase(rit);
                         clearSocketRouteIfOwner(sock_hash, sock_obj, t.thread_idx);
-                        sock_obj->deref(&xsink);
+                        // no operation of the cache uses the object: this can be the last reference
+                        releaseObject(sock_obj, getOperationContext(t, op_id), &xsink);
                     }
                 }
                 t.sock_hash_to_ops.erase(sit);
@@ -17163,14 +17325,14 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
         if (has_pending_data) {
             *has_pending_data = s->hasPendingData();
         }
-        s->deref(xsink);
+        releasePollable(s, xsink);
     } else if (!is_pollable_object_gone(obj)) {
         // a live object that is not pollable: the operation's error, which is raised
         s = static_cast<AbstractPollableIoObjectBase*>(
             obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
         if (s) {
             sock_hash = getSocketHash(s);
-            s->deref(xsink);
+            releasePollable(s, xsink);
         }
     }
 
@@ -17179,20 +17341,20 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
 
 void AsyncIoControllerPriv::enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-        AsyncIoExceptionRef op_ex) {
+        AsyncIoExceptionRef op_ex, const AsyncIoSandboxContext& ctx) {
 #ifdef DEBUG
     // a test can hold the result and send it later (see dbgHoldStepResults())
-    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, end, state, op_ex)) {
+    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, end, state, op_ex, ctx)) {
         return;
     }
 #endif
     enqueueContinuePollResultIntern(key, op_id, thread_idx, new_poll_info, ex_hash, end, state,
-        commandModuleCleanupDelegation(), std::move(op_ex));
+        commandModuleCleanupDelegation(), std::move(op_ex), ctx);
 }
 
 void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex) {
+        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex, const AsyncIoSandboxContext& ctx) {
     // Route to the I/O thread that dispatched the continuePoll() and holds the operation; the operation key does not
     // identify it, since operations are routed by their socket
     bool do_signal = false;
@@ -17214,6 +17376,7 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
             c.continue_poll_ex = ex_hash;
             // shared until the command is queued, so that it is released here if it is not
             c.continue_poll_op_ex = op_ex;
+            c.continue_poll_ctx = ctx;
             c.continue_poll_end = end;
             if (state) {
                 c.continue_poll_has_state = true;

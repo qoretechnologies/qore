@@ -2577,6 +2577,9 @@ private:
         QoreHashNode* continue_poll_ex = nullptr;      //!< For ContinuePollResult: exception (or nullptr)
         //! For ContinuePollResult: the exception for the code of the operation's object (see AsyncIoHeldException)
         AsyncIoExceptionRef continue_poll_op_ex;
+        //! For ContinuePollResult: the context of the operation's submitter, with whose restrictions the poll info and
+        //! the exception are released if the operation is gone (see releaseStepResult())
+        AsyncIoSandboxContext continue_poll_ctx;
         //! For ContinuePollResult: how the step ended
         AsyncIoStepEnd continue_poll_end = AsyncIoStepEnd::Pending;
         //! For ContinuePollResult: true if the worker read the operation's state for its state events
@@ -3385,6 +3388,14 @@ private:
         bool dbg_hold_exit_cancel = false;
         //! Test hook: true while the thread waits before it cancels the operations that it held
         bool dbg_held_exit_cancel = false;
+        //! Test hook: when set, the thread waits on \c dbg_cond after it canceled the operations that it held, before
+        //! it cleans up the commands that it did not process, until it is cleared
+        bool dbg_hold_after_cancel = false;
+        //! holds the stopping thread while it still accepts commands (DEBUG builds only; guarded by m)
+        bool dbg_hold_before_close = false;
+        bool dbg_held_before_close = false;
+        //! Test hook: true while the thread waits after it canceled the operations that it held
+        bool dbg_held_after_cancel = false;
         //! Test hook: signaled when \c dbg_held is set, and to release the thread
         QoreCondition dbg_cond;
         //! Test hook: called by the thread with the controller's lock held just before it checks its command queue
@@ -4136,6 +4147,46 @@ private:
     */
     DLLLOCAL void releaseOffIoThread(AsyncIoDeferredRelease& refs, ExceptionSink* xsink);
 
+    //! Releases a reference to an object so that its destructor does not run on an I/O thread
+    /** A reference that is not the last one is released at once, without a worker; any other is handed to a worker
+        (releaseOffIoThread()).  No reference is released on the I/O thread if no memory is left to hand it over.
+
+        @param obj the object, whose reference is released; can be nullptr
+        @param ctx the context of the code that submitted the work that the reference belongs to
+    */
+    DLLLOCAL void releaseObject(QoreObject* obj, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
+
+public:
+    //! Releases a reference to a pollable I/O object as releaseObject() releases one to an object
+    /** The last reference to a socket releases its event queue, which can hold objects with destructors.
+
+        @param sock the pollable I/O object, whose reference is released
+    */
+    DLLLOCAL static void releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink);
+
+private:
+    //! Releases a reference to a C++ poll operation as releasePollable() releases one to a pollable I/O object
+    /** The last reference to an operation releases the objects that it uses.
+
+        @param spop the poll operation, whose reference is released
+    */
+    DLLLOCAL static void releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink);
+
+    //! Hands the last reference to private data to a worker of the calling I/O thread's controller
+    DLLLOCAL static void releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink);
+
+    //! Releases the values of a step that no operation uses, off the I/O thread
+    /** @param poll_info the poll info of the step (referenced) or nullptr; set to nullptr
+        @param ex_hash the exception of the step (referenced) or nullptr; set to nullptr
+        @param ctx the context of the operation's submitter
+        @param module_cleanup_delegate true if the step was work that the module cleanup handed over
+    */
+    DLLLOCAL void releaseStepResult(QoreHashNode*& poll_info, QoreHashNode*& ex_hash,
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink, bool module_cleanup_delegate = false);
+
+    //! Returns the context of the submitter of an operation of the I/O thread's cache, or an empty one
+    DLLLOCAL static AsyncIoSandboxContext getOperationContext(IoThreadContext& t, uint64_t op_id);
+
     //! Records that the given C++ poll operation is held in a cache of this controller (see opObjectDeleted())
     /** Called on the I/O thread whose cache takes the operation.
 
@@ -4511,7 +4562,7 @@ private:
     */
     DLLLOCAL bool dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
             QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-            const AsyncIoExceptionRef& op_ex);
+            const AsyncIoExceptionRef& op_ex, const AsyncIoSandboxContext& ctx);
 #endif
 
     //! Start the I/O thread (caller must hold lock)
@@ -5188,10 +5239,12 @@ private:
         @param state the operation's state after the step, read for its state events, or nullptr
         @param op_ex the exception of the step for the code of the operation's object and for another submitter (see
         AsyncIoHeldException), or empty
+        @param ctx the context of the operation's submitter (see Command::continue_poll_ctx)
     */
     DLLLOCAL void enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state = nullptr,
-        AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
+        AsyncIoExceptionRef op_ex = AsyncIoExceptionRef(),
+        const AsyncIoSandboxContext& ctx = AsyncIoSandboxContext());
 
     //! Sends the result of a continuePoll() step to the I/O thread; see enqueueContinuePollResult()
     /** @param module_cleanup_delegate the module cleanup delegation of the thread that made the step (see
@@ -5199,7 +5252,8 @@ private:
     */
     DLLLOCAL void enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
+        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef(),
+        const AsyncIoSandboxContext& ctx = AsyncIoSandboxContext());
 
     //! Dispatch a stream-data-ready notification from a worker thread
     /** Called by the DT_CONTINUE_POLL worker after getAndClearDataReadyStreams() to
