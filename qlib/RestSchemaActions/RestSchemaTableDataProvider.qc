@@ -98,6 +98,10 @@ public namespace RestSchemaActions {
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
     too many records.
+
+    On an update, a field given with @ref nothing or @ref NULL sends an explicit JSON \c null when the update
+    operation's schema allows \c null for that field, and is refused with \c REST-SCHEMA-RECORD-ERROR naming the field
+    before any request is sent when the schema does not allow \c null. Omitted fields remain omitted.
 */
 public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -873,9 +877,6 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     }
 
     #! Updates the records matching the search criteria and returns how many were updated
-    /** @note \c getWriteBody() omits keys whose value is @ref nothing before sending the request; pass @ref NULL to
-        send a JSON \c null value
-    */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
@@ -1068,9 +1069,9 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 # a service whose writes take a list of whole documents identifies the one being changed
                 # inside the document, not beside it: there is no path variable to put it in, and the write
                 # is the same operation as a create with the identity present
-                request = getWriteBody(table.update_action, set + {table.id_field: id.firstValue()});
+                request = getWriteBody(table.update_action, set + {table.id_field: id.firstValue()}, True);
             } else {
-                request = getWriteBody(table.update_action, set) + getActionId(table.update_action, id);
+                request = getWriteBody(table.update_action, set, True) + getActionId(table.update_action, id);
             }
             request = getScope(search_options, "update", table.update_action) + request;
             push requests, request;
@@ -1314,17 +1315,50 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
         @param action the write action the body is for
         @param rec the record, in the table's shape
+        @param is_update @ref True when building an update payload so explicit empty values send JSON \c null when
+        permitted by the schema or raise an error when not permitted
     */
-    private hash<auto> getWriteBody(string action, hash<auto> rec) {
+    private hash<auto> getWriteBody(string action, hash<auto> rec, bool is_update = False) {
         hash<auto> wire = table.to_wire ? table.to_wire(rec) : rec;
         wire -= table.read_only_fields;
-        # a record arrives from a mapper with every column present, and a value that was never set is not a
-        # value the service should be told about
+        *string list_option = getWriteListOption(action);
+        RestSchemaActionOperation op = action_set.getOperationEx(action);
+        hash<string, hash<RestSchemaFlatFieldInfo>> flat = op.getFlatMap();
         # "auto!" because a record's values are of every type, and a hash narrowed to the first one would
         # reject the rest
         hash<auto!> rv = {};
-        map rv{$1.key} = $1.value, wire.pairIterator(), exists $1.value;
-        *string list_option = getWriteListOption(action);
+        if (is_update) {
+            foreach hash<auto> i in (wire.pairIterator()) {
+                if (exists i.value && i.value.typeCode() != NT_NULL) {
+                    rv{i.key} = i.value;
+                    continue;
+                }
+                if (list_option.val()) {
+                    *AbstractDataField rf = getRecordTypeImpl(){i.key};
+                    if (rf && !rf.getType().isOrNothingType()) {
+                        throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y: field %y cannot be set to empty "
+                            "because action %y does not allow null for it", table.name, i.key, action);
+                    }
+                    rv{i.key} = NULL;
+                    continue;
+                }
+                string opt_name = table.write_field_map{i.key} ?? i.key;
+                if (!exists flat{opt_name}) {
+                    rv{i.key} = i.value;
+                    continue;
+                }
+                if (!op.optionAllowsNull(opt_name)) {
+                    throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y: field %y cannot be set to empty because "
+                        "action %y does not allow null for it", table.name, i.key, action);
+                }
+                # wrap NULL as a wire value so request_type.acceptsValue() does not normalize it back to NOTHING
+                rv{i.key} = <RestSchemaRawValue>{"value": NULL};
+            }
+        } else {
+            # a record arrives from a mapper with every column present, and a value that was never set is not a
+            # value the service should be told about
+            map rv{$1.key} = $1.value, wire.pairIterator(), exists $1.value;
+        }
         if (list_option.val()) {
             # the whole record travels as one value, so its columns are not action options and cannot be
             # checked against them
@@ -1339,7 +1373,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 rv{i.value} = value;
             }
         }
-        hash<auto> body = rv{keys action_set.getOperationEx(action).getFlatMap()};
+        hash<auto> body = rv{keys flat};
         # a write that supplied values and carries none of them after the narrowing has had every one of
         # them dropped, which is the defect write_field_map exists to prevent: the columns are named one
         # way on the record and another way on the action, and nothing else would say so.

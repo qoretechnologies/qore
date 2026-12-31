@@ -397,6 +397,19 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         return flat_map;
     }
 
+    #! Returns @ref True if the schema for the named option allows JSON \c null
+    bool optionAllowsNull(string option) {
+        *hash<RestSchemaFlatFieldInfo> fi = flat_map{option};
+        if (!fi) {
+            return False;
+        }
+        auto s = fi.lift_into.val()
+            ? RestSchemaActionOperation::getSchemaProperty(getValueSchema(fi.loc, fi.wire_path, fi.lift_into),
+                fi.wire_name)
+            : getValueSchema(fi.loc, fi.wire_path, fi.wire_name);
+        return s instanceof RestSchemaValidator::AbstractSchemaObject && boolean(s.nullable);
+    }
+
     #! Returns the action's request fields in presentation order
     *hash<string, AbstractDataField> getRequestFields() {
         return request_type ? request_type.getFields() : NOTHING;
