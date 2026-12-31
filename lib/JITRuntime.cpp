@@ -17907,9 +17907,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // Restore thread-local runtime parse options/location saved above.  The callers' code depends on it: native
     // code and the IR interpreter store their runtime location only when their statement changes
     // (QoreIRInstruction::stmt_loc, qore#6646), so the location must be the caller's again after the call.  It is
-    // restored only when the variant has a parse location, and not when an exception other than QoreJITException
-    // leaves exec_fn() (native code and the IR interpreter report errors through xsink); not RAII, as it is restored
-    // before the body locals are released
+    // not restored when an exception other than QoreJITException leaves exec_fn() (native code and the IR
+    // interpreter report errors through xsink); not RAII, as it is restored before the body locals are released
     restore_compiled_body_options(xsink, old_stmt, old_loc, old_po);
 
     if (!skip_body_locals) {

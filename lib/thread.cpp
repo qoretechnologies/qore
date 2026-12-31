@@ -9160,9 +9160,17 @@ bool runtime_parse_options_match(const QoreParseOptions& po) {
 
 __attribute__((noinline, cold)) void set_function_parse_options(const QoreParseOptions& po) {
     ThreadData* td = thread_data.get();
-    assert(td->current_pgm);
+    // the Program that compiled the code, which is not the current one if the code runs in another Program: the
+    // function's own frame is the innermost one here, as the code of a statement pushes and pops its frames inside it
+    const QoreInternalStackLocation* frame = dynamic_cast<const QoreInternalStackLocation*>(
+        td->current_stack_location.load(std::memory_order_relaxed));
+    const QoreProgram* code_pgm = frame ? frame->getCodeProgram() : nullptr;
+    if (!code_pgm) {
+        code_pgm = td->current_pgm;
+    }
+    assert(code_pgm);
     td->runtime_po_state.po = apply_runtime_po_override(td,
-        po | qore_program_private::getAOTInheritedParseOptions(*td->current_pgm));
+        po | qore_program_private::getAOTInheritedParseOptions(*code_pgm));
 }
 
 __attribute__((noinline, cold)) void restore_toplevel_code_parse_options(const AbstractStatement* stmt,

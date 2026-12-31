@@ -14,10 +14,11 @@
 %exec-class FunctionStatementOptionsTest
 
 #! Each statement of a function runs with its own parse options in every execution mode
-/** A parse directive between two statements of a function, method or closure changes the options of the statements after
-    it.  The AST interpreter runs each statement with its own options, and so must the lowered code and the code compiled
-    ahead of time, also where a loop goes on with its condition after its body, and in handlers and catch blocks.  Each
-    call starts with the options at the start of the function, and the calling code keeps its own.
+/** A parse directive between two statements of a function, method or closure changes the options of the statements
+    after it.  The AST interpreter runs each statement with its own options, and so must the lowered code and the
+    code compiled ahead of time, also where a loop goes on with its condition after its body, and in handlers and
+    catch blocks.  Each call starts with the options at the start of the function, and the calling code keeps its
+    own.
 
     Code of a module that a restricted Program loads or calls keeps the restrictions of that Program across the
     directive.
@@ -56,7 +57,8 @@ class FunctionStatementOptionsTest inherits QUnit::Test {
             "closure immediate: 210 0\n"
             "closure capture: 230 0\n";
 
-        #! a module with a function whose options change inside; it gives the restriction that it runs with
+        #! a module with a function and a method whose options change inside; they give the restriction that they run
+        #! with at four places, and the option that changes at their start and at their end
         const ModuleSource = "%new-style
 %require-types
 %strict-args
@@ -64,17 +66,30 @@ module FunctionStatementOptionsMod {
     version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";
 }
 public namespace FunctionStatementOptionsMod {
+    public class OptionsClass {
+        string get() {
+            string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
+            string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
+%allow-returns
+            rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+            for (int i = 0; i < 2; ++i) {
+                rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
+            }
+            vary += sprintf(\" %y\", Program::hasParseOption(\"allow-returns\"));
+            return rv + vary;
+        }
+    }
+
     public string sub module_options() {
         string rv = sprintf(\"%y\", Program::hasParseOption(\"no-external-info\"));
-%negative-offsets
+        string vary = sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
+%allow-weak-references
         rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
-%no-negative-offsets
         for (int i = 0; i < 2; ++i) {
-%negative-offsets
             rv += sprintf(\" %y\", Program::hasParseOption(\"no-external-info\"));
-%no-negative-offsets
         }
-        return rv;
+        vary += sprintf(\" %y\", Program::hasParseOption(\"allow-weak-references\"));
+        return rv + vary;
     }
 }
 ";
@@ -99,9 +114,28 @@ sub run_case(string label, int po, bool sandbox) {
     }
     printf(\"%s: %s\\n\", label, first);
 }
+# the method of the module's class runs in another Program, which has no restriction
+sub run_other_program() {
+    Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    p.loadModule(\"FunctionStatementOptionsMod\");
+    p.parse(\"sub give(Program q) { q.importClass(\\\"OptionsClass\\\"); }\", \"give\");
+    Program q(PO_NEW_STYLE);
+    p.callFunction(\"give\", q);
+    q.parse(\"string sub t() { return new OptionsClass().get(); }\", \"t\");
+    string first = q.callFunction(\"t\");
+    for (int i = 0; i < 60; ++i) {
+        string v = q.callFunction(\"t\");
+        if (v != first) {
+            printf(\"other: run %d: %s\\n\", i, v);
+            break;
+        }
+    }
+    printf(\"other: %s\\n\", first);
+}
 run_case(\"restricted\", PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, False);
 run_case(\"sandboxed\", PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, True);
 run_case(\"open\", PO_NEW_STYLE, False);
+run_other_program();
 ";
     }
 
@@ -166,12 +200,13 @@ run_case(\"open\", PO_NEW_STYLE, False);
 
         # the source module with the AST interpreter is the reference
         string expected = runModule(src_dir, "ast", script);
-        foreach string label in (("restricted", "sandboxed", "open")) {
+        foreach string label in (("restricted", "sandboxed", "open", "other")) {
             *string line = (select expected.split("\n"), $1.startsWith(label + ": "))[0];
             assertTrue(exists line, label + ": " + expected);
             list<string> values = (line ?? "").split(" ");
-            assertEq(5, values.size(), label);
-            assertEq(4, (select values, $1 == values[1]).size(), label + ": the restriction does not change");
+            assertEq(7, values.size(), label);
+            assertEq(4, (select values[1..4], $1 == values[1]).size(), label + ": the restriction does not change");
+            assertEq(("False", "True"), values[5..6], label + ": the options change inside the function");
         }
         foreach string dir in ((src_dir, qmod_dir)) {
             foreach string mode in (ExecModeHarness::ExecModes) {
