@@ -4558,6 +4558,22 @@ void QoreModuleManager::reinjectModule(QoreAbstractModule* mi) {
     addModule(mi);
 }
 
+void QoreModuleManager::addFailedReplacement(QoreAbstractModule* failed, QoreAbstractModule* mi) {
+    assert(map.find(failed->getName()) != map.end() && map.find(failed->getName())->second == mi);
+    QoreString orig_name(failed->getName());
+    QoreString nname;
+    getUniqueName(nname, failed->getName(), "failed");
+    failed->rename(nname);
+    failed->setOrigName(orig_name.c_str());
+    failed->setPrivate();
+    addModule(failed);
+    // after the versions that the version in use replaced
+    while (mi->getNext()) {
+        mi = mi->getNext();
+    }
+    mi->setLink(failed);
+}
+
 //! Replaces the path of a module file with the name of the module's feature
 /** The feature ends at the first \c '-' or \c '.' of the file name: <name>.qm, <name>.qmod,
     <name>-api-<major>.<minor>.qmod and the optional-module variants <name>.without-<name>[-<name>...].qmod (qore#7005)
@@ -5121,6 +5137,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
 
     QoreAbstractModule* mi = (mmi == map.end() ? nullptr : mmi->second);
 
+    // a private module and a version of a module that is not in use are kept under a name of their own, which is not
+    // the name of a module that can be loaded
+    if (mi && isUniqueName(name)) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': this is not "
+            "the name of a module that can be loaded", name);
+        return nullptr;
+    }
+
     // a module that code that is not trusted loaded from outside the module path does not satisfy, and cannot be
     // reloaded by, other code, nor code with another sandbox: its file and its state are the choice of that code
     if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, pgm)) {
@@ -5174,12 +5198,23 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             mi->getOrigName(), pgm, reexport, pholder.release(), load_opt & QMLO_REINJECT ? mpgm : nullptr, load_opt,
             warning_mask);
         if (xsink) {
+            // the new version is registered if its initialization failed
+            QoreAbstractModule* failed = nullptr;
+            mmi = map.find(orig_name.c_str());
+            if (mmi != map.end()) {
+                failed = mmi->second;
+                map.erase(mmi);
+            }
+            // the previous version has its own name again
             mmi = map.find(mi->getName());
             assert(mmi != map.end());
             map.erase(mmi);
             mi->resetName();
             mi->setPrivate(false);
             addModule(mi);
+            if (failed) {
+                addFailedReplacement(failed, mi);
+            }
             return nullptr;
         }
 
@@ -8324,9 +8359,15 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
             mi->setInitFailed(xsink);
             module_load_last_init_failed = true;
             qore_program_private::get(*mi->getProgram())->addUserFeature(mi->getName());
-            omi = mi.release();
-            addModule(omi);
-            trySetUserModule(name);
+            if (omi) {
+                // the module that a reinjection would have replaced stays in use under its name
+                assert(load_opt & QMLO_REINJECT);
+                addFailedReplacement(mi.release(), omi);
+            } else {
+                omi = mi.release();
+                addModule(omi);
+                trySetUserModule(name);
+            }
             // the module stays registered, so it keeps the records of its dependencies: the binary modules that it
             // requires are not deleted before it in delUser()
             qmd.setRegistered();

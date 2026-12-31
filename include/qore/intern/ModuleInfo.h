@@ -2044,6 +2044,24 @@ protected:
             QoreUserModuleDefContextHelper& qmd, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES);
 
     DLLLOCAL void reinjectModule(QoreAbstractModule* mi);
+
+    //! Registers a new version of a module whose load failed after its initialization had started
+    /** Other modules can refer to declarations of the new version, so it is not deleted: it is registered as a private
+        module under a unique name and linked to the version that stays in use, which deletes it (see delOrig()); the
+        \c del closure of each version runs once at the end of the process.  The mutex must be held.
+
+        @param failed the new version; it must not be registered
+        @param mi the version that stays in use, registered under the module's name
+    */
+    DLLLOCAL void addFailedReplacement(QoreAbstractModule* failed, QoreAbstractModule* mi);
+
+    //! Returns true for the unique name of a private module or of a version of a module that is not in use
+    /** see getUniqueName(); such a name cannot be used to load the module
+    */
+    DLLLOCAL static bool isUniqueName(const char* name) {
+        return name[0] == '!' && name[1] == '!';
+    }
+
     DLLLOCAL void delOrig(QoreAbstractModule* mi);
     DLLLOCAL void getUniqueName(QoreString& nname, const char* name, const char* prefix);
 
