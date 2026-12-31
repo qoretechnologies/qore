@@ -1029,7 +1029,12 @@ string sub try_set(object w) {
 
         hash<WatchRestartInfo> ri = restart_q.get(10s);
         assertEq(WRR_REFUSED, ri.reason);
+        # the new start is stored before the page is reported, as the refused position is of no use after a restart
         hash<auto> cp = cp_q.get(10s);
+        assertFalse(exists cp.stream_position);
+        assertEq(NT_INT, cp.start_us.typeCode());
+        assertEq("smartsheet:99001:777".toSHA256(), cp.account_digest);
+        cp = cp_q.get(10s);
         assertEq("ss-fresh-pos", cp.stream_position);
         assertEq("smartsheet:99001:777".toSHA256(), cp.account_digest);
     }

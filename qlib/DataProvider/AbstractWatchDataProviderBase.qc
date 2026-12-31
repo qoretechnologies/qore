@@ -431,9 +431,13 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             *AbstractClassMember m = Class::getClass(self).getMember(AbstractDataProvider::ActivePollRestMemberName);
             if (m) {
                 auto val = m.getValue(self);
-                return val.typeCode() == NT_OBJECT ? val : NOTHING;
+                # a member that is used for something else does not take the place of the client
+                return val.typeCode() == NT_OBJECT && val.hasCallableMethod("getServiceClockOffset") ? val : NOTHING;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # as for the member "rest": without reflection there is no such client
         }
         return NOTHING;

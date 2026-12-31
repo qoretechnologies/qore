@@ -140,11 +140,93 @@ class OrderWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
 }
 
 class RowWatch inherits SmartSheetWatchRowCreatedDataProvider {
+    public {
+        #! the errors that were logged
+        list<string> errors = ();
+    }
+
     constructor(RestClientIo rest) : SmartSheetWatchRowCreatedDataProvider(rest) {
     }
 
     look() {
         pollOnce();
+    }
+
+    resetPosition() {
+        resetWatchPositionImpl();
+    }
+
+    stopLook() {
+        stop_flag = True;
+    }
+
+    log(int level, string fmt) {
+        if (level == LoggerLevel::ERROR) {
+            push errors, vsprintf(fmt, argv);
+        }
+    }
+}
+
+#! An observer that does something with each event, before the event counts as received
+class ActingCollector inherits Collector {
+    public {
+        code act;
+    }
+
+    constructor(code run) {
+        act = run;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        act();
+        Collector::update(event_id, data_);
+    }
+}
+
+#! A trigger with a member of the name that the framework uses, which holds something else
+class OtherMemberWatch inherits SmartSheetWatchRowCreatedDataProvider {
+    public {
+        auto active_poll_rest = new Collector();
+    }
+
+    constructor(RestClientIo rest) : SmartSheetWatchRowCreatedDataProvider(rest) {
+    }
+
+    date getOffset() {
+        return getServiceClockOffset();
+    }
+}
+
+#! A connection whose client cannot be made
+class EndedConnection {
+    public {
+        string err;
+    }
+
+    constructor(string code_) {
+        err = code_;
+    }
+
+    object getAsync(bool connect) {
+        throw err, "invented";
+    }
+}
+
+class EndedProvider inherits AbstractDataProvider {
+    public {
+        EndedConnection conn;
+    }
+
+    constructor(string err) {
+        conn = new EndedConnection(err);
+    }
+
+    string getName() {
+        return "ended";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "EndedProvider"};
     }
 }
 
@@ -178,7 +260,11 @@ public class WatchServiceClockConnectionTest inherits QUnit::Test {
         addTestCase("the connection is updated after a look that failed", \updatedAfterErrorTest());
         addTestCase("BaseLinker refuses the position", \baseLinkerTest());
         addTestCase("Smartsheet refuses the position", \smartSheetTest());
+        addTestCase("Smartsheet keeps its start until a page is reported", \smartSheetStartTest());
+        addTestCase("Smartsheet: the page after a refusal is not reported completely", \smartSheetRestartTest());
         addTestCase("Google Drive refuses the position", \driveTest());
+        addTestCase("a member that is not a client", \otherMemberTest());
+        addTestCase("an error that ends the thread's work is raised", \endedTest());
         set_return_value(main());
     }
 
@@ -327,6 +413,222 @@ public class WatchServiceClockConnectionTest inherits QUnit::Test {
             assertEq("p3", stored.stream_position, label);
             assertEq((5,), (map $1.objectId, c.events), label);
         }
+    }
+
+    smartSheetStartTest() {
+        foreach date differs in (Differences) {
+            string label = string(differs);
+            bool fail = True;
+            Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                return fail
+                    ? {"status_code": 500, "message": "invented"}
+                    : {"data": (), "nextStreamPosition": "p1"};
+            });
+            hash<auto> stored;
+            code store = sub (hash<auto> cp) { stored = cp; };
+            RowWatch w(service.getClient());
+            w.setCheckpointPersistence(NOTHING, store);
+            date before = now_us();
+            w.look();
+            assertEq(1, w.errors.size(), label);
+            assertFalse(exists stored.stream_position, label);
+            # stored before the request, by the local clock
+            assertEq(NT_INT, stored.start_us.typeCode(), label);
+            assertTrue(stored.start_is_local, label);
+            date start = 1970-01-01Z + microseconds(stored.start_us);
+            assertTrue(start >= before && start <= now_us(), label);
+
+            # the next look goes on from the same start
+            w.look();
+            assertEq(start, 1970-01-01Z + microseconds(stored.start_us), label);
+
+            # as if it had failed two hours ago; the restart goes on from there, by the clock of the service
+            hash<auto> old = stored + {"start_us": stored.start_us - 7200000000};
+            date old_start = start - 2h;
+            RowWatch restarted(service.getClient());
+            restarted.setCheckpointPersistence(old, store);
+            fail = False;
+            service.requests = ();
+            restarted.look();
+            assertEq((), restarted.errors, label);
+            assertEq({"version": 1, "stream_position": "p1"}, stored, label);
+            date since = WatchServiceClockConnectionTest::getSince(service.requests.last());
+            date wanted = old_start + differs - 5m;
+            # never later, and not more than the second that the header lacks and the one of the request's time
+            assertTrue(since <= wanted && since > wanted - 5s, sprintf("%s: %y %y", label, since, wanted));
+
+            # a start that the clock of the service has given is not corrected again
+            RowWatch corrected(service.getClient());
+            corrected.setCheckpointPersistence({"version": 1, "start_us": old.start_us}, store);
+            service.requests = ();
+            corrected.look();
+            assertEq(1, service.requests.size(), label);
+            since = WatchServiceClockConnectionTest::getSince(service.requests[0]);
+            wanted = old_start - 5m;
+            assertTrue(since <= wanted && since > wanted - 1s, label);
+
+            # the observer fails with the first page: the start stays, and it is now the one by the clock of the
+            # service, as the local clock can be another one after a restart
+            Service answering(differs, hash<auto> sub (hash<auto> hdr) {
+                return {
+                    "data": ({"objectType": "ROW", "eventAction": "CREATED", "action": "CREATE", "objectId": 5},),
+                    "nextStreamPosition": "p1",
+                };
+            });
+            RowWatch failing(answering.getClient());
+            ActingCollector c(sub () { throw "INVENTED-ERROR", "invented"; });
+            failing.registerObserver(c);
+            failing.setCheckpointPersistence(NOTHING, store);
+            failing.look();
+            assertEq(1, failing.errors.size(), label);
+            assertFalse(exists stored.stream_position, label);
+            assertFalse(exists stored.start_is_local, label);
+            start = 1970-01-01Z + microseconds(stored.start_us);
+            assertTrue(start <= now_us() + differs && start > now_us() + differs - 1m, label);
+        }
+
+        {
+            # a new start that the service refuses is not too old: the trigger does not start again
+            Service refusing(0s, hash<auto> sub (hash<auto> hdr) {
+                return {"status_code": 400, "errorCode": 1018, "message": "invented"};
+            });
+            RowWatch w(refusing.getClient());
+            w.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) {});
+            w.look();
+            assertEq(1, refusing.requests.size());
+            assertEq(1, w.errors.size());
+        }
+
+        {
+            # after a reset, as for another account, an old start does not count
+            Service answering(0s, hash<auto> sub (hash<auto> hdr) {
+                return {"data": (), "nextStreamPosition": "p1"};
+            });
+            RowWatch w(answering.getClient());
+            w.setCheckpointPersistence({"version": 1, "start_us": get_epoch_microseconds(now_us() - 2h)},
+                sub (hash<auto> cp) {});
+            w.resetPosition();
+            w.look();
+            assertGt(now_us() - 10m, WatchServiceClockConnectionTest::getSince(answering.requests.last()));
+        }
+
+        # a local start that is still to come, as the clock was set back
+        Service service(0s, hash<auto> sub (hash<auto> hdr) {
+            return {"data": (), "nextStreamPosition": "p1"};
+        });
+        RowWatch w(service.getClient());
+        w.setCheckpointPersistence({
+            "version": 1,
+            "start_us": get_epoch_microseconds(now_us() + 1h),
+            "start_is_local": True,
+        }, sub (hash<auto> cp) {});
+        w.look();
+        assertTrue(WatchServiceClockConnectionTest::getSince(service.requests.last()) < now_us() - 4m);
+
+        map assertThrows("WATCH-CHECKPOINT-ERROR", \w.setCheckpointPersistence(), ({"version": 1} + $1,
+            sub (hash<auto> cp) {})), (
+                {},
+                {"start_us": "1"},
+                {"start_us": 1, "start_is_local": 1},
+                {"start_us": 1, "stream_position": "p1"},
+                {"stream_position": ""},
+            );
+    }
+
+    smartSheetRestartTest() {
+        # the observer fails, or the trigger is stopped, while the first page after the refusal is reported
+        foreach bool stop in (False, True) {
+            foreach date differs in (Differences) {
+                string label = sprintf("%s stop: %y", differs, stop);
+                list<hash<auto>> events = map (
+                    "objectType": "ROW", "eventAction": "CREATED", "action": "CREATE", "objectId": $1,
+                    "eventTimestamp": now_us() + differs - 1m,
+                ), (5, 6);
+                Service service(differs, hash<auto> sub (hash<auto> hdr) {
+                    if (hdr.path =~ /streamPosition=old/) {
+                        return {"status_code": 400, "errorCode": 1018, "message": "invented"};
+                    }
+                    return {"data": events, "nextStreamPosition": "p2"};
+                });
+                hash<auto> stored = {"version": 1, "stream_position": "old"};
+                code store = sub (hash<auto> cp) { stored = cp; };
+                RowWatch w(service.getClient());
+                bool ended = False;
+                ActingCollector c(sub () {
+                    if (stop) {
+                        w.stopLook();
+                    } else if (!ended) {
+                        ended = True;
+                        throw "INVENTED-ERROR", "invented";
+                    }
+                });
+                w.registerObserver(c);
+                w.setCheckpointPersistence(stored, store);
+                w.look();
+                assertEq(stop ? (5,) : (), (map $1.objectId, c.events), label);
+                assertEq(stop ? 0 : 1, w.errors.size(), label);
+                # the refused position is gone, and the start is there
+                assertFalse(exists stored.stream_position, label);
+                assertFalse(exists stored.start_is_local, label);
+                date start = 1970-01-01Z + microseconds(stored.start_us);
+                assertTrue(start <= now_us() + differs && start > now_us() + differs - 1m, label);
+
+                # a restart two hours later still asks from there
+                stored.start_us -= 7200000000;
+                RowWatch restarted(service.getClient());
+                Collector all();
+                restarted.registerObserver(all);
+                restarted.setCheckpointPersistence(stored, store);
+                service.requests = ();
+                restarted.look();
+                assertEq((), restarted.errors, label);
+                assertEq((5, 6), (map $1.objectId, all.events), label);
+                assertEq({"version": 1, "stream_position": "p2"}, stored, label);
+                assertEq(1, service.requests.size(), label);
+                assertLt(start - 2h - 4m, WatchServiceClockConnectionTest::getSince(service.requests[0]), label);
+            }
+        }
+
+        # stopped while the page is reported, and the observer fails, too: nothing is logged
+        Service service(0s, hash<auto> sub (hash<auto> hdr) {
+            return hdr.path =~ /streamPosition=old/
+                ? {"status_code": 400, "errorCode": 1018, "message": "invented"}
+                : {
+                    "data": ({"objectType": "ROW", "eventAction": "CREATED", "action": "CREATE", "objectId": 5},),
+                    "nextStreamPosition": "p2",
+                };
+        });
+        RowWatch w(service.getClient());
+        ActingCollector c(sub () {
+            w.stopLook();
+            throw "INVENTED-ERROR", "invented";
+        });
+        w.registerObserver(c);
+        w.setCheckpointPersistence({"version": 1, "stream_position": "old"}, sub (hash<auto> cp) {});
+        w.look();
+        assertEq((), w.errors);
+    }
+
+    #! Returns the start that a request asks for
+    private static date getSince(hash<auto> hdr) {
+        return date(decode_url((hdr.path =~ x/since=([^&]+)/)[0]));
+    }
+
+    otherMemberTest() {
+        Service service(-10m, hash<auto> sub (hash<auto> hdr) {
+            return {};
+        });
+        RestClientIo rest = service.getClient();
+        rest.restDoRequest("GET", "/");
+        OtherMemberWatch w(rest);
+        assertLt(-9m, w.getOffset());
+    }
+
+    endedTest() {
+        map assertThrows($1, \(new EndedProvider($1)).getRestClientForGenericCall()),
+            ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT");
+        # any other one means that there is no client
+        assertEq(NOTHING, (new EndedProvider("INVENTED-ERROR")).getRestClientForGenericCall());
     }
 
     driveTest() {

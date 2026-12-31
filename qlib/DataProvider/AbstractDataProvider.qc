@@ -10443,7 +10443,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @note
         - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.  Only an error that ends the
+          calling code is raised: the thread was cancelled, the %Program was stopped, or a limit was reached.
         - This method is also called for restricted code that the host lent the provider to; the value that it returns
           is used for the generic API call child only and is not given to that code
 
@@ -10457,6 +10458,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 return val;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # ignore; fall through to the connection-member fallback
         }
 
@@ -10488,6 +10492,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;
