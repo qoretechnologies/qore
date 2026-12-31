@@ -1718,9 +1718,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         # the decoding of the resource path, which keeps "%3F"
         assertEq("a%3Fb%3Fä", HttpListener::decodeResourcePath("a%3fb%3F%C3%A4"));
         foreach string unit in ("p%3F/", "%C3%A4/%3f", "ää/") {
-            string small = strmul(unit, 4000);
-            string large = strmul(unit, 32000);
-            float ratio = TestCpuTime::medianCpuTimeRatio(\HttpListener::decodeResourcePath(), small, large, 21);
+            string small = strmul(unit, 20000);
+            string large = strmul(unit, 160000);
+            float ratio = TestCpuTime::medianCpuTimeRatio(\HttpListener::decodeResourcePath(), small, large, 11);
             assertTrue(ratio < 20.0, sprintf("decodeResourcePath() %y: ratio %.2f", unit, ratio));
         }
         # a "#" is data for the filter as for parse_uri_query() (the server refuses a request target with one)
