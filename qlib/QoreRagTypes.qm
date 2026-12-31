@@ -32,7 +32,7 @@
 %requires QoreLlmTypes >= 1.5
 
 module QoreRagTypes {
-    version = "1.4.1";
+    version = "1.4.2";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreRagUtils and RAG provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -93,6 +93,10 @@ module QoreRagTypes {
       with FactoryMap lazy-load by config \c type / \c backend
 
     @section qoreragtypesrelnotes Release Notes
+
+    @subsection qoreragtypes_1_4_2 QoreRagTypes 1.4.2
+    - fixed a \c RUNTIME-TYPE-ERROR exception in the client-side summaries of vector stores when a timestamp field is
+      given and the grouping field of a record is an integer or missing
 
     @subsection qoreragtypes_1_4_1 QoreRagTypes 1.4.1
     - sandboxed code sets the token counter of an embedder or a chunker only if its sandbox created the object
@@ -2062,7 +2066,9 @@ foreach hash<VectorFieldSummary> g in (store.summarizeBy("instance_key", {"paylo
     static addToSummary(reference<hash<string, hash<auto>>> groups, auto value, auto timestamp) {
         string key = sprintf("%y", value);
         if (!groups{key}) {
-            groups{key} = {"value": value, "count": 0};
+            # a date is added later, so the hash must not take the type of its first values
+            hash<auto!> group = {"value": value, "count": 0};
+            groups{key} = group;
         }
         ++groups{key}.count;
         *date ts;

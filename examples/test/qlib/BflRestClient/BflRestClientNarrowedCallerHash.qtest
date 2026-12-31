@@ -20,6 +20,16 @@ class TestBflImageGenerator inherits BflImageGenerator {
     }
 }
 
+#! Exposes the request defaults of the video generator; no request is made
+class TestBflVideoGenerator inherits BflVideoGenerator {
+    constructor(hash<VideoGeneratorConfig> config) : BflVideoGenerator(config) {
+    }
+
+    hash<auto> getDefaults() {
+        return defaults;
+    }
+}
+
 %exec-class BflRestClientNarrowedCallerHashTest
 
 #! Option and configuration hashes whose values all have the same type
@@ -31,6 +41,7 @@ class BflRestClientNarrowedCallerHashTest inherits QUnit::Test {
     constructor() : Test("BflRestClientNarrowedCallerHashTest", "1.0", \ARGV) {
         addTestCase("option hash without string values", \nonStringOptions());
         addTestCase("image generator provider options", \imageProviderOptions());
+        addTestCase("video generator duration", \videoDuration());
         set_return_value(main());
     }
 
@@ -58,5 +69,23 @@ class BflRestClientNarrowedCallerHashTest inherits QUnit::Test {
         });
         assertEq({"seed": 42, "aspect_ratio": "16:9", "output_format": "png"}, gen.getDefaults());
         assertEq(BflRestClient::DefaultImageModel, gen.getModel());
+    }
+
+    videoDuration() {
+        # the defaults start with the string mode; the duration is an integer
+        TestBflVideoGenerator gen(<VideoGeneratorConfig>{
+            "api_key": "test-key",
+            "duration_seconds": 5,
+        });
+        assertEq({"mode": "t2v", "duration": 5}, gen.getDefaults());
+        # the provider options are a hash<string, string>
+        gen = new TestBflVideoGenerator(<VideoGeneratorConfig>{
+            "api_key": "test-key",
+            "provider_options": {"resolution": "hd"},
+            "duration_seconds": 10,
+            "aspect_ratio": "16:9",
+        });
+        assertEq({"mode": "t2v", "resolution": "hd", "duration": 10, "aspect_ratio": "16:9"}, gen.getDefaults());
+        assertEq(BflRestClient::DefaultVideoModel, gen.getModel());
     }
 }

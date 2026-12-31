@@ -60,6 +60,8 @@ public class Main inherits QUnit::Test {
         addTestCase("GET tests", \methodGetTest());
         addTestCase("PUT tests", \methodPutTest());
         addTestCase("neg tests", \negTest());
+        addTestCase("header option values", \headerOptionTest());
+        addTestCase("options without headers", \noHeadersTest());
         addTestCase("connection tests", \connectionTest());
         addTestCase("OAuth2 feature tests", \oauth2FeatureTest());
 
@@ -116,6 +118,25 @@ public class Main inherits QUnit::Test {
         });
         RestClient rest(("url": "http://localhost:" + port, "apikey": ""));
         assertThrows("REST-RESPONSE-ERROR", \rest.get(), "/api_json");
+    }
+
+    headerOptionTest() {
+        # the API key is a string; the caller's header is an integer
+        assertEq({"ApiKey": "key", "X-Count": 1},
+            Sap4HanaRestClientBase::getOptions({"apikey": "key", "headers": {"X-Count": 1}}).headers);
+        assertEq({"X-Count": 1}, Sap4HanaRestClientBase::getOptions({
+            "client_id": "id",
+            "client_secret": "secret",
+            "headers": {"X-Count": 1},
+        }).headers);
+    }
+
+    noHeadersTest() {
+        # without an API key and without headers of the caller, the headers are empty
+        assertEq({}, Sap4HanaRestClientBase::getOptions({
+            "client_id": "id",
+            "client_secret": "secret",
+        }).headers);
     }
 
     connectionTest() {

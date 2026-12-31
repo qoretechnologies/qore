@@ -38,7 +38,7 @@
 %requires(reexport) RestSchemaActions
 
 module BflRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Black Forest Labs (FLUX) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -110,6 +110,10 @@ binary image = job.media.data;
     variables.
 
     @section BflRestClientRelnotes Release Notes
+
+    @subsection BflRestClientv1_7 BflRestClient v1.7
+    - fixed a \c RUNTIME-TYPE-ERROR exception when a video generator is created with a duration and with no provider
+      options or only string ones
 
     @subsection BflRestClientv1_6 BflRestClient v1.6
     - the assets of a job are downloaded with the proxy and the TLS trust options (\c ssl_ca_file,
@@ -667,9 +671,11 @@ public class BflVideoGenerator inherits QoreMediaUtils::AbstractVideoGenerator {
         } + HttpClientIo::http_client_tls_client_options(config.tls_options);
         rest = new BflRestClientIo(rest_opts);
         video_model = config.model ?? BflRestClient::DefaultVideoModel;
-        defaults = {"mode": "t2v"} + config.provider_options;
-        if (exists config.duration_seconds) { defaults.duration = config.duration_seconds; }
-        if (exists config.aspect_ratio) { defaults.aspect_ratio = config.aspect_ratio; }
+        # the options have values of different types, so the hash must not take the type of its first values
+        hash<auto!> request_defaults = {"mode": "t2v"} + config.provider_options;
+        if (exists config.duration_seconds) { request_defaults.duration = config.duration_seconds; }
+        if (exists config.aspect_ratio) { request_defaults.aspect_ratio = config.aspect_ratio; }
+        defaults = request_defaults;
         if (exists config.fps) {
             throw "MEDIA-CONFIG-ERROR", "FLUX 3 controls frame rate on the server; fps is not a request option";
         }

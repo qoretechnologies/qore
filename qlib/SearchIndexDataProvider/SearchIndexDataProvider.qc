@@ -310,7 +310,8 @@ public class SearchIndexBulkUtil {
             *string doc_id = prep.id;
             hash<auto> doc = prep.doc;
 
-            hash<auto> action_meta = {
+            # the metadata has values of other types, so the hash must not take the type of its first value
+            hash<auto!> action_meta = {
                 "_index": index,
             };
             if (exists doc_id) {

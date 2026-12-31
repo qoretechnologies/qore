@@ -221,6 +221,7 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
     constructor() : Test("IndexTableRecordMetadataTest", "1.0") {
         addTestCase("OpenSearch index table _id and metadata handling", \openSearchTests());
         addTestCase("ElasticSearch index table _id and metadata handling", \elasticSearchTests());
+        addTestCase("bulk action metadata with numbers", \bulkActionMetadata());
         set_return_value(main());
     }
 
@@ -238,6 +239,17 @@ class IndexTableRecordMetadataTest inherits QUnit::Test {
         if (server) {
             server.stop();
         }
+    }
+
+    #! The numeric concurrency options are written beside the index and the document ID, which are strings
+    bulkActionMetadata() {
+        string body = SearchIndexBulkUtil::formatRecordBuffer({"_id": ("a", "b"), "title": ("x", "y")}, "idx", "index",
+            "BULK-ERROR", {"if_seq_no": 3, "if_primary_term": 1});
+        list<string> lines = split("\n", body);
+        assertEq({"index": {"_index": "idx", "_id": "a", "if_seq_no": 3, "if_primary_term": 1}}, parse_json(lines[0]));
+        assertEq({"title": "x"}, parse_json(lines[1]));
+        assertEq({"index": {"_index": "idx", "_id": "b", "if_seq_no": 3, "if_primary_term": 1}}, parse_json(lines[2]));
+        assertEq({"title": "y"}, parse_json(lines[3]));
     }
 
     openSearchTests() {
