@@ -955,6 +955,12 @@ public:
         resizeImpl(b, n_size, clear);
     }
 
+    //! exchanges the storage with that of another buffer
+    DLLLOCAL void swap(QoreBufferNode::AlignedByteBuffer& other) {
+        std::swap(b->ptr, other.ptr);
+        std::swap(b->len, other.len);
+    }
+
     //! frees the storage
     DLLLOCAL static void clearImpl(QoreBufferNode::AlignedByteBuffer* b);
     DLLLOCAL void clear() {
