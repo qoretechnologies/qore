@@ -366,7 +366,7 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
                 }
             };
             int connections = server.getConnections();
-            assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendWithRecvCallback(), (recv, NOTHING, "GET", "/chunked"));
+            assertThrows("SOCKET-TIMEOUT", \hc.sendWithRecvCallback(), (recv, NOTHING, "GET", "/chunked"));
             hc.setTimeout(30s);
             bool received = assertTimeoutReleased(server, hc, "/chunked", connections);
             if (chunks > 0) {
@@ -414,7 +414,7 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
             HTTPClient hc = getClient(server, {"timeout": t});
             on_exit hc.disconnect();
             int connections = server.getConnections();
-            assertThrows("HTTP-CLIENT-TIMEOUT", \hc.sendAndStream(), ("GET", "/silent"));
+            assertThrows("SOCKET-TIMEOUT", \hc.sendAndStream(), ("GET", "/silent"));
             hc.setTimeout(30s);
             received = assertTimeoutReleased(server, hc, "/silent", connections);
             if (received) {

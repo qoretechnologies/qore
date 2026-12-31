@@ -342,7 +342,7 @@ class HttpClientWebSocketUpgradeRefusalTest inherits QUnit::Test {
             "error_passthru": True,
             "timeout": 400ms,
         });
-        assertThrows("HTTP-CLIENT-TIMEOUT", sub () {
+        assertThrows("SOCKET-TIMEOUT", sub () {
             hc.send(NOTHING, "GET", "/ws", UpgradeHeaders);
         }, NOTHING, "refusal whose body never ends times out");
     }

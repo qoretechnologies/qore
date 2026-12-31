@@ -2519,7 +2519,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(timeout_ms);
                     BinaryOutputStream bos();
                     int start_us = clock_get_monotonic_us();
-                    assertThrows("HTTP-CLIENT-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
+                    assertThrows("SOCKET-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
                     *int chunk1_us = h.getStreamChunk1SentUs();
                     int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
                     if (exists chunk1_us && chunk1_us <= deadline_margin_us) {

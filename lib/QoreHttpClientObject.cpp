@@ -9770,7 +9770,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 channel->getPhaseState());
                         }
                         channel->close();
-                        xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                        xsink->raiseException("SOCKET-TIMEOUT",
                             "timed out after %dms waiting for streaming response", timeout_ms);
                         raise_send_end_error();
                         return nullptr;
@@ -10221,7 +10221,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             channel->getPhaseState());
                     }
                     channel->close();
-                    xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    xsink->raiseException("SOCKET-TIMEOUT",
                         "timed out after %dms waiting for streaming response", timeout_ms);
                     return nullptr;
                 }
@@ -10672,7 +10672,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             channel->getPhaseState());
                     }
                     channel->close();
-                    xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    xsink->raiseException("SOCKET-TIMEOUT",
                         "timed out after %dms waiting for streaming response headers",
                         timeout_ms);
                     return nullptr;
@@ -11465,7 +11465,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
                         channel->getPhaseState());
                 }
                 channel->close();
-                xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                xsink->raiseException("SOCKET-TIMEOUT",
                     "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
                 return nullptr;
             }
@@ -11484,7 +11484,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
                     channel->getPhaseState());
             }
             channel->close();
-            xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+            xsink->raiseException("SOCKET-TIMEOUT",
                 "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
             return nullptr;
         }

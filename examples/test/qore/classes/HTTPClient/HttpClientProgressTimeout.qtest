@@ -82,13 +82,6 @@ const Versions = ("1.1", "2", "3");
 */
 const Ways = ("send", "receive callback", "send callback");
 
-#! The error of a request without data, by the way that it is made
-const TimeoutErrors = {
-    "send": "SOCKET-TIMEOUT",
-    "receive callback": "HTTP-CLIENT-TIMEOUT",
-    "send callback": "SOCKET-TIMEOUT",
-};
-
 #! A response body whose parts are given by a closure; the end is NOTHING
 class ClosureBody inherits InputStream {
     private {
@@ -433,8 +426,8 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
     #! Checks that a request has failed with the timeout
     /** @param silent_us the time in which the request had no data
     */
-    private checkTimeout(string key, hash<auto> result, int silent_us, string err = "SOCKET-TIMEOUT") {
-        assertEq(err, result.ex.err, sprintf("%s: %s", key, result.ex ? result.ex.desc : "no exception"));
+    private checkTimeout(string key, hash<auto> result, int silent_us) {
+        assertEq("SOCKET-TIMEOUT", result.ex.err, sprintf("%s: %s", key, result.ex ? result.ex.desc : "no exception"));
         assertGe(ShortLimit.durationMicroseconds(), silent_us, key + ": not before the limit");
         assertLt(EndsWithin.durationMicroseconds(), result.us, key + ": the request ends");
     }
@@ -480,7 +473,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         foreach hash<auto> i in (results.pairIterator()) {
             auto value = checkValue(i.key, i.value);
             assertEq(NT_HASH, value.typeCode(), i.key + ": the request fails");
-            checkTimeout(i.key, i.value + {"ex": value.ex}, value.silent_us, TimeoutErrors{split_key(i.key)[1]});
+            checkTimeout(i.key, i.value + {"ex": value.ex}, value.silent_us);
         }
     }
 
@@ -491,7 +484,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             on_exit client.disconnect();
             return HttpClientProgressTimeoutTest::request(client, way, "/none");
         });
-        map checkTimeout($1.key, $1.value, $1.value.us, TimeoutErrors{split_key($1.key)[1]}), results.pairIterator();
+        map checkTimeout($1.key, $1.value, $1.value.us), results.pairIterator();
     }
 
     h1UploadTest() {
