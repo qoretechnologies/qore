@@ -323,7 +323,7 @@ public hashdecl McpToolCallResult {
     McpClient client("http://localhost:8080/mcp");
 
     # Initialize connection
-    hash<auto> info = client.initialize({
+    hash<auto> info = client.initialize(<McpClientInfo>{
         "name": "MyApp",
         "version": "1.0",
     });
