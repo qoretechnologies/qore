@@ -696,7 +696,6 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
 %endif
     }
 
-    #! Runs code in a thread
     #! A worker ends, and the only one left waits for the thread that waits for a queued job: another worker runs it
     /** Two workers run at most.  A thread that runs the initializers, or the registration of an app, needs a worker for
         sandboxed code; one worker waits for this thread, as the other one could run the job, and then the other one
@@ -920,10 +919,10 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
             }
             result = h.tenant.callFunction("read", h.inner);
             if (result === "SHARED-INIT-CYCLE") {
-                # as a registration does that does not handle the error: it stays pending
+                # as a lazy registration does that does not handle the error: the next reader runs it again
                 throw result, "the reader cannot wait now";
             }
-        }, reader_first ? 1 : 2);
+        }, !reader_first);
         assertEq("THREAD-CANCELLED", ended, "premise: the scope ended the first wait");
         assertTrue(waits, "premise: the first of the two waits");
         # a reader that waited for the end of its first job has another one, which finds nothing left to run
@@ -934,7 +933,7 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
             assertEq((), h.seen.get(LockLimit), "the job did not wait for the app");
         } else {
             assertEq("SHARED-INIT-CYCLE", result, "the reader did not wait for the job");
-            assertEq(2, outer_runs, "the registration that got the error stayed pending");
+            assertEq(2, outer_runs, "the next reader ran the registration that got the error");
         }
         # what the reader needed is there once the first job has ended
         assertEq(("inner",), h.tenant.callFunction("read", h.inner));
@@ -993,9 +992,10 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
     #! Runs code in the registration of outer on a thread that a worker waits for
     /** @param h see getHeldJob()
         @param c the code
-        @param reads how often outer is read: a registration that stays pending runs again at the next read
+        @param cycle if the code raises SHARED-INIT-CYCLE when it runs first: the registration is a lazy one then,
+        which runs again at the next read
     */
-    private runForWaitedReader(hash<auto> h, code c, int reads = 1) {
+    private runForWaitedReader(hash<auto> h, code c, *bool cycle) {
         string outer = h.outer;
         string other = h.other;
         Queue worker_tid();
@@ -1007,7 +1007,7 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         Queue other_result();
         bool started;
         bool waits;
-        DataProviderActionCatalog::registerPendingAppAction(outer, "outer", sub () {
+        code init = sub () {
             if (!started) {
                 started = True;
                 background sub () {
@@ -1017,17 +1017,20 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
             }
             c();
             WaitedReaderJobsTest::registerAction(outer, "outer");
-        });
-        *list<string> actions;
-        for (int i = 0; i < reads; ++i) {
-            actions = map $1.action, DataProviderActionCatalog::getActions(outer, False);
+        };
+        if (cycle) {
+            DataProviderActionCatalog::registerLazyAppActions(outer, init);
+            assertThrows("SHARED-INIT-CYCLE", \DataProviderActionCatalog::getActions(), (outer, False));
+        } else {
+            DataProviderActionCatalog::registerPendingAppAction(outer, "outer", init);
         }
-        assertEq(("outer",), actions);
+        assertEq(("outer",), (map $1.action, DataProviderActionCatalog::getActions(outer, False)));
         assertTrue(waits, "premise: a worker waits for this thread");
         assertEq(("other",), other_result.get(LockLimit));
     }
 %endif
 
+    #! Runs code in a thread
     private hash<auto> start(code c) {
         Queue result();
         int tid = background sub () {
@@ -1146,7 +1149,8 @@ DataProvider::registerStaticInitializer(sub () {
     DataProvider::registerStaticInitializer(sub () { say(\"nested 2\"); });
     DataProvider::checkStaticInit();
 });
-map DataProvider::registerStaticInitializer(sub () { say($1); }), (\"second\", \"third\");
+DataProvider::registerStaticInitializer(sub () { say(\"second\"); });
+DataProvider::registerStaticInitializer(sub () { say(\"third\"); });
 code run = sub () {
     DataProvider::checkStaticInit();
 };
@@ -1195,8 +1199,8 @@ if (done.waitForZero(60s)) {
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), dir + "/fork.q"), \rc);
         assertEq(0, rc, text);
         list<string> lines = map trim($1), text.split("\n");
-        # the initializer that was running is not run again
-        assertEq(("child: second", "child: third", "child: nested 2") + (own ? ("child: own",) : ())
+        # in the order of the parent; the initializer that was running is not run again
+        assertEq(("child: nested 2", "child: second", "child: third") + (own ? ("child: own",) : ())
             + ("child: end",), (select lines, $1.equalPartial("child: ")), text);
         assertEq(("parent: first", "parent: nested 1", "parent: nested 2", "parent: second", "parent: third"),
             (select lines, $1.equalPartial("parent: ")), text);

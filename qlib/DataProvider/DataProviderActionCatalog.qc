@@ -1473,10 +1473,13 @@ AbstractDataProviderType output_type = action.output_type;
     others, for the thread of the reader, a thread started for this job runs it (since %DataProvider 3.76).  This
     thread is not ended with the wait of the reader, and a thread that reads has at most one: if an interrupt or limit
     ended the wait of the reader and it reads again before the job has ended, it first waits for the end of that job.
-    It is refused with \c SHARED-INIT-CYCLE if that job waits for the reader; the registration stays pending, and the
-    reader can read again when the job has ended.  An exit hook (register_exit_hook())
-    stops the worker before the library waits for the threads of the process; the readers still waiting for it then
-    get \c DATA-PROVIDER-LAZY-WORKER-STOPPED.  A sandboxed reader is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR,
+    It is refused with \c SHARED-INIT-CYCLE if that job waits for the reader; what it needs stays pending, and the
+    reader can read again when the job has ended.  If a registration made this read and does not handle the error, a
+    lazy one is run again by the next reader, and a pending one (see @ref dataprovider_lazy_actions) has failed, as
+    with any other error.
+    An exit hook (register_exit_hook()) stops the worker before the library waits for the threads of the process; the
+    readers still waiting for it then get \c DATA-PROVIDER-LAZY-WORKER-STOPPED.  A sandboxed reader is refused with
+    \c DATA-PROVIDER-LAZY-INIT-ERROR,
     and the registration stays pending, when there is no worker (after it was stopped, or when the module was
     loaded by code that may not create the capability) and when it is loading a module: a registration can load a
     module, which another thread cannot load until this thread has loaded its own, so it cannot wait for the worker.
@@ -2161,8 +2164,12 @@ public class DataProviderActionCatalog {
         #! running it (see @ref MaxJobWorkerEnds); set under @ref lazy_worker_lck
         static hash<string, int> lazy_job_worker_ends = {};
 
-        #! The job of each reader that a host thread runs and that has not ended: TID of the reader -> job ID; set
-        #! under @ref lazy_worker_lck
+        #! Raised with each catalog worker that ended or could not register, with @ref lazy_worker_lck held; see
+        #! runOnWorker()
+        static int lazy_worker_end_count = 0;
+
+        #! The job of each reader that a host thread runs and that has not ended: TID of the reader -> job ID; set in
+        #! startHostThread(), whose caller holds @ref lazy_worker_lck
         /** The entry stays when the wait of the reader ends, until the job has ended: a reader has at most one such
             job (see waitForHostJob())
         */
@@ -11163,9 +11170,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         string tkey = gettid().toString();
         string id;
+        int worker_ends;
         {
             AutoLock al(lazy_worker_lck);
             id = (++lazy_job_seq).toString();
+            worker_ends = lazy_worker_end_count;
         }
         # removing the entries takes no lock and cannot fail, however the wait ends: the wait of a sandboxed reader
         # ends when its sandbox is interrupted, and then this thread cannot take a lock; the wait is removed before
@@ -11253,6 +11262,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 lazy_queue_cond.broadcast();
 %endif
             }
+            worker_ends = lazy_worker_end_count - worker_ends;
+        }
+        # a worker that ended, or could not register, after the wait was recorded and before the job was queued did not
+        # find the job; deferred, as the jobs of other readers are handled too: a stop of this thread is raised in its
+        # wait below
+        if (worker_ends && !on_host_thread) {
+            defer_thread_cancel(\DataProviderActionCatalog::settleBlockedJobs(), False);
         }
         hash<auto> result;
         {
@@ -12202,6 +12218,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 return True;
             }
             # Even a refused worker owns its start. Readers may already have queued jobs against its confirmed TID.
+            ++lazy_worker_end_count;
             DataProviderActionCatalog::settleLazyJobs(True);
         }
         DataProviderActionCatalog::settleBlockedJobs(True);
@@ -12372,6 +12389,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         {
             AutoLock al(lazy_worker_lck);
             remove lazy_workers{tid.toString()};
+            ++lazy_worker_end_count;
             DataProviderActionCatalog::settleLazyJobs(False);
         }
         DataProviderActionCatalog::settleBlockedJobs(False);
@@ -12385,7 +12403,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         the workers that wait for it go on.
 
         The worker is removed before the waits are read here with init_lck held: a wait recorded before is found here,
-        and the check of a later one finds the worker gone.  The two locks are never held together
+        and the check of a later one finds the worker gone.  The two locks are never held together.  A reader whose
+        job was not queued yet when a worker ended calls this itself (see runOnWorker()).
+
+        Runs with the cancellation of the thread deferred, as it changes the state of other readers
 
         @param refused the worker that ended could not register: none is started for it (see settleLazyJobs())
     */
@@ -12615,9 +12636,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A thread that holds the lock of a schema object (in a type build of a REST schema, see
         DataProvider::holdsSchemaLock()) does not wait for another thread's initialization either, and is refused
-        with \c SHARED-INIT-CYCLE, which a deferred registration that raises it leaves for the next reader: the
-        initialization registers actions with the lock of their schema (see @ref dataprovider_registration_owner)
-        and would wait for this thread (qore#6947)
+        with \c SHARED-INIT-CYCLE: the initialization registers actions with the lock of their schema (see
+        @ref dataprovider_registration_owner) and would wait for this thread (qore#6947).  A lazy registration that
+        raises the error is left for the next reader; a pending one is recorded as failed, as with any other error
 
         An exception, as when the thread is interrupted while it waits, leaves the initialization to the thread
         running it, and this thread owns nothing

@@ -3640,10 +3640,10 @@ if (action.data_provider_info) {
             return;
         }
         if (lost) {
-            # the initializers of a nested run were registered after those of the run around it.  The lock is replaced
+            # in the order of the lost thread: a nested run ends before the run around it goes on.  The lock is replaced
             # last: if this ends early, the next check finds the lost owner again and goes on
             while (Priv::StaticInitRun::taken) {
-                splice ilist, 0, 0, (pop Priv::StaticInitRun::taken);
+                splice ilist, 0, 0, (shift Priv::StaticInitRun::taken);
             }
             remove Priv::StaticInitRun::run;
             remove Priv::StaticInitRun::tid;
