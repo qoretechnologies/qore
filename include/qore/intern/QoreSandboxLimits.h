@@ -45,6 +45,7 @@ class QoreSandboxManager;
 class ExceptionSink;
 class QoreProgramDeletionBudgetScope;
 class QoreSandboxCallBudget;
+class QoreSandboxMemoryAccount;
 
 //! a per-call limit: the wall-time limit (see QoreSandboxManager::setWallTimeLimit())
 constexpr unsigned QSB_LIMIT_WALL_TIME = (1u << 0);
@@ -172,6 +173,63 @@ DLLLOCAL int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink*
 */
 DLLLOCAL QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds);
 
+//! The calls of user code that sandboxed code can still make once a limit of its call is exceeded
+/** One rest for the whole call until the limit is reported, and one more for the cleanup after the report: it is not
+    renewed when the exception is caught, nor for each block or thread; see "Calls after an exceeded limit" in
+    design/sandbox-resource-limits.md
+*/
+static constexpr int QORE_SANDBOX_REST_CALLS = 1000;
+
+//! The time in microseconds after which the rest ends, if calls are left
+static constexpr int64 QORE_SANDBOX_REST_US = 1000000;
+
+//! The rest of calls and time that sandboxed code has once a limit is exceeded or an interrupt is pending
+/** It starts when a call finds the limit, so that the next call, which can be the one that releases a lock, is made
+    before any report, and starts anew once, with the first report, for the cleanup.  See "Calls after an exceeded
+    limit" in design/sandbox-resource-limits.md
+*/
+class QoreSandboxRest {
+public:
+    //! Starts the rest unless it has started: a call has found the limit
+    DLLLOCAL void find();
+
+    //! Starts the rest anew for the cleanup: the limit is reported; only the first report counts
+    DLLLOCAL void start();
+
+    //! Returns the monotonic time in microseconds at which the rest ends, or 0 before it has started
+    DLLLOCAL int64 getDeadline() const {
+        return deadline_us.load(std::memory_order_acquire);
+    }
+
+    //! Returns true once the limit has been reported
+    DLLLOCAL bool isReported() const {
+        return reported.load(std::memory_order_acquire);
+    }
+
+    //! Takes a call of user code from the rest; returns false if nothing is left of it
+    /** Starts the rest if it has not started: the limit can have ended since the caller looked for limits, and another
+        thread can have ended the rest since then, as the limit is not exceeded any more
+    */
+    DLLLOCAL bool takeCall();
+
+    //! Ends the rest: the limit is no longer exceeded
+    DLLLOCAL void reset() {
+        if (getDeadline()) {
+            calls.store(QORE_SANDBOX_REST_CALLS, std::memory_order_relaxed);
+            reported.store(false, std::memory_order_relaxed);
+            deadline_us.store(0, std::memory_order_release);
+        }
+    }
+
+private:
+    //! the monotonic time at which the rest ends, or 0 before it has started
+    std::atomic<int64> deadline_us{0};
+    //! the calls of user code that are left
+    std::atomic<int> calls{QORE_SANDBOX_REST_CALLS};
+    //! true once the limit has been reported
+    std::atomic<bool> reported{false};
+};
+
 //! The budget of one call into a sandbox with a wall-time, CPU-time or stack limit
 /** Created when a thread enters a sandbox manager with a per-call limit that has no budget on the thread yet, and
     shared by everything the call continues on other threads (threads it starts, pool tasks, async I/O operations).
@@ -233,6 +291,19 @@ public:
     //! Returns true if the deadline has passed (set by the watchdog)
     DLLLOCAL bool isExpired() const {
         return expired.load(std::memory_order_acquire);
+    }
+
+    //! Returns the rest of the call after its time limit was exceeded
+    /** A static budget, which marks a call whose limits cannot be enforced, has none (nullptr): it is shared by all of
+        them
+    */
+    DLLLOCAL QoreSandboxRest* getTimeRest() const {
+        return lost_kinds ? nullptr : &time_rest;
+    }
+
+    //! Returns the rest of the call after its memory limit was exceeded; it ends when the use is within the limit again
+    DLLLOCAL QoreSandboxRest* getMemoryRest() const {
+        return lost_kinds ? nullptr : &memory_rest;
     }
 
     //! Returns true if the cleanup of trusted code can go on although the budget has expired
@@ -443,6 +514,10 @@ private:
     std::vector<int> fire_tids;
     //! for a static budget marking a call whose limits cannot be enforced: those limits; 0 for any other budget
     unsigned lost_kinds = 0;
+    //! the rest of the call after its time limit was exceeded
+    mutable QoreSandboxRest time_rest;
+    //! the rest of the call after its memory limit was exceeded
+    mutable QoreSandboxRest memory_rest;
 
     //! creates the static budget that marks a call whose limits (\a kinds) cannot be enforced
     DLLLOCAL QoreSandboxCallBudget(unsigned kinds);
@@ -666,11 +741,6 @@ public:
     //! Returns true if \a budget is currently attached on the thread's frames (qore#9788)
     DLLLOCAL bool hasBudgetOnFrames(const QoreSandboxCallBudget* budget) const;
 
-    //! Returns the budget that ends the code under an expired budget: itself, or its cleanup budget if that has expired
-    /** @return nullptr if the budget has not expired, or if its cleanup budget is on the frames and not over (qore#9788)
-    */
-    DLLLOCAL QoreSandboxCallBudget* findEnding(QoreSandboxCallBudget* budget) const;
-
     //! Fast-path check: returns true if any budget on the thread's frames is over (expired or used up; qore#9788)
     DLLLOCAL bool hasAnyFramesOver() const {
         for (const Frame& frame : frames) {
@@ -683,6 +753,24 @@ public:
 
     //! Finds an expired or used-up budget belonging to \a own or \a creator on frames or \a del_scope (qore#9788)
     DLLLOCAL QoreSandboxCallBudget* findExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            const QoreProgramDeletionBudgetScope* del_scope) const;
+
+    //! Finds a budget for the cleanup of the sandbox of \a sm on the frames that is over, or returns nullptr
+    /** For a thread that the cleanup started: it has that budget, but not the one that ended before (qore#9788)
+    */
+    DLLLOCAL QoreSandboxCallBudget* findCleanupOverFor(const QoreSandboxManager* sm) const;
+
+    //! Returns true if the frames have a budget for the cleanup of \a own or \a creator that runs and is certain to end
+    /** One with a limit for the whole call: a CPU-time limit for each period starts again with each period, and a limit
+        that could not be recorded has no end.  checkPostExpiryFor() answers for one that is over
+    */
+    DLLLOCAL bool hasEndingCleanupFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
+
+    //! Returns true if each of \a own and \a creator whose budget has expired has such a budget, and one of them has it
+    /** One alone is not enough: the budget of the other sandbox can be much longer, and code whose own time has ended
+        could create objects until then
+    */
+    DLLLOCAL bool hasEndingCleanupForAll(const QoreSandboxManager* own, const QoreSandboxManager* creator,
             const QoreProgramDeletionBudgetScope* del_scope) const;
 
     //! Attaches the one-time cleanup budget if an uncontrolled sandbox's first budget expired, or refuses if the
@@ -789,7 +877,17 @@ private:
 public:
 
     //! Returns the outermost expired budget, or nullptr if no budget of the thread has expired
-    DLLLOCAL const QoreSandboxCallBudget* findExpired() const;
+    /** @param superseded if given, set to true if an expired budget was passed over, as the budget for the cleanup
+        after it is on the stack and lasts: the limit stays exceeded for the code that called the cleanup
+    */
+    DLLLOCAL const QoreSandboxCallBudget* findExpired(bool* superseded = nullptr) const;
+
+    //! Returns the budget that ends the code because of the given one, or nullptr if none does
+    /** The budget itself if it has expired; the one for the cleanup after it if that is on the stack
+
+        @param superseded set to true if the budget has expired, but the one for the cleanup after it lasts
+    */
+    DLLLOCAL QoreSandboxCallBudget* findEnding(QoreSandboxCallBudget* budget, bool& superseded) const;
 
     //! As findExpired(), for the cleanup of trusted code: leaves out the budgets whose cleanup time lasts
     /** Not those whose sandbox governs the code that cleans up (see qore_cleanup_is_governed())
@@ -892,6 +990,87 @@ public:
     DLLLOCAL bool isStackLimitLost() const {
         return lost_owner && (lost_kinds & QSB_LIMIT_STACK);
     }
+
+    //! Returns the rest of the call that charges \a account, which exceeds its limit, or nullptr if there is none
+    /** The outermost call that charges the account: it includes the others
+    */
+    DLLLOCAL QoreSandboxRest* findMemoryRest(const QoreSandboxMemoryAccount* account) const;
+
+    //! Returns true if the exceeded memory limits have been reported to the code of the calls that they belong to
+    /** @param no_rest returned if none of the calls has a rest
+    */
+    DLLLOCAL bool memoryRestsReported(bool no_rest) const;
+
+    //! Returns true if each of the exceeded time limits was reported, also if there is none
+    /** @param cleanup as for findTimeRests()
+    */
+    DLLLOCAL bool timeRestsReported(bool cleanup) const;
+
+    //! Starts the rests of the calls whose time has ended; a call has found the limits
+    /** @param cleanup true in the cleanup of trusted code: leaves out the calls that findExpiredInCleanup() leaves out
+
+        @return the monotonic time at which the first of the rests ends, or INT64_MAX if the time of no call has ended
+    */
+    DLLLOCAL int64 findTimeRests(bool cleanup) const;
+
+    //! Starts the rests of the calls whose time has ended anew: the limits are reported
+    DLLLOCAL void startTimeRests(bool cleanup) const;
+
+    //! Takes a call of user code from the rest of each call whose time has ended
+    /** Each of them must have calls left: a rest that is new gives no call that another one refuses.  The thread that
+        runs a continuation can have a call of its own around it, whose time ends later than that of the continuation
+
+        @return false if one of them has nothing left
+    */
+    DLLLOCAL bool takeTimeRestCall(bool cleanup) const;
+
+    //! Returns the monotonic time at which the first of the rests of the exceeded memory limits ends
+    /** @return INT64_MAX if none has started
+    */
+    DLLLOCAL int64 getMemoryRestDeadline() const;
+
+    //! Starts the rests of the calls whose memory limits are exceeded; a call has found the limits
+    DLLLOCAL void findMemoryRests() const;
+
+    //! Starts the rests of the calls whose memory limits are exceeded anew: the limits are reported
+    DLLLOCAL void startMemoryRests() const;
+
+    //! Takes a call of user code from the rest of each call whose memory limit is exceeded
+    /** Each of them must have calls left: a rest that is new gives no call that another one refuses
+
+        @return false if one of them has nothing left, or if a limit is exceeded by more than cleanup code needs
+    */
+    DLLLOCAL bool takeMemoryRestCall() const;
+
+    //! Clears the limit bit of the thread if none of its limits is exceeded, and forgets what was left after them
+    /** A limit that is exceeded again is then like one that is exceeded first.  While the budget for the cleanup after
+        a limit stands in for the expired one, the bit is cleared, but what is left of the calls is kept: the limit is
+        pending again after the cleanup
+    */
+    DLLLOCAL void clearLimit(int tid) const;
+
+    //! Ends the rests of the memory limits of the thread's calls that are not exceeded
+    DLLLOCAL void resetMemoryRests() const;
+
+private:
+    //! Sets the limit bit of the thread if it is charged again for memory whose limit is exceeded
+    /** Code that ran under another charge has cleared the bit, as it does not see that limit; otherwise the limit
+        would not be enforced until the next allocation that is charged
+    */
+    DLLLOCAL static void flagOverLimit();
+
+    //! Ends the rest of the memory limit of a call unless the limit is exceeded
+    DLLLOCAL static void resetMemoryRest(const QoreSandboxCallBudget* budget);
+
+    //! Calls \a f with the rest of each call whose time has ended, until it returns false
+    template <typename F>
+    DLLLOCAL void visitTimeRests(bool cleanup, F f) const;
+
+    //! Calls \a f with the rest of each call whose memory limit is exceeded, until it returns false
+    template <typename F>
+    DLLLOCAL void visitMemoryRests(F f) const;
+
+public:
 
     //! Raises the exception for a budget returned by findExpired(): \c SANDBOX-TIMEOUT, or \c SANDBOX-ERROR naming
     //! the limits that cannot be enforced
@@ -1023,9 +1202,22 @@ private:
     DLLLOCAL void leaveIntern(int tid, const void* owner);
 };
 
+//! Notes that no time or memory limit of the current thread is exceeded any more (ThreadData::noteNoLimitPending())
+DLLLOCAL void qore_note_no_limit_pending();
+
 #ifdef DEBUG
 //! Makes the next \a count budget recordings fail as if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_sandbox_dbg_fail_next_budgets(int count);
+//! Makes the next lookups of the sandboxes that govern a call after an interrupt fail as without memory
+DLLLOCAL void qore_sandbox_dbg_fail_next_lookups(int count);
+//! Throws std::bad_alloc if qore_sandbox_dbg_fail_next_lookups() asked for it
+DLLLOCAL void qore_sandbox_dbg_check_lookup();
+//! Makes the next count calls that this thread takes from a rest find that another thread has just ended the rest
+/** A rest of a time or memory limit is reset, and an interrupt is cleared, after the call has found the limit
+*/
+DLLLOCAL void qore_sandbox_dbg_end_next_rests(int count);
+//! Returns true if qore_sandbox_dbg_end_next_rests() asked for it
+DLLLOCAL bool qore_sandbox_dbg_ends_rest();
 
 //! Returns the CPU time in nanoseconds that the threads of a budget have used, as the watchdog measures it
 DLLLOCAL int64 qore_sandbox_dbg_measure_cpu(const QoreSandboxCallBudget* budget);

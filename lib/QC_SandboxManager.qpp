@@ -1474,9 +1474,10 @@ list<hash<SandboxCallCpuInfo>> SandboxManager::getCallCPUTimes() {
     limit; if a memory limit is set while a call into the sandbox is already running without one, nested entries into
     the sandbox start enforcing it.
 
-    When the memory in use exceeds the limit, the thread that exceeded it raises \c SANDBOX-MEMORY-LIMIT at its next
-    cancellation point, and again at every cancellation point until the memory in use is below the limit, so code
-    that catches the exception and frees memory can go on.  See @ref sandbox_memory_limit for details.
+    When the memory in use exceeds the limit, the thread that exceeded it and the other threads that are running calls
+    in the sandbox raise \c SANDBOX-MEMORY-LIMIT, each at its next cancellation point, and again at every cancellation
+    point until the memory in use is below the limit, so code that catches the exception and frees memory can go on.
+    See @ref sandbox_memory_limit for details.
 
     @par Example:
     @code{.py}

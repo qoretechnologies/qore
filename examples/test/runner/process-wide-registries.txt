@@ -44,6 +44,8 @@ gate - lib/QC_Program.qpp Program::setUrlParseMode  # decides whether a mode is 
 gate - lib/QC_Socket.qpp Socket::getServerAlias
 gate - lib/QC_Socket.qpp Socket::getServerSocket
 gate - lib/QC_Socket.qpp Socket::setServerOwned
+gate - lib/QC_ThreadPool.qpp ThreadPool::setTaskCancelCallback  # decides only whose calls the callback uses after a limit
+gate - lib/QC_ThreadPool.qpp ThreadPool::setTaskErrorCallback  # decides only whose calls the callback uses after a limit
 getter frozen-on-publish+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger_object async-io-logger
 helper - lib/QoreAsyncIoLogger.cpp qore_publish_async_io_logger
 gate - lib/QoreFile.cpp qore_qf_private::callerRestrictedForStandardStreams
@@ -116,6 +118,7 @@ entry data-only lib/ql_thread.qpp set_default_thread_stack_size
 gate - lib/thread.cpp QoreCallerSandboxHelper::QoreCallerSandboxHelper
 gate - lib/thread.cpp QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper
 gate - lib/thread.cpp QoreSandboxContext::QoreSandboxContext
+gate - lib/thread.cpp ThreadData::runsSandboxedCode
 gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program

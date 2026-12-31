@@ -25793,6 +25793,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             auto enter = module.getOrInsertFunction("qore_rt_enter_aot_fast_function",
                 llvm::FunctionType::get(i32_type, {ptr_type, ptr_type}, false));
             err = builder->CreateCall(enter, {xsink_arg, entry_slots});
+        } else if (handler_function || !func.aot_symbol_owner.empty()) {
+            // the code of an exit handler is no call of user code, nor is a part of a body that was outlined to a
+            // function of its own (it can be a part of a catch block): it runs also when the limits of its sandbox
+            // allow no more calls (check_user_call()), so only the stack is checked
+            auto check = module.getOrInsertFunction("qore_rt_check_stack_reserve",
+                llvm::FunctionType::get(i32_type, {ptr_type, i64_type}, false));
+            err = builder->CreateCall(check, {xsink_arg, llvm::ConstantInt::get(i64_type, 0)});
         } else {
             auto check = module.getOrInsertFunction("qore_rt_check_stack",
                 llvm::FunctionType::get(i32_type, {ptr_type}, false));

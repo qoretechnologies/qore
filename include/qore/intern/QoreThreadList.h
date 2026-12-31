@@ -557,6 +557,12 @@ public:
     //! true if a canceller has sent the signal for the current open(); written under thread_list.lck
     bool open_signalled = false;
 
+    //! the bits of the memory accounts that the thread is charged to (QoreSandboxMemoryAccount::getMask()), 0 for none
+    /** Written by the thread itself without a lock; read by the threads that find a memory limit exceeded
+        (QoreThreadList::requestSandboxMemoryLimit())
+    */
+    std::atomic<uint64_t> sandbox_accounts{0};
+
     //! the thread's cancellation wakeup channel, or -1 if it has not been created
     /** Created on the thread's first qore_cancellable_poll() and closed when its TID is released or the thread
         leaves a reserved TID; only changed under thread_list.lck.  The descriptor is polled for readability; how
@@ -1091,10 +1097,34 @@ public:
         assert(tid > 0 && tid < MAX_QORE_THREADS);
         // seq_cst pairs with the waiter side exactly as in cancelThread()
         entry[tid].cancel_requested.fetch_or(QCR_SANDBOX_LIMIT, std::memory_order_seq_cst);
+        closeStackGuard(tid);
         // a wait registered before the request must see it: either its check after the registration sees the bit,
         // or this signal wakes the poll
         signalWaitingFd(tid, true);
     }
+
+    //! Sets the sandbox limit bit of every thread that is charged to one of the given memory accounts; acquires lck
+    /** Each of them looks for the limit at its next cancellation point, and clears the bit if none of its own is
+        exceeded.  Waits are not woken: a thread that waits uses no memory, and the memory can be freed before the wait
+        ends.  Never throws
+
+        @param mask the bits of the accounts (QoreSandboxMemoryAccount::getMask())
+    */
+    DLLLOCAL void requestSandboxMemoryLimit(uint64_t mask);
+
+    //! Records the memory accounts that the current thread is charged to; takes no lock
+    /** A thread looks at its limits after this when it continues a call (QoreSandboxBudgetStack::flagOverLimit()), so
+        that either it sees the exceeded limit, or the thread that found it sees the accounts
+    */
+    DLLLOCAL void setSandboxAccounts(int tid, uint64_t mask) {
+        assert(tid >= 0 && tid < MAX_QORE_THREADS);
+        entry[tid].sandbox_accounts.store(mask, std::memory_order_seq_cst);
+    }
+
+    //! Makes the next stack check of the thread look for a sandbox limit or an interrupt (ThreadData::stack_guard)
+    /** Called after the request was made, with lck held or for the current thread; takes no lock
+    */
+    DLLLOCAL void closeStackGuard(int tid);
 
     //! Clears the current thread's sandbox limit bit unless one of its budgets has expired; acquires lck
     /** The budgets are checked under lck: the watchdog sets a budget's expired flag before it takes lck to set the

@@ -4615,9 +4615,16 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
         return 0;
     }
 
+    // initializers that are code count as a call
+    if (state & QCMI_CODE_MASK) {
+        if (check_user_call(xsink)) {
+            return -1;
+        }
+    }
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(xsink))
+    else if (check_stack(xsink)) {
         return -1;
+    }
 #endif
 
     // make sure the object context is set before evaluating members; the helper takes the source Program of the
@@ -21101,6 +21108,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
     }
     // a destructor is called by no call expression: its frame is located where the code that runs it is, and it can
     // run between a call site and the frame that takes it, as when a temporary value is released
+    QoreDestructorProgramHelper pgm_entry(pgm_ctx);
     CodeEvaluationHelper ceh(xsink, rc, this, variant, "destructor", (QoreListNode*)nullptr, self,
         qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
         ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);

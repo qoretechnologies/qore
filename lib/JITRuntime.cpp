@@ -999,16 +999,13 @@ extern "C" DLLEXPORT int64_t qore_rt_outline_take_return() {
 
 // --- Exported check_stack wrapper for LLVM-generated code ---
 extern "C" DLLEXPORT int qore_rt_check_stack(ExceptionSink* xsink) {
-#ifdef QORE_MANAGE_STACK
-    return check_stack(xsink);
-#else
-    return 0;
-#endif
+    // the entry of each compiled function
+    return check_user_call(xsink);
 }
 
 extern "C" DLLEXPORT int qore_rt_check_stack_reserve(ExceptionSink* xsink, int64_t reserve) {
 #ifdef QORE_MANAGE_STACK
-    assert(reserve > 0);
+    assert(reserve >= 0);
     return check_stack_reserve(xsink, static_cast<size_t>(reserve));
 #else
     return 0;
@@ -27921,15 +27918,17 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                 }
                 QoreValue ast_return_value;
                 StatementBlock* stmts = uvb->getStatementBlock();
-                if (stmts) {
+                if (!stmts) {
+                    // no native code, no IR and no statements (qore#9381)
+                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
+                } else if (!check_user_call(xs)) {
+                    // checked here, as the AST interpreter does not check the limits of the sandbox at the entry of a
+                    // body
                     const QoreTypeInfo* old_rti = saveReturnTypeInfo(qore_rt_get_effective_return_type(sig));
                     // in the AST interpreter, a block local that cannot be instantiated raises
                     // MEMORY-ALLOCATION-ERROR in the call's frame, as in the AST retry of the body (qore#8470)
                     ast_return_value = qore_exec_call_body(stmts, xs);
                     saveReturnTypeInfo(old_rti);
-                } else {
-                    // no native code, no IR and no statements (qore#9381)
-                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
                 }
                 return toBits(ast_return_value);
             }, val, xsink, caller_pgm, nullptr, exec_pgm,

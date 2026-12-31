@@ -52004,7 +52004,7 @@ static void ut_thread_task_callback_app(UnitTestCounters& c) {
             plain->run(&xsink, entry).discard(&xsink);
             UT_ASSERT(c, !probe->seen_set,
                 "a task that no callback submitted runs for no callback's application on a thread that runs for one");
-            plain->cancel(nullptr, &xsink);
+            plain->cancel(nullptr, false, &xsink);
             UT_ASSERT(c, !cancel_probe->seen_set,
                 "the cancel callback of a task that no callback submitted runs for no callback's application");
             UT_ASSERT(c, !xsink, "the plain task and its cancel callback raise no exception");
@@ -52036,7 +52036,7 @@ static void ut_thread_task_callback_app(UnitTestCounters& c) {
         {
             AioCallbackAppScope worker_scope(app_b);
             const UtCallbackAppState worker_state;
-            task->cancel(*pool_probe, &xsink);
+            task->cancel(*pool_probe, true, &xsink);
             UT_ASSERT(c, cancel_probe->seen_set && cancel_probe->seen_id == app_a,
                 "a task's cancel callback runs for the application of the callback that submitted it");
             UT_ASSERT(c, pool_probe->seen_set && pool_probe->seen_id == app_a,
@@ -52056,7 +52056,7 @@ static void ut_thread_task_callback_app(UnitTestCounters& c) {
             AioCallbackAppScope worker_scope(app_b);
             const UtCallbackAppState worker_state;
             xsink.raiseException("UT-TASK-ERROR", "the task's exception");
-            task->error(*pool_probe, &xsink);
+            task->error(*pool_probe, true, &xsink);
             UT_ASSERT(c, pool_probe->seen_set && pool_probe->seen_id == app_a,
                 "the pool's task error callback runs for the application of the callback that submitted the task");
             UT_ASSERT(c, (bool)xsink, "the error callback that returns no value leaves the task's exception");
@@ -67551,6 +67551,19 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! makes the next lookups of the sandboxes that govern a call after an interrupt fail (see check_user_call_limits())
+static QoreValue f_dbg_sandbox_fail_next_lookups(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_sandbox_dbg_fail_next_lookups(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! makes the next calls of this thread after a limit or an interrupt find that another thread has just ended it
+static QoreValue f_dbg_sandbox_end_next_rests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_sandbox_dbg_end_next_rests(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without a limit
 /** An exit block that gets stack beyond the limit has that limit while it runs (see
     design/native-block-exit-handlers.md)
@@ -70846,6 +70859,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_set_ascii_prefix_cache", f_dbg_set_ascii_prefix_cache, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_budgets", f_dbg_sandbox_fail_next_budgets,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_sandbox_fail_next_lookups", f_dbg_sandbox_fail_next_lookups,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_sandbox_end_next_rests", f_dbg_sandbox_end_next_rests,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_stack_limit", f_dbg_stack_limit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);

@@ -192,14 +192,191 @@ cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellatio
 `SANDBOX-TIMEOUT`, description: `<operation>: the sandbox wall time limit of <N> ms was exceeded`. When several
 budgets have expired, the outermost one is reported.
 
+### Calls after an exceeded limit
+
+Each call of user code (function, method, closure, call reference, constructor, destructor, in every execution mode) is
+a cancellation point for the limits and the interrupt of the sandbox: recursion that branches makes any number of calls
+without reaching a loop or a wait. The start of the member initializers of a class or a hashdecl that are code, the run
+of a Program's top-level code (`Program::run()`), and each parse, commit and rollback of code for the calling code
+(`qore_program_private::checkCallerParseRestrictions()`), count as calls. Calls of builtin code are not checked, and a
+call does not report a cancellation of the thread or of a scope.
+
+The check costs a call nothing, as it is part of the stack check that each call makes at its entry. That check compares
+the stack position with `ThreadData::stack_guard`, which is normally the thread's stack limit. Whoever requests a limit
+(the watchdog, or the thread's own memory refill) or an interrupt (`requestInterrupt()`, for every thread) closes the
+guard after the request is visible (`closeStackGuard()`), so that every position is beyond it. The slow path
+(`check_stack_guard()`) then compares with the real limit (`stack_limit`), and at a call of user code
+(`check_user_call()`) looks for the limit or the interrupt (`check_user_call_limits()`). It opens the guard again only
+when neither a limit of the thread nor any interrupt is requested, and looks again after it has opened it
+(`openStackGuard()`), so that a request made meanwhile is not lost. While an interrupt of any sandbox is pending, the
+calls of all threads take the slow path, as their other cancellation points do: a function that does little else runs
+at about half its speed, or slower in a sandboxed thread that has entered many Programs, as the lookup of the sandboxes
+goes over each switch to a Program on its stack.
+Opening the guard of a thread that the interrupt does not concern would need a check wherever a thread enters a sandbox.
+Native leaf functions that the JIT calls directly (`qore_ir_try_execute_native_leaf()`) make no calls of user code and
+are not counted.
+
+Cleanup code (`on_exit`, `on_error`, `catch`, the destructors of trusted classes) runs after a limit was exceeded and
+may call functions, so the limit leaves it a rest (the destructors of sandboxed classes are skipped while a limit is
+pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancellation.md#destructors)):
+
+- The first call that finds the limit starts the rest (`QoreSandboxRest::find()`): `QORE_SANDBOX_REST_CALLS` (1000)
+  calls of user code within `QORE_SANDBOX_REST_US` (1 second), whichever ends first. So a call does not report the
+  limit while any are left: the limit can be exceeded in the last statement before a cleanup block, whose first call is
+  the one that releases a lock, or before the first call of a thread, whose code handles the exception. Loops, waits
+  and the other cancellation points raise the exception at once, as before; so do the checks between the elements of
+  the operators and of `sort()` in sandboxed code, and those of the walks over nested values there (see "Walk limits"
+  in [cooperative-cancellation.md](cooperative-cancellation.md)). A hash whose member initializers are code, its own
+  or those of a parent hashdecl, is one call and no part of such a walk.
+- The first report of the limit starts the rest anew for the cleanup (`QoreSandboxRest::start()`), once: at most 2000
+  calls in two seconds in all.
+- There is one rest for the whole sandbox call. Catching the exception, another cleanup block, or another thread of the
+  call starts no new one. When it is used up, every call raises the exception.
+- For the time limits, the budget of the call holds the rest (`QoreSandboxCallBudget::getTimeRest()`).
+- A call must be granted by everything that is pending: by the rest of each call whose time has ended
+  (`QoreSandboxBudgetStack::takeTimeRestCall()`), by the rest of each call whose memory limit is exceeded
+  (`takeMemoryRestCall()`), and by the rest of each interrupted manager
+  (`qore_sandbox_manager_ops::withInterruptRest()`). A limit or an interrupt that ends or starts anew gives no call that
+  another one refuses: the worker of a pool has a call of its own around the task that it runs, whose time can end
+  after that of the task. The report names what refused the call, and the outermost call whose time has ended for a
+  time limit; it starts the rests of all of them anew (`startTimeRests()`).
+- For a memory limit, the outermost budget that charges the exceeded account holds a rest of its own
+  (`QoreSandboxBudgetStack::findMemoryRest()`), so that a call that goes on after a memory limit still has the rest of
+  its time limit. A call takes from it only while the use exceeds the limit by no more than an eighth of it, or 1 MB
+  if that is more (`isFarOverLimit()`). Code that frees memory until it is within the limit goes on, as before, and
+  the rest ends (`resetMemoryRests()`): the next time that the limit is exceeded is reported as the first one was.
+  This is part of clearing the thread's limit bit (`QoreSandboxBudgetStack::clearLimit()`), also when the thread
+  leaves a Program, as code can release its memory after its last call. A trusted build, the init closure of a module
+  and a continuation run under another charge, so they clear the bit also while the memory limit of the code that
+  called them is exceeded: it is set again when that charge is restored (`QoreSandboxBudgetStack::flagOverLimit()`).
+- For an interrupt, the manager holds a rest for each thread to which it was reported
+  (`qore_sandbox_manager_ops::startInterruptRest()`), as the threads of an interrupted sandbox can run separate calls
+  of the host. An interrupt of an enclosing sandbox (see
+  [cooperative-cancellation.md](cooperative-cancellation.md#enclosing-sandboxes)) counts like one of the governing
+  sandbox: `QoreInterruptedSandboxes` finds all sandboxes around the running code that are interrupted, each of them has
+  to grant the call, and the first report starts the rest of each one anew, so that the interrupts of several sandboxes
+  give the calls of one. A report has no call stack if the interrupt of one of them was reported before. The rest is
+  held by the interrupted manager: a Program with a sandbox of its own that other callers use as well has no limit for
+  their calls.
+  A thread that started after the interrupt was requested has nothing to clean up and gets no calls, but for a thread
+  that code of the host starts for its own code ("Threads of the host's code" below). For a
+  thread or a task that sandboxed code starts, the time at which it was started counts
+  (`QoreSandboxContext::interrupt_serial`), not the time at which it runs, nor the age of the pool or I/O thread that
+  runs it. So the calls after an interrupt that sandboxed code pays for are bounded by the number of threads and tasks
+  that existed when it was requested; the callbacks of the host for the tasks that are refused are calls of
+  the host (see below). `clearInterrupt()` ends the rests.
+- What a thread has found out about the limits of its code (`QoreLimitCallState`) belongs to that code: a task or an
+  asynchronous operation has a state of its own while it runs (`ThreadData::enterContinuation()`), so that nothing
+  stays on the thread for the next one. The context of the continuation keeps the time at which the time of the host's
+  code ends, so that the many steps of one asynchronous operation do not start it again, and a continuation that is
+  captured after the limit was found takes over the time of the code that captured it. The end of the time is kept
+  only while a limit is exceeded, which is looked up when a continuation starts and ends
+  (`ThreadData::checkLimitPending()`). The calls that running code of the host has left are those of its thread, so a
+  continuation on the same thread (`with_call_context()`) does not give them again, also if it runs under other limits
+  that are exceeded in it (`QoreLimitCallState::outer_ctx`). A context that is captured after
+  an interrupt counts as started then, also when the capturing thread itself applies it (`with_call_context()`): the
+  code that runs under it gets no calls.
+- A call whose limits cannot be enforced ("Failing closed") has no budget of its own to hold a rest: its thread has
+  1000 calls for up to 1 second (`QoreLimitCallState::lost_rest_calls`), before and after the report together. A
+  thread or a task that it starts gets a half of what is left, which the starting thread loses, so that no calls are
+  gained. A context that was captured before brings 1000 calls of its own when such code applies it; the second is
+  not started again, and bounds them all.
+- Code of the host that sandboxed code calls, or that called it back, has calls of its own
+  (`ThreadData::takeHostRestCall()`), so that sandboxed code cannot use up the calls with which that code releases a
+  lock or ends a transaction. Each time that sandboxed code calls code of the host counts as one call of the sandboxed
+  code, and gives that code 1000 calls. It can make any number more until 1 second after the thread found the limit
+  (`QoreLimitCallState::host_deadline_us`) or the interrupt (`qore_sandbox_manager_ops::noteInterruptFound()`: once for
+  each interrupt and thread), or until the rest of the sandboxed code ends if that is earlier
+  (`QoreSandboxRest::getDeadline()`; the first one, if more than one limit or interrupt is pending): the sandboxed
+  code can decide how much there is to release, but it cannot start that time anew. Code of the host that is running
+  when a limit is exceeded has these calls also before the limit is reported, and the sandboxed code does not pay for
+  them. Whether it was running then is decided when its Program is entered: the thread looks for limits and interrupts
+  before the switch (`ThreadData::noteEntry()`), and the switch keeps the answer
+  (`ProgramThreadCountContextHelper::HostRestState`). It is not decided when the limit is found, as that can happen in
+  a Program that the host's code calls back, where an interrupt of another sandbox is known already or a destructor
+  hides one. What was found stays found until it ends: a trusted build does not see the memory limits and interrupts of
+  the code that called it, but its calls do not end what was found. Nor does another limit or interrupt that is found
+  meanwhile give new calls, also in a cleanup that goes on after the first one (`wasFoundBefore()`). After that a call
+  raises the exception, and the code has 1000 calls again for its cleanup. Loops and waits in it raise the exception
+  as everywhere, but for its exit blocks and destructors ("Calls" in [Cleanup after a limit](#cleanup-after-a-limit)).
+  So a method of the host that sandboxed code
+  calls can go on for a bounded time after the limit. Code of the host is code that runs in a Program that is not
+  sandboxed, such as a user module; the switch to its Program (`ProgramThreadCountContextHelper`) identifies the call.
+  The code of another sandbox counts as sandboxed code. The destructor of a trusted class is code of the host as well:
+  it does not have to be paid for, and has the calls of the code of the host that it runs in. If sandboxed code releases
+  the object, the destructor has 1000 calls of its own for each object, after the time that all cleanups of the call
+  share: what bounds these calls is the number of objects of the host that the sandboxed code holds and releases, not
+  a fixed number for the call. An interrupt does not end such a destructor (`ThreadData::inTrustedDestructor()`).
+- Work that is started for the sandboxed code on another thread (a task of a thread pool, a step of an asynchronous
+  operation, a call in a call context) is a call that the sandboxed code pays for, also when code of the host started
+  it: the context does not record who did. Where the Program is entered before the sandbox of the work is applied, the
+  answer of the entry is taken again (`ProgramThreadCountContextHelper::noteSandboxApplied()`). So a task that code of
+  the host submits after an interrupt does not run. The cleanup of the owner of such work is the
+  exception, as the answer of the entry is kept: the `abort()` and `onComplete()` methods of an operation, and the
+  cancel callback and the error callback of a thread pool that code of the host set (`ThreadTask::CallbackScope`). They
+  have calls of their own if they are code of the host: on a worker, for each operation or task; when one thread
+  cancels several operations itself, as code of the host that deletes their Program does, for all of them together, as
+  it has for its other cleanup. The cancel callback that is
+  submitted with a task, and a callback of the pool that sandboxed code set, are paid for like the task, as sandboxed
+  code chose them. The code that made the call of the setter counts (`qore_builtin_caller_is_sandboxed()`): it can be
+  sandboxed code that a call reference of the pool's owner was lent to. Code of the host that sandboxed code called
+  through a reference or closure that this code made counts as sandboxed here: the callback is then paid for, and has
+  no calls of its own after a limit. Who created the pool does not tell, as a Program can get its sandbox afterwards.
+- <a id="threads-of-the-hosts-code"></a>Threads of the host's code: a thread that code of the host starts with
+  `background` after a limit or an interrupt runs, as that code can wait for its end (`HttpServer` stops its handler
+  pool on such a thread, and waits). It gets nothing new. It shares what the starting code has left
+  (`QoreLimitCallState::HostRest`, held by a `shared_ptr` in `QoreLimitCallState::root_rest`), as do the threads that
+  it starts in turn, so that all of them together have no more calls than a direct call, in the time of the starting
+  code. The start is decided in the starting thread (`qore_check_limited_thread_start()`):
+  - It takes the first calls of the thread (`HostThreadRest::Calls`), so that a thread that was started runs its code
+    and the exit blocks of this code, also after a thread entry handler. What the thread does not use is given back when
+    it ends, or if it cannot be created, but for one call of a thread that ran. A start counts also in a critical
+    section and in the destructor of a trusted class, where other calls do not, or a function that starts its successor
+    there would never end; the time of the host's code then starts there.
+  - If nothing is left, the starting code gets the exception, and no thread is started: nobody waits for code that
+    never ran.
+  - A thread that calls a closure or a call reference that runs sandboxed code, or that such code made, as it chose
+    the call (`qore_callable_is_sandboxed()`), is one of the sandboxed code: after an interrupt the start raises the
+    exception, and after another limit it takes the first call from what is left to the sandboxed code
+    (`QoreLimitCallState::paid_calls`), or raises it, also in a cleanup of
+    trusted code that goes on after the limit, as the thread is not part of it. The same goes for a thread that
+    sandboxed code starts.
+  - Sandboxed code that is known only in the new thread (a method of a derived class) is refused there
+    (`qore_check_background_direct_entry()`): code of the host must not wait without an end for something that only a
+    method does that sandboxed code can replace, as this method can leave it out at any time. Sandboxed code that the
+    thread calls later has no calls after an interrupt, and those that are left to the sandbox call after another limit.
+  - Code of the host at the root of a thread that ran before has no switch that tells who pays for it: its calls are
+    those of the sandboxed code. It pays with one of them for what it shares with the threads that it starts
+    (`QoreLimitCallState::unswitched_rest`), as sandboxed code does that calls code of the host.
+  - What is shared belongs to one limit or interrupt. For a later one, the thread is one that ran before
+    (`ThreadData::noteRunningCode()`, `noteInterruptPending()` in a continuation).
+- Cleanup blocks themselves are no calls: each one runs, also when the rest is used up, and what it does with builtin
+  code (releasing a lock, rolling back a transaction, closing a file) is done.
+- The parts of a compiled body that were outlined to functions of their own, which can be parts of a catch block, are
+  no calls either.
+- Expressions that builtin code evaluates again and again for the sandboxed code count as calls as well:
+  `Expression::eval()` and the default value of a member that reflection returns.
+- Only the first report of a limit or an interrupt has a call stack (`QoreLimitReportHelper`). An interrupt that
+  sandboxed code requests of a sandbox of its own, after another one was reported to the thread, has none. The other
+  exceptions that a thread raises while a limit is exceeded, or once an interrupt has been reported to it, have none,
+  whoever raises them (a call, a loop, a `throw` statement, builtin code; `qore_exceptions_without_call_stack()`):
+  there can be one for each call on the stack, and their call stacks would take memory with the square of the depth.
+- Trusted code that the sandbox calls belongs to the call: the first report can be raised in it as well. In a cleanup
+  critical section (`defer_thread_cancel()`) its calls do not count.
+- The memory limit applies to these calls as to all code: an allocation of builtin code that would exceed it is
+  refused, and calls end once the use is far over the limit (above).
+- If there is no memory to look up the sandboxes that govern a call while something is pending, the call is refused
+  with `SANDBOX-ERROR`.
+
 ### Failing closed
 
 A frame that cannot be recorded (no memory for the budget or the frame, or the watchdog thread cannot be started)
 must not let the call run without its limits. The stack records the helper that failed (`lost_owner`), the limits
 of the call (`lost_kinds`: `QSB_LIMIT_WALL_TIME`, `QSB_LIMIT_STACK`) and their values, and sets the limit bit; with
 a stack limit it also closes the thread's stack guard at the current position (restored when the helper leaves),
-because recursion reaches no cancellation point. Until the helper leaves, every cancellation point (and with a stack
-limit, the next stack check) raises `SANDBOX-ERROR` naming exactly the limits that cannot be enforced:
+so that code without cancellation points stops as well. Until the helper leaves, every cancellation point, including
+each call of user code (see "Calls after an exceeded limit"), and with a stack limit the next stack check, raises
+`SANDBOX-ERROR` naming exactly the limits that cannot be enforced:
 
 ```
 <operation>: the sandbox wall time limit of 300 ms and the sandbox stack size limit of 262144 bytes cannot be
@@ -219,10 +396,10 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 
 ### Limitations (documented)
 
-- Native code that never reaches a cancellation point (a long regex, a sort of a huge list, a blocking third-party
-  call that is not a cancellable wait, a password hash or KDF derivation) is stopped when it returns, as with
-  `requestInterrupt()`.  The password hashing functions and `scrypt()`, `argon2id()` and `pbkdf2()` check before they
-  start a derivation, and their parameter caps bound one (see `design/password-hashing.md`).
+- Native code that never reaches a cancellation point (a long regex, a blocking third-party call that is not a
+  cancellable wait, a password hash or KDF derivation) is stopped when it returns, as with `requestInterrupt()`.  The
+  password hashing functions and `scrypt()`, `argon2id()` and `pbkdf2()` check before they start a derivation, and
+  their parameter caps bound one (see `design/password-hashing.md`).
 - Memory that a library allocates itself for the duration of a call is charged with a `QoreSandboxMemoryReservation`
   (QoreSandboxMemory.h), which checks it against the limit like an allocation and releases it at its end: the memory
   that scrypt and Argon2 allocate inside OpenSSL is charged so (issue #8191).
@@ -231,6 +408,8 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
   sees the timeout when the query returns.  A query of a cleanup runs to its end for the same reason.
   Thread-targeted cancel callbacks would serve `cancel_thread()` as well and are a follow-up.
 - The wake-up latency is the scheduling latency of the watchdog plus the distance to the next cancellation point.
+- Cleanup code that needs more calls of user code than the rest has is not completed: that of sandboxed code, `catch`
+  blocks, and exit blocks and destructors of trusted code once their time or memory is used up.
 
 ### Tests (`examples/test/qore/security/sandbox-limits.qtest`)
 
@@ -455,6 +634,17 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   `SANDBOX-MEMORY-LIMIT` (`<operation>: the sandbox memory limit of N bytes was exceeded (U bytes in use)`,
   `arg: {"memory_limit": N}`), otherwise it clears the bit. The bit is therefore cleared once usage is below the limit
   again: code that catches the exception and frees memory can go on (`clearSandboxLimit()` also checks memory).
+- An allocation flags only the thread that makes it, as it can happen while the thread list's lock is held. The other
+  threads of the call, which may allocate nothing, are told by that thread when it finds the limit, reports it or leaves
+  the call (`qore_sb_pass_on_over_limit()`), and by `setMemoryLimit()` when it sets a limit below the memory in use.
+  Each thread publishes the accounts that it is charged to as a bit mask without a lock
+  (`ThreadEntry::sandbox_accounts`); accounts can share a bit, so a thread can be told without need: it then clears its
+  bit at its next cancellation point. Waits are not woken. A host thread's wait on an object that belongs to the sandbox
+  (such as a `Counter` that the sandboxed `Program` made) is a call in the sandbox: it can raise the limit, as it can
+  be interrupted; a host that waits for sandboxed threads uses an object of its own. Memory that a thread outside any
+  call of this sandbox adds to its data tells nobody until a thread of the sandbox next takes bytes from the account (a
+  thread borrows up to 256 KiB at a time). A call that starts while the limit is exceeded, and code of the caller that
+  a trusted build enters, is not told either: it finds the limit when it takes bytes from the account.
 - Where the size of a large allocation is known in advance with an `ExceptionSink`, `qore_sb_check_alloc()` raises
   `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`.
 - Decompression asks before each growth, as a small input can have a very large result:
@@ -578,6 +768,29 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
 - The thread keeps its `QCR_SANDBOX_LIMIT` bit while the time runs, so every check asks again, and the code after the
   cleanup ends at its first check.
 - At the end of the time, the event sets the bits of the call's threads and wakes their waits, as the limit did.
+- The budget that an uncontrolled sandbox gets for its cleanup after a limit (`getOrCreateCleanupBudget()`) stands in
+  for the expired one while it is on the frames of the thread (`QoreSandboxBudgetStack::findEnding()`). The limit is
+  passed over then, not forgotten: `findExpired()` tells it (`superseded`), so that the rest of calls of the thread does
+  not start anew with each cleanup, also when the code of the cleanup exceeds another limit for a moment
+  (`QoreSandboxBudgetStack::clearLimit()`). When that budget is used up too, it is a limit of its own, with a rest of
+  calls and a time for cleanups of its own. An expired budget gets one such budget, which holds the rest itself, so the
+  rest exists once for the threads and all cleanups of the call: each later destructor or exit block runs under the same
+  used-up budget and takes from the same calls. The rest is for calls only: a loop or a wait in such a call asks the
+  budget and ends at once. The call of a destructor itself takes none of them (`QoreDestructorEntryHelper`), and it
+  enters the Program of its class where other calls are refused (`QoreDestructorProgramHelper`), so that no existing
+  object of the sandbox goes without its destructor when its time is over (qore#9788); its code can create no new object
+  of its classes with a destructor once the second budget is used up, so their number is bounded from then on, and
+  until then by the time of that budget. This holds whichever sandbox's limit around the call ended first, so such a
+  call can last longer by the second budget of each of them. The call of a destructor is counted like all others where
+  this end is not certain: in a trusted build, where a destructor in the current Program gets no second budget, and
+  with a second budget that has only a CPU time limit for each period, which starts again with each period
+  (`QoreSandboxBudgetStack::hasEndingCleanupForAll()`, which asks for each of the two sandboxes of the Program whose
+  time has ended); for an object that code of another sandbox created, if the Program of its class is the current one
+  already, as only the budget of that other sandbox is attached then; and where the limits of the call could not be
+  recorded. If a memory limit is exceeded or an interrupt is requested as well, the calls of destructors are counted
+  like all others, and so are those of all other code (the host's, or another sandbox's whose own time has not ended),
+  once the time that cleanups have after a limit is used up. The second for the calls of sandboxed code is normally
+  over then as well, so they are refused; the code of the host has its calls after the report (see above).
 - With several expired budgets, the first time that ends counts.  A budget that could not be recorded has no time, and
   if the event cannot be scheduled there is none either.
 - The longest way: under an open sandbox, whose call gets a second budget (qore#9788), the host's cleanups have the time
@@ -593,6 +806,24 @@ sets no value, as the allocation may not be made; if it is made, the 1 MB is cou
 the cleanups of a call can exceed the limit by up to about 2 MB for one thread, and by about 1 MB more for each further
 thread that asks at the same moment.  The value is forgotten when no account of the charge is over its limit any more.
 A call with a memory limit only has no time that ends: its cleanups are bound by their memory.
+
+The limit ends the code of the other threads meanwhile.  Without a cleanup the report passes it on to them; here the
+first check of the cleanup does (`qore_sb_cleanup_allows()`), as does the first call of a thread that has found another
+limit before (`ThreadData::noteLimitPending()`), once for each account and each time that its limit is
+exceeded (`QoreSandboxMemoryAccount::takePassOn()`), as this takes the lock of the thread list.
+
+### Calls
+
+The calls of a cleanup are granted while it has time, or memory, like its loops and waits: `QorePendingLimits` and
+`QoreInterruptedSandboxes` leave out what the running cleanup goes on after, for the check of a call
+(`check_user_call_limits_pending()`) as for every other check.  Such a call takes nothing from the calls of "Calls after
+an exceeded limit" and starts none of their times, and the limit stays pending: `QCR_SANDBOX_LIMIT` is not cleared and
+the stack guard stays closed.  When the time or the memory is used up, those calls apply, also for a cleanup further out
+that begins only then.  Sandboxed code that a cleanup calls has only those, as the marks are hidden from it.  A `catch`
+block of the host is no cleanup in this sense: its calls count from the start.
+
+The exceptions that a cleanup raises in this time have no call stack, like all others after a limit: there can be one
+for each object that the calls on the stack release.
 
 ### Interrupt
 
@@ -612,7 +843,8 @@ A cancellation of the thread (`cancel_thread()`) ends an exit block as before.
 
 - `examples/test/qore/security/cleanup-after-limit/cleanup-after-limit.qtest`: the same rows in every execution mode and
   as a compiled program: each form of a cleanup with each limit and with an interrupt, with a lock that is free, held
-  for a time and never given back; what sandboxed code gets; nested sandboxes; threads; no mark that is left behind.
+  for a time and never given back; the calls in and after a cleanup; what sandboxed code gets; nested sandboxes;
+  threads; no mark that is left behind.
 - `examples/test/module-cpp-api/sandbox-cancel-callback/sandbox-cleanup-operation.qtest`: an operation of a driver that
   still runs when the time ends.
 

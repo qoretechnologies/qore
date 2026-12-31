@@ -99,7 +99,8 @@ extern "C" {
 int qore_rt_check_stack(ExceptionSink* xsink);
 //! raises STACK-LIMIT-EXCEEDED and returns -1 if the stack of the thread cannot take \a reserve more bytes beyond its
 //! stack check: the thunk of a compiled function whose frame exceeds the stack guard checks for the frame before the
-//! frame is allocated (QoreIRFrameCheck, qore#6414)
+//! frame is allocated (QoreIRFrameCheck, qore#6414); the entries of a compiled exit handler and of an outlined part of
+//! a function check with 0, as they are no calls of user code (see qore_rt_check_stack())
 int qore_rt_check_stack_reserve(ExceptionSink* xsink, int64_t reserve);
 
 // --- Outlined function-body return token (design/aot-function-outlining.md) ---

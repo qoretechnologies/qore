@@ -1280,6 +1280,10 @@ thread_local constinit const qore_program_private::CallerCreationRestrictions*
     qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
+    // each parse, commit and rollback for the calling code counts as a call of user code
+    if (check_user_call(xsink)) {
+        return -1;
+    }
     QoreParseOptions restrictions;
     bool lock;
     if (qore_caller_program_creation_restrictions(restrictions, lock)) {
@@ -1298,27 +1302,31 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
             && (restrictions.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
         restrictions |= QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
     }
-    // the check and the lock are one step with the changes of the options that are checked against the lock: the
-    // write lock before po_mutex (see po_mutex)
-    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-    std::lock_guard<std::mutex> po_guard(po_mutex);
-    // the restrictions of the calling code that the Program's own options lack
-    if (restrictions & ~pwo.parse_options.loadShared()) {
-        xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
-            "does not have, so no code can be parsed in the Program for it");
-        return -1;
+    {
+        // the check and the lock are one step with the changes of the options that are checked against the lock: the
+        // write lock before po_mutex (see po_mutex)
+        std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+        std::lock_guard<std::mutex> po_guard(po_mutex);
+        // not if the calling code has restrictions that the Program's own options lack
+        if (!(restrictions & ~pwo.parse_options.loadShared())) {
+            // the code parsed for the calling code runs with the options of the Program: they keep the restrictions
+            // that the parse was checked against for good, as for a Program that such code creates; the Program of a
+            // module that was not locked before keeps its own syntax options, as with the lock of its loader
+            // (lockModuleCallerRestrictions())
+            if (!po_locked && module_program.load(std::memory_order_acquire)) {
+                po_module_caller_lock = true;
+            }
+            locked_restrictions |= restrictions;
+            // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+            qore_note_program_debugger_lack();
+            po_locked = true;
+            return 0;
+        }
     }
-    // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
-    // parse was checked against for good, as for a Program that such code creates; the Program of a module that was
-    // not locked before keeps its own syntax options, as with the lock of its loader (lockModuleCallerRestrictions())
-    if (!po_locked && module_program.load(std::memory_order_acquire)) {
-        po_module_caller_lock = true;
-    }
-    locked_restrictions |= restrictions;
-    // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
-    qore_note_program_debugger_lack();
-    po_locked = true;
-    return 0;
+    // raised without po_mutex, as raising an exception takes other locks
+    xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program does "
+        "not have, so no code can be parsed in the Program for it");
+    return -1;
 }
 
 qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
@@ -8833,6 +8841,10 @@ QoreValue QoreProgram::runTopLevel(ExceptionSink* xsink) {
     };
     RuntimePoGuard po_guard(xsink, priv->pwo.parse_options);
     if (*xsink) {
+        return QoreValue();
+    }
+    // the run counts as a call of user code
+    if (check_user_call(xsink)) {
         return QoreValue();
     }
     ValueHolder rv(priv->sb.exec(xsink), xsink);

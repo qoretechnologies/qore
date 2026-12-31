@@ -929,6 +929,7 @@ public:
         // converted to the hashdecl while its module was being loaded
         invalidateCodeInitCache();
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
         if (parameterized_base) {
             // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
             // (qore#7554)
@@ -942,6 +943,7 @@ public:
                 imi->setDeferredDefault(mi->exp.refSelf(), p->thd->getTypeInfo());
                 p->invalidateCodeInitCache();
                 p->hier_code_init.store(-1, std::memory_order_relaxed);
+                p->parent_code_init.store(-1, std::memory_order_relaxed);
             }
         }
     }
@@ -1157,6 +1159,26 @@ public:
         return rv;
     }
 
+    //! returns true if a parent has a member initializer that is code
+    /** Computed once, as hasCodeInit().  Only a hint, not for a decision about security: a parent whose initializers
+        or whose own parent change later does not tell its children
+    */
+    DLLLOCAL bool parentHasCodeInit() const {
+        int8_t rv = parent_code_init.load(std::memory_order_relaxed);
+        if (rv < 0) {
+            rv = 0;
+            for (const typed_hash_decl_private* hd = this; hd->parentHashDecl;) {
+                hd = get(*hd->parentHashDecl);
+                if (hd->hasCodeInit()) {
+                    rv = 1;
+                    break;
+                }
+            }
+            parent_code_init.store(rv, std::memory_order_relaxed);
+        }
+        return rv;
+    }
+
     //! returns true if the hashdecl or a parent has a member initializer that is code and a source Program
     DLLLOCAL bool hasHierarchyCodeInit() const {
         for (const typed_hash_decl_private* hd = this; hd;
@@ -1261,6 +1283,7 @@ public:
         parentHashDeclName.swap(parent_name);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
         if (parent) {
             // see releaseParentHashDecl()
             qore_release_parent_hashdecl(const_cast<typed_hash_decl_private*>(get(*parent)));
@@ -1276,6 +1299,7 @@ public:
         std::swap(parentHashDecl, parent);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
+        parent_code_init.store(-1, std::memory_order_relaxed);
     }
 
     //! Releases the reference to the parent hashdecl, if any, and clears it
@@ -1492,6 +1516,8 @@ protected:
     mutable std::atomic<bool> src_pgm_module_lifetime{false};
     //! the cached result of hasCodeInit(): -1 if not yet computed, 0 or 1
     mutable std::atomic<int8_t> code_init{-1};
+    //! the cached result of parentHasCodeInit(): -1 if not yet computed, 0 or 1
+    mutable std::atomic<int8_t> parent_code_init{-1};
     //! the cached result of computeInitEntry(): -1 if not yet computed
     mutable std::atomic<int8_t> hier_code_init{-1};
     //! true if the hashdecl is a copy of a hashdecl of \a src_pgm in another Program (inherited or imported)
@@ -1774,12 +1800,15 @@ protected:
     DLLLOCAL int enterSourceProgramForInitSlow(QoreDeclaringProgramHelper& h, const QoreHashNode* init,
             const QoreHashNode* overrides, ExceptionSink* xsink) const;
 
+    //! \a in_call: a child hashdecl has made the check of the call (see checkInitCall())
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered = false) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered = false,
+            bool in_call = false) const;
 
     template <bool Lexical>
     DLLLOCAL int initHashInternImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered = false) const;
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool source_programs_entered,
+            bool in_call) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
     //! returns true if the thread runs in the Program that declared the hashdecl with its options
@@ -1796,6 +1825,17 @@ protected:
     */
     template <typename Init>
     DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, bool source_program_entered, Init init) const;
+    //! the check before the members are initialized: member initializers that are code count as a call of user code
+    /** Called for each hashdecl of a hierarchy, the child first; the hash counts as one call
+
+        @param xsink for the exception; if nullptr, nothing is checked
+        @param in_call a child has made the check of the call
+
+        @return 0 for OK, -1 if an exception was raised
+
+        @see check_user_call()
+    */
+    DLLLOCAL int checkInitCall(ExceptionSink* xsink, bool in_call) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
     //! implements initMembersInPlace()
@@ -1809,9 +1849,9 @@ protected:
     DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
             ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
-            ExceptionSink* xsink, bool source_programs_entered = false) const;
+            ExceptionSink* xsink, bool source_programs_entered = false, bool in_call = false) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-            bool values_prechecked, bool source_programs_entered = false) const;
+            bool values_prechecked, bool source_programs_entered = false, bool in_call = false) const;
 
 private:
     QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL);
