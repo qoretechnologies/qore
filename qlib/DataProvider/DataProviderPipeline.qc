@@ -935,7 +935,9 @@ class PipelineQueue {
     */
     list<auto> releaseAll(bool shared_state) {
         list<auto> rv();
-        push rv, remove elems;
+        # a list as before, as the destructor of a processor can call the pipeline
+        push rv, elems;
+        elems = ();
         push rv, remove queue;
         push rv, remove output_callback;
         push rv, remove mc_cache;
@@ -946,12 +948,15 @@ class PipelineQueue {
     }
 
     #! Waits for the worker thread to end its processing once the queue has been stopped
-    /** @note Called with the pipeline lock held
+    /** A thread does not wait for its own end: a queue thread that destroys the pipeline releases the processors, whose
+        destructors can call the pipeline to end the run (see DataProviderPipeline::destructor())
+
+        @note Called with the pipeline lock held
     */
     waitThreadExit() {
         # another thread can start the next run, with a new queue thread, before this one gets the lock again
         int gen = thread_gen;
-        while (tid && gen == thread_gen) {
+        while (tid && tid != gettid() && gen == thread_gen) {
             ++thread_waiting;
             thread_cond.wait(lck);
             --thread_waiting;
@@ -2904,6 +2909,10 @@ public class PipelineMetricsCollector {
     variable, does not keep the program from ending, which waits for its threads before it releases its global
     variables.  A run that is not ended keeps its threads until the pipeline is destroyed.
 
+    A processor cannot end the run that it works for: waitDone() and abort() wait until the processors have returned,
+    so a processor that calls them waits for itself.  Data that a processor submits to its own pipeline once the run is
+    ending or has ended is refused with \c PIPELINE-SUBMISSION-ABORTED.
+
     On success, waitDone() flushes each processor. After a processing error or abort(), the pipeline stops starting
     new flushes and calls @ref AbstractDataProcessor::discardPending() "discardPending()" on each processor once
     the workers have stopped. A flush already in progress can finish. Processors that buffer output must implement
@@ -3247,7 +3256,7 @@ public class DataProviderPipeline {
         on_exit lck.unlock();
 
         # data submitted while a run ends is processed in the next run
-        waitRunEndIntern();
+        waitRunEndIntern(True);
         checkSubmitIntern();
 
         submitIntern(_data);
@@ -3259,7 +3268,7 @@ public class DataProviderPipeline {
         on_exit lck.unlock();
 
         # data submitted while a run ends is processed in the next run
-        waitRunEndIntern();
+        waitRunEndIntern(True);
         checkSubmitIntern();
 
         map submitDataIntern($1), i;
@@ -3273,7 +3282,7 @@ public class DataProviderPipeline {
         on_exit lck.unlock();
 
         # data submitted while a run ends is processed in the next run
-        waitRunEndIntern();
+        waitRunEndIntern(True);
         checkSubmitIntern();
 
         if (do_bulk && i.supportsBulkApi()) {
@@ -3296,7 +3305,7 @@ public class DataProviderPipeline {
         on_exit lck.unlock();
 
         # data submitted while a run ends is processed in the next run
-        waitRunEndIntern();
+        waitRunEndIntern(True);
         checkSubmitIntern();
 
         if (do_bulk) {
@@ -3678,7 +3687,7 @@ public class DataProviderPipeline {
     */
     private:internal submitQueueIntern(auto _data) {
         while (!pmap."0".submit(_data)) {
-            waitRunEndIntern();
+            waitRunEndIntern(True);
             checkSubmitIntern();
         }
     }
@@ -3961,6 +3970,7 @@ public class DataProviderPipeline {
                 break;
             }
             if (stopped.tid) {
+                checkQueueThreadIntern();
                 stopped.waitThreadExit();
                 continue;
             }
@@ -3970,8 +3980,31 @@ public class DataProviderPipeline {
         }
     }
 
+    #! Refuses data that a queue thread submits when it would wait for the end of its run; the lock must be held
+    /** The end of the run waits for all queue threads, and so for the processor that submits the data; with several
+        queues each thread would wait for the others
+
+        @throws PIPELINE-SUBMISSION-ABORTED the calling thread is a queue thread of the pipeline
+    */
+    private:internal checkQueueThreadIntern() {
+        int tid = gettid();
+        foreach PipelineQueue q in (pmap.iterator()) {
+            if (q.tid == tid) {
+                throw "PIPELINE-SUBMISSION-ABORTED", sprintf("pipeline %y: a processor of queue %d cannot submit "
+                    "data to its own pipeline, as the run that it works for is ending or has ended", name, q.getId());
+            }
+        }
+    }
+
     #! Waits until a run that another thread is ending has ended; the lock must be held
-    private:internal waitRunEndIntern() {
+    /** @param submit True if the caller submits data: a queue thread of the pipeline is refused then
+
+        @throws PIPELINE-SUBMISSION-ABORTED a queue thread of the pipeline submits data
+    */
+    private:internal waitRunEndIntern(bool submit = False) {
+        if (submit && run_ending) {
+            checkQueueThreadIntern();
+        }
         while (run_ending) {
             ++run_end_waiting;
             run_end_cond.wait(lck);
