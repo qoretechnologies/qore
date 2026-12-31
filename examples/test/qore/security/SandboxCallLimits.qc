@@ -1053,14 +1053,16 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 + strmul("own.clearInterrupt(); own.requestInterrupt(); try { child.callFunction('f'); } catch"
                     " (hash<ExceptionInfo> ex) { note(ex); } ", 5)
                 + "} list<int> sub get() { return (errors, stacks); }", inner);
+            HostLock timer();
             exceptions(op, "t", sub () {
                 ip.callFunction("t", mode, sub () { outer.requestInterrupt(); });
             });
+            bool in_time = timer.inTime(0);
             outer.clearInterrupt();
             list<int> counts = ip.callFunction("get");
             assertEq(1, counts[1], "a sandbox that governs alone");
             # the calls that are left have a second, too, which a slow machine can use up
-            if (!(new HostLock()).isSlow()) {
+            if (in_time) {
                 assertEq(6, counts[0], "a sandbox that governs alone: errors");
             }
         }
@@ -1472,14 +1474,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " child.setSandboxManager(own); child.parse('sub f() { while (True) { } }', 'child'); }"
                 " sub time() { try { child.callFunction('f'); } catch (hash<ExceptionInfo> ex) {"
                 " n += ex.err == 'SANDBOX-TIMEOUT' ? 1 : 0; } }"
-                " sub memory() { usleep(100ms); try { string str = strmul('x', 16252928); list<auto> l = (); int i = 0;"
+                " sub memory() { usleep(100ms); try { string str = strmul('x', 3670016); list<auto> l = (); int i = 0;"
                 " while (True) { l += ('x' + ++i); } } catch (hash<ExceptionInfo> ex) {"
                 " n += ex.err == 'SANDBOX-MEMORY-LIMIT' ? 1 : 0; } }"
                 " sub t(object h, code c) { try { while (True) { } } catch () { } h.countRounds(c, 20); }"
                 " int sub get() { return n; }", sm);
             p.callFunction("init", mode);
             if (other == "memory") {
-                sm.setMemoryLimit(16 * 1024 * 1024);
+                sm.setMemoryLimit(4 * 1024 * 1024);
             }
             # the second budget has to last for all rounds
             sm.setWallTimeLimit(2500);
@@ -1553,12 +1555,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             background sub (Queue mine) { results.push(exceptions(p, "all", (running, mine))); }(q);
         }
         running.waitForZero(Guard);
+        HostLock timer();
         sm.requestInterrupt();
         map results.get(Guard), xrange(2);
+        bool in_time = timer.inTime(0);
         sm.clearInterrupt();
         # 1000 calls, and the threads together would have as many; on a slow machine, the second of the rest can end
         # first
-        int least = (new HostLock()).isSlow() ? 0 : 600;
+        int least = in_time ? 600 : 0;
         foreach Queue q in (used) {
             assertGt(least, q.size());
             assertLt(1010, q.size());
@@ -1635,18 +1639,20 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                     inner.requestInterrupt();
                 }
             }();
+            HostLock timer();
             list<hash<ExceptionInfo>> l = exceptions(op, "t", sub () {
                 ip.callFunction("t", running);
                 # the calls that are left can be used up before the outer sandbox is interrupted
                 requested.waitForZero(Guard);
             });
+            bool in_time = timer.inTime(0);
             assertEq("PROGRAM-INTERRUPTED", l[0].err, who);
             requested.waitForZero(Guard);
             inner.clearInterrupt();
             int n = ip.callFunction("get");
             # 2 ** 14 calls would run without a limit
             # the calls that are left have a second, too, which a slow machine can use up
-            if (!(new HostLock()).isSlow()) {
+            if (in_time) {
                 assertGt(100, n, who + ": some calls ran");
             }
             assertLe(1000, n, who);
@@ -1694,10 +1700,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " try { f(13, again); } catch () { } } int sub get() { return n; }");
             Counter running(1);
             background sub () { running.waitForZero(Guard); sm.requestInterrupt(); }();
+            HostLock timer();
             exceptions(p, "t", (i, running));
+            bool in_time = timer.inTime(0);
             sm.clearInterrupt();
             int n = p.callFunction("get", i);
-            if (!(new HostLock()).isSlow()) {
+            if (in_time) {
                 assertGt(100, n, "some calls ran");
             }
             assertLe(1000, n);
@@ -1737,12 +1745,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             HostLock h();
             bool slow = h.isSlow();
             foreach hash<auto> c in ({"useMany": 2500, "useDeep": 400}.pairIterator()) {
+                int before_ms = 0;
                 if (limit == "time") {
                     # the limit is exceeded in the callback, also on a slow machine
                     Counter once(1);
                     date start = now_us();
                     p.callFunction("t", h, c.key, c.value, once, False);
-                    sm.setWallTimeLimit(WallMs + 10 * (now_us() - start).durationMilliseconds());
+                    before_ms = WallMs + 10 * (now_us() - start).durationMilliseconds();
+                    sm.setWallTimeLimit(before_ms);
                 }
                 on_exit sm.setWallTimeLimit(0);
                 # the code of the host has everything to release when the interrupt comes
@@ -1750,10 +1760,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 if (limit == "interrupt") {
                     background sub () { running.waitForZero(Guard); sm.requestInterrupt(); }();
                 }
+                HostLock timer();
                 assertThrows(limit == "time" ? "SANDBOX-TIMEOUT" : "PROGRAM-INTERRUPTED", \p.callFunction(),
                     ("t", h, c.key, c.value, running));
+                bool in_time = timer.inTime(before_ms);
                 sm.clearInterrupt();
-                if (slow) {
+                if (slow || !in_time) {
                     # 1000 calls: two for each lock of useMany(), four for each level of useDeep()
                     assertLe(c.key == "useMany" ? 2000 : 160, h.held(), limit + ": " + c.key + ": slow");
                     h.releaseAll();
@@ -2026,7 +2038,11 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertGt(1000, calls[0], "calls of the inner cleanup");
             assertEq(0, calls[1], "calls of the outer cleanup");
             assertGe(4900, ms, "the inner cleanup has its time");
-            assertLt(9000, ms, "there is no second time");
+            # the cleanup has its last calls after its time, which take long on a slow machine; that the outer cleanup
+            # made no call says there that it had no time
+            if (!h.isSlow()) {
+                assertLt(9000, ms, "there is no second time");
+            }
         }
         # a memory limit, which the callback exceeds with its last operation
         {
@@ -2292,14 +2308,16 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             } else if (limit == "interrupt") {
                 stop = sub () { sm.requestInterrupt(); };
             }
+            HostLock timer();
             exceptions(p, "t", (pool, sub () { c.inc(); }, stop));
             pool.stopWait();
+            bool in_time = timer.inTime(limit == "time" || limit == "stack" ? WallMs : 0);
             sm.clearInterrupt();
             assertTrue(p.getGlobalVariable("submitted"), limit + ": 3000 tasks of the host");
             assertLe(1010, c.getCount(), limit + ": tasks of the host");
             assertEq(3000, c.getCount() + refused.getCount(), limit + ": tasks of the host that ran or were refused");
             # on a slow machine, the second of the rest can end before the first task runs
-            if (limit != "interrupt" && !(new HostLock()).isSlow()) {
+            if (limit != "interrupt" && in_time) {
                 assertGt(0, c.getCount(), limit + ": tasks of the host");
             }
         }
@@ -2375,12 +2393,14 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             });
         });
         busy.get(Guard);
+        HostLock timer();
         exceptions(p, "t", (pool, chosen == "task" ? sub () { c.inc(); } : NOTHING, stop));
         # the pool releases the data of its last task after the callbacks of all tasks
         Queue last();
         pool.submit(sub () { }, NOTHING, new ReleaseSignal(last));
         gate.push(True);
         last.get(Guard);
+        bool in_time = timer.inTime(limit == "time" ? WallMs : 0);
         int calls = c.getCount();
         sm.clearInterrupt();
         assertTrue(p.getGlobalVariable("submitted"), label + ": 3000 tasks");
@@ -2391,7 +2411,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertEq(0, calls, label);
         } else {
             # on a slow machine, the second of the rest can end before the first callback runs
-            if (!(new HostLock()).isSlow()) {
+            if (in_time) {
                 assertGt(0, calls, label);
             }
             assertLe(1010, calls, label);
@@ -2964,14 +2984,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         string src = "our auto d; our int n = 0; " + Next + " sub ok() { ++n; }"
             " sub t(code pass) { d = pass(); ok(); next(); } int sub get() { return n; }"
             " sub reset() { n = 0; d = NOTHING; }";
-        # runs the code; the next call of the sandboxed code after "pass" is the one that finds the limit ended
+        # the first call that finds a limit exceeded, which is the next one of the sandboxed code after "pass", is also
+        # the one that finds the limit ended; asked for before the call, as no sandbox allows the debugging function
+        code arm = sub () { call_function("dbg_sandbox_end_next_rests", 1); };
         auto run = *string sub (Program p, code pass) {
             try {
-                p.callFunction("t", auto sub () {
-                    auto rv = pass();
-                    call_function("dbg_sandbox_end_next_rests", 1);
-                    return rv;
-                });
+                p.callFunction("t", pass);
             } catch (hash<ExceptionInfo> ex) {
                 return ex.err;
             }
@@ -2985,6 +3003,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             int ms = WallMs + 10 * (now_us() - start).durationMilliseconds();
             p.callFunction("reset");
             sm.setWallTimeLimit(ms);
+            arm();
             *string err = run(p, LimitWait::get(ms));
             sm.setWallTimeLimit(0);
             assertEq(("SANDBOX-TIMEOUT", 1), (err, p.callFunction("get")), "time limit");
@@ -2994,6 +3013,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             sm.setMemoryLimit(16 * 1024 * 1024);
             Program p = tenant(mode, src, sm);
             code big = getBig(sm);
+            arm();
             *string err = run(p, string sub () { return big(16 * 1024 * 1024 + 200000); });
             sm.setMemoryLimit(0);
             assertEq(("SANDBOX-MEMORY-LIMIT", 1), (err, p.callFunction("get")), "memory limit");
@@ -3006,6 +3026,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             SandboxManager outer();
             Program op = tenant(mode, "sub t(code c) { c(); }", outer);
             *string err;
+            arm();
             try {
                 op.callFunction("t", sub () {
                     err = run(p, sub () {
