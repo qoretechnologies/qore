@@ -1596,6 +1596,10 @@ public class QLSServer {
         if (asyncMetadataLoading && keep) {
             pendingMetadataCacheKey = cacheKey;
             metadataLoadingCounter.inc();
+            on_error {
+                metadataLoadingCounter.dec();
+                remove pendingMetadataCacheKey;
+            }
             background loadBuiltinMetadataBackground(metadir, cacheKey);
             return;
         }
