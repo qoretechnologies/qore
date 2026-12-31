@@ -149,7 +149,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         return {
             getEventId(): <DataProviderMessageInfo>{
                 "desc": getEventDesc(),
-                "type": AbstractDataProviderTypeMap."hash",
+                "type": StripeEventDataType,
             },
         };
     }

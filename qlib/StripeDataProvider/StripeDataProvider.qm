@@ -40,7 +40,7 @@
 module StripeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Stripe";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -413,6 +413,11 @@ module StripeDataProvider {
       upgrade, a quantity change, a trial ending and a failed payment alike.
 
     @section stripedataproviderrelnotes Release Notes
+
+    @subsection stripedataproviderv1_9 StripeDataProvider v1.9
+    - fixed @ref StripeDataProvider::StripeBaseEventDataProvider::getEventTypesImpl() "StripeBaseEventDataProvider::getEventTypesImpl()"
+      to report @ref StripeDataProvider::StripeEventDataType "StripeEventDataType" to match the emitted event payloads
+      and action output types
 
     @subsection stripedataproviderv1_8 StripeDataProvider v1.8
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
