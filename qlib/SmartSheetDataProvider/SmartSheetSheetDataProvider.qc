@@ -216,7 +216,22 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
             foreach hash<auto> s in (set.pairIterator()) {
                 *string col_id = record_info.column_name_to_id{s.key};
                 if (col_id) {
-                    cells += {"columnId": col_id.toInt(), "value": s.value};
+                    if (!exists s.value || s.value.typeCode() == NT_NULL) {
+                        # Smartsheet API "Update rows" reference: "If you want to make a cell empty and the cell holds
+                        # an object, set objectValue to null." For ordinary cells, Smartsheet's Python SDK mock tests
+                        # (smartsheet-python-sdk tests/mock_api/test_mock_api_rows.py:
+                        # test_update_rows_clear_value_text_number and test_update_rows_clear_value_checkbox) clear
+                        # cells with "value": "".
+                        *string col_type = record_info.column_types{s.key};
+                        if (col_type == "MULTI_CONTACT_LIST" || col_type == "MULTI_PICKLIST"
+                                || col_type == "PREDECESSOR") {
+                            cells += {"columnId": col_id.toInt(), "objectValue": NULL};
+                        } else {
+                            cells += {"columnId": col_id.toInt(), "value": ""};
+                        }
+                    } else {
+                        cells += {"columnId": col_id.toInt(), "value": s.value};
+                    }
                 }
             }
             if (cells) {

@@ -3694,7 +3694,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processSearchParameters()
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3732,7 +3734,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates a single record matching the search options
-    /** @param set the hash of field data to set; will be processed by processFieldValues()
+    /** @param set the hash of field data to set; will be processed by processFieldValues(); a key present with
+        @ref nothing or @ref NULL sets the field to empty without substituting any field default (a mandatory field
+        raises an error and leaves the record unchanged), while an omitted key leaves the field unchanged
         @param where_cond the search criteria; will be processed by processFieldValues(); an empty or blank string
         for a field that does not take text is an error (\c FIELD-VALUE-ERROR) and is never converted to the field's
         type
@@ -3791,7 +3795,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the DPQL search expression
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param dpql_where the DPQL search expression string (e.g. \c '\@name == "John"')
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3819,7 +3825,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processSearchParameters(); if there is no condition after this, getSearchExpression() is called without one,
         as a provider that overrides it can limit the records
@@ -3866,7 +3874,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Updates zero or more records matching the search options
-    /** @param set the hash of field data to set
+    /** @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond a hash for identifying the record(s) to be updated; will be processed by
         processFieldValues(); an empty or blank string for a field that does not take text is an error
         (\c FIELD-VALUE-ERROR) and is never converted to the field's type
@@ -4506,7 +4516,9 @@ if (provider.supportsRequestObservation()) {
     #! Updates records asynchronously
     /** The default implementation runs updateRecords() in a background thread using Promise/Future.
 
-        @param set the hash of field data to set
+        @param set the hash of field data to set; a key present with @ref nothing or @ref NULL sets the field to empty
+        without substituting any field default (a mandatory field raises an error and leaves records unchanged), while
+        an omitted key leaves the field unchanged
         @param where_cond the search criteria
         @param search_options the search options
 
@@ -9470,8 +9482,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         the converted value would select other records
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
-        that the values are valid for the comparison or set operation; hash values are assumed to be provider-
-        specific comparison or set operations and should be processed by the provider-specific method
+        that the values are valid for the comparison or set operation; for set operations (\a condition is @ref False),
+        a key with @ref nothing is validated without substituting the field's default value; hash values are assumed to
+        be provider-specific comparison or set operations and should be processed by the provider-specific method
     */
     private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, bool condition = False) {
         if (!h) {
@@ -9497,8 +9510,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
-            auto val = rec{i.key}.acceptsValue(i.value);
-            rv{i.key} = condition ? AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val) : val;
+            if (condition) {
+                auto val = rec{i.key}.acceptsValue(i.value);
+                rv{i.key} = AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val);
+            } else {
+                rv{i.key} = rec{i.key}.acceptsValueWithoutDefault(i.value);
+            }
         }
         return rv;
     }

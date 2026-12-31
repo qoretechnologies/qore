@@ -2628,6 +2628,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       logic query evaluation, shared exact-decimal accumulation with memory and scan limits, and \c null_groups and
       \c exact options on @ref DataProvider::QoreGroupByProcessor "QoreGroupByProcessor"
       (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
+    - fixed @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()",
+      @ref DataProvider::AbstractDataProvider::updateRecordsWithOptions() "updateRecordsWithOptions()", and
+      @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" so that a key present in
+      \a set with @ref nothing or @ref NULL sets the field to empty instead of substituting the field's default value
+      (mandatory fields raise an error and leave records unchanged; omitted keys continue to leave fields unchanged;
+      search conditions and @ref DataProvider::AbstractDataField::acceptsValue() "AbstractDataField::acceptsValue()"
+      are unchanged)
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a

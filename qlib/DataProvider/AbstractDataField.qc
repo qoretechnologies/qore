@@ -851,6 +851,46 @@ public class AbstractDataField inherits Qore::Serializable {
         if (!exists value && exists (auto dv = getDefaultValue())) {
             return dv;
         }
+        return acceptsValueTyped(value);
+    }
+
+    #! Returns the value if it can be assigned to the field, without substituting field or record-type defaults
+    /** Used when updating existing records so that a key present with @ref nothing or @ref NULL sets the field to
+        empty instead of applying any field, type, or nested-record default value; mandatory fields raise the error of
+        their type.
+
+        @param value the value to validate and convert
+
+        @return the validated/converted value
+
+        @throw TYPE-VALUE-ERROR the value cannot be assigned to the field's type
+        @throw FIELD-VALUE-ERROR the value is not in the field's allowed values
+
+        @since DataProvider 3.77
+    */
+    auto acceptsValueWithoutDefault(auto value) {
+        try {
+            if (!exists value || value.typeCode() == NT_NULL) {
+                AbstractDataProviderType t = getType();
+                if (t.isOrNothingType()) {
+                    # Do not substitute field, type, or nested-record defaults, and treat NULL identically to NOTHING
+                    # even on optional HashDataType fields with mandatory subfields
+                    return;
+                }
+                if (value.typeCode() == NT_NULL && t.getAcceptTypeHash()."null") {
+                    return NULL;
+                }
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", t.getName(),
+                    value.type());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, sprintf("%s (while setting field %y)", ex.desc, getName()), ex.arg;
+        }
+        return acceptsValueTyped(value);
+    }
+
+    #! Validates and converts a value using the field's type and allowed-value constraints
+    private auto acceptsValueTyped(auto value) {
         try {
             # first do any value / type filtering / conversions
             value = getType().acceptsValue(value);

@@ -258,6 +258,12 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         validatePointFields(set, True);
+        foreach string key in (("vector", "payload")) {
+            if (set.hasKey(key) && (!exists set{key} || set{key}.typeCode() == NT_NULL)) {
+                throw "QDRANT-UPDATE-ERROR", sprintf("cannot update collection %y: field %y cannot be set to empty",
+                    collection_name, key);
+            }
+        }
         list<auto> id_list = getPointIds(where_cond, "update");
 
         *hash<auto> payload_data = set.payload;
