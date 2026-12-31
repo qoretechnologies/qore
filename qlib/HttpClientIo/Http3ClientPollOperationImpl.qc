@@ -745,8 +745,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
     #! Resets a stream; returns the exception if that fails
     /** The I/O thread takes the reset, and the call waits for it: a wait that a cancellation or a sandbox limit ended
         would take the reset back, and the server would never learn that the stream has ended.  Both are deferred; the
-        wait does not depend on the server.  Only the reset is made here, no log call: nothing could stop the code of
-        a logger meanwhile.
+        wait does not depend on the server.  In the step of a poll operation the call does not wait.  Only the reset is
+        made here, no log call: nothing could stop the code of a logger meanwhile.
     */
     private:internal *hash<ExceptionInfo> resetStream(int stream_id) {
         *hash<ExceptionInfo> err;

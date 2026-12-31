@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The end of the drain of an HTTP/3 server operation
+
+    When its drain time is over, the operation submits the final GOAWAY of the connection, runs one more step to send
+    it, and is closed.  It keeps nothing of that step: the socket is released with the operation.  The same holds for a
+    drain that ends early, as the socket cannot send any more.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3DrainEndTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the drain time of the operation
+const DrainTimeout = 200ms;
+
+#! Reports its end
+class ReportingSocket inherits Socket {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(True);
+    }
+}
+
+class Http3DrainEndTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Http3DrainEnd", "1.0") {
+        addTestCase("the end of a drain releases the socket", \drainTest(), False);
+        addTestCase("a drain that ends as the socket cannot send releases the socket", \drainTest(), True);
+        set_return_value(main());
+    }
+
+    #! The operation ends, the client is told, and nothing keeps the server's socket
+    /** @param fail if @ref True "True", the socket cannot send any more from the start of the drain
+    */
+    private drainTest(bool fail) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        if (fail && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to make a send fail");
+        }
+        Queue ended();
+        drain(ended, fail);
+        assertTrue(ended.get(HangGuard), "the socket was released");
+    }
+
+    private drain(Queue ended, bool fail) {
+        ReportingSocket udp(ended);
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        int port = udp.getSocketInfo(False).port;
+        Http3ServerPollOperation op(udp, DrainTimeout);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_request_retries": 0,
+        });
+        Counter clients(1);
+        on_exit {
+            mgr.closeAll();
+            op.abort();
+            clients.waitForZero(HangGuard);
+            udp.close();
+        }
+        background sub () {
+            on_exit clients.dec();
+            try {
+                mgr.request(sprintf("https://127.0.0.1:%d/", port), "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ends with the connection
+            }
+        }();
+        runUntil(op, bool sub () { return op.goalReached(); });
+        int session_id = op.getOutput().session_id;
+
+        op.shutdown(session_id);
+        assertEq("draining", op.getState());
+        assertFalse(udp.getQuicSessionGoawayState(session_id).goaway_sent, "the final GOAWAY is not submitted yet");
+        if (fail) {
+            call_function("dbg_quic_fail_sends", port, False, (map $1, xrange(1, 8)), Qore::Err::EBADF);
+        }
+        on_exit if (fail) {
+            call_function("dbg_quic_fail_sends_end");
+        }
+        runUntil(op, bool sub () { return op.isClosed(); });
+        assertEq(fail, op.hasError());
+    }
+
+    #! Runs the steps of the operation until \a stop returns @ref True "True"
+    private runUntil(Http3ServerPollOperation op, code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", op.getState();
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !stop()) {
+                Socket::poll((info,), 50ms);
+            }
+        }
+    }
+}

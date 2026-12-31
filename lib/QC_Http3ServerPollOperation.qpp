@@ -736,7 +736,10 @@ QoreHashNode* Http3ServerPollOperationPriv::handleDraining(ExceptionSink* xsink)
             }
             // One more continuePoll() to flush the GOAWAY frame
             ExceptionSink flush_xsink;
-            read_op->continuePoll(&flush_xsink);
+            {
+                // the step's result, which references the socket, is not needed: the operation ends here
+                ReferenceHolder<QoreHashNode> flush_info(read_op->continuePoll(&flush_xsink), &flush_xsink);
+            }
             if (flush_xsink) {
                 flush_xsink.clear();
             }
