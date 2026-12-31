@@ -13286,12 +13286,15 @@ thread_local *bool _static_init_running;
 #! The state of the lock of the static initializers of the data provider module; module-private
 class StaticInitRun {
     public {
-        #! the thread that holds the lock and runs the initializers, or @ref NOTHING (not cleared on fork(), so cycle
-        #! checks still find a runner that forked)
+        #! the thread that holds the lock and runs the initializers, or @ref NOTHING (in the child of a fork(), kept if
+        #! this thread made it, so that cycle checks find it; see DataProvider::checkStaticInitFork())
         static *int tid;
 
         #! the active run: \c {tid, fork_gen, done}, or @ref NOTHING when no run is in progress
         static *hash<auto> run;
+
+        #! the initializers that the runs in progress have taken and not begun, a list for each; a nested run is last
+        static list<list<code>> taken = ();
 
         #! monotonically incremented when a new run is published in DataProvider::runStaticInit()
         static int seq = 0;
@@ -13312,8 +13315,8 @@ thread_local *string _own_job;
 
 #! True if the current thread, a catalog worker or a host thread, runs a job for a thread that runs the static
 #! initializers of the data provider module and waits for it (see DataProviderActionCatalog::runJob()); module-private
-/** Also in the child of a fork() in the job, unlike _host_worker: the lock of the initializers is held there by the
-    thread that waits, which exists only in the parent, and the child would wait for it without an end
+/** Also in the child of a fork() in the job, unlike _host_worker: the job is a part of an initializer, so the
+    initializers that had not begun wait there too until the job has ended
 */
 thread_local *bool _host_static_init;
 

@@ -41,6 +41,13 @@ public class WaitedReaderJobsTest inherits QUnit::Test {
         #! the most catalog workers that run at once
         const MaxWorkers = 4;
 
+        #! the cases of forkBesideTest(): if the child registers an initializer; if the main thread runs them
+        const ForkBeside = {
+            "the child registers another one": (True, False),
+            "the child only checks": (False, False),
+            "the main thread runs them": (True, True),
+        };
+
         #! what the sandboxed code needs: the function of the reader that reads it, and what it gets
         const Kinds = {
             "lazy": {"func": "read", "result": ("inner",)},
@@ -139,6 +146,8 @@ printf(\"job runs at the end: %y\\n\", running.get(60s));
         addTestCase("the earlier job waits for its reader first", \hostJobCycleTest(), False);
         addTestCase("the reader waits for its earlier job first", \hostJobCycleTest(), True);
         addTestCase("a fork() while a thread waits for the static initializers", \forkTest());
+        map addTestCase("a fork() beside the static initializers: " + $1.key, \forkBesideTest(), $1.value),
+            ForkBeside.pairIterator();
         addTestCase("the process ends while the job runs", \processEndTest());
         set_return_value(main());
     }
@@ -1103,6 +1112,94 @@ if (done.waitForZero(60s)) {
 %else
         testSkip("needs a debug build (waitForInitWait())");
 %endif
+    }
+
+    #! The child of a fork() runs the initializers that a thread that it does not have had taken and not begun
+    /** In a process of its own; its output ends when the forked child has ended too
+
+        @param own if the child registers an initializer before it checks
+        @param main if the main thread runs the initializers and another one makes the fork()
+    */
+    forkBesideTest(bool own, bool main) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string dir = make_tmp_dir("waited-fork-");
+        on_exit remove_tree(dir);
+        writeFile(dir + "/fork.q", sprintf("%%modern
+%%requires DataProvider
+string who = \"parent\";
+Queue entered();
+Counter go(1);
+Counter done(1);
+code say = sub (string what) {
+    printf(\"%%s: %%s\\n\", who, what);
+    flush();
+};
+DataProvider::registerStaticInitializer(sub () {
+    say(\"first\");
+    DataProvider::registerStaticInitializer(sub () {
+        say(\"nested 1\");
+        entered.push(True);
+        go.waitForZero(60s);
+    });
+    DataProvider::registerStaticInitializer(sub () { say(\"nested 2\"); });
+    DataProvider::checkStaticInit();
+});
+map DataProvider::registerStaticInitializer(sub () { say($1); }), (\"second\", \"third\");
+code run = sub () {
+    DataProvider::checkStaticInit();
+};
+code split = sub () {
+    on_exit done.dec();
+    entered.get(60s);
+    if (!fork()) {
+        who = \"child\";
+        # a check that waits for ever ends with the process
+        background sub () {
+            (new Counter(1)).waitForZero(60s);
+            exit(3);
+        }();
+        try {
+            if (%s) {
+                DataProvider::registerStaticInitializer(sub () { say(\"own\"); });
+            }
+            DataProvider::checkStaticInit();
+            # nothing is left, and nothing runs twice
+            DataProvider::checkStaticInit();
+        } catch (hash<ExceptionInfo> ex) {
+            say(ex.err);
+        }
+        say(\"end\");
+        exit(0);
+    }
+    go.dec();
+};
+if (%s) {
+    background split();
+    run();
+} else {
+    int tid = background run();
+    split();
+    thread_join(tid);
+}
+if (done.waitForZero(60s)) {
+    say(\"no fork()\");
+    exit(2);
+}
+", own ? "True" : "False", main ? "True" : "False"));
+        int rc;
+        string text = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), dir + "/fork.q"), \rc);
+        assertEq(0, rc, text);
+        list<string> lines = map trim($1), text.split("\n");
+        # the initializer that was running is not run again
+        assertEq(("child: second", "child: third", "child: nested 2") + (own ? ("child: own",) : ())
+            + ("child: end",), (select lines, $1.equalPartial("child: ")), text);
+        assertEq(("parent: first", "parent: nested 1", "parent: nested 2", "parent: second", "parent: third"),
+            (select lines, $1.equalPartial("parent: ")), text);
     }
 
     #! The process waits for the job, and the registrations end as they do otherwise

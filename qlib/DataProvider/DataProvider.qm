@@ -2623,6 +2623,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref dataprovider_lazy_actions)
     - when a catalog worker ends, another one is started if every worker left waits for the reader of a queued job
       (<a href="https://github.com/qoretechnologies/qore/issues/10061">issue 10061</a>)
+    - in the child of a \c fork() made while another thread ran the static initializers, those that had not begun run
+      with the next check (see @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
     - a check of whether sandboxed code may use an object of a module (@ref DataProvider::DataProviderSandboxCheck)
       that reads the state of the module while it changes decides again, and refuses the object if the state changed
       each of the 100 times that it was read; a stop of a thread that registers or removes an application is raised

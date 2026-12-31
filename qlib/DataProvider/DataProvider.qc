@@ -665,6 +665,14 @@ public class DataProvider {
         */
         static Mutex static_init_lock();
 
+        #! The process that @ref static_init_lock belongs to, as its fork generation (see Qore::get_fork_generation())
+        /** See checkStaticInitFork()
+        */
+        static int static_init_fork_gen = get_fork_generation();
+
+        #! Serializes checkStaticInitFork(); no other lock is taken and no code of others runs while it is held
+        static Mutex static_init_fork_lock();
+
         #! Shutdown handlers; key -> handler
         static hash<string, code> smap = {};
 
@@ -3518,12 +3526,16 @@ if (action.data_provider_info) {
         (such as a @ref Qore::Thread::Queue "Queue" or @ref Qore::Thread::Counter "Counter") if that thread reads the
         catalog, as that thread waits for the active run.
 
-        Known limits in the child of a \c fork(): initializers that the parent's active run had already taken from
-        the list but not yet begun are absent from the child; if another thread in the parent held the static
-        initializer lock (or \c init_lck in @ref DataProviderActionCatalog::checkFork()) at the time of \c fork(),
-        that lock remains held by a thread that no longer exists in the child; and if the thread running the
-        initializers itself forks, its active run keeps the parent's fork generation so other threads of the child do
-        not wait for it.
+        In the child of a \c fork() that another thread than the one that runs the initializers made, the initializers
+        that had not begun run with the first check of the child, before those registered later.  The initializer that
+        was running at the \c fork() is not run again: what it had done until then is in the child too, and the rest is
+        missing there.  A process that forks while modules are being loaded should therefore call this method before
+        it forks.
+
+        Known limits in the child of a \c fork(): if another thread in the parent held \c init_lck (see
+        @ref DataProviderActionCatalog::checkFork()) at the time of \c fork(), that lock remains held by a thread that
+        no longer exists in the child; and if the thread running the initializers itself forks, its active run keeps
+        the parent's fork generation so other threads of the child do not wait for it.
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
         catalog worker to run them
@@ -3532,6 +3544,10 @@ if (action.data_provider_info) {
         @since DataProvider 3.0
     */
     static checkStaticInit() {
+        # first: what the thread that runs the initializers has taken from the list is put back
+        if (static_init_fork_gen != get_fork_generation()) {
+            DataProvider::checkStaticInitFork();
+        }
         while (True) {
             int seq = Priv::StaticInitRun::seq;
             *hash<auto> run = Priv::StaticInitRun::run;
@@ -3589,6 +3605,52 @@ if (action.data_provider_info) {
         if (*list<code> l = pop ilist_save) {
             ilist += l;
         }
+    }
+
+    #! Recovers the state of the static initializers in the child of a fork()
+    /** If a thread that the child does not have was running them, the initializers that had not begun are put back
+        ahead of those registered since, in their order, and the lock that this thread held is replaced, as nothing can
+        release it.  The initializer that was running is not run again.  If the thread that runs them made the fork(),
+        it goes on in the child, with its lock
+    */
+    private static checkStaticInitFork() {
+        bool lost = False;
+        # the thread that runs the initializers has their lock in the child too
+        if (!Priv::_static_init_running) {
+            Mutex l = static_init_lock;
+            # the lock tells if its owner exists: LOCK-ERROR is raised at once if not; if another thread of the child
+            # has it, the wait ends after its time, as this thread can hold the lock of the catalog, which that one
+            # needs
+            defer_thread_cancel(sub () {
+                try {
+                    if (!l.lock(1ms)) {
+                        l.unlock();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "LOCK-ERROR") {
+                        rethrow;
+                    }
+                    lost = True;
+                }
+            });
+        }
+        AutoLock al(static_init_fork_lock);
+        int fork_gen = get_fork_generation();
+        if (static_init_fork_gen == fork_gen) {
+            return;
+        }
+        if (lost) {
+            # the initializers of a nested run were registered after those of the run around it.  The lock is replaced
+            # last: if this ends early, the next check finds the lost owner again and goes on
+            while (Priv::StaticInitRun::taken) {
+                splice ilist, 0, 0, (pop Priv::StaticInitRun::taken);
+            }
+            remove Priv::StaticInitRun::run;
+            remove Priv::StaticInitRun::tid;
+            ++Priv::StaticInitRun::seq;
+            static_init_lock = new Mutex();
+        }
+        static_init_fork_gen = fork_gen;
     }
 
     #! Runs the static initializers with their lock held
@@ -3654,14 +3716,18 @@ if (action.data_provider_info) {
             # others while it runs; if an initializer fails, or the thread is cancelled between two of them, those that
             # have not begun are restored ahead of any registered in the meantime (in on_error, which runs before the
             # on_exit above), so they are run by the next check instead of being lost
-            list<code> l = extract ilist, 0;
-            int begun = 0;
+            # those that have not begun are kept where the child of a fork() finds them (see checkStaticInitFork())
+            int depth = Priv::StaticInitRun::taken.size();
+            push Priv::StaticInitRun::taken, extract ilist, 0;
+            on_exit {
+                splice Priv::StaticInitRun::taken, depth;
+            }
             on_error {
                 # with one operation: another thread can register an initializer at the same time
-                splice ilist, 0, 0, l[begun..];
+                splice ilist, 0, 0, Priv::StaticInitRun::taken[depth];
             }
-            while (begun < l.size()) {
-                l[begun++]();
+            while (*code init = shift Priv::StaticInitRun::taken[depth]) {
+                init();
             }
         }
     }
