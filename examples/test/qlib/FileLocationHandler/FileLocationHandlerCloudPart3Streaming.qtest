@@ -1282,6 +1282,67 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             assertEq(spools_before, listOneDriveSpools(), "no spool file left after sized upload");
         }
 
+        # Stream longer than declared size: raises BEFORE sending last chunk, sends DELETE
+        {
+            int del_before;
+            {
+                AutoLock al(m);
+                del_before = delete_count;
+            }
+            bool got_final_chunk = False;
+            int over_deletes = 0;
+            StagedCloudHttpServer over_storage(hash<auto> sub (hash<auto> req) {
+                AutoLock al(m);
+                if (req.method == "DELETE") {
+                    ++over_deletes;
+                    return {"status": 204};
+                }
+                if (req.headers."content-range".find("bytes 0-") == 0) {
+                    return {
+                        "status": 202,
+                        "headers": {"Content-Type": "application/json"},
+                        "body": make_json({"nextExpectedRanges": (sprintf("%d-", chunk_sz),)}),
+                    };
+                }
+                got_final_chunk = True;
+                return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"};
+            });
+            on_exit over_storage.stop();
+            StagedCloudHttpServer over_api(hash<auto> sub (hash<auto> req) {
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"uploadUrl": over_storage.getUrl() + "/upload/size-check"}),
+                };
+            });
+            on_exit over_api.stop();
+
+            auto sz_handler = makeOneDriveHandler(over_api.getUrl());
+            sz_handler.setUploadChunkSize(chunk_sz);
+
+            # 5a. Stream longer than declared size -> last chunk NEVER sent, DELETE sent
+            assertThrows("ONEDRIVE-UPLOAD-ERROR", "exceeded declared size", sub () {
+                FileLocationHandler::OutputStreamWrapper os = sz_handler.getOutputStream("onedrive",
+                    "/docs/over.bin", {"size": expected.size()});
+                os.write(expected + binary("EXTRA"));
+                os.close();
+                os.waitForIo();
+            });
+            assertFalse(got_final_chunk, "server must NOT receive final chunk when stream exceeds size");
+            assertEq(1, over_deletes, "DELETE sent when stream exceeds declared size");
+
+            # 5b. Stream shorter than declared size -> raises EOF error, DELETE sent
+            assertThrows("ONEDRIVE-UPLOAD-ERROR", "unexpected EOF", sub () {
+                FileLocationHandler::OutputStreamWrapper os = sz_handler.getOutputStream("onedrive",
+                    "/docs/under.bin", {"size": expected.size()});
+                os.write(expected.substr(0, expected.size() - 100));
+                os.close();
+                os.waitForIo();
+            });
+            assertFalse(got_final_chunk, "server must NOT receive final chunk when stream is shorter than size");
+            assertEq(2, over_deletes, "DELETE sent when stream is shorter than declared size");
+        }
+
         # 6. Cancelled thread during unknown-size spooled upload removes temporary spool file
         {
             Queue block_gate();

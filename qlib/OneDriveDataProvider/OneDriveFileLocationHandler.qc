@@ -446,14 +446,15 @@ public class OneDriveFileLocationHandler inherits FileLocationHandler::AbstractF
 
             int offset = 0;
             int no_progress = 0;
+            bool checked_eof = False;
             while (offset < total_size) {
                 int want = min(chunk_size, total_size - offset);
                 if (pending.size() < want) {
                     pending += readExact(src_stream, want - pending.size());
                 }
-                if (!pending.size()) {
+                if (!pending.size() || (offset + pending.size() < offset + want)) {
                     throw "ONEDRIVE-UPLOAD-ERROR", sprintf("unexpected EOF while uploading %y at offset %d/%d",
-                        target.path, offset, total_size);
+                        target.path, offset + pending.size(), total_size);
                 }
                 binary chunk;
                 if (pending.size() > want) {
@@ -465,6 +466,16 @@ public class OneDriveFileLocationHandler inherits FileLocationHandler::AbstractF
                 }
 
                 int end = offset + chunk.size();
+                # When the caller declared an exact size, verify no trailing bytes exist BEFORE sending the
+                # final chunk so a size mismatch cancels the session rather than committing a truncated file
+                if (exists known_total && end == total_size && !checked_eof) {
+                    checked_eof = True;
+                    if (pending.size() || exists src_stream.read(1)) {
+                        throw "ONEDRIVE-UPLOAD-ERROR", sprintf("stream for %y exceeded declared size of %d bytes",
+                            target.path, total_size);
+                    }
+                }
+
                 string range = sprintf("bytes %d-%d/%d", offset, end - 1, total_size);
                 hash<auto> put_resp = upload_client.restDoRawRequestWithOptions("PUT", upload_path, chunk, {
                     "Content-Type": MimeTypeOctetStream,
@@ -475,11 +486,6 @@ public class OneDriveFileLocationHandler inherits FileLocationHandler::AbstractF
                     if (end < total_size) {
                         throw "ONEDRIVE-UPLOAD-ERROR", sprintf("upload session for %y completed early with HTTP %d "
                             "at %d/%d bytes", target.path, put_resp.status_code, end, total_size);
-                    }
-                    # Verify no trailing bytes remain when caller supplied explicit size
-                    if (exists known_total && (pending.size() || exists src_stream.read(1))) {
-                        throw "ONEDRIVE-UPLOAD-ERROR", sprintf("stream for %y exceeded declared size of %d bytes",
-                            target.path, total_size);
                     }
                     return;
                 }
