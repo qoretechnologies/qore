@@ -108,11 +108,14 @@ Program sub child(string src) { Program c(PO_NEW_STYLE); c.parse(src, \"child\")
         return q.get();
     }
 
-    #! returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at most MaxWorkers
+    /** returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at
+        most MaxWorkers
+    */
     private static int workerCount() {
         int cpus = MaxWorkers;
         try {
-            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1"));
+            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null"
+                " || echo 1"));
             int host_cpus = n.toInt();
             if (host_cpus > 0 && host_cpus < cpus) {
                 cpus = host_cpus;

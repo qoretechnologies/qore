@@ -200,7 +200,11 @@ public class LinearConditionGuardTest inherits QUnit::Test {
         handler = new StandInLinearHandler();
         server.setHandler("gql", "", NOTHING, handler);
         server.setDefaultHandler("gql", handler);
-        rest = new LinearRestClientIo({"url": "http://127.0.0.1:" + port, "apikey": "lin_test", "headers": TestConnectionCount::ownTokenHeader()});
+        rest = new LinearRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "apikey": "lin_test",
+            "headers": TestConnectionCount::ownTokenHeader(),
+        });
     }
 
     globalTearDown() {

@@ -5633,8 +5633,10 @@ DLLLOCAL int q_path_has_acl(const char* path, bool follow, bool& has_acl);
 DLLLOCAL int q_linux_path_xattr_has_acl(const char* path, bool is_dir, bool follow, bool& has_acl);
 #endif
 
-//! checks whether a path allowed by the sandbox policy has an access control list, pinned against concurrent changes (qore#10326)
-/** @param follow true for the object that the name reaches, false for the entry itself
+//! checks whether a path allowed by the sandbox policy has an access control list (qore#10326)
+/** The path is pinned against concurrent changes.
+
+    @param follow true for the object that the name reaches, false for the entry itself
 
     @return 0 for OK (result in @a has_acl), -1 for an error (an exception is raised, or errno is set)
 */

@@ -1345,7 +1345,7 @@ if (!exists h)
 nothing hlstat() [flags=RUNTIME_NOOP;dom=FILESYSTEM] {
 }
 
-//! Returns @ref True "True" if the file or directory at @a path has a non-trivial access control list inspected on this platform
+//! Returns @ref True "True" if the file or directory at @a path has a non-trivial access control list
 /** @param path the path to inspect
     @param follow_symlinks if @ref True "True" (the default), symbolic links are followed to their target (as with
     @ref Qore::hstat() "hstat()"); if @ref False "False", the link itself is inspected (as with

@@ -174,7 +174,9 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         return dir;
     }
 
-    #! concatenates all .qoredebugadapter.log files from \a required_dirs (each must exist) and any present in \a optional_dirs
+    /** concatenates all .qoredebugadapter.log files from \a required_dirs (each must exist) and any present in
+        \a optional_dirs
+    */
     private string readAdapterLogs(list<string> required_dirs, list<string> optional_dirs = ()) {
         if (!required_dirs) {
             throw "ADAPTER-LOG-ERROR", "expected at least one adapter log directory";
@@ -192,11 +194,14 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         return combined;
     }
 
-    #! returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at most MaxWorkers
+    /** returns the worker count bounded by the job's available CPUs (cgroup cpu.max, QORE_TEST_JOBS, host CPUs), at
+        most MaxWorkers
+    */
     private static int workerCount() {
         int cpus = MaxWorkers;
         try {
-            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1"));
+            string n = trim(backquote("getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null"
+                " || echo 1"));
             int host_cpus = n.toInt();
             if (host_cpus > 0 && host_cpus < cpus) {
                 cpus = host_cpus;
