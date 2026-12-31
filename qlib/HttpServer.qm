@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.30
+%requires(reexport) HttpServerUtil >= 1.35
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -589,6 +589,11 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
     @section http1_45 HttpServer 1.45
+    - a received request body is logged by its size, content type and content encoding; the text of a text body is
+      logged if @ref HttpServer::LLO_RECV_BODY "LLO_RECV_BODY" (\c log_recv_body) is set
+    - with @ref HttpServer::LLO_SEND_BODY "LLO_SEND_BODY" (\c log_send_body), a response body that could not be sent is
+      logged as text if it is a text body, and by its size, type and encoding otherwise
+    - the text of an exception raised by a handler is logged masked and can quote a value from the request body
     - the \c Date header no longer has the second before for a whole second
     - requests, stop notifications and several threads at once can stop a server and its listeners; the documentation of
       @ref HttpServer::HttpServer::stop() "stop()" and
@@ -2232,9 +2237,17 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         const int LLO_RECV_HEADERS = (1 << 0);
 
         #! listener log option: log recv message body
-        /** A body is logged as text, masked with the server's mask of log messages, only if it has a text type that
-            @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()" accepts and no content
-            encoding; any other body is logged by its size, type and encoding only, as its bytes can hold credentials
+        /** Without this option, received request bodies are logged by their size, content type, and content encoding
+            only. This option also governs @ref RestHandler::RestHandler "RestHandler"'s \c DEBUG logging of received
+            request bodies and request body parse/deserialization exceptions.
+
+            When this option is enabled, a body is logged as text, masked with the server's mask of log messages,
+            only if it has a text type that @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()"
+            accepts and no content encoding; any other body is logged by its size, type and encoding only, as its bytes
+            can hold credentials.
+
+            @note By design, the text of an exception thrown by a request handler is logged masked and can quote a
+            value from the request body.
         */
         const int LLO_RECV_BODY = (1 << 1);
 
@@ -9553,6 +9566,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # a logging failure does not replace the response (qore#8731)
         if (isLogInfoEnabledIntern()) {
             logIntern("no handler for %s (from %s) hdr: %y", url + str, cx."peer-info".address_desc, maskLogValue(hdr));
+            # log received request-body metadata as for a matched handler; the body of a request without a handler is
+            # not read, so its size comes from the Content-Length field and its text is never logged
+            *int body_size = http_parse_content_length(http_get_field(hdr, "content-length"));
+            if (body_size && hdr.path) {
+                string http_ver = hdr.http_version =~ /^HTTP\// ? hdr.http_version : "HTTP/" + hdr.http_version;
+                logIntern("cid %d src %y: %s %s %s body (%db): content type %y, content encoding %y", cx.id,
+                    cx."peer-info".address_desc, hdr.method, cx.masked_path ?? maskRequestTarget(hdr.path), http_ver,
+                    body_size, http_mask_value(http_get_field(hdr, "content-type")),
+                    http_mask_value(http_get_field(hdr, "content-encoding")));
+            }
         }
         return new hash<HttpResponseInfo>({
             "code" : 501,
@@ -14808,6 +14831,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             if (!http_is_loggable_text_body(hdr)) {
                 # a body that is not text is not logged, as its bytes can hold credentials (qore#9192)
                 lstr += sprintf("<not text: %s>", getBodyLogMetadata(NOTHING, hdr));
+            } else if (!log_recv_body) {
+                # without log_recv_body, log only size and content metadata, never body text
+                lstr += getBodyLogMetadata(NOTHING, hdr);
             } else if (body.typeCode() == NT_STRING) {
                 try {
                     string bstr = body.size() > BodyLogLimit ? body.substr(0, BodyLogLimit) + "..." : body;
@@ -14844,6 +14870,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 logIntern("cid %d: RECV BODY: %s", cx.id, getMaskedBodyLogString(body));
             }
         }
+    }
+
+    bool isLogRecvBodyEnabled() {
+        return log_recv_body;
+    }
+
+    bool isLogSendBodyEnabled() {
+        return log_send_body;
     }
 
     hash<auto> getLogOptions() {
@@ -16365,24 +16399,28 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             lstr += sprintf(" user: %y", cx.user);
         if (body)
             lstr += sprintf(" size: %d", body.size());
-        if (hdr."Content-Type")
-            lstr += sprintf(" CT: %y", hdr."Content-Type");
+        auto ct = getHeaderFieldCaseInsensitive(hdr, "content-type");
+        if (ct)
+            lstr += sprintf(" CT: %y", http_mask_value(ct));
         return lstr;
+    }
+
+    # returns the value of the named header field in any case, as a handler can give its response headers in any case
+    private static auto getHeaderFieldCaseInsensitive(*hash<auto> hdr, string lwr_name) {
+        *hash<auto> fields = hdr.headers instanceof hash ? hdr.headers : hdr;
+        foreach hash<auto> i in (fields.pairIterator()) {
+            if (i.key.lwr() == lwr_name) {
+                return i.value;
+            }
+        }
     }
 
     # returns the metadata of a message body that is not logged: its size, content type and content encoding
     /* the fields are found in any case, as a handler can give its response headers in any case (qore#9192)
     */
     private static string getBodyLogMetadata(*data body, *hash<auto> hdr) {
-        *hash<auto> fields = hdr.headers instanceof hash ? hdr.headers : hdr;
-        auto ct;
-        auto ce;
-        foreach hash<auto> i in (fields.pairIterator()) {
-            switch (i.key.lwr()) {
-                case "content-type": ct = i.value; break;
-                case "content-encoding": ce = i.value; break;
-            }
-        }
+        auto ct = getHeaderFieldCaseInsensitive(hdr, "content-type");
+        auto ce = getHeaderFieldCaseInsensitive(hdr, "content-encoding");
         string rv = sprintf("content type %y, content encoding %y", http_mask_value(ct), http_mask_value(ce));
         return exists body ? sprintf("<%d bytes, %s>", body.size(), rv) : rv;
     }
@@ -16432,8 +16470,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             lstr += sprintf(" handler: %y", cx.handler_name);
         if (cx.user)
             lstr += sprintf(" user: %y", cx.user);
-        if (hdr."Content-Type")
-            lstr += sprintf(" CT: %y", hdr."Content-Type");
+        auto ct = getHeaderFieldCaseInsensitive(hdr, "content-type");
+        if (ct)
+            lstr += sprintf(" CT: %y", http_mask_value(ct));
         logIntern("%s", lstr);
 
         if (log_send_headers)
@@ -16466,8 +16505,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 http_mask_value(rv.hdr));
         }
         if (log_send_body) {
-            logIntern("ERROR: cid %d: FAILED TO SEND BODY: %s", cx.id,
-                getMaskedBodyLogString(rv.chunked_body ?? rv.body));
+            auto send_body = rv.chunked_body ?? rv.body;
+            if (send_body && !http_is_loggable_text_body(rv.hdr)) {
+                logIntern("ERROR: cid %d: FAILED TO SEND BODY: %s", cx.id,
+                    getBodyLogMetadata(send_body instanceof data ? send_body : NOTHING, rv.hdr));
+            } else {
+                logIntern("ERROR: cid %d: FAILED TO SEND BODY: %s", cx.id,
+                    getMaskedBodyLogString(send_body));
+            }
         }
     }
 
@@ -18998,6 +19043,20 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         if (*HttpListener l = listener) {
             l.logResponse(cx, rv);
         }
+    }
+
+    bool isLogRecvBodyEnabled() {
+        if (*HttpListener l = listener) {
+            return l.isLogRecvBodyEnabled();
+        }
+        return False;
+    }
+
+    bool isLogSendBodyEnabled() {
+        if (*HttpListener l = listener) {
+            return l.isLogSendBodyEnabled();
+        }
+        return False;
     }
 
     #! Removes a dedicated socket handler; refused to restricted code and to the code of a tenant, which removes only its own handler's connection

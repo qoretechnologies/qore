@@ -7182,25 +7182,23 @@ public:
             }
         }
         size_t digits = i - start;
-        size_t digits_end = i;
         // bad whitespace before a chunk extension (RFC 9112 section 7.1.1)
         while (i < len && (line[i] == ' ' || line[i] == '\t')) {
             ++i;
         }
         if (!digits || (i < len && line[i] != ';')) {
-            QoreString val(line, len);
             if (!len || (!digits && i == len)) {
                 xsink->raiseException("READ-HTTP-CHUNK-ERROR", "empty value given for chunk size");
             } else {
-                xsink->raiseException("READ-HTTP-CHUNK-ERROR", "invalid value given for chunk size ('%s')",
-                    val.c_str());
+                // the line can be a part of a body: the message gives its length
+                xsink->raiseException("READ-HTTP-CHUNK-ERROR", "invalid value given for chunk size (%zu bytes)", len);
             }
             return -1;
         }
         if (overflow || size > max_size) {
-            QoreString val(line + start, digits_end - start);
-            xsink->raiseException("READ-HTTP-CHUNK-ERROR", "chunk size 0x%s exceeds the maximum supported size",
-                val.c_str());
+            // the digits can be a part of a body: the message gives their number
+            xsink->raiseException("READ-HTTP-CHUNK-ERROR",
+                "chunk size (%zu bytes) exceeds the maximum supported size", digits);
             return -1;
         }
         chunk_size = static_cast<int64_t>(size);

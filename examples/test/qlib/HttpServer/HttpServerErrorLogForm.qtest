@@ -113,6 +113,8 @@ class HttpServerErrorLogFormTest inherits QUnit::Test {
                 return msg;
             });
             int port = listen(server, "ok", new OkHandler());
+            # enable recv body logging so doLogRecvBody() formats and masks the text body
+            map server.setListenerLogOptionsID($1, HttpServer::LLO_RECV_BODY), keys server.getListeners();
             assertEq(200, request(port, "POST", "MASK-FAIL"), "the request is answered");
             server.stop();
             list<string> msgs = capture.find("mask failed");

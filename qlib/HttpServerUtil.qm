@@ -519,6 +519,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
     @section httputil1_35 HttpServerUtil 1.35
+    - added @ref HttpServer::HttpListenerInterface::isLogRecvBodyEnabled()
+      "HttpListenerInterface::isLogRecvBodyEnabled()" so request handlers can check whether received body text logging
+      is enabled on the listener
+    - added @ref HttpServer::HttpListenerInterface::isLogSendBodyEnabled()
+      "HttpListenerInterface::isLogSendBodyEnabled()" so request handlers can check whether sent response body text
+      logging is enabled on the listener
     - documented what happens to the \c after_send callback of a response if no thread can be started for it, and what a
       call that stops the server does in the \c stopc closure of a listener
     - a @ref HttpServer::PendingRequestBody "PendingRequestBody" cannot be copied; an attempt raises \c COPY-ERROR
@@ -4163,6 +4169,20 @@ public class HttpListenerInterface inherits AbstractLogger {
     */
     logResponse(hash<auto> cx, hash<auto> rv) {
         # no implementation in the base class
+    }
+
+    #! Returns @ref True if received request body text logging (\c log_recv_body) is enabled on this listener
+    /** @since %HttpServerUtil 1.35
+    */
+    bool isLogRecvBodyEnabled() {
+        return False;
+    }
+
+    #! Returns @ref True if sent response body text logging (\c log_send_body) is enabled on this listener
+    /** @since %HttpServerUtil 1.35
+    */
+    bool isLogSendBodyEnabled() {
+        return False;
     }
 
     #! Removes a dedicated socket handler from the listener
@@ -11049,6 +11069,10 @@ public class AbstractHttpRequestHandler {
         of the server that the request came to selects (the \c query_log_mask key of the request context; without
         it, the default masking), then with @ref maskValue() and @ref maskData(), so that a value from the query is
         masked by the same rules as in the logged request target (see @ref httpserverutil_query_log_masking)
+
+        @note the returned text includes the masked argument values, not only their names; a log that must never
+        contain a request value (such as the dispatch and error logs of @ref RestHandler::RestHandler "RestHandler")
+        gives the argument names only
 
         @par Example:
         @code{.py}

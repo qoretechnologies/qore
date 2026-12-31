@@ -1423,6 +1423,12 @@
 
     @section porting_3_0_http_server HTTP Servers and Handlers
 
+    @par The Logs of HTTP Servers and REST Handlers Give Sizes and Names, Not Values
+    @ref HttpServer::HttpServer "HttpServer" logs a received body by its size, content type and content encoding; its
+    text, and at \c DEBUG that of an error of its parsing, is logged if @ref HttpServer::LLO_RECV_BODY "LLO_RECV_BODY"
+    (\c log_recv_body) is enabled.  The dispatch messages of @ref RestHandler::RestHandler "RestHandler" give the masked
+    names of the arguments (see @ref http1_45 "HttpServer 1.45" and @ref rh_1_33 "RestHandler 1.33").
+
     @par HTTP Handlers Get an Object of Their Listener's Interface, Not the Listener
     The handlers of an HTTP server get an object with only the methods of
     @ref HttpServer::HttpListenerInterface "HttpListenerInterface" for the listener of their request, one per listener,

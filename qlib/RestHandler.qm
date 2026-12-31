@@ -33,7 +33,7 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.33
+%requires HttpServerUtil >= 1.35
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
@@ -583,6 +583,18 @@ Content-Length: 16
 /** @page resthandler_relnotes RestHandler Release Notes
 
     @section rh_1_33 RestHandler v1.33
+    - the dispatch and \c DISPATCH-ERROR log messages give the names of the arguments, without values and types at any
+      log level (except for the \c action argument, which names the dispatched method); each name is masked whole, and
+      at most 256 names and 16384 bytes are logged
+    - @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()" is not called
+      for these messages; the listener option \c log_recv_body gives the values with the request body
+    - the text of a request body, and of an error of its parsing, is logged at \c DEBUG if the listener has
+      \c log_recv_body enabled; otherwise the size, content type, error code and location are logged
+    - an error of a request that is parsed again with fields that the REST class did not get (withheld credentials,
+      address or header fields) is logged with the error code and the names of these fields only
+    - the text of an error of the validation of a REST response is logged at \c DEBUG if the listener has
+      @ref HttpServer::LLO_SEND_BODY "LLO_SEND_BODY" (\c log_send_body) enabled; otherwise the error code, content type
+      and location are logged
     - the \c DISPATCH-ERROR message for a method that is not implemented logs only bounded, individually masked
       top-level argument names (masking parameters without a name under \c mask-all), never their values, and does not
       use @ref HttpServer::AbstractHttpRequestHandler::getMaskedArgsLogString() "getMaskedArgsLogString()"
@@ -932,13 +944,23 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
 */
 thread_local *list<hash<auto>> rest_query_args;
 
-#! Cached masked argument log strings for the requests currently dispatched on this thread (qore#9637)
-/** Not public: avoids re-masking the same request arguments at every REST class hop during dispatch.
-    Keyed on handler, \c cx.query_log_mask, and \c args identity (and also explicitly invalidated on argument
-    filtering or chunked/stream body reads) so a subclass \c handleRequest() override that mutates \c args or
-    \c cx.query_log_mask automatically re-masks.
+#! Whether the listener of each request that REST handlers dispatch on the thread allows received request-body
+#! text in logs (\c log_recv_body), the innermost last
+/** Not public: set by RestHandler::handleRequest() for the request, and by the code that reads a body after the
+    dispatch before it calls RestHandler::processRequestBody(), so that the body-logging code can gate masked body
+    text through RestHandler::mayLogRecvBodyText() without a listener argument that would create an overriding
+    overload of processRequestBody().  RestHandler::mayLogRecvBodyText() reads the innermost (last)
+    entry, or @ref False when the stack is empty; an internal call (RestHandler::handleExternalRequest()) pushes
+    @ref False of its own at entry, so it never inherits an enclosing request's setting
 */
-thread_local *list<hash<auto>> rest_masked_args_cache;
+thread_local *list<bool> rest_log_recv_body;
+
+#! Whether the listener of the current request allows sent response-body text in logs
+/** Not public: the innermost (last) entry governs the response-schema validation log through
+    RestHandler::mayLogSendBodyText(); an internal call (handleExternalRequest()) pushes @ref False of its own at
+    entry, so it never inherits an enclosing request's setting
+*/
+thread_local *list<bool> rest_log_send_body;
 
 #! The number of the requests that REST handlers dispatch on the thread, one in the other
 /** Not public: only the outermost request chooses the classes for the thread that it runs on (see
@@ -1017,35 +1039,6 @@ nothing sub rest_note_session_dispatch(RestHandler handler) {
 */
 string sub rest_get_session_name(string name) {
     return "/" + name.toHex();
-}
-
-string sub rest_get_masked_args_log_string(RestHandler rh, *hash<auto> cx, *hash<auto> args) {
-    if (rest_masked_args_cache) {
-        int last = rest_masked_args_cache.size() - 1;
-        hash<auto> entry = rest_masked_args_cache[last];
-        if (entry.handler === rh && entry.valid && entry.query_log_mask === cx.query_log_mask
-                && entry.args === args) {
-            return entry.masked;
-        }
-        string masked = rh.getMaskedArgsLogString(cx, args);
-        if (rest_masked_args_cache[last].handler === rh) {
-            rest_masked_args_cache[last] += {
-                "masked": masked,
-                "query_log_mask": cx.query_log_mask,
-                "args": args,
-                "valid": True,
-            };
-        }
-        return masked;
-    }
-    return rh.getMaskedArgsLogString(cx, args);
-}
-
-nothing sub rest_invalidate_masked_args_cache() {
-    if (rest_masked_args_cache) {
-        int last = rest_masked_args_cache.size() - 1;
-        rest_masked_args_cache[last] = {"handler": rest_masked_args_cache[last].handler, "valid": False};
-    }
 }
 
 /** Not public: the methods of one class whose names have the form of a REST action; see RestActions */
@@ -2377,7 +2370,7 @@ public namespace RestHandler {
 
                     if (rh.isLogDebugEnabled()) {
                         rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s", name(), cname, mn,
-                            rest_get_masked_args_log_string(rh, cx, args));
+                            AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
                 }
@@ -2388,10 +2381,10 @@ public namespace RestHandler {
                     return refused;
                 }
 
-                # INVARIANT: arguments of a log message are masked and formatted only if it will be logged
+                # INVARIANT: only argument names are logged, never their values or types
                 if (rh.isLogDebugEnabled()) {
                     rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s", name(), cname,
-                        mn, rest_get_masked_args_log_string(rh, cx, args));
+                        mn, AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                 }
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
@@ -2399,15 +2392,12 @@ public namespace RestHandler {
                     return refused;
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
-                if (filtered) {
-                    rest_invalidate_masked_args_cache();
-                }
                 return cls.handleRequest(listener, rh, s, cl, mn, filtered ? rh.getRestClassContext(cx) : cx,
                     filtered ? rh.getRestClassArgs(cx, args) : args);
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
-                    rest_get_masked_args_log_string(rh, cx, args));
+                    AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
             }
             if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
                 return refused;
@@ -2442,6 +2432,8 @@ public namespace RestHandler {
             data body = (ct == MimeTypeOctetStream || ct =~ /^multipart\//i)
                 ? raw
                 : AbstractHttpRequestHandler::decodeRequestText(cx.hdr, raw, listener.getDefaultTextEncoding());
+            push rest_log_recv_body, listener ? listener.isLogRecvBodyEnabled() : False;
+            on_exit pop rest_log_recv_body;
             *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\cx, body);
             if (err) {
                 return err;
@@ -2450,7 +2442,6 @@ public namespace RestHandler {
             # the body is given as received (qore#9161)
             if (cx.body.typeCode() == NT_HASH) {
                 map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
-                rest_invalidate_masked_args_cache();
             }
         }
 
@@ -2560,13 +2551,14 @@ public namespace RestHandler {
             data body = (ct == MimeTypeOctetStream || ct =~ /^multipart\//i)
                 ? raw
                 : AbstractHttpRequestHandler::decodeRequestText(cx.hdr, raw, listener.getDefaultTextEncoding());
+            push rest_log_recv_body, listener ? listener.isLogRecvBodyEnabled() : False;
+            on_exit pop rest_log_recv_body;
             *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\cx, body);
             if (err) {
                 return err;
             }
             if (cx.body.typeCode() == NT_HASH) {
                 map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
-                rest_invalidate_masked_args_cache();
             }
         }
 
@@ -2595,6 +2587,8 @@ public namespace RestHandler {
                             # the body is read after the request was dispatched; it is deserialized and validated
                             # here as a body read before dispatching is
                             if (exists body) {
+                                push rest_log_recv_body, listener ? listener.isLogRecvBodyEnabled() : False;
+                                on_exit pop rest_log_recv_body;
                                 *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\cx, body);
                                 if (err) {
                                     return err;
@@ -2602,7 +2596,6 @@ public namespace RestHandler {
                                 # reflect the body in the arguments if it is a hash (see readBodyWhole())
                                 if (cx.body.typeCode() == NT_HASH) {
                                     map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
-                                    rest_invalidate_masked_args_cache();
                                 }
                             }
                         } else if (*HttpServer::Http1BodyReader body_reader = rest_body_readers
@@ -3176,6 +3169,14 @@ public namespace RestHandler {
             # a part of the request on the thread, if any, and never the outermost request of a server's dispatch
             rest_request_depth += 2;
             on_exit rest_request_depth -= 2;
+            # an internal call has no listener of its own: push @ref False so that it never inherits (and so never
+            # logs) the received request-body text of an enclosing request whose listener allows log_recv_body
+            push rest_log_recv_body, False;
+            on_exit pop rest_log_recv_body;
+
+            # for the same reason an internal call never logs the sent response-body text of an enclosing request
+            push rest_log_send_body, False;
+            on_exit pop rest_log_send_body;
             *object session_call = beginNestedRequest();
             push rest_session_calls, session_call;
             on_exit {
@@ -3326,8 +3327,6 @@ public namespace RestHandler {
             Socket s();
 
             bool filtered = filtersRequestsFor(rcls);
-            push rest_masked_args_cache, {"handler": self, "valid": False};
-            on_exit pop rest_masked_args_cache;
             hash<HttpHandlerResponseInfo> rv = rcls.handleRequest(listener, self, s, cl, mn,
                 filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(rcx, args) : args);
             if (rv.code < 200 || rv.code >= 300)
@@ -3393,6 +3392,16 @@ public namespace RestHandler {
 
             auto body = b;
 
+            # record whether this listener allows received request-body text in logs, so the body-logging code
+            # reached during this request gates masked body text through mayLogRecvBodyText()
+            push rest_log_recv_body, listener.isLogRecvBodyEnabled();
+            on_exit pop rest_log_recv_body;
+
+            # likewise record whether this listener allows sent response-body text, so the response-schema
+            # validation log gates its masked exception text through mayLogSendBodyText()
+            push rest_log_send_body, listener.isLogSendBodyEnabled();
+            on_exit pop rest_log_send_body;
+
             # For Connect protocol (DataStream 2.0), the body is Connect-framed binary data
             # that will be processed by the stream handler. Don't pass it to parseRequest
             # for deserialization — the REST validator doesn't know how to parse Connect frames.
@@ -3411,14 +3420,14 @@ public namespace RestHandler {
             hash<RestRequestServerInfo> req;
             try {
                 if (body && isLogDebugEnabled()) {
-                    logDebugRequestBody(hdr, body);
+                    logDebugRequestBody(listener, hdr, body);
                 }
 
                 req = runInValidatorView(hash<RestRequestServerInfo> sub () {
                     return parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
                 });
             } catch (hash<ExceptionInfo> ex) {
-                if (*hash<HttpResponseInfo> err_rv = makeRequestParseErrorResponse(cx, hdr.method, path, ex)) {
+                if (*hash<HttpResponseInfo> err_rv = makeRequestParseErrorResponse(cx, hdr.method, path, ex, body)) {
                     return err_rv;
                 }
                 rethrow;
@@ -3535,8 +3544,6 @@ public namespace RestHandler {
                     "changed": {},
                 };
                 on_exit pop rest_query_args;
-                push rest_masked_args_cache, {"handler": self, "valid": False};
-                on_exit pop rest_masked_args_cache;
                 hash<auto> rcx = filtersRequestsFor() ? getRestClassContext(cx) : cx;
                 # use the server's raw request context when available so a RestHandler subclass of a sandboxed
                 # Program still has the server's body reader / H2 body queue closures (qore#9843)
@@ -3563,24 +3570,103 @@ public namespace RestHandler {
             return serializeResponse(cx, hdr, req, aih, remove rv);
         }
 
-        #! Logs a request body at debug level, logging only size for non-text or encoded bodies
-        private:internal logDebugRequestBody(hash<auto> hdr, auto body) {
+        #! Logs a request body at debug level, logging only size and content metadata unless the listener enables
+        #! received-body text logging
+        private:internal logDebugRequestBody(*HttpListenerInterface listener, hash<auto> hdr, auto body) {
             # a body that is not text, or that is encoded, is logged by its size only, as its bytes can hold
-            # credentials that text masking cannot find (qore#9192)
+            # credentials that text masking cannot find (qore#9192); a text body is logged by its size and content
+            # type only unless the listener has log_recv_body enabled
             if (!http_is_loggable_text_body(hdr)) {
                 logDebug("REST DBG: body: <%d bytes, not text>", body.size());
+            } else if (!listener || !listener.isLogRecvBodyEnabled()) {
+                auto ct = http_get_field(hdr, "content-type");
+                logDebug("REST DBG: body: <%d bytes, content type %y>", body.size(), http_mask_value(ct));
             } else {
                 string bstr = maskData(body.typeCode() == NT_STRING ? trim(body) : sprintf("%y", body));
                 logDebug("REST DBG: body: %s", bstr);
             }
         }
 
+        #! Returns whether the current request's listener allows received request-body text in logs
+        /** Not public: returns the innermost (last) entry of @ref rest_log_recv_body, or @ref False when the
+            stack is empty; an internal call (handleExternalRequest()) pushes @ref False of its own at entry, so it
+            never inherits an enclosing request's setting, and a reentrant request keeps its own innermost value
+        */
+        private:internal bool mayLogRecvBodyText() {
+            return rest_log_recv_body ? rest_log_recv_body[rest_log_recv_body.size() - 1] : False;
+        }
+
+        #! Returns whether the current request's listener allows sent response-body text in logs
+        /** Not public: returns the innermost (last) entry of @ref rest_log_send_body, or @ref False when the
+            stack is empty; mirrors mayLogRecvBodyText() for the response-schema validation log
+        */
+        private:internal bool mayLogSendBodyText() {
+            return rest_log_send_body ? rest_log_send_body[rest_log_send_body.size() - 1] : False;
+        }
+
+        #! Logs a request-body parse exception at debug level, withholding body text unless log_recv_body is set
+        /** Logs the full masked exception text only when the listener allows received request-body text
+            (\c log_recv_body); otherwise logs the error code with the \c Content-Type and body size only
+
+            @param ex the parse exception
+            @param hdr the request header hash (for the \c Content-Type)
+            @param body the request body as received (for its size)
+            @param withheld_names the names of the fields put back for a getWholeRequest() re-parse; when set, the
+            error is logged with the code and these names only, never body text, even when \c log_recv_body is set
+        */
+        private:internal logRequestBodyParseError(hash<ExceptionInfo> ex, hash<auto> hdr, *data body,
+                *softlist<string> withheld_names) {
+            if (!isLogDebugEnabled()) {
+                return;
+            }
+            if (withheld_names) {
+                # the request was re-parsed with fields the REST class did not get (a withheld credential or an
+                # address/header field put back by getWholeRequest()); the listener's log option is for bodies, not for
+                # addresses and headers, so only the error code and the names of these fields are logged
+                auto ct = http_get_field(hdr, "content-type");
+                logDebug("REST DBG: %s (content type %y, %d bytes, with-held fields: %s) at %s:%d",
+                    log_get_masked_exception_code(ex), http_mask_value(ct), body.size(),
+                    withheld_names.join(", "), ex.file, ex.line);
+            } else if (mayLogRecvBodyText()) {
+                logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
+            } else {
+                # the Content-Type value can be a list (http_is_loggable_text_body() allows it), and
+                # http_mask_value() takes any value, so "auto" here avoids a throw in the log code that would
+                # lose the 400 response when debug logging is enabled
+                auto ct = http_get_field(hdr, "content-type");
+                logDebug("REST DBG: %s (content type %y, %d bytes) at %s:%d", log_get_masked_exception_code(ex),
+                    http_mask_value(ct), body.size(), ex.file, ex.line);
+            }
+        }
+
+        #! Logs a response-schema validation exception at debug level, withholding the exception text unless the
+        #! listener allows sent response-body text (\c log_send_body)
+        /** The exception from the response-schema validator can quote the response body, which carries issued
+            tokens and stored passwords; the full masked text is logged only when the listener allows sent
+            response-body text, otherwise only the error code with the response \c Content-Type and \c file:line
+
+            @param ex the validation exception
+            @param hdr the response header hash (for the \c Content-Type)
+            @param retry @ref True if this is the retry after responseSerializationRetry()
+        */
+        private:internal logResponseSchemaError(hash<ExceptionInfo> ex, *hash<auto> hdr, *bool retry) {
+            if (!isLogDebugEnabled()) {
+                return;
+            }
+            string tag = retry ? "REST DBG retry failed" : "REST DBG";
+            if (mayLogSendBodyText()) {
+                logDebug("%s: %s", tag, maskData(get_exception_string(ex)));
+            } else {
+                auto ct = http_get_field(hdr, "content-type");
+                logDebug("%s: %s (content type %y) at %s:%d", tag, log_get_masked_exception_code(ex),
+                    http_mask_value(ct), ex.file, ex.line);
+            }
+        }
+
         #! Logs a request parsing exception and builds an HTTP 400/405 response if applicable, or NOTHING to rethrow
         private:internal *hash<HttpResponseInfo> makeRequestParseErrorResponse(hash<auto> cx, auto http_method,
-                string path, hash<ExceptionInfo> ex) {
-            if (isLogDebugEnabled()) {
-                logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
-            }
+                string path, hash<ExceptionInfo> ex, *data body) {
+            logRequestBodyParseError(ex, cx.hdr, body);
             # return a 400 Bad Request response to encoding, serialization, or validation errors
             if (isRequestBodyError(ex.err)) {
                 return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
@@ -3640,9 +3726,7 @@ public namespace RestHandler {
                                 (!aih || aih."*/*") ? NOTHING : keys aih);
                         });
                     } catch (hash<ExceptionInfo> ex) {
-                        if (isLogDebugEnabled()) {
-                            logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
-                        }
+                        logResponseSchemaError(ex, rv.hdr);
                         if (ex.err != "ACCEPT-ERROR") {
                             # add original resp to the exception (only if it was an error)
                             if (rv."code" >= 400 && rv."code" < 600) {
@@ -3669,9 +3753,7 @@ public namespace RestHandler {
                                     (!aih || aih."*/*") ? NOTHING : keys aih);
                             });
                         } catch (hash<ExceptionInfo> ex2) {
-                            if (isLogDebugEnabled()) {
-                                logDebug("REST DBG retry failed: %s", maskData(get_exception_string(ex2)));
-                            }
+                            logResponseSchemaError(ex2, rv.hdr, True);
                             # see above: 406 (not acceptable)
                             return AbstractHttpRequestHandler::makeResponse(406, "%s", ex2.desc);
                         }
@@ -4066,12 +4148,11 @@ public namespace RestHandler {
             @since RestHandler 1.6.7
         */
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
+            hash<auto> hdr = cx.hdr;
             try {
                 cx.body = parseLateBody(cx, body);
             } catch (hash<ExceptionInfo> ex) {
-                if (isLogDebugEnabled()) {
-                    logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
-                }
+                logRequestBodyParseError(ex, hdr, body);
                 if (isRequestBodyError(ex.err)) {
                     return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
                         sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
@@ -4106,9 +4187,7 @@ public namespace RestHandler {
             try {
                 return parseBodyWithHeader(whole.cx, whole.hdr, whole.path, body);
             } catch (hash<ExceptionInfo> ex) {
-                if (isLogDebugEnabled()) {
-                    logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
-                }
+                logRequestBodyParseError(ex, hdr, body, whole.withheld_names);
                 err = ex.err;
                 desc = ex.desc;
             }
@@ -4204,6 +4283,7 @@ public namespace RestHandler {
                 "cx": cx + target,
                 "hdr": RestHandler::addWithheldFields(hdr, entry.received_hdr, entry.withheld),
                 "path": entry.parsed_path,
+                "withheld_names": (keys entry.withheld),
             };
         }
 
