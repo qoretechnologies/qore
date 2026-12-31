@@ -4773,8 +4773,24 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_NOW,
             "display_name": "now",
             "short_desc": "Returns the current date/time with microsecond precision",
-            "desc": "Returns the current date/time with microsecond precision",
+            "desc": "Returns the current time, which can be the transaction start on a database",
             "symbol": "now()",
+            "groups": "Date/Time",
+            "args": (),
+            "return_type": AbstractDataProviderTypeMap."date",
+        },
+        "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return now_us();
+        },
+    },
+    DP_FUNC_STATEMENT_TIME: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "name": DP_FUNC_STATEMENT_TIME,
+            "display_name": "statement_time",
+            "short_desc": "Returns the statement time",
+            "desc": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+            "symbol": "statement_time()",
             "groups": "Date/Time",
             "args": (),
             "return_type": AbstractDataProviderTypeMap."date",

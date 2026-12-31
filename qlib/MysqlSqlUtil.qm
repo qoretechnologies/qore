@@ -2583,6 +2583,11 @@ end";
                         return "now(6)";
                     },
                 },
+                DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                    "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                        return "now(6)";
+                    },
+                },
                 # --- Duration functions for MySQL ---
                 DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
@@ -3019,6 +3024,10 @@ end";
 
         #! Returns the expression map for MySQL
         hash<auto> getExpressionMap() {
+            # NOW(6) needs fractional seconds (MySQL 5.6.4 or newer, including MariaDB 10+).
+            if (ds.getServerVersion().toInt() < 50604) {
+                return MysqlExpressionMap + {DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME}};
+            }
             return MysqlExpressionMap;
         }
 

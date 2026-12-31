@@ -866,6 +866,30 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper", and wrote \c m_customCopMap of
     @ref SqlUtil::AbstractTable "AbstractTable" and \c m_ds, \c m_sql and \c m_sqlargs of
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
+
+    @section sqlutil_statement_time Reading the database clock
+
+    Use \c statement_time() in a separate statement after a write or a wait. It reads the database clock
+    no earlier than the start of that statement. A wait within the statement need not affect the result.
+    The existing \c now() can give an earlier time, particularly in a PostgreSQL transaction.
+    Both expressions take no arguments and have type \c date. In memory both call \c now_us() on each evaluation.
+
+    |!Database|!statement_time()|!now()|!Resolution and time zone
+    |PostgreSQL|statement_timestamp()|now() at transaction start|Microseconds, timestamp with time zone
+    |MySQL and MariaDB|now(6)|now(6)|Microseconds, session time zone with the normal server clock
+    |Oracle|systimestamp|systimestamp|Platform-dependent fractional seconds, server time with offset
+    |SQL Server from 2008|sysdatetime()|sysdatetime()|100 ns units, system clock precision, server local time without offset
+    |Firebird|current_timestamp(3)|current_timestamp|Milliseconds, session time, with zone from Firebird 4
+    |SQLite|strftime with fractional seconds|current_timestamp|UTC text, milliseconds for statement_time and seconds for now
+
+    The clock can move backwards and successive reads can give the same value. Use direct SQL statements on
+    Firebird, where a stored procedure can keep the same timestamp throughout its execution. SQLite returns
+    text in the driver's UTC date bind format (ISO 8601 with T, optional fraction without trailing zeros and
+    +00:00). For text comparisons store dates in that same UTC format. Mixed offsets and alternative formats
+    such as SQLite's space-separated current_timestamp do not sort chronologically together.
+
+    A driver without an implementation raises \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE. Even when client-side
+    filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
@@ -906,6 +930,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (<a href="https://github.com/qoretechnologies/qore/issues/9798">issue 9798</a>)
 
     @section sqlutilv3_40 SqlUtil v3.40
+    - @ref sqlutil_statement_time "statement_time()" reads the database clock no earlier than the start of the
+      statement (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
     - a table object asks its driver module for the name of the table in the catalog before each statement that it makes,
       so that PostgreSQL tables with capital letters in their names are found also after a rollback
       (<a href="https://github.com/qoretechnologies/qore/issues/10432">issue 10432</a>)
@@ -8987,7 +9013,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "name": DP_FUNC_NOW,
                 "display_name": "now",
                 "short_desc": "Returns the current date/time",
-                "desc": "Returns the current date/time",
+                "desc": "Returns the current time, which can be the transaction start on a database",
                 "symbol": "now()",
                 "groups": "Date/Time",
                 "role": ER_All,
@@ -8996,6 +9022,20 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 return "current_timestamp";
+            },
+        },
+        DP_FUNC_STATEMENT_TIME: {
+            "exp": <DataProviderExpressionInfo>{
+                "type": DET_Function,
+                "name": DP_FUNC_STATEMENT_TIME,
+                "display_name": "statement_time",
+                "short_desc": "Returns the statement time",
+                "desc": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+                "symbol": "statement_time()",
+                "groups": "Date/Time",
+                "role": ER_All,
+                "args": (),
+                "return_type": AbstractDataProviderTypeMap."date",
             },
         },
         # --- Duration functions (ANSI SQL interval syntax) ---

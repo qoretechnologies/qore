@@ -7768,6 +7768,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     return "now()";
                 },
             },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "statement_timestamp()";
+                },
+            },
             # --- Duration functions for PostgreSQL ---
             DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {

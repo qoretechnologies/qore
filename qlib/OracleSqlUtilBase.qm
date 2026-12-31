@@ -3879,6 +3879,11 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                     return "systimestamp";
                 },
             },
+            DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return "systimestamp";
+                },
+            },
             # --- Duration functions for Oracle ---
             DP_FUNC_YEARS: DefaultExpressionMap{DP_FUNC_YEARS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
