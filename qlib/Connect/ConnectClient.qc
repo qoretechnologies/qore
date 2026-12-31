@@ -129,12 +129,6 @@ public class ConnectClient {
     private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
         int m_max_decompressed_body_size;
-
-        #! the identity of the object that the connections belong to
-        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
-            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
-        */
-        *string holder_id;
     }
 
     #! Create a Connect client
@@ -153,7 +147,6 @@ public class ConnectClient {
         the target of the client for the borrower
     */
     constructor(string url, *AbstractConnectCodec codec, *hash<ConnectClientOptions> opts) {
-        holder_id = get_object_unique_hash(self);
         m_url = url;
         if (!codec) {
             codec = new YamlConnectCodec();
@@ -572,10 +565,6 @@ if (exists reply) {
 
     #! Destructor — ensures resources are released
     destructor() {
-        # only for the object that the constructor created
-        if (holder_id != get_object_unique_hash(self)) {
-            return;
-        }
         try {
             m_mgr.closeAll();
         } catch (hash<ExceptionInfo> ex) {

@@ -3217,12 +3217,6 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! The HTTP URL that the client was created with: the login of the options is sent only to its origin
         #! (qore#9832)
         string login_origin_url;
-
-        #! the identity of the object that the connections belong to
-        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
-            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
-        */
-        transient *string holder_id;
     }
 
     #! Creates the WebSocket client object from the arguments
@@ -3357,22 +3351,8 @@ WebSocketClient ws(\event(), {
             self.className());
     }
 
-    #! Returns True if the object is a copy, not the client that the constructor created
-    /** No destructor is called for a copy that is refused (see @ref copy_failure), so a destructor does not have to call
-        this method
-
-        @since WebSocketClient 2.25
-    */
-    private bool isRefusedCopy() {
-        # an object that was deserialized has no identity here, and is not a copy
-        return exists holder_id && holder_id != get_object_unique_hash(self);
-    }
-
     #! disconnects the connection and stops the event thread if connected
     destructor() {
-        if (isRefusedCopy()) {
-            return;
-        }
         # the handles of work of the module cleanup that no delivery task took are released when the destructor
         # ends, also on its early return (qore#7339)
         on_exit {
@@ -5527,7 +5507,6 @@ ws.setEventQueue();
 
     #! Common constructor code
     private constructorInit(hash<auto> opts) {
-        holder_id = get_object_unique_hash(self);
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
         # creates it grants, bound to its target (qore#7262)
         creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(opts.url, {"proxy": opts.proxy});

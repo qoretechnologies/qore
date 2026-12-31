@@ -807,10 +807,6 @@ DiscordWebSocketClient ws();
 
     #! Deletes the object
     destructor() {
-        # the timers and the heartbeat thread are those of the original (qore#10009)
-        if (isRefusedCopy()) {
-            return;
-        }
         # the heartbeat thread, if it runs this destructor, is detached when it is stopped (see stopHeartbeatThread())
         destructor_tid = gettid();
         # Cancel timers still on the controller, then drain callbacks already dispatched under this owner.
