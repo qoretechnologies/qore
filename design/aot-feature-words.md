@@ -22,8 +22,9 @@ moves.  The format version is v58, the version of the AOT7 batch, which this cha
 format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION` (58), and
 `QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format is v67 (adds the opcodes of the comparisons in
 the form of a reference's target type, and native code reads the size and the elements of a list at the offsets that
-`qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`, qore#9234), with minimum v65 (the parse options
-of the code of closures and variants); its header, as those of v59 to v66, is that of v58.
+`qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`, qore#9234), with minimum v67 (native code checks
+for a failed allocation after the calls of runtime helpers that report it as an exception, qore#8958); its header, as
+those of v59 to v66, is that of v58.
 
 ## Reader compatibility
 

@@ -1335,10 +1335,12 @@ writer. The reader checks that a `.qo` is within its supported version
 range. The current format is v67 (adds the opcodes `EqReferenceInt` to `NeReferenceBool` and the
 helpers of native code that report a failed allocation, qore#8958, and native code reads the size and the
 elements of a list at the offsets that `qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`,
-qore#9234; v65 and v66 images read cleanly so the minimum stays v65). Each incompatible
-format bump sets the minimum to the version that it writes: v65
-(the parse options of a closure's own code in its record, and the marks of closures and
-variants whose parse options change inside the body; v64 had native code that gives the
+qore#9234). Each incompatible
+format bump sets the minimum to the version that it writes: v67
+(runtime helpers that keep their name, such as `qore_rt_make_list()`, report a failed
+allocation as an exception and return no value, for which the native code of an earlier
+image was not made, qore#8958; v65 had the parse options of a closure's own code in its
+record, and the marks of closures and variants whose parse options change inside the body; v64 had native code that gives the
 loops that read a list through the address of its values their
 source with `qore_rt_list_loop_source()`, and the `WeakTargets` flag of `IteratorCreateSource`;
 v63 had the arguments of the helpers with which native code reads a member of a hash, qore#9670; v62 had

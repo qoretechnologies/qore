@@ -981,21 +981,22 @@ constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
 constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
 //! v66 (release of unobservable index receivers, qore#9234):
 //!      - adds opcode ReleaseIndexReceiver (455) at the end of QoreIROpcode / aot_opcode_layouts
-//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
-//!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454, so this change
+//!        by itself left QORE_AOT_BINARY_MIN_VERSION at v65)
 constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //! v67 (comparisons in the form of a reference's target type; allocation checks of native code, qore#8958; the inline
-//! size and element read of a list):
+//! size and element read of a list; the reader refuses v66 and older images, also those that a qcc executable embeds):
 //!      - adds the opcodes EqReferenceInt, EqReferenceFloat, EqReferenceBool, NeReferenceInt, NeReferenceFloat and
 //!        NeReferenceBool (456-461) at the end of QoreIROpcode / aot_opcode_layouts
 //!      - native code calls helpers that report a failed allocation (qore_rt_make_string_len_v2() and the other
 //!        helpers with this suffix), which a libqore of an earlier format does not have
+//!      - helpers that keep their name, such as qore_rt_make_list() and qore_rt_make_date_checked(), report a failed
+//!        allocation as a Qore exception and return no value, and native code checks for it after the call; the native
+//!        code of an earlier image was not made for this
 //!      - native code reads the size and the elements of a list itself, at the offsets that the list_length_offset
 //!        and list_entry_offset fields of qore_rt_value_layout give; a libqore of an earlier format has no such
 //!        fields
-//!        (a v66 reader refuses a v67 image by its version first; v65 and v66 images use only opcodes 0..455 and the
-//!        earlier helpers, which remain, do not read the new fields, and read cleanly, so QORE_AOT_BINARY_MIN_VERSION
-//!        stays at v65)
+//!        (a v66 reader refuses a v67 image by its version first)
 constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
 //! First format version whose native code reads the size and the elements of a list itself (see v67 above)
 constexpr uint16_t QORE_AOT_LIST_LENGTH_OFFSET_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
@@ -1138,7 +1139,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Old compiled artifacts must be rebuilt (see v65 above): the reader refuses v64 and older images the same way; the
 //! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
 //! marked when these options change inside them
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
+//! Old compiled artifacts must be rebuilt (see v67 above): the reader refuses v66 and older images the same way; the
+//! native code of a v67 image checks for a failed allocation after the calls of helpers that report it as an exception
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1405,9 +1408,10 @@ static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE
     && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
     && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
     && QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION < QORE_AOT_REFERENCE_COMPARISONS_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_REFERENCE_COMPARISONS_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_REFERENCE_COMPARISONS_VERSION,
-    "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
+    "rebuild images whose native code was not made for helpers that report a failed allocation as an exception "
+    "(v67), those whose closures have no parse options of their own (v65), those whose loops read a list through "
     "the address of its values without their source (v64), those "
     "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
     "declared type of a value as proven (v62), and those whose class hashes depend on constant "
