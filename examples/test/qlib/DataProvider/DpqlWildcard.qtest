@@ -659,6 +659,19 @@ class DpqlWildcardTest inherits QUnit::Test {
         assertEq("list<string>", type('@prices[*].key'));
         assertEq("list<int>", type('@prices[*].value'));
         assertEq("list<int>", type('@nums{*}'));
+        # an optional hash is a hash, and a soft scalar is no list
+        assertEq({
+            "list": True, "*list": True, "list<int>": True, "softlist": True, "*softlist": True, "hash": False,
+            "*hash": False, "*hash<string, int>": False, "softint": False, "*softstring": False, "auto": False,
+        }, (map {$1: AbstractDataProviderType::get($1).isList()}, ("list", "*list", "list<int>", "softlist",
+            "*softlist", "hash", "*hash", "*hash<string, int>", "softint", "*softstring", "auto")));
+        fields.optional = new QoreDataField("optional", "optional",
+            AbstractDataProviderType::get("*hash<string, int>"));
+        fields.soft = new QoreDataField("soft", "soft", AbstractDataProviderType::get("softint"));
+        assertEq("list<int>", type('@optional{*}'));
+        assertEq("list<string>", type('@optional[*].key'));
+        assertEq("list<int>", type('@optional[*].value'));
+        assertEq("list<auto>", type('@soft[*]'));
         # an unknown type of the items gives a list
         assertEq("list<auto>", type('@orders[*].nosuch'));
         assertEq("list<auto>", type('@any[*].x'));

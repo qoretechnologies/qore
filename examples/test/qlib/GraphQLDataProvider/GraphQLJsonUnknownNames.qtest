@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# names in JSON values that the GraphQL schema of a data provider refuses or keeps
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLJsonUnknownNamesTest
+
+#! the type of an object
+hashdecl NamesInfo {
+    string street;
+}
+
+#! a provider that keeps the records that it is given; the objects in its "outer" field are JSON values
+class NamesProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record = {};
+        list<hash<auto>> data = ();
+    }
+
+    constructor() {
+        HashDataType item("item");
+        item.addField(new QoreDataField("name", "name", AbstractDataProviderTypeMap."*string"));
+
+        # accepts other fields
+        HashDataType open("open");
+        open.addField(new QoreDataField("postal-code", "postal-code", AbstractDataProviderTypeMap."*string"));
+        open.addField(new QoreDataField("item", "item", item.getOrNothingType()));
+        open.setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
+
+        HashDataType inner("inner");
+        foreach string name in (("street", "a-b", "a_b", "c-d", "e-f", "e.f")) {
+            inner.addField(new QoreDataField(name, name, AbstractDataProviderTypeMap."*string"));
+        }
+        inner.addField(new QoreDataField("item", "item", item.getOrNothingType()));
+        inner.addField(new QoreDataField("item-list", "item-list", new ListDataType(item, True)));
+        inner.addField(new QoreDataField("open", "open", open.getOrNothingType()));
+        inner.addField(new QoreDataField("decl", "decl", new HashDeclDataType(new TypedHash("NamesInfo"))));
+
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("inner", "inner", inner.getOrNothingType()));
+        outer.addField(new QoreDataField("list", "list", new ListDataType(inner, True)));
+        outer.addField(new QoreDataField("open", "open", open.getOrNothingType()));
+        outer.addField(new QoreDataField("file", "file", new FileOrNothingDataType()));
+
+        record.id = new QoreDataField("id", "id", AbstractDataProviderTypeMap."int");
+        record.outer = new QoreDataField("outer", "outer", outer);
+    }
+
+    string getName() {
+        return "names";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "supports_update": True,
+            "supports_bulk_create": True,
+            "supports_search_expressions": True,
+            "expressions": DataProviderGenericExpressions,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push data, rec;
+        return rec;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        push data, recs;
+        return recs;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        push data, set;
+        return 1;
+    }
+}
+
+class GraphQLJsonUnknownNamesTest inherits QUnit::Test {
+    private {
+        # the objects in the "outer" field are JSON values with this option
+        const Options = {"max_generated_types": 1};
+    }
+
+    constructor() : Test("GraphQLJsonUnknownNames", "1.0") {
+        addTestCase("a name that no field has", \unknownTest());
+        addTestCase("the place in the other mutations", \placeTest());
+        addTestCase("two names for one field", \twoNamesTest());
+        addTestCase("a GraphQL name that several fields have", \severalFieldsTest());
+        addTestCase("an object that accepts other fields", \openTest());
+        addTestCase("the type of a file checks its own fields", \fileTest());
+        set_return_value(main());
+    }
+
+    private unknownTest() {
+        checkError("unknown field \"strete\" in \"outer.inner\"", {"inner": {"street": "s", "strete": "x"}});
+        checkError("unknown field \"strete\" in \"outer.inner\"", {"inner": {"strete": "x"}});
+        checkError("unknown field \"nam\" in \"outer.inner.item\"", {"inner": {"item": {"name": "n", "nam": "x"}}});
+        checkError("unknown field \"strete\" in \"outer.list[1]\"",
+            {"list": ({"street": "s"}, {"street": "s", "strete": "x"})});
+        # the place has the names that were given
+        checkError("unknown field \"nam\" in \"outer.inner.item_list[1]\"",
+            {"inner": {"item_list": ({"name": "n"}, {"nam": "x"})}});
+        checkError("unknown field \"nam\" in \"outer.inner.item-list[0]\"",
+            {"inner": {"item-list": ({"nam": "x"},)}});
+        # the type of a hashdecl
+        checkError("unknown field \"strete\" in \"outer.inner.decl\"", {"inner": {"decl": {"strete": "x"}}});
+        assertEq({"inner": {"decl": {"street": "s"}}}, create({"inner": {"decl": {"street": "s"}}}));
+        # names that are known
+        assertEq({"inner": {"street": "s", "item": {"name": "n"}, "item-list": ({"name": "m"},)}},
+            create({"inner": {"street": "s", "item": {"name": "n"}, "item_list": ({"name": "m"},)}}));
+    }
+
+    private placeTest() {
+        hash<auto> good = {"inner": {"street": "s"}};
+        hash<auto> bad = {"inner": {"strete": "x"}};
+        checkMutationError("unknown field \"strete\" in \"set.outer.inner\"",
+            "mutation ($i: JSON) { update(set: {outer: {inner: $i}}, where: \"@id == 1\") }", {"i": bad.inner});
+        checkMutationError("unknown field \"strete\" in \"ops[1].set.outer.inner\"",
+            "mutation ($g: JSON, $i: JSON) { updateMany(ops: [{set: {outer: {inner: $g}}, where: \"@id == 1\"}, "
+            "{set: {outer: {inner: $i}}, where: \"@id == 2\"}]) }", {"g": good.inner, "i": bad.inner}, 1);
+        checkMutationError("unknown field \"strete\" in \"records[1].outer.inner\"",
+            "mutation ($g: JSON, $i: JSON) { createMany(records: [{id: 1, outer: {inner: $g}}, "
+            "{id: 2, outer: {inner: $i}}]) }", {"g": good.inner, "i": bad.inner});
+    }
+
+    private twoNamesTest() {
+        checkError("the names \"c-d\" and \"c_d\" in \"outer.inner\" stand for the same field",
+            {"inner": {"c-d": "1", "c_d": "2"}});
+        checkError("the names \"c-d\" and \"c_d\" in \"outer.list[0]\" stand for the same field",
+            {"list": ({"c_d": "2", "c-d": "1"},)});
+        # either name alone
+        assertEq({"inner": {"c-d": "1"}}, create({"inner": {"c-d": "1"}}));
+        assertEq({"inner": {"c-d": "2"}}, create({"inner": {"c_d": "2"}}));
+        # both are names of fields
+        assertEq({"inner": {"a-b": "1", "a_b": "2"}}, create({"inner": {"a-b": "1", "a_b": "2"}}));
+        assertEq({"inner": {"a_b": "2"}}, create({"inner": {"a_b": "2"}}));
+    }
+
+    private severalFieldsTest() {
+        checkError("the name \"e_f\" in \"outer.inner\" stands for more than one field: [\"e-f\", \"e.f\"]",
+            {"inner": {"e_f": "1"}});
+        assertEq({"inner": {"e-f": "1", "e.f": "2"}}, create({"inner": {"e-f": "1", "e.f": "2"}}));
+    }
+
+    private openTest() {
+        # below the record's field, in a closed object and in a list
+        hash<auto> open = {"postal-code": "1", "other": "2", "x-y": {"z": 3}, "x_y": (4, 5)};
+        assertEq({"open": open}, create({"open": open}));
+        assertEq({"inner": {"open": open}}, create({"inner": {"open": open}}));
+        assertEq({"list": ({"open": open},)}, create({"list": ({"open": open},)}));
+        # a GraphQL name is that of the field, unless the field is given with its own name
+        assertEq({"open": {"postal-code": "1", "other": "2"}}, create({"open": {"postal_code": "1", "other": "2"}}));
+        open = {"postal-code": "1", "postal_code": "2"};
+        assertEq({"open": open}, create({"open": open}));
+        # a closed object in it
+        assertEq({"open": {"item": {"name": "n"}, "nam": "x"}}, create({"open": {"item": {"name": "n"}, "nam": "x"}}));
+        checkError("unknown field \"nam\" in \"outer.open.item\"", {"open": {"item": {"nam": "x"}}});
+    }
+
+    private fileTest() {
+        hash<auto> file = {"name": "a.txt", "content": "YQ==", "size": 1};
+        assertEq({"file": file}, create({"file": file}));
+    }
+
+    # creates a record with the given objects and returns those that the provider was given
+    private auto create(hash<auto> outer) {
+        NamesProvider provider();
+        hash<auto> r = execute(provider, outer);
+        assertNothing(r.errors);
+        return provider.data[0].outer;
+    }
+
+    # checks that a record with the given objects is refused with the given error
+    private checkError(string message, hash<auto> outer) {
+        NamesProvider provider();
+        hash<auto> r = execute(provider, outer);
+        assertEq(message, r.errors[0].message);
+        assertEq(0, provider.data.size());
+    }
+
+    # checks that the mutation is refused with the given error after the given number of calls of the provider
+    private checkMutationError(string message, string mutation, hash<auto> vars, int calls = 0) {
+        NamesProvider provider();
+        hash<auto> r = DataProviderGraphQLSchema::createExecutor(provider, Options).execute(mutation, vars);
+        assertEq(message, r.errors[0].message);
+        assertEq(calls, provider.data.size());
+    }
+
+    private hash<auto> execute(NamesProvider provider, hash<auto> outer) {
+        # an argument for each object, as the "outer" object has a generated type
+        string params = foldl $1 + ", " + $2, (map sprintf("$%s: %s", $1, $1 == "list" ? "[JSON!]" : "JSON"),
+            keys outer);
+        string args = foldl $1 + ", " + $2, (map sprintf("%s: $%s", $1, $1), keys outer);
+        return DataProviderGraphQLSchema::createExecutor(provider, Options).execute(
+            sprintf("mutation (%s) { create(id: 1, outer: {%s}) { id } }", params, args), outer);
+    }
+}

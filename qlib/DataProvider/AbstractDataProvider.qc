@@ -8755,10 +8755,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         AbstractDataProviderType type = field.getType();
         string level = replace(first, ".", "\\.");
         for (int i = 1; i < path.size(); ++i) {
-            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists); note isList() can return True for
-            # non-list or-nothing types (e.g. *hash<T>) because NOTHING is compatible with *list<auto>, so check the
-            # base type code directly
-            while (type.getBaseTypeCode() == NT_LIST) {
+            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists)
+            while (type.isList()) {
                 *AbstractDataProviderType elem = type.getElementType();
                 if (!elem || elem == type) {
                     return;

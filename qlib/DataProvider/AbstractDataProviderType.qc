@@ -1598,13 +1598,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type is a list
+    /** @return @ref True if the values of the type are always lists, also if the type is optional; a union of a list with
+        other types is no list, and neither is a type that takes any value.  The type of the value counts, not what is
+        converted to it: \c softint takes a list and is no list, and \c softlist takes a single value and is a list
+    */
     bool isList() {
-        *Type value_type = getValueType();
-        if (!value_type) {
-            return False;
-        }
-        Type thistype = value_type;
-        return AutoListOrNothingType.isOutputCompatible(thistype);
+        return getBaseTypeCode() == NT_LIST;
     }
 
     #! Returns True if the type must have a value
@@ -3383,6 +3382,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         \c Unit.Price is the value <tt>Unit\\.Price</tt>).  The display name is the names of the path joined with
         dots, as they are written (\c Unit.Price).
 
+        A type that more than one field refers to is listed again below each of them.  At most 10,000 fields are
+        listed: the fields of \a type are always listed, and the fields of the types below it are listed level by
+        level, as long as all the fields of a level are within the limit, and at most 64 levels with that of the fields
+        of \a type.  The fields of the levels after that are not in the list, which does not say that there are any.
+
         @param type the data provider type to enumerate fields from
         @param prefix the field path of the type in the record (empty for top-level)
         @param visited a set of type unique IDs already visited (to guard against circular types)
@@ -3395,10 +3399,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     static list<hash<AllowedValueInfo>> getFieldNamesAsAllowedValues(AbstractDataProviderType type,
             string prefix = "", *hash<string, bool> visited, string display_prefix = "") {
-        list<hash<AllowedValueInfo>> result = ();
         *hash<string, AbstractDataField> fields = type.getFields();
         if (!fields) {
-            return result;
+            return ();
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -3407,32 +3410,155 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         string uid = Priv::get_described_identity(type);
         if (visited{uid}) {
-            return result;
+            return ();
         }
         visited{uid} = True;
-        foreach hash<auto> i in (fields.pairIterator()) {
-            string key = AbstractDataProvider::escapeFieldPathKey(i.key);
-            string full_name = prefix != "" ? prefix + "." + key : key;
-            string display_name = display_prefix != "" ? display_prefix + "." + i.key : i.key;
-            AbstractDataProviderType field_type = i.value.getType();
-            string type_name = field_type.getName();
-            push result, <AllowedValueInfo>{
-                "value": full_name,
-                "display_name": display_name,
-                "desc": sprintf("field '%s' (%s)", display_name, type_name),
-            };
-            # recurse into hash-type fields for dot-notation access
-            if (field_type.getBaseTypeCode() == NT_HASH) {
-                result += AbstractDataProviderType::getFieldNamesAsAllowedValues(field_type, full_name, visited,
-                    display_name);
+        # the fields are read level by level, to find the levels that are within the limit, and listed afterwards with
+        # the fields of a type directly after the field that has the type
+        list<hash<Priv::FieldNameGroup>> level = (<Priv::FieldNameGroup>{
+            "fields": fields,
+            "visited": visited,
+            "path": prefix,
+            "display_path": display_prefix,
+        },);
+        list<list<hash<Priv::FieldNameEntry>>> groups = ();
+        int count = fields.size();
+        for (int levels = 0; level && levels < Priv::MaxFieldNameLevels; ++levels) {
+            list<hash<Priv::FieldNameGroup>> next_level = ();
+            # the index of the first group of the next level
+            int first = groups.size() + level.size();
+            foreach hash<Priv::FieldNameGroup> group in (level) {
+                hash<Priv::FieldNameEntries> h = Priv::get_field_name_entries(group, first + next_level.size(),
+                    count);
+                push groups, h.entries;
+                next_level += h.next_level;
+                count = h.count;
             }
+            if (count > Priv::MaxFieldNames) {
+                # the next level is over the limit
+                break;
+            }
+            level = next_level;
         }
-        return result;
+        return Priv::get_field_names(groups, 0);
     }
 }
 }
 
 namespace Priv {
+#! The greatest number of fields that getFieldNamesAsAllowedValues() lists
+/** The fields of the type itself are counted, and they are listed also if there are more of them
+*/
+const int MaxFieldNames = 10000;
+
+#! The greatest number of levels of fields that getFieldNamesAsAllowedValues() lists, with the fields of the type itself
+/** It limits the length of the paths and the number of the types on a path, which are kept for each type
+*/
+const int MaxFieldNameLevels = 64;
+
+#! The fields of a type on one path to it, for getFieldNamesAsAllowedValues()
+hashdecl FieldNameGroup {
+    #! The fields
+    hash<string, AbstractDataField> fields;
+
+    #! The identities of the type and of the types on the path to it
+    hash<string, bool> visited;
+
+    #! The field path of the type; empty for the outermost type without a prefix
+    string path;
+
+    #! The display name of the type
+    string display_path;
+}
+
+#! A field listed by getFieldNamesAsAllowedValues()
+hashdecl FieldNameEntry {
+    #! The entry of the list
+    hash<AllowedValueInfo> info;
+
+    #! The index of the group with the fields of the type of the field, if it has any that are not on the path to it
+    *int group;
+}
+
+#! What get_field_name_entries() returns
+hashdecl FieldNameEntries {
+    #! The entries of the fields
+    list<hash<FieldNameEntry>> entries;
+
+    #! The groups of the next level: the fields of the types of the fields
+    list<hash<FieldNameGroup>> next_level;
+
+    #! The number of fields listed, with those of the next level
+    int count;
+}
+
+#! Returns the entries of the fields of a type and the groups that they add to the next level
+/** @param group the fields
+    @param first the index that the first group added to the next level will have
+    @param count the number of fields listed, with those of the next level that were counted before
+
+    @return the entries, the groups and the new number of fields, which is over the limit if the next level is; no more
+    fields are counted and no more groups are made then
+*/
+hash<FieldNameEntries> sub get_field_name_entries(hash<FieldNameGroup> group, int first, int count) {
+    list<hash<FieldNameEntry>> entries = ();
+    list<hash<FieldNameGroup>> next_level = ();
+    foreach hash<auto> i in (group.fields.pairIterator()) {
+        string key = AbstractDataProvider::escapeFieldPathKey(i.key);
+        string full_name = group.path != "" ? group.path + "." + key : key;
+        string display_name = group.display_path != "" ? group.display_path + "." + i.key : i.key;
+        AbstractDataProviderType field_type = i.value.getType();
+        hash<FieldNameEntry> entry = <FieldNameEntry>{
+            "info": <AllowedValueInfo>{
+                "value": full_name,
+                "display_name": display_name,
+                "desc": sprintf("field '%s' (%s)", display_name, field_type.getName()),
+            },
+        };
+        # the fields of hash types are listed for dot-notation access
+        if (count <= MaxFieldNames && field_type.getBaseTypeCode() == NT_HASH) {
+            if (*hash<string, AbstractDataField> fields = field_type.getFields()) {
+                string uid = get_described_identity(field_type);
+                if (!group.visited{uid}) {
+                    count += fields.size();
+                    if (count <= MaxFieldNames) {
+                        entry.group = first + next_level.size();
+                        hash<string, bool> visited = group.visited;
+                        visited{uid} = True;
+                        push next_level, <FieldNameGroup>{
+                            "fields": fields,
+                            "visited": visited,
+                            "path": full_name,
+                            "display_path": display_name,
+                        };
+                    }
+                }
+            }
+        }
+        push entries, entry;
+    }
+    return <FieldNameEntries>{
+        "entries": entries,
+        "next_level": next_level,
+        "count": count,
+    };
+}
+
+#! Returns the list for a group: each entry is followed by the entries of the type of the field
+/** @param groups the groups of all levels that are listed; a field can have the index of a group after them
+    @param index the index of the group
+*/
+list<hash<AllowedValueInfo>> sub get_field_names(list<list<hash<FieldNameEntry>>> groups, int index) {
+    list<hash<AllowedValueInfo>> rv = ();
+    foreach hash<FieldNameEntry> entry in (groups[index]) {
+        push rv, entry.info;
+        if (exists entry.group && entry.group < groups.size()) {
+            rv += get_field_names(groups, entry.group);
+        }
+    }
+    return rv;
+}
+
 #! The longest text of a type that is read, in bytes
 /** The type of a value can have 64 levels of lists and hashes, which need 832 bytes as
     <tt>hash\<string, ...\></tt>

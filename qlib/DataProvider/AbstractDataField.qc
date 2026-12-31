@@ -103,6 +103,9 @@ public class AbstractDataField inherits Qore::Serializable {
         */
         const ShortDescriptionMaxLength = 80;
 
+        #! The number of element values that are tried as the example value of a field whose values are no lists
+        const MaxExampleChoices = 10;
+
         #! Marks a short description that was cut short, so that a reader knows to look at the long one
         /** @since DataProvider 3.6
         */
@@ -1151,8 +1154,10 @@ public class AbstractDataField inherits Qore::Serializable {
     /** @param emap a hash to ensure that examples are only produced once
         @param fname any field context for the value
 
-        @return if a default value exists, it is returned first, then the first allowed value, if any, then the
-        example value for the type, if any; an example value that the field does not accept is never returned
+        @return if a default value exists, it is returned first, then the first allowed value, if any, then a list with
+        the first element value for a list field, then the example value for the type, if any; if the values are no
+        lists and are limited to the element values, the first of up to @ref MaxExampleChoices element values that the
+        field accepts is returned instead, if any; an example value that the field does not accept is never returned
 
         @since DataProvider 3.0
     */
@@ -1165,8 +1170,24 @@ public class AbstractDataField inherits Qore::Serializable {
         if (allowed_values) {
             return allowed_values[0].value;
         }
-        if (element_allowed_values && getType().isList()) {
+        # a field without a type also takes a list
+        if (element_allowed_values && (isList() || !getType().hasType())) {
             return (element_allowed_values[0].value,);
+        }
+        # the field also compares a value that is no list with the element values, so it can refuse the type's example
+        if (element_allowed_values && !element_allowed_values_creatable) {
+            foreach hash<AllowedValueInfo> choice in (element_allowed_values) {
+                # the text of each error has all the element values
+                if ($# == MaxExampleChoices) {
+                    break;
+                }
+                try {
+                    return acceptsValue(choice.value);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the next one can be accepted
+                }
+            }
+            return;
         }
         return getType().getExampleValue(emap, getDisplayName());
     }

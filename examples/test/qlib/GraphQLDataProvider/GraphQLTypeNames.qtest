@@ -1,0 +1,276 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# fields of one record whose generated GraphQL types would have the same name
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLTypeNamesTest
+
+#! a provider that stores records, with an optional child provider
+class RecordProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record;
+        *RecordProvider child;
+        list<hash<auto>> data = ();
+        bool can_update = False;
+    }
+
+    constructor(hash<string, AbstractDataField> record, *RecordProvider child) {
+        self.record = record;
+        self.child = child;
+    }
+
+    string getName() {
+        return "thing";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "supports_update": can_update,
+            "supports_delete": can_update,
+            "supports_bulk_create": can_update,
+            "supports_search_expressions": can_update,
+            "expressions": can_update ? DataProviderGenericExpressions : NOTHING,
+            "supports_children": exists child,
+            "has_record": True,
+        };
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return child ? ("item",) : NOTHING;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        return name == "item" ? child : NOTHING;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push data, rec;
+        return rec;
+    }
+}
+
+class GraphQLTypeNamesTest inherits QUnit::Test {
+    constructor() : Test("GraphQLTypeNames", "1.0") {
+        addTestCase("an object in an object and one beside it", \nestedTest());
+        addTestCase("the other order", \orderTest());
+        addTestCase("an element of a list", \listTest());
+        addTestCase("a type for output and one for input", \inputTest());
+        addTestCase("a mandatory field", \mandatoryTest());
+        addTestCase("the record of a child provider", \childTest());
+        addTestCase("fields with the names of the types for updates, conditions and bulk operations", \reservedTest());
+        addTestCase("names that are not the same", \namesTest());
+        set_return_value(main());
+    }
+
+    private nestedTest() {
+        RecordProvider provider(getFields(("a", "aB", "other")));
+        DataProviderGraphQLSchema schema(provider);
+        checkFields(schema, (("aB", "thingRecordAB"),));
+        string sdl = schema.getSdl();
+        assertRegex("type thingRecord \\{\n  a: thingRecordA\n  aB: JSON\n  other: thingRecordOther\n\\}", sdl);
+        assertRegex("type thingRecordAB \\{\n  street: String\n\\}", sdl);
+        # a field beside them has its own type
+        assertRegex("type thingRecordOther \\{\n  name: String\n\\}", sdl);
+
+        # the value is written with either name, and read with the provider's name
+        hash<auto> r = schema.getExecutor().execute("mutation ($v: JSON!) { create(a: {b: {street: \"s\"}}, aB: $v, "
+            "other: {name: \"n\"}) { a { b { street } } aB other { name } } }", {"v": {"post_code": "1"}});
+        assertNothing(r.errors);
+        hash<auto> record = {"a": {"b": {"street": "s"}}, "aB": {"post-code": "1"}, "other": {"name": "n"}};
+        assertEq((record,), provider.data);
+        assertEq(record, r.data.create);
+        r = schema.getExecutor().execute("{ search { a { b { street } } aB other { name } } }");
+        assertNothing(r.errors);
+        assertEq((record,), r.data.search);
+
+        # other names are not taken
+        r = schema.getExecutor().execute("mutation ($v: JSON!) { create(aB: $v) { aB } }", {"v": {"nope": "1"}});
+        assertRegex("nope", r.errors[0].message);
+        assertEq(1, provider.data.size());
+    }
+
+    private orderTest() {
+        DataProviderGraphQLSchema schema(new RecordProvider(getFields(("aB", "a", "other"))));
+        checkFields(schema, (("a.b", "thingRecordAB"),));
+        string sdl = schema.getSdl();
+        assertRegex("type thingRecord \\{\n  aB: thingRecordAB\n  a: thingRecordA\n", sdl);
+        assertRegex("type thingRecordAB \\{\n  post_code: String\n\\}", sdl);
+        assertRegex("type thingRecordA \\{\n  b: JSON\n\\}", sdl);
+        assertRegex("type thingRecordOther \\{\n  name: String\n\\}", sdl);
+    }
+
+    private listTest() {
+        hash<string, AbstractDataField> record = getFields(("other",));
+        record.a = getField("a", new ListDataType(getObject({"street": NOTHING}), True));
+        record.aItem = getField("aItem", getObject({"post-code": NOTHING}));
+        DataProviderGraphQLSchema schema(new RecordProvider(record));
+        checkFields(schema, (("aItem", "thingRecordAItem"),));
+        assertRegex("  a: \\[thingRecordAItem!\\]\n  aItem: JSON\n", schema.getSdl());
+
+        # an object in the elements of the list
+        record = {};
+        record.aItemB = getField("aItemB", getObject({"post-code": NOTHING}));
+        record.a = getField("a", new ListDataType(getObject({"b": getObject({"street": NOTHING})})));
+        schema = new DataProviderGraphQLSchema(new RecordProvider(record));
+        checkFields(schema, (("a[].b", "thingRecordAItemB"),));
+    }
+
+    private inputTest() {
+        # the type for the output of "a.input" has the name of the one for the input of "a"
+        hash<string, AbstractDataField> record = getFields(("other",));
+        record.a = getField("a", getObject({"input": getObject({"street": NOTHING})}));
+        RecordProvider provider(record);
+        DataProviderGraphQLSchema schema(provider);
+        checkFields(schema, (("a.input", "thingRecordAInput"),));
+        assertRegex("type thingRecordA \\{\n  input: JSON\n\\}", schema.getSdl());
+        assertRegex("input thingRecordAInput \\{\n  input: JSON\n\\}", schema.getSdl());
+        hash<auto> r = schema.getExecutor().execute("mutation ($v: JSON!) { create(a: {input: $v}) { a { input } } }",
+            {"v": {"street": "s"}});
+        assertEq({"create": {"a": {"input": {"street": "s"}}}}, r.data);
+
+        # the other way round
+        record = {};
+        record.aInput = getField("aInput", getObject({"street": NOTHING}));
+        record.a = getField("a", getObject({"name": NOTHING}));
+        schema = new DataProviderGraphQLSchema(new RecordProvider(record));
+        checkFields(schema, (("a", "thingRecordAInput"),));
+        assertRegex("type thingRecord \\{\n  aInput: thingRecordAInput\n  a: JSON\n\\}", schema.getSdl());
+        assertRegex("create\\([^)]*a: JSON\\)", schema.getSdl());
+    }
+
+    private mandatoryTest() {
+        hash<string, AbstractDataField> record = getFields(("a",));
+        HashDataType type("object");
+        type.addField(new QoreDataField("post-code", "post-code", AbstractDataProviderTypeMap."string"));
+        record.aB = getField("aB", type);
+        RecordProvider provider(record);
+        DataProviderGraphQLSchema schema(provider);
+        checkFields(schema, (("aB", "thingRecordAB"),));
+        assertRegex("aB: JSON!\\): thingRecord", schema.getSdl());
+        GraphQLExecutor ex = schema.getExecutor();
+        assertTrue(ex.execute("mutation { create(a: {b: {street: \"s\"}}) { aB } }").errors.val());
+        assertEq((), provider.data);
+        assertEq({"create": {"aB": {"post-code": "1"}}},
+            ex.execute("mutation { create(aB: {post_code: \"1\"}) { aB } }").data);
+        assertEq({"post-code": "1"}, provider.data[0].aB);
+    }
+
+    private childTest() {
+        RecordProvider child(getFields(("a", "aB", "other")));
+        DataProviderGraphQLSchema schema(new RecordProvider(getFields(("other",)), child));
+        checkFields(schema, (("aB", "thingRecordChildItemAB"),), "item");
+        assertRegex("type thingRecordChildItem \\{\n  a: thingRecordChildItemA\n  aB: JSON\n", schema.getSdl());
+        assertRegex("type thingRecordOther \\{\n  name: String\n\\}", schema.getSdl());
+    }
+
+    private reservedTest() {
+        hash<string, string> types = {
+            "set": "thingRecordSetInput",
+            "where": "thingRecordWhereInput",
+            "updateOp": "thingRecordUpdateOp",
+            "deleteOp": "thingRecordDeleteOp",
+            "input": "thingRecordInput",
+        };
+        foreach hash<auto> i in (types.pairIterator()) {
+            hash<string, AbstractDataField> record = getFields((i.key, "other"));
+            # a provider without these operations
+            checkFields(new DataProviderGraphQLSchema(new RecordProvider(record)), ());
+            RecordProvider provider(record);
+            provider.can_update = True;
+            DataProviderGraphQLSchema schema(provider);
+            checkFields(schema, ((i.key, i.value),));
+            assertRegex("type thingRecord \\{\n  " + i.key + ": JSON\n  other: thingRecordOther\n\\}", schema.getSdl());
+            assertRegex("input thingRecordSetInput \\{\n  " + i.key + ": JSON\n  other: thingRecordOtherInput\n\\}",
+                schema.getSdl());
+        }
+
+        # a child provider has only the type for updates
+        RecordProvider child(getFields(("set", "where", "other")));
+        child.can_update = True;
+        DataProviderGraphQLSchema schema(new RecordProvider(getFields(("other",)), child));
+        checkFields(schema, (("set", "thingRecordChildItemSetInput"),), "item");
+        assertRegex("input thingRecordChildItemSetInput \\{\n  set: JSON\n  where: thingRecordChildItemWhereInput\n",
+            schema.getSdl());
+    }
+
+    private namesTest() {
+        hash<string, AbstractDataField> record = getFields(("a", "other"));
+        record.list = getField("list", new ListDataType(getObject({"name": NOTHING})));
+        DataProviderGraphQLSchema schema(new RecordProvider(record, new RecordProvider(getFields(("a",)))));
+        checkFields(schema, ());
+        list<string> names = map ($1 =~ x/^(?:type|input) (\w+)/)[0], schema.getSdl().split("\n"),
+            $1 =~ /^(type|input) /;
+        assertEq(sort((
+            "Query", "Mutation", "thingRecord", "thingRecordA", "thingRecordAB", "thingRecordOther",
+            "thingRecordListItem", "thingRecordAInput", "thingRecordAInputBInput", "thingRecordOtherInput",
+            "thingRecordListItemInput", "thingRecordChildItem", "thingRecordChildItemA", "thingRecordChildItemAB",
+            "thingRecordChildItemAInput", "thingRecordChildItemAInputBInput",
+        )), sort(names));
+    }
+
+    # checks the fields that have no type of their own; each has the place and the name of the type
+    private checkFields(DataProviderGraphQLSchema schema, list<auto> fields, *string child) {
+        list<hash<GraphQLSkippedChildInfo>> l = schema.getSkippedChildren();
+        assertEq((map $1[0], fields), (map $1.field, l));
+        foreach hash<GraphQLSkippedChildInfo> info in (l) {
+            assertEq(child, info.name);
+            assertEq(DataProviderGraphQLSchema::SKIPPED_TYPE_NAME, info.code);
+            assertRegex(fields[$#][1], info.desc);
+        }
+        # the schema is valid
+        assertEq("Query", schema.getExecutor().execute("{ __schema { queryType { name } } }")
+            .data."__schema".queryType.name);
+    }
+
+    # returns fields with the given names: "a" is an object with the object "b", and the other ones are objects
+    private hash<string, AbstractDataField> getFields(list<string> names) {
+        hash<string, AbstractDataField> rv = {};
+        foreach string name in (names) {
+            switch (name) {
+                case "a":
+                    rv.a = getField(name, getObject({"b": getObject({"street": NOTHING})}));
+                    break;
+                case "aB":
+                    rv.aB = getField(name, getObject({"post-code": NOTHING}));
+                    break;
+                default:
+                    rv{name} = getField(name, getObject({"name": NOTHING}));
+                    break;
+            }
+        }
+        return rv;
+    }
+
+    # returns an optional object; a field without a type is an optional string
+    private AbstractDataProviderType getObject(hash<auto> fields) {
+        HashDataType rv("object");
+        foreach hash<auto> i in (fields.pairIterator()) {
+            rv.addField(getField(i.key, i.value ?? AbstractDataProviderTypeMap."*string"));
+        }
+        return rv.getOrNothingType();
+    }
+
+    private QoreDataField getField(string name, AbstractDataProviderType type) {
+        return new QoreDataField(name, name, type);
+    }
+}

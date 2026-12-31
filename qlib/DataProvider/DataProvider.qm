@@ -2653,6 +2653,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_79 DataProvider v3.79
+    - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
+      @ref DataProvider::PipelineOptionInfo::max_block_bytes "max_block_bytes" and
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::setMaxBlockBytes() "setMaxBlockBytes()" (see
+      @ref dataprovider_payload_bytes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9631">issue 9631</a>)
+    - the \c group-by action has the options \c exact and \c null_groups
+    - @ref DataProvider::AbstractDataProviderType::isList() "AbstractDataProviderType::isList()" is true only for types
+      whose values are lists; it was also true for optional hashes and other optional types
+    - a field that is no list and is limited to its element values has one of them as its example value
     - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
       after one second at first and one minute at most, as for output types: such code gets the options once the reason
       of the failure is gone (see
