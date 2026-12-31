@@ -878,6 +878,8 @@ DLLLOCAL bool parse_in_deferred_expression();
 //! Returns the deferred depth of a local variable declared in the code being parsed; see LocalVar::getDeclDeferredDepth()
 DLLLOCAL int parse_get_decl_deferred_depth();
 
+class ParseContinueStateHelper;
+
 //! Enters a parse scope that counts in parse_get_deferred_depth() while it is in scope
 /** The continue statements parsed in the scope belong to no do statement around it; see ParseContinueStateHelper
 */
@@ -892,7 +894,7 @@ public:
 private:
     bool old_in_expression;
     //! the do statement whose body is parsed around the scope
-    class ParseContinueStateHelper* old_continue_state;
+    ParseContinueStateHelper* old_continue_state;
 };
 
 //! Parses a statement block: the local variables declared in it are created anew each time it runs, and the effects of

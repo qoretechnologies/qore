@@ -241,6 +241,34 @@ string sub string_reference_read(Source s) {
     return result(q);
 }
 
+string sub string_dereferenced(Source s) {
+    Queue q();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_dereferenced_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_dereferenced_read(Source s) {
+    Queue q();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
 string sub string_top(Source s) {
     Queue q();
     top_string = s.string_value();
@@ -501,6 +529,34 @@ string sub int_reference_read(Source s) {
     int x = 7;
     reference<int> r = \x;
     r = s.int_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced(Source s) {
+    Queue q();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced_read(Source s) {
+    Queue q();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
     background report(x.type(), new Result(q));
     return result(q);
 }
@@ -769,6 +825,34 @@ string sub record_reference_read(Source s) {
     return result(q);
 }
 
+string sub record_dereferenced(Source s) {
+    Queue q();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_dereferenced_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_dereferenced_read(Source s) {
+    Queue q();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
 string sub record_top(Source s) {
     Queue q();
     top_record = s.record_value();
@@ -932,6 +1016,9 @@ run("string_closure_read", \string_closure_read());
 run("string_reference", \string_reference());
 run("string_reference_method", \string_reference_method());
 run("string_reference_read", \string_reference_read());
+run("string_dereferenced", \string_dereferenced());
+run("string_dereferenced_method", \string_dereferenced_method());
+run("string_dereferenced_read", \string_dereferenced_read());
 run("string_top", \string_top());
 run("string_top_method", \string_top_method());
 run("string_top_read", \string_top_read());
@@ -959,6 +1046,9 @@ run("int_closure_read", \int_closure_read());
 run("int_reference", \int_reference());
 run("int_reference_method", \int_reference_method());
 run("int_reference_read", \int_reference_read());
+run("int_dereferenced", \int_dereferenced());
+run("int_dereferenced_method", \int_dereferenced_method());
+run("int_dereferenced_read", \int_dereferenced_read());
 run("int_top", \int_top());
 run("int_top_method", \int_top_method());
 run("int_top_read", \int_top_read());
@@ -986,6 +1076,9 @@ run("record_closure_read", \record_closure_read());
 run("record_reference", \record_reference());
 run("record_reference_method", \record_reference_method());
 run("record_reference_read", \record_reference_read());
+run("record_dereferenced", \record_dereferenced());
+run("record_dereferenced_method", \record_dereferenced_method());
+run("record_dereferenced_read", \record_dereferenced_read());
 run("record_top", \record_top());
 run("record_top_method", \record_top_method());
 run("record_top_read", \record_top_read());

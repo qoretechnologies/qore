@@ -110,8 +110,10 @@ public:
         return returnTypeInfo;
     }
 
-    //! Returns the mapped expression element type for IR lowering.
-    DLLLOCAL const QoreTypeInfo* getMapExpType() const {
+    //! Returns the type that the parser gave the map expression, which the result list is created with
+    /** It is no fact about the values of the expression if it depends on a narrowed type (see hasNarrowedType())
+    */
+    DLLLOCAL const QoreTypeInfo* parseGetMapExpType() const {
         return expTypeInfo;
     }
 

@@ -369,6 +369,9 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
     { "qore_rt_strip_plain_container_param", reinterpret_cast<void*>(&qore_rt_strip_plain_container_param) },
     { "qore_rt_strip_plain_borrowed_param", reinterpret_cast<void*>(&qore_rt_strip_plain_borrowed_param) },
+#ifdef DEBUG
+    { "qore_rt_dbg_check_fast_entry_param", reinterpret_cast<void*>(&qore_rt_dbg_check_fast_entry_param) },
+#endif
     { "qore_rt_read_access_base", reinterpret_cast<void*>(&qore_rt_read_access_base) },
     { "qore_rt_read_reference_local", reinterpret_cast<void*>(&qore_rt_read_reference_local) },
     { "qore_rt_read_element_local_held", reinterpret_cast<void*>(&qore_rt_read_element_local_held) },
@@ -4147,6 +4150,34 @@ extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value,
     }
     return qore_rt_strip_borrowed_param_slow(is_list ? listTypeInfo : hashTypeInfo, value, xsink);
 }
+
+#ifdef DEBUG
+extern "C" DLLEXPORT void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value) {
+    QoreValue v = fromBits(value);
+    const qore_type_t t = v.getType();
+    // no value and a value that a type takes as no value have checks of their own; the binding of a weak reference to a
+    // list or a hash checks the container that it designates
+    if (v.isNothing() || v.needsEval() || t == NT_REFERENCE || t == NT_WEAKREF_LIST || t == NT_WEAKREF_HASH
+            || QoreTypeInfo::isDeadValue(v)) {
+        return;
+    }
+    // the element types are compared, as the binding compares them to take a list or a hash as it is
+    // (QoreTypeSpec::acceptInputComplexListImpl(), acceptInputComplexHashImpl()): the value given to a parameter of the
+    // type *list<T>, softlist<T>, *softlist<T> or *hash<string, T> has the type list<T> or hash<string, T>, which has
+    // other accept specs than the type of the parameter
+    bool unchanged = false;
+    if (t == NT_LIST) {
+        const QoreTypeInfo* element = QoreTypeInfo::getReturnComplexListOrNothing(ti);
+        unchanged = element
+            && QoreTypeInfo::acceptsInputUnchecked(element, v.get<const QoreListNode>()->getValueTypeInfo());
+    } else if (t == NT_HASH) {
+        const QoreTypeInfo* element = QoreTypeInfo::getReturnComplexHashOrNothing(ti);
+        unchanged = element
+            && QoreTypeInfo::acceptsInputUnchecked(element, v.get<const QoreHashNode>()->getValueTypeInfo());
+    }
+    assert(unchanged && "a call without a check of its arguments gave a parameter a value of another type");
+}
+#endif
 
 extern "C" DLLEXPORT void qore_rt_assign_local_no_coerce(LocalVar* var, uint64_t value, ExceptionSink* xsink) {
     qore_rt_assign_local_impl(var, value, xsink, false, false);

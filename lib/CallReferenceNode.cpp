@@ -846,6 +846,12 @@ int CallReferenceCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
     {
         const QoreComplexCodeTypeInfo* cct = QoreTypeInfo::getComplexCodeType(expTypeInfo);
         parse_context.typeInfo = cct ? cct->getReturnType() : nullptr;
+        // the return type of a typed code reference is no fact about the value that the call returns: such a variable
+        // takes code that declares no return type, and a reference to a function with several variants if one of them
+        // is compatible, while the call runs the variant that its arguments select
+        if (parse_context.typeInfo && parse_context.typeInfo != autoTypeInfo) {
+            ParseNarrowedTypeScope::note();
+        }
     }
     parse_context.analysis.clear();
     if (arg_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {

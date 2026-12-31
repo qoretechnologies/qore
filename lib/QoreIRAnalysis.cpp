@@ -2149,12 +2149,42 @@ bool qore_ir_variant_has_reference_params(
     return false;
 }
 
+//! Returns true if the instruction is a call that can run another variant than the parser found, so that nothing
+//! follows from the variant (see FunctionCallBase::variantMayChange())
+static bool qore_ir_call_variant_may_change(const QoreIRInstruction* inst) {
+    switch (inst->opcode) {
+        case QoreIROpcode::CallDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::CallStaticDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallStaticDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::CallMethodDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::InvokeMethodDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::DotEvalMethodDirect: {
+            const auto* call = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst);
+            return qore_object_call_variant_may_change(call->expr, call->method, call->pseudo);
+        }
+        case QoreIROpcode::InvokeDotEvalMethodDirect: {
+            const auto* call = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst);
+            return qore_object_call_variant_may_change(call->expr, call->method, call->pseudo);
+        }
+        case QoreIROpcode::Invoke:
+            return qore_call_variant_may_change(static_cast<const QoreIRInvokeInstruction*>(inst)->expr);
+        default:
+            return false;
+    }
+}
+
 static const AbstractQoreFunctionVariant* qore_ir_get_resolved_effect_callee(
         const QoreIRInstruction* inst, bool& has_ref_args,
         const std::unordered_map<uint32_t,
             const AbstractQoreFunctionVariant*>* closure_values = nullptr) {
     has_ref_args = true;
     if (!inst) {
+        return nullptr;
+    }
+    if (qore_ir_call_variant_may_change(inst)) {
         return nullptr;
     }
     switch (inst->opcode) {
@@ -15844,6 +15874,9 @@ private:
             } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
                 variant = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst)->variant;
             }
+            if (variant && qore_ir_call_variant_may_change(inst)) {
+                variant = nullptr;
+            }
             AbstractFunctionSignature* sig = variant ? variant->getSignature() : nullptr;
             const QoreTypeInfo* rti = sig ? sig->getReturnTypeInfo() : nullptr;
             if (rti && !qore_ir_release_type_may_hold_object(rti)) {
@@ -26234,15 +26267,12 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
 
 // documented in QoreIRAnalysis.h
 bool qore_ir_lvalue_type_may_hold_object(const QoreTypeInfo* ti) {
-    if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
-        return qore_ir_type_may_hold_object(target);
-    }
-    return qore_ir_type_may_hold_object(ti);
+    return QoreTypeInfo::getReferenceTarget(ti) || qore_ir_type_may_hold_object(ti);
 }
 
 //! Returns true if the variable of an lvalue expression can hold a value that may hold an object
-/** A local of the function counts with its declared type, or the type that it refers to for a reference; any other
-    variable, and an expression without a variable, as possibly holding an object.
+/** A local of the function counts with its declared type; a reference, any other variable, and an expression without a
+    variable count as possibly holding an object.
 */
 static bool qore_ir_var_ref_may_hold_object(const VarRefNode* var) {
     if (!var) {

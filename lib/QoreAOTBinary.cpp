@@ -3690,7 +3690,7 @@ std::string qore_aot_encode_self_method_ref(const SelfFunctionCallNode* call, bo
     }
     const AbstractQoreFunctionVariant* variant = call->getVariant();
     return qore_aot_encode_static_method_ref(call->getName(), variant,
-        arg_types && !variant ? &call->getParsedArgTypeInfo() : nullptr, call->getExplicitTypeParamInstantiation());
+        arg_types && !variant ? &call->parseGetArgTypeInfo() : nullptr, call->getExplicitTypeParamInstantiation());
 }
 
 std::string qore_aot_encode_static_method_ref(const char* method_name,
@@ -14585,7 +14585,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
         }
         const AbstractQoreFunctionVariant* variant = call->getVariant();
         std::string method_ref = qore_aot_encode_static_method_ref(call->getName(), variant,
-            variant ? nullptr : &call->getParsedArgTypeInfo(), call->getExplicitTypeParamInstantiation());
+            variant ? nullptr : &call->parseGetArgTypeInfo(), call->getExplicitTypeParamInstantiation());
         // the arguments are written in source order (the order of their evaluation): a named call keeps the
         // positions of their parameters (bound at parse time) or their names (resolved at run time by parameter
         // name) first (read by read_expr_static_method_call())

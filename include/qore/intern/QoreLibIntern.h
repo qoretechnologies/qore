@@ -350,6 +350,7 @@ struct QoreParseContext {
 
     DLLLOCAL bool needsGuardForLocal(LocalVar* local) const;
 
+    //! Returns the declared type of a local variable, which every value that it can hold has
     DLLLOCAL const QoreTypeInfo* guaranteedType(LocalVar* local) const;
 
     DLLLOCAL void markLocalAssignment(LocalVar* local, bool assigned, const QoreTypeInfo* type = nullptr);

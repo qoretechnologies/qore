@@ -58,6 +58,11 @@ public:
         return boolTypeInfo;
     }
 
+    //! The value is a bool for operands of any type
+    DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
+        return false;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
         return copyBackgroundExplicit<QoreExistsOperatorNode>(xsink);
     }
