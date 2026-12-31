@@ -4257,11 +4257,18 @@ static std::vector<std::string> getParentClassNames(TSNode classNode, const AstP
 
         return cst_for_each_child(child, true, cancel, [&](TSNode superclass) {
             if (strcmp(ts_node_type(superclass), "superclass") == 0) {
-                // the parent class name is the first identifier or scoped_identifier
+                // the parent class name is the first identifier, scoped_identifier, or generic_type's base child
                 cst_for_each_child(superclass, true, cancel, [&](TSNode sc) {
                     const char* scType = ts_node_type(sc);
                     if (strcmp(scType, "identifier") == 0 || strcmp(scType, "scoped_identifier") == 0) {
                         names.push_back(result->getNodeText(sc));
+                        return false;
+                    }
+                    if (strcmp(scType, "generic_type") == 0) {
+                        TSNode baseNode = ts_node_child_by_field_name(sc, "base", 4);
+                        if (!ts_node_is_null(baseNode)) {
+                            names.push_back(result->getNodeText(baseNode));
+                        }
                         return false;
                     }
                     return true;
@@ -5533,20 +5540,26 @@ std::vector<std::string>* CSTSearcher::getSuperclassNames(
         if (strcmp(ts_node_type(superNode), "superclass") != 0) {
             return true;
         }
-        // The superclass has optional access_modifier + identifier/scoped_identifier
-        // Find the identifier or scoped_identifier child
+        // The superclass has optional access_modifier + identifier/scoped_identifier/generic_type
         cst_for_each_child(superNode, true, cancel, [&](TSNode scChild) {
             const char* scType = ts_node_type(scChild);
+            TSNode nameNode = make_null_node();
             if (strcmp(scType, "identifier") == 0 || strcmp(scType, "scoped_identifier") == 0) {
-                uint32_t start = ts_node_start_byte(scChild);
-                uint32_t end = ts_node_end_byte(scChild);
+                nameNode = scChild;
+            } else if (strcmp(scType, "generic_type") == 0) {
+                nameNode = ts_node_child_by_field_name(scChild, "base", 4);
+            } else {
+                return true;
+            }
+            if (!ts_node_is_null(nameNode)) {
+                uint32_t start = ts_node_start_byte(nameNode);
+                uint32_t end = ts_node_end_byte(nameNode);
                 const std::string& src = result->getSource();
                 if (start < end && end <= src.size()) {
                     vec->push_back(src.substr(start, end - start));
                 }
-                return false;
             }
-            return true;
+            return false;
         });
         return !cancel.failed();
     });
