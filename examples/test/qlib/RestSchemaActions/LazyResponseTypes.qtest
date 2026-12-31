@@ -60,6 +60,7 @@ class LazyResponseTypesTest inherits QUnit::Test {
         addTestCase("concurrent first reads build each output type once", \concurrencyTest());
         addTestCase("lazy request types and options are identical to eager ones", \requestEquivalenceTest());
         addTestCase("the catalog builds the options of a lazy set on first use", \requestCatalogTest());
+        addTestCase("the common scope options of tables build only what they need", \commonScopeTest());
         addTestCase("a request type that cannot be built is reported for its action", \requestFailureTest());
         addTestCase("concurrent first reads build each action's options once", \requestConcurrencyTest());
         addTestCase("the eager override applies to sets constructed afterwards", \eagerOverrideTest());
@@ -348,6 +349,31 @@ class LazyResponseTypesTest inherits QUnit::Test {
             assertEq(describe(eager, entry.action).output_type, describe(lazy, entry.action).output_type,
                 entry.action + ": the output type");
         }
+    }
+
+    commonScopeTest() {
+        code table = hash<RestSchemaRecordTableInfo> sub (string action, *softlist<string> scope) {
+            return cast<hash<RestSchemaRecordTableInfo>>({"name": action, "display_name": action,
+                "short_desc": action, "desc": action, "list_action": action, "id_field": "id"}
+                + (scope ? {"scope_options": scope} : {}));
+        };
+        # only one of the tables requires the option: no request type is built
+        RestSchemaActionSet lazy = lazyRequestSet();
+        assertEq({}, RestSchemaTablesDataProvider::getCommonScopeOptions(lazy, (table("list-nodes"),
+            table("get-node", "id"))));
+        map assertTrue(lazy.getOperationEx($1).isRequestTypePending(), $1), ("list-nodes", "get-node");
+
+        # every table requires it: it is that of the first table, and only its request type is built
+        hash<string, hash<DataProviderOptionInfo>> options = RestSchemaTablesDataProvider::getCommonScopeOptions(lazy,
+            (table("get-node", "id"), table("update-node", "id")));
+        assertEq(("id",), keys options);
+        assertTrue(options.id.required);
+        assertFalse(lazy.getOperationEx("get-node").isRequestTypePending());
+        assertTrue(lazy.getOperationEx("update-node").isRequestTypePending());
+
+        # an unknown listing action is refused, also if no option is asked for
+        assertThrows("REST-SCHEMA-RECORD-ERROR", \RestSchemaTablesDataProvider::getCommonScopeOptions(), (lazy,
+            (table("none"),)));
     }
 
     requestCatalogTest() {

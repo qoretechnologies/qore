@@ -1732,6 +1732,9 @@ public class DataProviderActionCatalog {
         #! The longest time, in microseconds, between two attempts of an output-type callback that failed by the
         #! catalog worker for readers that may not publish what they build
         const OutputTypeRetryMaxUs = 60000000;
+
+        #! How often a reader of an action has its options built again because the action was registered again meanwhile
+        const MaxOptionsRounds = 10;
     }
 
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
@@ -6305,6 +6308,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 # as for the output type above
                 options_failure = DataProviderActionCatalog::runForFailure(sub () {
                     get_dynamic_options(\built);
+                    DataProviderActionCatalog::checkNoDeferredOptions(built);
                 });
                 if (!options_failure) {
                     # an output-type callback that the options callback added runs now as well (qore#9018)
@@ -6347,6 +6351,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             "completed_registration": completed_registration,
             "output_type_added": output_type_added,
         };
+    }
+
+    #! Checks that a \c get_dynamic_options callback added no \c get_options callback to the action
+    /** The callback completes the options: no reader would build those that such a callback defers
+
+        @throw ACTION-ERROR the action has a \c get_options callback
+    */
+    private:internal static checkNoDeferredOptions(hash<DataProviderActionInfo> action) {
+        if (action.get_options) {
+            throw "ACTION-ERROR", sprintf("the \"get_dynamic_options\" callback of action %y of application %y added a "
+                "\"get_options\" callback; it must set \"options\"", action.action, action.app);
+        }
     }
 
     #! Checks if a \c get_dynamic_options callback added an output-type callback to the action that it completed
@@ -6507,7 +6523,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::setCompletedRegistration(action.app, action.action,
                 entry.completed_registration);
             DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
-                entry.options_failure);
+                entry.options_failure, exists action.get_options);
             return;
         }
         if (entry.kind == "duplicate") {
@@ -6538,7 +6554,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
         DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
-            entry.options_failure);
+            entry.options_failure, exists action.get_options);
     }
 
     #! Stores a registration equal to the action registered (see checkActionDestination()); lck is held
@@ -6571,8 +6587,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
                 entry.output_type_failure && (act.get_output_type || act.get_options));
             if (entry.output_type_failure || entry.options_failure) {
+                # the failure is the one of the callback that ran for this registration, not of the one that the
+                # registered action still has
                 DataProviderActionCatalog::retainRegistrationFailures(act, entry.output_type_failure,
-                    entry.options_failure);
+                    entry.options_failure, exists action.get_options);
             }
         }
         # what the callbacks of this registration built was published with it (see getActionPublication())
@@ -6615,12 +6633,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         again when it needs what they build, as a deferred callback that failed; a reader that may not (see
         mayPublishBuiltValue()) gets the failure instead, as there is no catalog worker to call them for it, rather
         than a \c DATA-PROVIDER-LAZY-INIT-ERROR that hides it
+
+        @param get_options_failed if \a output_type_failure is the failure of the \c get_options callback, which runs
+        first; nothing is retained for it if the action registered has its options
     */
     private:internal static retainRegistrationFailures(hash<DataProviderActionInfo> action,
-            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure) {
+            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure,
+            bool get_options_failed) {
         # the failures were copied as plain data when the callbacks failed, before the catalog lock was taken
-        # the options are built first: while the action has their callback, the failure is theirs
-        string member = action.get_options ? "options" : "output_type";
+        string member = get_options_failed ? "options" : "output_type";
         if (output_type_failure && action{"get_" + member}) {
             DataProviderActionCatalog::recordDeferredFailure(action.app, action.action, member,
                 action{"get_" + member}, output_type_failure, True);
@@ -8010,11 +8031,38 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action} && (resolve_output_type
-                || DataProviderActionCatalog::hasDeferredOptions(app, action))) {
-            DataProviderActionCatalog::resolveOutputTypes(app, action, True, NOTHING, NOTHING, !resolve_output_type);
+        return DataProviderActionCatalog::readerAction(DataProviderActionCatalog::resolveAction(app, action,
+            resolve_output_type, True));
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns an action as it is registered, with its deferred values built for a reader of this action
+    /** An action that is registered again while its options are built is built again: a reader never gets an action
+        whose options are not known (with its \c get_options callback) in place of one that has none.
+
+        @param resolve_options @ref False for a caller that reads neither the options nor the output type
+
+        @return the action, or @ref nothing if it is not registered
+
+        @throw ACTION-OUTPUT-TYPE-ERROR the options or the output type cannot be built, or the action was registered
+        again each of the @ref MaxOptionsRounds times that its options were built
+    */
+    private:internal static *hash<DataProviderActionInfo> resolveAction(string app, string action,
+            bool resolve_output_type, bool resolve_options) {
+        for (int i = 0; i < MaxOptionsRounds; ++i) {
+            if (exists resolve_output_types{app}{action} && (resolve_output_type
+                    || (resolve_options && DataProviderActionCatalog::hasDeferredOptions(app, action)))) {
+                DataProviderActionCatalog::resolveOutputTypes(app, action, True, NOTHING, NOTHING,
+                    !resolve_output_type);
+            }
+            # read once: the action that is checked is the one returned
+            *hash<DataProviderActionInfo> rv = app_actionmap{app}{action};
+            if (!resolve_options || !rv.get_options) {
+                return rv;
+            }
         }
-        return DataProviderActionCatalog::readerAction(app_actionmap{app}{action});
+        throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the options of action %y of application %y cannot be built: the "
+            "action was registered again each of the %d times that they were built", action, app, MaxOptionsRounds);
     }
 
     # process-wide registry getter (qore#8245)
@@ -8067,16 +8115,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action} && (resolve_output_type
-                || (resolve_options && DataProviderActionCatalog::hasDeferredOptions(app, action)))) {
-            DataProviderActionCatalog::resolveOutputTypes(app, action, True, NOTHING, NOTHING, !resolve_output_type);
+        if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::resolveAction(app, action,
+                resolve_output_type, resolve_options)) {
+            return DataProviderActionCatalog::readerAction(rv);
         }
         *hash<string, hash<DataProviderActionInfo>> actionmap = app_actionmap{app};
         if (!actionmap) {
             throw "APP-ACTION-ERROR", sprintf("application %y is not registered", app);
-        }
-        if (*hash<DataProviderActionInfo> rv = actionmap{action}) {
-            return DataProviderActionCatalog::readerAction(rv);
         }
         throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
             keys actionmap);
@@ -8983,6 +9028,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # own error wins, and an error that a destructor raises when it releases the exception is its own
         try {
             get_dynamic_options(\info);
+            DataProviderActionCatalog::checkNoDeferredOptions(info);
         } catch (hash<ExceptionInfo> ex) {
             # retainOptionsFailure() raises nothing; the call itself can raise STACK-LIMIT-EXCEEDED, which does not
             # replace the caller's error (the exception holds no value of the caller, so its release raises nothing)

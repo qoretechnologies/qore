@@ -4979,12 +4979,11 @@ if (provider.supportsRequestObservation()) {
     */
     *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsWithOptions(hash<DataProviderActionInfo> action,
             *hash<auto> options) {
-        if (!action.data_dependent_options) {
-            return DataProviderActionCatalog::resolveActionOptions(action).options;
-        }
         try {
-            return tryGetActionOptionsWithOptionsImpl(DataProviderActionCatalog::resolveActionOptions(action),
-                options);
+            action = DataProviderActionCatalog::resolveActionOptions(action);
+            return action.data_dependent_options
+                ? tryGetActionOptionsWithOptionsImpl(action, options)
+                : action.options;
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
                 NOTHING, action.app, action.action);
