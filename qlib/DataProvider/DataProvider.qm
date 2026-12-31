@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.76";
+    version = "3.77";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2614,6 +2614,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_77 DataProvider v3.77
+    - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
+      after one second at first and one minute at most, as for output types: such code gets the options once the reason
+      of the failure is gone (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a
       thread that no sandbox governs runs the job then; before, the code got \c SHARED-INIT-CYCLE, and a pending
@@ -2734,9 +2740,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       it seals, which names every failure in its scope
     - code that a sandbox governs gets the error of a failed call for an action's options only for its own call (see
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
-    - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
-      after one second at first and one minute at most, as for output types: such code gets the options once the reason
-      of the failure is gone
     - only the code of the host and of modules changes the catalog's revision:
       @ref DataProvider::DataProviderActionCatalog::commitDiscoveryCatalogMutation() "commitDiscoveryCatalogMutation()"
       raises \c PERMISSION-DENIED for the code of a sandboxed %Program

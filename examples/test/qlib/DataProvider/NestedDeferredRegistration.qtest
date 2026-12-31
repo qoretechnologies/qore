@@ -92,6 +92,7 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
             addTestCase("a callback that fails, called through " + how, \callbackFailureTest(), how);
         }
         addTestCase("dynamic options that need themselves", \ownCallbackTest(), "options");
+        addTestCase("the retry of dynamic options that need themselves", \ownCallbackRetryTest());
         addTestCase("an output type that needs itself", \ownCallbackTest(), "output");
         addTestCase("code that only parse options restrict on a worker", \parseOptionsTest());
         addTestCase("a read of an app whose worker starts a host thread", \startingThreadTest());
@@ -277,6 +278,37 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
         assertEq("built", getReader(getSandbox()).callFunction(how, app));
         assertEq("SHARED-INIT-CYCLE", NestedRuns::seen{app});
         assertEq(1, NestedRuns::runs{app});
+    }
+
+    #! The callback of an action failed, and its retry has sandboxed code that needs the options: the code gets the
+    #! retained failure, as before the retry was due
+    ownCallbackRetryTest() {
+%ifdef QoreDebug
+        Program tenant = getReader(getSandbox());
+        string app = registerApp("NestedOwnRetry");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        int runs = 0;
+        *string seen;
+        registerAction(app, "inner", sub (reference<hash<DataProviderActionInfo>> info) {
+            if (++runs == 1) {
+                throw "FIXTURE-ERROR", "first call";
+            }
+            seen = tenant.callFunction("options", app);
+            info.desc = "built";
+        });
+        int now_us = 0;
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return now_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+        assertThrows("FIXTURE-ERROR", "first call", \DataProviderActionCatalog::checkAppActionOptions(),
+            (app, "inner"));
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", tenant.callFunction("options", app), "the retry is not due");
+        now_us += 1000000;
+        assertEq("built", getReader(getSandbox()).callFunction("options", app), "the retry");
+        assertEq("DATA-PROVIDER-INITIALIZATION-FAILED", seen);
+        assertEq(2, runs);
+%else
+        testSkip("the test needs the clock of the retries, which only debug builds can replace");
+%endif
     }
 
     #! Code that a worker calls and that only parse options restrict is a reader as well: the host's code runs for it

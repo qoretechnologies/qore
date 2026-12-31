@@ -955,10 +955,11 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     #! Checks that the caller for which the worker called the callback gets the error of the callback also when it has
-    #! the name of an error for a missing worker, at the first call and at a retry
+    #! the name of an error for a missing worker or for a caller that cannot wait, at the first call and at a retry
     workerErrorNameTest() {
 %ifdef QoreDebug
-        foreach string err in ("DATA-PROVIDER-LAZY-INIT-ERROR", "DATA-PROVIDER-LAZY-WORKER-STOPPED") {
+        foreach string err in ("DATA-PROVIDER-LAZY-INIT-ERROR", "DATA-PROVIDER-LAZY-WORKER-STOPPED",
+                "SHARED-INIT-CYCLE") {
             string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
             registerApp(app);
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app);

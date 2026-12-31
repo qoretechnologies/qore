@@ -8785,10 +8785,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         may not, the catalog worker calls it again only when its retry is due, as for a deferred output type (see
         @ref dataprovider_deferred_output_types): the first retry is due one second after the failure, and each
         failure doubles the time, up to one minute.  Such a caller gets the retained failure also when the retry is due
-        and no catalog worker can call the callback, or when the caller is loading a module.  Replacing the action,
-        removing it, or registering it again after it was removed drops the failure, as does publishing the completed
-        action; a failure of a callback whose action was replaced, removed, registered again or completed while it ran
-        is not retained.
+        and no catalog worker can call the callback, when the caller cannot wait for it, as the job waits for the
+        caller's thread, or when the caller is loading a module.  Replacing the action, removing it, or registering it
+        again after it was removed drops the failure, as does publishing the completed action; a failure of a callback
+        whose action was replaced, removed, registered again or completed while it ran is not retained.
+
+        A callback that takes long to fail uses a catalog worker for that time at each retry.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
@@ -8819,8 +8821,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         callback raises it as it was raised; a retained failure, which every later caller that may read it gets, the
         host included, has its error, description and argument as plain data (code and objects replaced by text that
         names them)
-        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
-        @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options, and no failure is
+        retained
+        @throw SHARED-INIT-CYCLE the job that builds the options, or an earlier job of this caller that still runs,
+        waits, directly or through others, for this thread, and no failure is retained
     */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
         bool own_job = DataProviderActionCatalog::takeOwnJob("dynamic_options");
@@ -8870,9 +8874,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 } catch (hash<ExceptionInfo> ex) {
                     # no catalog worker can call a callback that failed again (there is none, the workers were stopped,
                     # also while the retry was queued, or one could not start): the caller gets the retained failure,
-                    # as before the retry was due.  An error of the callback with such a name is the caller's own: its
-                    # failure was retained and moved the time of the next retry
-                    if ((ex.err === "DATA-PROVIDER-LAZY-INIT-ERROR" || ex.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED")
+                    # as before the retry was due; the same if this thread cannot wait for a job, as an earlier job of
+                    # this caller waits for it (see checkHostJobCycle()).  An error of the callback with such a name is
+                    # the caller's own: its failure was retained and moved the time of the next retry
+                    if ((ex.err === "DATA-PROVIDER-LAZY-INIT-ERROR" || ex.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED"
+                            || ex.err === "SHARED-INIT-CYCLE")
                             && DataProviderActionCatalog::isOptionsAttemptDue(app, action)) {
                         DataProviderActionCatalog::throwOptionsFailure(app, action);
                     }
@@ -8884,7 +8890,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 # another job builds them, or ended after this caller found the retry due: this caller waits for a job
                 # that is still there, and reads the action and its failure again
-                DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
+                try {
+                    DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
+                } catch (hash<ExceptionInfo> ex) {
+                    # that job waits for this thread, as when the callback itself needs the options: no error of a
+                    # callback is raised here, so the caller gets the retained failure, if there is one
+                    if (ex.err === "SHARED-INIT-CYCLE") {
+                        DataProviderActionCatalog::throwOptionsFailure(app, action);
+                    }
+                    rethrow;
+                }
                 registered = getAppActionEx(app, action);
                 if (!registered.get_dynamic_options) {
                     return registered;
