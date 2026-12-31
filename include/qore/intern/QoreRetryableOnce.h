@@ -48,6 +48,8 @@ DLLLOCAL unsigned qore_fork_get_generation();
 DLLLOCAL void qore_dbg_prepare_point(const char* point);
 //! Debug-only: the number of times that a child made the names resolved for the contexts of an AOT module new
 DLLLOCAL extern std::atomic<int> qore_dbg_resolutions_renewed;
+//! Debug-only: the number of lists of a hashdecl's members with code initializers that were made too early
+DLLLOCAL extern std::atomic<int> qore_dbg_code_init_lists_invalidated;
 #endif
 
 //! the lock and the condition of the calls of QoreRetryableOnce that wait for another thread's action
