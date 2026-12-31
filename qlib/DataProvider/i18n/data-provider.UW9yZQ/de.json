@@ -1179,6 +1179,42 @@
           "source": "Use asc (default) or desc",
           "message": "Verwenden Sie asc (Standard) oder desc"
         },
+        "app.UW9yZQ.expression.c29ydF9ieQ.display_name": {
+          "source": "sort_by",
+          "message": "Nach Schlüsseln sortieren"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.short_desc": {
+          "source": "Stably sorts records by one or more literal keys",
+          "message": "Sortiert Datensätze stabil nach einem oder mehreren literalen Schlüsseln"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.desc": {
+          "source": "Stably sorts a list of hash records by one or more literal keys (at most 32), each given as a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc'). Missing and NULL values sort last in either direction. Values under each key must be all numeric, all dates, or all strings; mixed int, float, and number values are compared by exact numeric value, and NaN values sort equal to each other after all other numbers (before NULL in ascending order, first in descending order).",
+          "message": "Sortiert eine Liste von Hash-Datensätzen stabil nach einem oder mehreren literalen Schlüsseln (höchstens 32), jeweils angegeben als Feldpfad-Zeichenkette (aufsteigend) oder als Hash mit 'field' und optionalem 'direction' ('asc' oder 'desc'). Fehlende Werte und NULL werden in beiden Richtungen zuletzt eingeordnet. Die Werte jedes Schlüssels müssen alle numerisch, alle Daten oder alle Zeichenketten sein; gemischte int-, float- und number-Werte werden nach ihrem exakten numerischen Wert verglichen, und NaN-Werte gelten als einander gleich und stehen nach allen anderen Zahlen (vor NULL in aufsteigender Reihenfolge, zuerst in absteigender)."
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.display_name": {
+          "source": "Records",
+          "message": "Datensätze"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.short_desc": {
+          "source": "List of records to sort",
+          "message": "Liste der zu sortierenden Datensätze"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.0.desc": {
+          "source": "A list of hash records to sort stably",
+          "message": "Eine Liste von Hash-Datensätzen zum stabilen Sortieren"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.display_name": {
+          "source": "Keys",
+          "message": "Schlüssel"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.short_desc": {
+          "source": "Sort key specifications",
+          "message": "Sortierschlüssel-Spezifikationen"
+        },
+        "app.UW9yZQ.expression.c29ydF9ieQ.arg.1.desc": {
+          "source": "A non-empty list of up to 32 literal sort keys, each a field path string (ascending) or a hash with 'field' and optional 'direction' ('asc' or 'desc')",
+          "message": "Eine nicht-leere Liste von bis zu 32 literalen Sortierschlüsseln, jeweils ein Feldpfad-String (aufsteigend) oder ein Hash mit 'field' und optionalem 'direction' ('asc' oder 'desc')"
+        },
         "app.UW9yZQ.expression.Z3JvdXBfYnk.display_name": {
           "source": "group_by",
           "message": "Gruppieren nach Schlüssel"
