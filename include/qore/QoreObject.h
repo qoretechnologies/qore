@@ -320,10 +320,10 @@ public:
     /** The object takes over the caller's reference to the private data.  A constructor or copy method of a class
         inherited before can have given the object to other code, which can delete it at any time.  If the object is
         deleted before this call, this call lets the private data release what its class has to release without the
-        object's destructor (see AbstractPrivateData), and the private data itself is released with the last reference
-        to the object; if the object is deleted after this call, the private data can be released at once.  So a caller that uses the private data after this
-        call needs a reference of its own, taken before the call; what connects the private data to the object is best
-        done before this call.
+        object's destructor (see AbstractDestructorPrivateData), and the private data itself is released with the last
+        reference to the object; if the object is deleted after this call, the private data can be released at once.
+        So a caller that uses the private data after this call needs a reference of its own, taken before the call;
+        what connects the private data to the object is best done before this call.
 
         @param key the class ID of the class to set the private data for
         @param pd the private data for the given class ID

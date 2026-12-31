@@ -1510,10 +1510,9 @@ before the call (scan counts, a pointer to the object), or keeps a reference of 
 References handed over to members (Pattern A) are released with the members if the object is deleted before the call: the
 constructor holds references of its own until the call has returned, and `setPrivate()` tells the private data of a
 deleted object at once (`AbstractDestructorPrivateData::objectReleased()`), so that it takes its references back while
-they still exist;
-`qore_program_private::setScanHolder()` looks again whether the object still has the Program. `setPrivateUnlocked()` is
-only for an object that no other code has yet, such as the one that the `QoreObject` constructor with private data
-makes.
+they still exist. `qore_program_private::setScanHolder()` looks again whether the object still has the Program.
+`setPrivateUnlocked()` is only for an object that no other code has yet, such as the one that the `QoreObject`
+constructor with private data makes.
 
 The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor or its `copy()` failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object, and private data that other threads wait on.
 

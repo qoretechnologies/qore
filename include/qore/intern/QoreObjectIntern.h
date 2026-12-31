@@ -3546,7 +3546,8 @@ public:
 
     //! Tells the private data of the class \a key, given to an object that was deleted, that the object is deleted
     /** Only the thread that constructs or copies the object uses the list of an object that is marked deleted, and it
-        holds a reference to the object, so the list is read without the lock
+        holds a reference to the object, so the list is read without the lock.  An exception that the release of a value
+        raises goes to the default handler and not to the caller, whose constructor or copy method has not failed
     */
     DLLLOCAL QORE_INTERN_NOINLINE void tellLatePrivateData(qore_classid_t key);
 
