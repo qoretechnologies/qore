@@ -17,7 +17,17 @@ public class DedentTest inherits QUnit::Test {
         addTestCase ("TextWrap - test_dedent_preserve_margin_tabs", \test_dedent_preserve_margin_tabs());
         addTestCase ("TextWrap - an unindented line after the first line gives no margin (qore#8957)",
             \test_dedent_unindented_inner_line());
+        addTestCase("tab stops and line boundaries", \tabStops());
         set_return_value(main());
+    }
+
+    tabStops() {
+        assertEq("", expandtabs(""));
+        assertEq("a       b", expandtabs("a\tb"));
+        assertEq("abcd    x", expandtabs("abcd\tx", 4));
+        assertEq("a   b\r    c\n    d", expandtabs("a\tb\r\tc\n\td", 4));
+        assertEq("a  b", expandtabs("a\t\tb", 1));
+        assertThrows("DIVISION-BY-ZERO", sub () { expandtabs("\t", 0); });
     }
 
     private {
