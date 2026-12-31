@@ -27065,9 +27065,17 @@ private:
         Done,
     };
 
+public:
+    //! no callback is called, and no other lock is taken, while it is held (QFLR_PROCESS_END_CALLBACKS)
     std::mutex m;
     //! signaled when the callbacks have run
     std::condition_variable cond;
+#ifdef DEBUG
+    std::condition_variable started_cond;
+    std::condition_variable waiter_cond;
+#endif
+
+private:
     std::vector<Entry> entries;
     int64 next_id = 0;
     State state = Idle;
@@ -27079,8 +27087,6 @@ private:
     int64 running_id = 0;
     int64 wait_ms;
 #ifdef DEBUG
-    std::condition_variable started_cond;
-    std::condition_variable waiter_cond;
     int waiters = 0;
 #endif
 
@@ -27107,6 +27113,17 @@ QoreProcessEndCallbacks* qore_process_end_callbacks() {
     static QoreProcessEndCallbacks* cbs = new QoreProcessEndCallbacks(QORE_PROCESS_END_WAIT_MS);
     return cbs;
 }
+
+// every child process created with fork() takes the lock when it ends; the handler also creates the object when the
+// library is loaded, so that no thread can be creating it when the process is copied.  The order in which the files are
+// initialized does not matter: the object and the registry of the handlers are created at their first use
+QoreNeverDestroyed<QoreForkStdMutex> process_end_callbacks_fork_handler(qore_process_end_callbacks()->m,
+    QFLR_PROCESS_END_CALLBACKS, "process_end_callbacks", QFLM_ACQUIRE, std::initializer_list<std::condition_variable*>{
+        &qore_process_end_callbacks()->cond,
+#ifdef DEBUG
+        &qore_process_end_callbacks()->started_cond, &qore_process_end_callbacks()->waiter_cond,
+#endif
+    });
 }
 
 int64_t qore_register_process_end_callback(qore_process_end_callback_t callback, void* arg) {
