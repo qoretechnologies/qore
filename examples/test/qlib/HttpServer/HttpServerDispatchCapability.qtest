@@ -672,7 +672,8 @@ public class Holder {
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, out);
-        assertEq("plain: 200, stream: 500, plain again: 200\nstream after: 200, stream again: 200\n"
+        assertEq("plain: 200, stream: 500, plain again: 200\n"
+            "tenant: 200 {referer: \"/page?keep=1\"}\nstream after: 200, stream again: 200\n"
             "logged: 1 (check not made)\n", out);
     }
 

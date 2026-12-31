@@ -41,6 +41,41 @@ class StreamHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! the handler of a restricted Program: returns the trailer fields that the socket of the request gives
+const TenantCode = "%modern
+%requires HttpServerUtil
+
+class TenantHandler inherits AbstractHttpRequestHandler {
+    constructor(AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *hash<auto> h = s.readHTTPChunkedBody(10s).trailers;
+        return <HttpResponseInfo>{'code': 200, 'body': sprintf('%y', h)};
+    }
+}
+
+AbstractHttpRequestHandler sub handler(AbstractAuthenticator auth) {
+    return new TenantHandler(auth);
+}
+";
+
+class DeclaringAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ("X-Platform-Key",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("Token",);
+    }
+
+    bool requiresAuthentication() {
+        return False;
+    }
+}
+
 #! counts the messages of the server about its dispatch capability
 class CapabilityLog inherits LoggerAppenderWithLayout {
     public {
@@ -66,6 +101,21 @@ int sub status(int port, string path) {
     return s.readHTTPHeader(10s).status_code;
 }
 
+#! returns the trailer fields that the handler of the restricted Program gets from its socket
+string sub tenant(int port) {
+    Socket s();
+    s.connect("127.0.0.1:" + port);
+    on_exit s.close();
+    s.send("POST /tenant HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n0\r\n"
+        "X-Platform-Key: SECRETP\r\nCookie: c=SECRETC\r\nReferer: /page?token=SECRETQ&keep=1\r\n\r\n");
+    hash<auto> h = s.readHTTPHeader(10s);
+    return sprintf("%d %s", h.status_code, s.recv(h."content-length".toInt(), 10s));
+}
+
+Program tenant_code(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+tenant_code.setSandboxManager(new SandboxManager());
+tenant_code.parse(TenantCode, "tenant");
+
 # the file of the loaded module cannot be resolved when the capability is first used
 string file = get_module_hash().HttpServer.filename;
 string src = ReadOnlyFile::readTextFile(file);
@@ -78,9 +128,12 @@ HttpServer server(<HttpServerOptionInfo>{"logger": logger});
 on_exit server.stop();
 server.setHandler("plain", "^plain", NOTHING, new PlainHandler());
 server.setHandler("stream", "^stream", NOTHING, new StreamHandler());
+server.setHandler("tenant", "^tenant", NOTHING, tenant_code.callFunction("handler", new DeclaringAuthenticator()));
 int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 printf("plain: %d, stream: %d, plain again: %d\n", status(port, "plain"), status(port, "stream"),
     status(port, "plain"));
+# the socket of restricted code withholds what the handler's authenticator declared also without a current request
+printf("tenant: %s\n", tenant(port));
 # the file is back: the check is made again, and the stream requests are served
 {
     File f();

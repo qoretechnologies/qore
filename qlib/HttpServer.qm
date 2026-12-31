@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.30
+%requires(reexport) HttpServerUtil >= 1.35
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -350,6 +350,14 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
       before its handler gets it) or reads the next request: its sends and reads then raise
       \c HTTP-HANDLER-SOCKET-ERROR.
 
+    The socket of a request that restricted code gets gives the trailer fields of the request filtered, by the rule
+    for the header fields that this code gets (see
+    @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()"), whichever
+    method reads them and whichever code calls it.  Trusted code that needs a withheld field gets the trailer fields
+    that arrived before the dispatch with
+    @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()"; it cannot get a withheld field of a
+    body that is read later through this socket.
+
     Restricted code and the code of a tenant cannot start a poll operation on the socket of an HTTP/2 or HTTP/3
     request (@ref Qore::Socket::startPollSendHttp2Response() "startPollSendHttp2Response()",
     @ref Qore::Socket::startPollSendHttp2StreamingResponse() "startPollSendHttp2StreamingResponse()",
@@ -595,6 +603,8 @@ log("started listener on %s", lh.desc);
     @section http1_45 HttpServer 1.45
     - @ref httpserver_handler_socket describes the socket that a callback of a read of the chunked body gets, and how
       restricted code sends the response of an HTTP/2 or HTTP/3 request
+    - the socket of a request that restricted code gets gives the trailer fields of the request without the
+      credentials that this code does not get (see @ref httpserver_handler_socket)
 
     @section http1_44 HttpServer 1.44
     - an HTTP/2 connection goes on for its other streams while a handler that reads the body of its request itself waits
@@ -10476,6 +10486,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 s.setKeepOpenOnPeerEof(h1_raw_prev_keep_open);
             }
             if (restricted_handler) {
+                # the socket gives the trailer fields without the credentials that the handler does not get, with
+                # the options of the request that is current
+                AbstractHttpRequestHandler::restrictRequestSocket(hsock, handler);
                 hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
                     platform_changes);
                 handler_rcx = filtered.cx;
@@ -18420,6 +18433,15 @@ bool sub http_owner_rules_apply() {
         || SandboxManager::isTenantIsolated();
 }
 
+#! Returns trailer fields as the socket of a request gives them; nothing if no field is left
+*hash<auto> sub http_withhold_trailers(*hash<string, hash<string, bool>> filter, *hash<auto> trailers) {
+    if (!filter || !trailers) {
+        return trailers;
+    }
+    *hash<auto> rv = AbstractStreamRequest::withholdTrailers(trailers, filter.names, filter.query_params);
+    return rv ? rv : NOTHING;
+}
+
 #! Returns the alias of a connection's socket for the sockets of requests, or the socket if it is not the server's
 /** The server marks the sockets of the connections that it accepts (Socket::setServerOwned()) and does its own I/O on
     them through their aliases; the sockets of the requests of handlers, which sandboxed code may use, act on the
@@ -18739,6 +18761,9 @@ class Http3HandlerSocket inherits Qore::Socket {
         #! the state of the request's socket, which records that its response was started (qore#7305)
         *HandlerSocketState rh;
         *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error;
+        #! what the object withholds from the trailer fields of the request (see restrictTrailers()); nothing if it
+        #! gives them as received
+        *hash<string, hash<string, bool>> trailer_filter;
     }
 
     #! Creates the object for the given stream of a session of the listener's socket
@@ -18749,6 +18774,23 @@ class Http3HandlerSocket inherits Qore::Socket {
         self.stream_id = stream_id;
         self.rh = rh;
         self.send_error = send_error;
+    }
+
+    #! Makes this socket give the trailer fields of its request without the given fields and query parameters
+    /** For trusted code that gives the socket to restricted code (see
+        @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+        "AbstractHttpRequestHandler::restrictRequestSocket()").  A further call adds to what is withheld: it cannot be
+        undone, whoever calls it.
+
+        @param names a hash whose keys are the names of the fields to withhold
+        @param query_params a hash whose keys are the names of the query parameters to remove from the URIs of the
+        fields of @ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders", whose user information is removed
+        too
+
+        @since HttpServer 1.45
+    */
+    restrictTrailers(hash<auto> names, *hash<auto> query_params) {
+        HandlerSocketState::addTrailerFilter(\trailer_filter, names, query_params);
     }
 
     #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
@@ -19124,7 +19166,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     *hash<auto> getQuicStreamTrailers(int session_id, int stream_id) {
         checkStream(session_id, stream_id);
-        return real.getQuicStreamTrailers(session_id, stream_id);
+        return http_withhold_trailers(trailer_filter, real.getQuicStreamTrailers(session_id, stream_id));
     }
 
     nothing cleanupQuicStream(int session_id, int stream_id) {
@@ -19394,6 +19436,9 @@ class Http2HandlerSocket inherits Qore::Socket {
         #! the state of the request's socket, which records that its response was started (qore#7305)
         *HandlerSocketState rh;
         *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error;
+        #! what the object withholds from the trailer fields of the request (see restrictTrailers()); nothing if it
+        #! gives them as received
+        *hash<string, hash<string, bool>> trailer_filter;
     }
 
     #! Creates the object for the given stream of the connection's socket
@@ -19403,6 +19448,23 @@ class Http2HandlerSocket inherits Qore::Socket {
         self.stream_id = stream_id;
         self.rh = rh;
         self.send_error = send_error;
+    }
+
+    #! Makes this socket give the trailer fields of its request without the given fields and query parameters
+    /** For trusted code that gives the socket to restricted code (see
+        @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+        "AbstractHttpRequestHandler::restrictRequestSocket()").  A further call adds to what is withheld: it cannot be
+        undone, whoever calls it.
+
+        @param names a hash whose keys are the names of the fields to withhold
+        @param query_params a hash whose keys are the names of the query parameters to remove from the URIs of the
+        fields of @ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders", whose user information is removed
+        too
+
+        @since HttpServer 1.45
+    */
+    restrictTrailers(hash<auto> names, *hash<auto> query_params) {
+        HandlerSocketState::addTrailerFilter(\trailer_filter, names, query_params);
     }
 
     #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
@@ -19823,7 +19885,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     *hash<auto> getHttp2StreamTrailers(int stream_id) {
         checkStream(stream_id);
-        return real.getHttp2StreamTrailers(stream_id);
+        return http_withhold_trailers(trailer_filter, real.getHttp2StreamTrailers(stream_id));
     }
 
     int getHttp2StreamBufferedBytes(int stream_id) {
@@ -20121,6 +20183,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         #! the limit of the body of the request that its handler reads as a stream (the listener's), which any code
         #! can set as the object's maximum size of a chunked body
         int stream_max_body;
+        #! what the object withholds from the trailer fields of the request (see restrictTrailers()); nothing if it
+        #! gives them as received
+        *hash<string, hash<string, bool>> trailer_filter;
     }
 
     #! Creates the object for the current request on the connection's socket
@@ -20138,6 +20203,23 @@ class Http1HandlerSocket inherits Qore::Socket {
         self.gen = gen;
         self.max_to = max_to;
         self.stream_max_body = stream_max_body;
+    }
+
+    #! Makes this socket give the trailer fields of its request without the given fields and query parameters
+    /** For trusted code that gives the socket to restricted code (see
+        @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+        "AbstractHttpRequestHandler::restrictRequestSocket()").  A further call adds to what is withheld: it cannot be
+        undone, whoever calls it.
+
+        @param names a hash whose keys are the names of the fields to withhold
+        @param query_params a hash whose keys are the names of the query parameters to remove from the URIs of the
+        fields of @ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders", whose user information is removed
+        too
+
+        @since HttpServer 1.45
+    */
+    restrictTrailers(hash<auto> names, *hash<auto> query_params) {
+        HandlerSocketState::addTrailerFilter(\trailer_filter, names, query_params);
     }
 
     #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
@@ -21474,7 +21556,16 @@ class Http1HandlerSocket inherits Qore::Socket {
             }
             real.setKeepOpenOnPeerEof(prev_keep_open);
         }
-        return fn();
+        try {
+            return fn();
+        } catch (hash<ExceptionInfo> ex) {
+            # the argument has the start of an invalid trailer line; a callback's own exception with this code loses
+            # its argument too
+            if (trailer_filter && ex.err == "READ-HTTP-CHUNK-ERROR" && ex.arg) {
+                throw ex.err, ex.desc;
+            }
+            rethrow;
+        }
     }
 
     # the reads of the request's own body: the rest of a body with a Content-Length that the server did not read
@@ -21609,9 +21700,13 @@ class Http1HandlerSocket inherits Qore::Socket {
         if (ownEncoding()) {
             real.setEncoding(enc);
             on_exit real.setEncoding(conn_enc);
-            return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBody(recvTimeout(timeout_ms)); });
+            return filterBody(runBodyRead(hash<auto> sub () {
+                return real.readHTTPChunkedBody(recvTimeout(timeout_ms));
+            }));
         }
-        return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBody(recvTimeout(timeout_ms)); });
+        return filterBody(runBodyRead(hash<auto> sub () {
+            return real.readHTTPChunkedBody(recvTimeout(timeout_ms));
+        }));
     }
 
     hash<auto> readHTTPChunkedBodyBinary(timeout timeout_ms = -1) {
@@ -21623,7 +21718,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
-        return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBodyBinary(recvTimeout(timeout_ms)); });
+        return filterBody(runBodyRead(hash<auto> sub () {
+            return real.readHTTPChunkedBodyBinary(recvTimeout(timeout_ms));
+        }));
     }
 
     hash<auto> readHTTPChunkedBodyToOutputStream(OutputStream output_stream, timeout timeout_ms = -1) {
@@ -21635,9 +21732,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
-        return runBodyRead(hash<auto> sub () {
+        return http_withhold_trailers(trailer_filter, runBodyRead(hash<auto> sub () {
             return real.readHTTPChunkedBodyToOutputStream(output_stream, recvTimeout(timeout_ms));
-        });
+        })) ?? {};
     }
 
     nothing readHTTPChunkedBodyWithCallback(code receive_callback, timeout timeout_ms = -1) {
@@ -21677,15 +21774,52 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     #! Returns the callback that the connection's socket gets for a read of the request's chunked body
     /** The caller's callback gets the object itself as the socket that is read (the \c "obj" key of its last call),
-        as this is the socket whose method was called
+        as this is the socket whose method was called, and the trailer fields as the object gives them (see
+        restrictTrailers())
     */
     private:internal code bodyCallback(code receive_callback) {
         return auto sub (hash<auto> part) {
             if (part.hasKey("obj")) {
                 part.obj = self;
             }
+            if (trailer_filter) {
+                if (part.hdr) {
+                    part.hdr = http_withhold_trailers(trailer_filter, part.hdr);
+                }
+                # the trailer fields as received
+                if (part.info."response-headers-raw") {
+                    part.info."response-headers-raw" = http_withhold_trailers(trailer_filter,
+                        part.info."response-headers-raw");
+                }
+            }
             return receive_callback(part);
         };
+    }
+
+    #! Returns the result of a read of the request's chunked body with the trailer fields as the object gives them
+    #! (see restrictTrailers()), under \c "trailers" and at its top level
+    private:internal hash<auto> filterBody(hash<auto> h) {
+        if (!trailer_filter || !h.trailers) {
+            return h;
+        }
+        *hash<auto> trailers = http_withhold_trailers(trailer_filter, h.trailers);
+        # a field whose name is a key of the result is only under "trailers"
+        foreach string key in (keys (h.trailers - keys HttpReservedFieldNames)) {
+            if (!h.hasKey(key)) {
+                continue;
+            }
+            if (trailers.hasKey(key)) {
+                h{key} = trailers{key};
+            } else {
+                remove h{key};
+            }
+        }
+        if (trailers) {
+            h.trailers = trailers;
+        } else {
+            remove h.trailers;
+        }
+        return h;
     }
 
     #! Gives the connection's socket the object's own maximum size of a chunked body for a read of the request's
@@ -24326,6 +24460,11 @@ class HandlerSocketState {
         bool response_filtered = False;
     }
 
+    private:internal {
+        #! protects the changes of what the sockets of requests withhold from trailer fields (see addTrailerFilter())
+        static Mutex trailer_filter_lck();
+    }
+
 
     #! Creates a state without a socket of an HTTP/1.x request (for an HTTP/2 or HTTP/3 stream)
     constructor() {
@@ -24339,6 +24478,24 @@ class HandlerSocketState {
         h1_head = head;
         h1_http10 = http10;
         h1_gen = 1;
+    }
+
+    #! Adds names to what the socket of a request withholds from trailer fields (see its restrictTrailers())
+    /** @param filter what the socket withholds: a hash with the keys \c names and \c query_params
+        @param names a hash whose keys are the names of fields
+        @param query_params a hash whose keys are the names of query parameters
+    */
+    static addTrailerFilter(reference<*hash<string, hash<string, bool>>> filter, hash<auto> names,
+            *hash<auto> query_params) {
+        # only the names count: no value of the caller can take a name out
+        hash<string, bool> n = map {$1.lwr(): True}, keys names;
+        *hash<string, bool> q = map {$1.lwr(): True}, keys query_params;
+        # threads of the handler can call it at the same time: no name of another call is lost
+        AutoLock al(trailer_filter_lck);
+        hash<string, hash<string, bool>> h;
+        h.names = (filter.names ?? {}) + n;
+        h.query_params = (filter.query_params ?? {}) + q;
+        filter = h;
     }
 
     #! Sets the response filter state that bounds the sends of the request's socket, or removes it (qore#9253)

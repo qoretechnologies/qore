@@ -383,7 +383,8 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     request is handed to a REST class or a stream handler of a restricted Program, the socket sends no response while
     the server has a response filter (see
     @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as for a handler of such a
-    Program.  The handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
+    Program, and gives the trailer fields of the request without the credentials that the class does not get.  The
+    handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
     the object; a method of the host that runs code of a restricted Program with the request before it returns prepares
     the socket itself with
     @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
@@ -586,6 +587,8 @@ Content-Length: 16
     @section rh_1_33 RestHandler v1.33
     - a REST class that gets the request filtered gets the trailer fields of a body that is read after the dispatch
       filtered as those of any other body (see @ref rest_request_credentials)
+    - the socket of a request that a REST class of a restricted %Program gets gives the trailer fields of the request
+      without the credentials that the class does not get
 
     @section rh_1_31 RestHandler v1.31
     - a REST class gets the same socket whether it is registered at the handler or chosen during the request (see
@@ -1915,10 +1918,11 @@ public namespace RestHandler {
 
         @param obj the object, before any code of it gets the request
         @param s the socket that it gets
+        @param rh the handler: what it withholds from the request is withheld from the trailer fields of the socket too
 
         @return the response that refuses the request; @ref nothing if the object can get it
     */
-    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s) {
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s, RestHandler rh) {
         if (!SandboxManager::isFromRestrictedProgram(obj)) {
             return;
         }
@@ -1927,7 +1931,7 @@ public namespace RestHandler {
             return s.isOpen() ? rest_refuse_connection_socket(obj) : NOTHING;
         }
         try {
-            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s);
+            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s, rh);
         } catch (hash<ExceptionInfo> ex) {
             # fails closed
             return <HttpServer::HttpHandlerResponseInfo>{
@@ -2363,7 +2367,7 @@ public namespace RestHandler {
             # of a connection is refused where this module hands it on, and is not given to the class below
             bool request_socket = HttpServer::AbstractHttpRequestHandler::isRequestSocket(s);
             if (request_socket) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s, rh)) {
                     return refused;
                 }
             }
@@ -2417,7 +2421,7 @@ public namespace RestHandler {
                 }
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s, rh)) {
                     return refused;
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
@@ -2663,7 +2667,7 @@ public namespace RestHandler {
                 return refused;
             }
             # the same for the stream handler that a class returned, before streamError() can be called
-            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
+            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s, rh)) {
                 return refused;
             }
             try {
@@ -3952,7 +3956,7 @@ public namespace RestHandler {
             }
 
             # decided when the class is handed the request, whatever the handler hosted when the request started
-            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
+            if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s, self)) {
                 return refused;
             }
             bool filtered = filtersRequestsFor(rcls);

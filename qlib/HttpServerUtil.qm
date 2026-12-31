@@ -527,6 +527,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
       @ref HttpServer::AbstractStreamRequest::filterTrailers() "AbstractStreamRequest::filterTrailers()"
     - the user information of a URI in these header and trailer fields is removed from a filtered request also when no
       query parameter is declared
+    - @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+      "AbstractHttpRequestHandler::restrictRequestSocket()" also makes the socket give the trailer fields of the
+      request filtered; added its \a handler argument
 
     @section httputil1_34 HttpServerUtil 1.34
     - documented how the body of a request over HTTP/2 or HTTP/3 is read in parts and how much of it can wait in memory
@@ -5067,11 +5070,19 @@ class HttpRawRequestScope {
         return host_view_classes{cls} ?? False;
     }
 
-    #! makes the server's response filter bound a socket of a request alone (see
-    #! AbstractHttpRequestHandler::restrictRequestSocket())
-    /** @throw HTTP-SERVER-ERROR the socket cannot be bound
+    #! makes the server's response filter bound a socket of a request alone, and makes the socket give the trailer
+    #! fields of the request without its credentials (see AbstractHttpRequestHandler::restrictRequestSocket())
+    /** @param s the socket
+        @param handler the handler whose code gives the socket to the code that gets it, if any (see
+        trailerKeepFor())
+        @param declared what the trusted authenticators of \a handler declared (see trailerWithheldFor()): withheld
+        also if no request is current on the thread
+
+        @throw HTTP-SERVER-ERROR the socket cannot be bound
+        @throw HTTP-AUTHENTICATOR-ERROR a declaration of a trusted authenticator cannot be read
     */
-    static restrictStreamView(*Socket s) {
+    static restrictStreamView(*Socket s, *AbstractHttpRequestHandler handler,
+            *hash<string, hash<string, bool>> declared) {
         if (!s || !HttpRawRequestScope::isStreamView(s)) {
             return;
         }
@@ -5080,11 +5091,59 @@ class HttpRawRequestScope {
             if (ServerViewClasses{get_class_name(s)} || has_callable_method(s, "restrictResponseSends")) {
                 call_object_method(s, "restrictResponseSends");
             }
+            if (ServerViewClasses{get_class_name(s)} || has_callable_method(s, "restrictTrailers")) {
+                hash<string, hash<string, bool>> h = HttpRawRequestScope::withheldFromTrailers(s, handler,
+                    declared);
+                call_object_method(s, "restrictTrailers", h.headers, h.query_params);
+            }
         } catch (hash<ExceptionInfo> ex) {
             # fails closed
+            if (ex.err == "HTTP-AUTHENTICATOR-ERROR") {
+                rethrow;
+            }
             throw "HTTP-SERVER-ERROR", sprintf("the socket of the request cannot be prepared for the code of a "
                 "restricted Program: %s: %s", ex.err, ex.desc);
         }
+    }
+
+    #! returns what the socket of a request withholds from the trailer fields that it gives
+    /** As a filtered stream request (see trailerKeepFor() and trailerWithheldFor()): the credential fields that the
+        handlers of the request that is current on the thread do not all keep, and what their trusted authenticators
+        declared.  The options of the current request keep no field of another request: that of a socket that it was
+        not dispatched with
+
+        @param s the socket
+        @param handler the handler whose code gives the socket to the code that gets it, if any
+        @param declared what the trusted authenticators of \a handler declared
+
+        @return a hash with the key \c headers, and \c query_params if any are declared, each with lower-case names
+
+        @throw HTTP-AUTHENTICATOR-ERROR a declaration of a trusted authenticator cannot be read
+    */
+    private:internal static hash<string, hash<string, bool>> withheldFromTrailers(Socket s,
+            *AbstractHttpRequestHandler handler, *hash<string, hash<string, bool>> declared) {
+        hash<string, bool> names = map {$1: True}, keys AbstractStreamRequest::CredentialHeaders;
+        *hash<string, bool> query_params = declared.query_params;
+        *hash<auto> raw = HttpRawRequestScope::current();
+        if (raw) {
+            if (raw.s && raw.s == s) {
+                if (*hash<string, bool> keep = HttpRawRequestScope::trailerKeepFor(raw, handler)) {
+                    names -= keys keep;
+                }
+            }
+            if (*hash<string, hash<string, bool>> all = HttpRawRequestScope::trailerWithheldFor(raw, handler)) {
+                declared.headers += all.headers;
+                query_params += all.query_params;
+            }
+        }
+        # never given, whatever the options of the handlers keep
+        names += declared.headers;
+        hash<string, hash<string, bool>> rv;
+        rv.headers = names;
+        if (query_params) {
+            rv.query_params = query_params;
+        }
+        return rv;
     }
 
     #! returns @ref True if the socket is an open socket that is not a socket of the request alone (see isStreamView())
@@ -5148,13 +5207,15 @@ class HttpRawRequestScope {
 
         @throw HTTP-AUTHENTICATOR-ERROR a declaration of a trusted authenticator cannot be read
     */
-    static *hash<string, hash<string, bool>> trailerWithheldFor(hash<auto> raw, AbstractHttpRequestHandler handler) {
+    static *hash<string, hash<string, bool>> trailerWithheldFor(hash<auto> raw, *AbstractHttpRequestHandler handler) {
         # the code of the dispatch capability reads the handlers: every dispatch has it (the server's and a host's)
         if (!raw.keep_for) {
             return;
         }
         list<AbstractHttpRequestHandler> handlers = raw.keep_handlers ?? cast<list<AbstractHttpRequestHandler>>(());
-        handlers += handler;
+        if (handler) {
+            handlers += handler;
+        }
         hash<string, bool> headers;
         hash<string, bool> query_params;
         foreach AbstractHttpRequestHandler h in (handlers) {
@@ -6173,7 +6234,7 @@ public class AbstractStreamRequest {
         }
         # the handler can choose the class while it serves the request
         if (restricted) {
-            HttpRawRequestScope::restrictStreamView(self.s);
+            HttpRawRequestScope::restrictStreamView(self.s, handler);
         }
         # the trailer fields are filtered when the request is filtered for the code that serves it, with the
         # credential fields that the trusted options of the dispatched handler keep (setRequestCredentialHeaders()),
@@ -6545,10 +6606,30 @@ public class AbstractStreamRequest {
         if (!trailers) {
             return trailers;
         }
+        return AbstractStreamRequest::withholdTrailers(trailers, (map {$1: True}, keys CredentialHeaders),
+            (map {$1.lwr(): True}, query_params));
+    }
+
+    #! Returns trailer fields without the given fields, and without the credentials in their URIs
+    /** The user information and the given query parameters are removed from the URIs of the fields of
+        @ref UriHeaders, as filterRequest() removes them from the header fields
+
+        @param trailers the trailer fields
+        @param names a hash whose keys are the names of the fields to remove in lower case
+        @param query_params a hash whose keys are the names of the query parameters to remove in lower case
+
+        @return \a trailers without these fields and query parameters
+
+        @since HttpServerUtil 1.35
+    */
+    static *hash<auto> withholdTrailers(*hash<auto> trailers, hash<string, bool> names,
+            *hash<string, bool> query_params) {
+        if (!trailers) {
+            return trailers;
+        }
         hash<string, bool> withheld = {};
-        hash<string, bool> names = map {$1: True}, keys CredentialHeaders;
         return AbstractStreamRequest::removeHeaders(trailers, names, \withheld,
-            query_params ? new HttpQueryParamFilter(map {$1.lwr(): True}, query_params) : NOTHING);
+            query_params ? new HttpQueryParamFilter(query_params) : NOTHING);
     }
 
     #! Returns @ref True if the value is an object or a hash or list that holds one at any depth
@@ -6607,7 +6688,6 @@ public class AbstractStreamRequest {
         if (!trailers || !filter_trailers) {
             return trailers;
         }
-        hash<string, bool> withheld = {};
         hash<string, bool> names = map {$1: True}, keys CredentialHeaders;
         if (trailer_keep) {
             names -= keys trailer_keep;
@@ -6616,8 +6696,7 @@ public class AbstractStreamRequest {
         if (trailer_withheld) {
             names += trailer_withheld;
         }
-        return AbstractStreamRequest::removeHeaders(trailers, names, \withheld,
-            trailer_query_params ? new HttpQueryParamFilter(trailer_query_params) : NOTHING);
+        return AbstractStreamRequest::withholdTrailers(trailers, names, trailer_query_params);
     }
 
     #! Returns a copy of a request context without the server's objects and the credentials of the request
@@ -11485,6 +11564,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             # a placeholder, which is not connected, and the stream request takes the socket from the raw request
             # (qore#6843); the handler socket of an HTTP/2 or HTTP/3 request is a view of its own stream
             Socket rs = (!restricted_code || HttpRawRequestScope::isStreamView(s)) ? s : new Socket();
+            # before the constructor of the class of the stream request gets it
+            if (restricted_code) {
+                HttpRawRequestScope::restrictStreamView(rs, self, getTrailerWithheld());
+            }
             req = getStreamRequestImpl(listener, rs, filtered.cx, filtered.hdr, body);
         } else {
             req = getStreamRequestImpl(listener, s, cx, hdr, body);
@@ -12516,21 +12599,30 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         that hands the request to an object of another class: until the request ends, the socket sends no response
         while the server has a response filter (see
         @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as the socket that the
-        server gives a handler of such a %Program.  It cannot be undone for the request, and applies to each user of
-        the socket.
+        server gives a handler of such a %Program.  Its methods then also give the trailer fields of the request
+        without its credentials, as filterRequest() gives its header fields: without the fields of
+        @ref HttpServer::AbstractStreamRequest::CredentialHeaders "CredentialHeaders" that the options of the handler do
+        not keep and those that its authenticator declares, and without the user information and the declared query
+        parameters in URIs.  It cannot be undone for the request, and applies to each user of the socket: trusted code
+        gets the trailer fields as received from getRawRequest() if they arrived before the dispatch.
 
         A socket that is not a socket of a request (see isRequestSocket()) is not changed.  Neither is a socket of a
         class that a host registered (HttpServerDispatchCapability::registerStreamViewClass()) and that has no method
-        \c restrictResponseSends(): the host decides what its own sockets send.
+        \c restrictResponseSends() or \c restrictTrailers(): the host decides what its own sockets send and give.
 
         @param s the socket that the code gets
+        @param handler the handler that gives the socket to the code (since %HttpServerUtil 1.35): what it withholds
+        from the request is withheld from the trailer fields too.  Always give it: without it, only the handlers of
+        the request that the server is dispatching on the thread count
 
         @throw HTTP-SERVER-ERROR the socket cannot be prepared: the code must not get the request then
+        @throw HTTP-AUTHENTICATOR-ERROR a declaration of an authenticator cannot be read: the code must not get the
+        request then
 
         @since HttpServerUtil 1.33
     */
-    static restrictRequestSocket(Socket s) {
-        HttpRawRequestScope::restrictStreamView(s);
+    static restrictRequestSocket(Socket s, *AbstractHttpRequestHandler handler) {
+        HttpRawRequestScope::restrictStreamView(s, handler, handler ? handler.getTrailerWithheld() : NOTHING);
     }
 
     #! Returns @ref True if the code that serves the request of this handler gets it filtered
