@@ -464,6 +464,7 @@ The locks that a thread can take while it prepares a function, a closure or top-
 | `QoreAOTLazyFunctionIR::resolution_mutex` | the names resolved for the contexts of a module | created again, with new data |
 | `QoreComplexReferenceTypeInfo::ref_lock` | the hard reference type of a reference type | created again |
 | `typed_hash_decl_private::path_lock` | the path of a concrete generic hashdecl | created again |
+| `typed_hash_decl_private::code_init_members_lock` | the making of the list of a hashdecl's members whose initializers are code; taken when a hash is created | created again |
 | `ParseObjectMethodReferenceNode::lck` | the method that a method reference found | created again |
 | `interpreter_analysis_mutex` | the analysis for the IR interpreter | `fork()` waits (`ir_analysis`) |
 | the path caches of `QoreAOTContext`, `QoreAOTMethodDispatchCache`, the specialized IR of a variant, the type counts of a profile, `QoreCompletionAnalysis`, the paths of types, the statements that top-level code has run | caches of one object | stripe locks |

@@ -1782,39 +1782,17 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
     if (!init && !overrides) {
         needed = true;
     } else {
-        if (!code_init_members_ready.load(std::memory_order_acquire)) {
-            ensureCodeInitMembers();
-        }
-        if (code_init_members_ready.load(std::memory_order_acquire)) {
-            // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
-            size_t member_count = 0;
-            for (const char* key : code_init_members) {
-                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
-                    return -1;
-                }
-                if ((overrides && qore_hash_private::get(*overrides)->existsKey(key))
-                        || (init && qore_hash_private::get(*init)->existsKey(key))) {
-                    continue;
-                }
-                needed = true;
-                break;
+        size_t member_count = 0;
+        for (const char* key : getCodeInitMembers()) {
+            if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
+                return -1;
             }
-        } else {
-            size_t member_count = 0;
-            for (auto& i : members.member_list) {
-                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
-                    return -1;
-                }
-                if (!i.second || !i.second->initIsCode()) {
-                    continue;
-                }
-                if ((overrides && qore_hash_private::get(*overrides)->existsKey(i.first))
-                        || (init && qore_hash_private::get(*init)->existsKey(i.first))) {
-                    continue;
-                }
-                needed = true;
-                break;
+            if ((overrides && qore_hash_private::get(*overrides)->existsKey(key))
+                    || (init && qore_hash_private::get(*init)->existsKey(key))) {
+                continue;
             }
+            needed = true;
+            break;
         }
     }
     if (!needed) {
@@ -1892,6 +1870,25 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
     return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
 }
 
+QORE_INTERN_NOINLINE const std::vector<const char*>& typed_hash_decl_private::makeCodeInitMembers() const {
+    std::lock_guard<QoreForkSafeMutex> lg(code_init_members_lock);
+    if (const std::vector<const char*>* made = code_init_members.load(std::memory_order_relaxed)) {
+        return *made;
+    }
+    std::unique_ptr<std::vector<const char*>> l(new std::vector<const char*>);
+    for (const auto& i : members.member_list) {
+        if (i.second && i.second->initIsCode()) {
+            l->push_back(i.first);
+        }
+    }
+#ifdef DEBUG
+    qore_dbg_prepare_point("hashdecl_code_init");
+#endif
+    const std::vector<const char*>* rv = l.release();
+    code_init_members.store(rv, std::memory_order_release);
+    return *rv;
+}
+
 bool typed_hash_decl_private::inSourceProgram() const {
     const QoreProgram* current = runtime_get_program_with_current_options(rc_get_tls_ref());
     return current == src_pgm && current->getProgramId() == src_pgm_id;
@@ -1899,20 +1896,8 @@ bool typed_hash_decl_private::inSourceProgram() const {
 
 template <typename HasMember>
 QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember has_member) const {
-    if (!code_init_members_ready.load(std::memory_order_acquire)) {
-        ensureCodeInitMembers();
-    }
-    if (code_init_members_ready.load(std::memory_order_acquire)) {
-        // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
-        for (const char* key : code_init_members) {
-            if (!has_member(key)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    for (auto& i : members.member_list) {
-        if (i.second && i.second->initIsCode() && !has_member(i.first)) {
+    for (const char* key : getCodeInitMembers()) {
+        if (!has_member(key)) {
             return true;
         }
     }

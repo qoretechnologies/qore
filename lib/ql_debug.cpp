@@ -42671,7 +42671,8 @@ static QoreValue f_dbg_aot_resolutions_renewed(const QoreListNode* params, Runti
 //! Debug-only: the next thread that reaches the point given is held there until dbg_fork_while_prepare_held() forks
 /** The points are places where a thread is making a result that is made once: \c "ir_analysis": the analysis of an IR
     function for the interpreter, \c "ir_published": the IR of a function is stored, its flags and its tier are not,
-    \c "aot_context": the slots of a function of an AOT module are being resolved.
+    \c "aot_context": the slots of a function of an AOT module are being resolved, \c "hashdecl_code_init": the list
+    of the members of a hashdecl whose initializers are code is made but not stored.
 
     @throw DBG-FORK-ERROR another point is armed or a thread is held
 */

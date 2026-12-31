@@ -206,6 +206,7 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
+        delete code_init_members.load(std::memory_order_relaxed);
         if (!dynamic_paths) {
             delete location_path.load(std::memory_order_relaxed);
         }
@@ -1618,34 +1619,29 @@ protected:
     }
 
     //! Compact list of local member names whose initializer is code (qore#9404)
-    /** Lazily populated once on first runtime use (under code_init_members_lock) after members are final;
-        code_init_members_ready == true guarantees code_init_members is complete and immutable.
-        If not ready, callers fall back to scanning members.member_list (never treating an unbuilt list as empty).
+    /** Made on first runtime use, when the members are final, and not changed afterwards.  It is made apart and
+        published with one store: a child process of fork() gets it complete or not at all, whatever another thread of
+        the parent was doing (qore#9941); nullptr if it has not been made
     */
-    mutable std::mutex code_init_members_lock;
-    mutable std::atomic<bool> code_init_members_ready{false};
-    mutable std::vector<const char*> code_init_members;
+    mutable std::atomic<const std::vector<const char*>*> code_init_members{nullptr};
+    //! Serializes the making of code_init_members; not needed to read it
+    mutable QoreForkSafeMutex code_init_members_lock;
 
+    //! called when a member is added, before the hashdecl is in use
     DLLLOCAL void invalidateCodeInitCache() {
         code_init.store(-1, std::memory_order_relaxed);
-        std::lock_guard<std::mutex> lg(code_init_members_lock);
-        code_init_members_ready.store(false, std::memory_order_release);
-        code_init_members.clear();
+        std::lock_guard<QoreForkSafeMutex> lg(code_init_members_lock);
+        delete code_init_members.exchange(nullptr, std::memory_order_acq_rel);
     }
 
-    DLLLOCAL void ensureCodeInitMembers() const {
-        std::lock_guard<std::mutex> lg(code_init_members_lock);
-        if (code_init_members_ready.load(std::memory_order_relaxed)) {
-            return;
-        }
-        code_init_members.clear();
-        for (const auto& i : members.member_list) {
-            if (i.second && i.second->initIsCode()) {
-                code_init_members.push_back(i.first);
-            }
-        }
-        code_init_members_ready.store(true, std::memory_order_release);
+    //! returns the names of the local members whose initializer is code
+    DLLLOCAL const std::vector<const char*>& getCodeInitMembers() const {
+        const std::vector<const char*>* rv = code_init_members.load(std::memory_order_acquire);
+        return rv ? *rv : makeCodeInitMembers();
     }
+
+    //! makes the list that getCodeInitMembers() returns, if no other thread has made it
+    DLLLOCAL const std::vector<const char*>& makeCodeInitMembers() const;
 
     //! Enters the Programs that declared the hashdecl and its parents for the member initializers to evaluate
     /** @param h the helper that enters the Programs and leaves them when it is destroyed
