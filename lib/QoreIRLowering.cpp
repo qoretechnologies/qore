@@ -17361,6 +17361,9 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
         //   first auto-vivify the typed list (QorePushOperatorNode commits it before validating the pushed value,
         //   so a caught element type error leaves an empty list), which puts a branch and a phi between the load
         //   and the push
+        // - not for a top-level local in a function: the local is on the runtime stack, and native code loads it there
+        //   with a reference of its own, with which every push would copy the list (qore#9642); += changes such a local
+        //   through its lvalue as well (see lowerPlusEquals())
         // Every other push goes through the structured path below, which pushes in place in the variable's own
         // storage and preserves the auto-vivification order.
         const bool local_known_assigned = local_var && parse_context
@@ -17371,7 +17374,7 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
         // the variable of a foreach loop can hold a weak reference, which a push changes as the AST interpreter
         // does, through the variable itself (see changesThroughLValue())
         if (local_var && !local_may_be_reference && !var->ref.id->closureUse() && !lowering_top_level
-                && local_known_assigned && !changesThroughLValue(var)) {
+                && !var->ref.id->isTopLevel() && local_known_assigned && !changesThroughLValue(var)) {
 
             // Lower the value to push first
             QoreIRValue push_val = lowerMutationOperand(left_expr, op->getRight(), op->loc, error);

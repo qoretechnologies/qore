@@ -19,9 +19,10 @@
 /** The AST interpreter changes a variable's string, list, hash or binary in place when the variable is its only
     owner; the compiled tiers copied it on every change in some cases, which made N changes cost O(N^2): the += of a
     binary that an untyped local holds, splice and extract with an operand that reads the list (<tt>splice l,
-    l.size(), 0, x</tt>), and the += of a top-level local in a function compiled to native code.  The check is
-    deterministic: with \c QORE_TRACE_COW_COPY set, the runtime reports the copies that the lvalue code and the
-    string append and list push helpers of the compiled tiers make of a shared value before changing it
+    l.size(), 0, x</tt>), and the += of a top-level local, or a push to one (qore#9642), in a function compiled to
+    native code.  The check is deterministic: with \c QORE_TRACE_COW_COPY set, the runtime reports the copies that the
+    lvalue code and the string append and list push helpers of the compiled tiers make of a shared value before
+    changing it
     (qore_trace_cow_copy()), which are the copies that these operators make of a variable's value, and
     \c IRLocalChangeInPlace.qr changes small values N times, so a value copied on each change is reported at sizes
     far above its initial size.
@@ -82,6 +83,7 @@ class IRLocalChangeInPlaceTest inherits QUnit::Test {
                 "aliases:408/8/202/2\n"
                 "top-from-function:400/400\n"
                 "top-lists-from-function:200/200\n"
+                "top-pushes-from-function:200/200/200/199/ab/199\n"
                 "top-nested:201/201/199/199/1/1/200/200\n";
         }
         return runs + "top-level:400/400/200/200/200/400\n";
