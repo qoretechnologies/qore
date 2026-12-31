@@ -89,6 +89,25 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
         return True;
     }
 
+    #! waits until \c count idle connections are closed, after which \c open connections of the pool are left
+    /** A release build has no hook for it: there the numbers of the open connections of the pool and of the driver are
+        read until they are right; both are needed, as the pool does not count a connection from the start of its close.
+        The time limit only ends a test that would never end.
+    */
+    private bool waitClosed(DatasourcePool pool, int count, int open, int live) {
+        if (has_dbg) {
+            return waitIdleClosed(pool, count, 60000);
+        }
+        int deadline = clock_getmicros() + 60000000;
+        while (pool.getUsageInfo().open_connections != open || liveConnections() != live) {
+            if (clock_getmicros() >= deadline) {
+                return False;
+            }
+            usleep(10ms);
+        }
+        return True;
+    }
+
     private hash<auto> idleInfo(DatasourcePool pool) {
         # debug-builtin-guard: the callers check has_dbg first
         return call_function("dbg_dsp_idle_info", pool);
@@ -368,11 +387,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
             done.waitForZero();
         }
 
-        if (has_dbg) {
-            assertTrue(waitIdleClosed(pool, 2, 5000), "reaper closed 2 excess connections");
-        } else {
-            assertTrue(waitOpenConnections(pool, 2, 5000), "open_connections dropped back to min=2");
-        }
+        assertTrue(waitClosed(pool, 2, 2, base_live + 2), "reaper closed 2 excess connections");
         assertEq(2, pool.getUsageInfo().open_connections, "open_connections stays at min=2");
         assertEq(base_live + 2, liveConnections(), "driver sees min=2 live connections");
 
@@ -413,9 +428,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
 %ifdef NoDbiTest
         testSkip("dbitest driver not available");
 %endif
-        if (!has_dbg) {
-            testSkip("requires debug build for event-driven idle close wait");
-        }
+        int base_live = liveConnections();
         DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=60}");
         on_exit delete pool;
         # Burst to 3 connections and verify peak == 3 while all 3 are held
@@ -452,7 +465,8 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
             stop.dec();
             done.waitForZero();
         }
-        assertTrue(waitIdleClosed(pool, 2, 15000), "MRU reuse allowed 2 excess connections to expire under light load");
+        assertTrue(waitClosed(pool, 2, 1, base_live + 1),
+            "MRU reuse allowed 2 excess connections to expire under light load");
         assertEq(1, pool.getUsageInfo().open_connections, "down to min=1 under steady single-thread load");
     }
 
@@ -460,9 +474,6 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
 %ifdef NoDbiTest
         testSkip("dbitest driver not available");
 %endif
-        if (!has_dbg) {
-            testSkip("requires debug build for event-driven idle close wait");
-        }
         int base_live = liveConnections();
         DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=50}");
         on_exit delete pool;
@@ -494,7 +505,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
         pool.rollback();
 
         # Only the 1 free excess connection can be closed; both in-transaction connections must stay alive
-        assertTrue(waitIdleClosed(pool, 1, 15000), "only the 1 free excess connection closed");
+        assertTrue(waitClosed(pool, 1, 2, base_live + 2), "only the 1 free excess connection closed");
         assertEq(2, pool.getUsageInfo().open_connections, "2 in-transaction connections remain open");
         assertEq(base_live + 2, liveConnections(), "driver confirms 2 live connections remain open");
 
@@ -502,7 +513,7 @@ class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
         tx_release.dec();
         tx_done.waitForZero();
         assertEq((True, True), tx_still_in_tx, "both threads stayed in transaction throughout");
-        assertTrue(waitIdleClosed(pool, 2, 5000), "excess connection closed after transactions ended");
+        assertTrue(waitClosed(pool, 2, 1, base_live + 1), "excess connection closed after transactions ended");
         assertEq(1, pool.getUsageInfo().open_connections, "back to min=1 after transactions ended");
         assertEq(base_live + 1, liveConnections(), "driver confirms min=1 live connection");
     }
@@ -820,9 +831,6 @@ sub burst_lent(DatasourcePool pool) {
 %ifdef NoDbiTest
         testSkip("dbitest driver not available");
 %endif
-        if (!has_dbg) {
-            testSkip("requires debug build for event-driven idle close wait");
-        }
         Queue events();
         DatasourcePool pool(DbiTestBase + "{min=1,max=2,idle_timeout_ms=40,fault=close}", events, "idle-tag");
         on_exit {
@@ -836,11 +844,11 @@ sub burst_lent(DatasourcePool pool) {
         # Burst to 2 connections so connection 1 is opened and then idle-closed with the injected close fault
         burstPool(pool, 2);
 
-        assertTrue(waitIdleClosed(pool, 1, 5000), "idle close attempted on faulted connection");
-        # Verify the close error was delivered as a DBI warning event (not swallowed silently)
+        # Verify the close error was delivered as a DBI warning event (not swallowed silently); the event itself is what
+        # the test waits for, and the time limit only ends a test that would never get it
         bool saw_warning = False;
-        while (events.size() > 0) {
-            hash<auto> ev = events.get();
+        while (!saw_warning) {
+            hash<auto> ev = events.get(60s);
             if (ev.eventtype == DbiEventWarning && ev.warning == "DBI-TEST-CLOSE-ERROR") {
                 saw_warning = True;
                 assertEq("idle-tag", ev.arg, "warning event carries pool event queue arg");
