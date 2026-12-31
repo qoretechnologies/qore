@@ -561,15 +561,18 @@ namespace My {
         string plain = writeFile(dir + "/plain.qr", "sub plain() {}\n");
         # in one batch, after and before the source with the directive
         string last = writeFile(dir + "/last.qr", "sub last() {}\n");
-        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s", env, qcc_bin, dir, plain, cls, last));
+        string objs = dir + "/objs";
+        mkdir(objs);
+        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s", env, qcc_bin, objs, plain, cls, last));
         assertEq(0, rv.rc, rv.err);
+        hash<string, string> obj = batchObjects(objs, (plain, cls, last));
         rv = run(dir, sprintf("%s %s -c -o %s/one.qo %s", env, qcc_bin, dir, cls));
         assertEq(0, rv.rc, rv.err);
         foreach hash<auto> i in ({
-            batchObject(cls): True,
+            obj{cls}: True,
             dir + "/one.qo": True,
-            batchObject(plain): False,
-            batchObject(last): False,
+            obj{plain}: False,
+            obj{last}: False,
         }.pairIterator()) {
             rv = run(dir, sprintf("%s %s --dump-info --dump-sections %s", env, qcc_bin, i.key));
             assertEq(0, rv.rc, i.key + ": " + rv.err);
@@ -603,11 +606,14 @@ namespace My {
             + "sub start() {\n    print(\"start\\n\");\n}\n");
         string x = writeFile(dir + "/x.qr", "sub x() {}\n");
         string y = writeFile(dir + "/y.qr", "sub mainly() {}\nclass Y {\n    main() {}\n}\n");
-        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s %s", env, qcc_bin, dir, a, b, x, y));
+        string objs = dir + "/objs";
+        mkdir(objs);
+        hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s %s %s", env, qcc_bin, objs, a, b, x, y));
         assertEq(0, rv.rc, rv.err);
+        hash<string, string> obj = batchObjects(objs, (a, b, x, y));
         # from objects and from sources
         foreach string ext in ("qo", "qr") {
-            hash<string, string> f = map {basename($1)[0]: ext == "qo" ? batchObject($1) : $1}, (a, b, x, y);
+            hash<string, string> f = map {basename($1)[0]: ext == "qo" ? obj{$1} : $1}, (a, b, x, y);
             string exe = dir + "/no-start-" + ext;
             # two classes: both sources are named, with their classes
             rv = run(dir, sprintf("%s %s -o %s %s %s", env, qcc_bin, exe, f.a, f.b));
@@ -689,9 +695,30 @@ namespace My {
         }
     }
 
-    #! the object that a batch compile of several sources writes for a source to the source's directory
-    private string batchObject(string path) {
-        return dirname(path) + "/" + regex_subst(path, "[^A-Za-z0-9_]", "_", RE_Global) + ".qo";
+    #! the objects that a batch compile of several sources wrote to the otherwise empty directory @p out_dir
+    /** qcc names a batch object after the whole path of its source, shortened when it is long; either form ends with
+        the source's base name (its characters outside [A-Za-z0-9_] as "_") and ".qo", so each source's object is the
+        one file of @p out_dir with that ending.  The sources' base names are short and none is the end of another, so
+        each ending stays whole in a shortened name and names one object only.
+
+        @return the path of each source's object, by the source's path; a miss fails with the files of @p out_dir
+    */
+    private hash<string, string> batchObjects(string out_dir, list<string> sources) {
+        Dir d();
+        d.chdir(out_dir);
+        list<string> files = d.listFiles() ?? ();
+        list<string> objects = select files, $1 =~ /\.qo$/;
+        string listing = out_dir + ": " + (files ? files.join(", ") : "no files");
+        assertEq(sources.size(), objects.size(), "the objects in " + listing);
+        hash<string, string> rv = {};
+        foreach string path in (sources) {
+            string ending = "_" + regex_subst(basename(path), "[^A-Za-z0-9_]", "_", RE_Global) + ".qo";
+            list<string> matches = select objects, $1.size() > ending.size()
+                && $1.substr($1.size() - ending.size()) == ending;
+            assertEq(1, matches.size(), "the object of " + path + " in " + listing);
+            rv{path} = out_dir + "/" + (matches[0] ?? ("<no object for " + basename(path) + ">"));
+        }
+        return rv;
     }
 
     private string writeFile(string path, string text) {
