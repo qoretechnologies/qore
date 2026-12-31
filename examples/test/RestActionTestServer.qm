@@ -93,7 +93,7 @@ public class RestActionHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         # the port can have belonged to a server of another test
-        if (TestConnectionCount::foreignTcpRequest(cx)) {
+        if (TestConnectionCount::foreignTcpRequest(cx, hdr)) {
             return <HttpResponseInfo>{"code": 404};
         }
         hash<auto> target = parse_uri_query(hdr.path);

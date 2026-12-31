@@ -413,8 +413,16 @@ public namespace TestConnectionCount {
         A connection keeps its client, so only its first request looks for the owner: other systems than Linux
         start lsof for that, which takes a second and more on a loaded host. The server gives each connection an ID
         of its own, so a later connection from the same port is looked up again.
+
+        @param cx the request context passed to the handler
+        @param hdr the request headers passed to the handler, if available.  When a request carries this process's
+        own per-run token in @ref TokenHeader (as set by a client tagged with @ref ownTokenHeader()), the request is
+        this test's own and is accepted at once, without the lsof lookup: the token is a random per-process secret
+        (@ref makeToken()) that a parallel test run cannot know, so a foreign connection never carries it and is still
+        refused by the ownership check below.  A request without the matching token falls through to the lsof lookup
+        unchanged, so the foreign-refusal path is in no way weakened.
     */
-    public bool sub foreignTcpRequest(hash<auto> cx) {
+    public bool sub foreignTcpRequest(hash<auto> cx, *hash<auto> hdr) {
         if (cx."header-info".http3 || !cx."socket-info".port) {
             return False;
         }
@@ -428,6 +436,13 @@ public namespace TestConnectionCount {
                 }
             }
         }
+        # a request carrying this process's own token is ours: accept without the expensive lsof lookup
+        if (exists hdr && OwnTokens::matches(hdr{TokenHeaderLower})) {
+            if (key) {
+                OwnConnections::add(key);
+            }
+            return False;
+        }
         if (!ownsClient(cx."peer-info", cx."socket-info")) {
             return True;
         }
@@ -435,6 +450,33 @@ public namespace TestConnectionCount {
             OwnConnections::add(key);
         }
         return False;
+    }
+
+    #! This test process's own per-run token, generated once and unknowable to any other process
+    class OwnTokens {
+        private:internal {
+            static string token = makeToken();
+        }
+
+        #! Returns this process's own token
+        static string get() {
+            return token;
+        }
+
+        #! Returns True only if @a v is exactly this process's own token
+        static bool matches(*string v) {
+            return exists v && v === token;
+        }
+    }
+
+    #! Returns the default-header hash that tags a test's own HTTP/REST client requests with this process's token
+    /** Pass it as the \c "headers" client option, or give it to @ref Qore::HTTPClient::addDefaultHeaders()
+        "addDefaultHeaders()" / @ref RestClient::RestClient::addDefaultHeaders() "RestClient::addDefaultHeaders()", so
+        every request the client sends carries @ref TokenHeader and @ref foreignTcpRequest() accepts it without an
+        lsof lookup.  A foreign connection never carries the token and is still refused.
+    */
+    public hash<string, string> sub ownTokenHeader() {
+        return {TokenHeader: OwnTokens::get()};
     }
 
     #! The server connections whose client was found in this process
