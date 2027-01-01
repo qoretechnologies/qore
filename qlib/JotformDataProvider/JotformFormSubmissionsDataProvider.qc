@@ -156,12 +156,9 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
                 recordType.getFields());
         }
-        # Handle single-record lookup by submission ID; an empty ID is not a search for all submissions of a form
+        # Handle single-record lookup by submission ID; an empty or unsafe ID is refused before any request
         if (exists search_options.submissionID) {
-            if (!trim(search_options.submissionID).val()) {
-                throw "JOTFORM-ERROR", "the ID of the submission (submissionID) is empty";
-            }
-            hash<auto> response = doGet("/submission/" + encode_url(search_options.submissionID, True));
+            hash<auto> response = doGet("/submission/" + pathId(search_options.submissionID, "submissionID"));
             list<hash<auto>> records;
             if (response.content) {
                 records = (response.content,);
@@ -192,7 +189,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: formID=%y params=%y totalLimit=%d",
             form_id, http_mask_value(params), totalLimit));
 
-        return new JotformRecordIterator(rest, sprintf("/form/%s/submissions", encode_url(form_id, True)), params,
+        return new JotformRecordIterator(rest, sprintf("/form/%s/submissions", pathId(form_id, "formID")), params,
             pageSize, recordType.getFields(), totalLimit);
     }
 

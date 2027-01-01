@@ -81,10 +81,9 @@ public class JotformCreateSubmissionDataProvider inherits JotformDataProviderBas
         @see https://api.jotform.com/docs/#post-form-id-submissions
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        @assert(req.formID.val(), "formID is required to create a submission");
-
         # Extract plain value if formID comes from ref_data
-        string form_id = req.formID.value ?? req.formID;
+        string form_id = string(req.formID.value ?? req.formID ?? "");
+        string enc_form_id = pathId(form_id, "formID");
 
         # Extract submission data - everything except formID
         hash<auto> submission_data = req - "formID";
@@ -103,7 +102,7 @@ public class JotformCreateSubmissionDataProvider inherits JotformDataProviderBas
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: transformed data: %y", http_mask_value(transformed_data)));
 
         # JotForm requires form-encoded POST for submissions, not JSON
-        hash<auto> response = doPostFormEncoded(sprintf("/form/%s/submissions", encode_url(form_id, True)),
+        hash<auto> response = doPostFormEncoded(sprintf("/form/%s/submissions", enc_form_id),
             transformed_data);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: create response=%y", http_mask_value(response)));
@@ -122,7 +121,7 @@ public class JotformCreateSubmissionDataProvider inherits JotformDataProviderBas
 
         # Fetch the created submission to return full data
         if (submission_id) {
-            hash<auto> getResponse = doGet(sprintf("/submission/%s", encode_url(submission_id, True)));
+            hash<auto> getResponse = doGet(sprintf("/submission/%s", pathId(submission_id, "submissionID")));
             return getResponse.content;
         }
 
@@ -177,7 +176,7 @@ public class JotformCreateSubmissionDataProvider inherits JotformDataProviderBas
     */
     private AbstractDataProviderType buildDynamicRequestType(string form_id) {
         # Get form questions from API
-        hash<auto> response = doGet(sprintf("/form/%s/questions", encode_url(form_id, True)));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(form_id, "formID")));
 
         # Build fields hash starting with formID
         hash<string, AbstractDataField> fields = {

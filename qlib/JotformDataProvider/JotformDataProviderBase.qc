@@ -153,6 +153,25 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
+    #! Validates an identifier that is placed in a URL path segment
+    /** Refuses empty strings, \c ".", \c "..", whitespace, and path/query/fragment delimiters
+        (\c "/", \c "\\", \c "?", \c "#", \c "%") before sending a request.
+
+        @param id the identifier value
+        @param name the option or field name for error reporting
+
+        @return the validated, URL-encoded path segment
+
+        @throw JOTFORM-ERROR if \a id is empty or contains disallowed characters
+    */
+    static string pathId(string id, string name) {
+        if (!id.val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "JOTFORM-ERROR", sprintf("invalid %s %y: must be a non-empty path segment without '.', '..', "
+                "whitespace, or path/query delimiters", name, id);
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a GET request to the JotForm API
     /** @param path the API path
         @param params optional query parameters
@@ -282,7 +301,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             return;
         }
         list<hash<AllowedValueInfo>> rv = ();
-        hash<auto> response = doGet(sprintf("/form/%s/questions", formID));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(formID, "formID")));
         if (response.content) {
             foreach string qid in (keys response.content) {
                 hash<auto> question = response.content{qid};
@@ -308,7 +327,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             return AbstractDataProviderTypeMap."hash";
         }
 
-        hash<auto> response = doGet(sprintf("/form/%s/questions", formID));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(formID, "formID")));
         if (!response.content) {
             return AbstractDataProviderTypeMap."hash";
         }
@@ -419,7 +438,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     hash<auto> transformSubmissionData(hash<auto> data, string form_id) {
         # Get form questions to build field name to qid mapping
-        hash<auto> response = doGet(sprintf("/form/%s/questions", encode_url(form_id, True)));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(form_id, "formID")));
         if (!response.content) {
             # No questions, return data as-is (shouldn't happen)
             return data;

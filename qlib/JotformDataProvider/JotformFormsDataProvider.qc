@@ -127,9 +127,10 @@ public class JotformFormsDataProvider inherits JotformDataProviderBase {
                 recordType.getFields());
         }
         # If a specific form ID is requested, get just that form
-        if (search_options.formID) {
+        if (exists search_options.formID) {
+            string fid = pathId(search_options.formID, "formID");
             @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: getting single form %s", search_options.formID));
-            hash<auto> response = doGet(sprintf("/form/%s", encode_url(search_options.formID, True)));
+            hash<auto> response = doGet(sprintf("/form/%s", fid));
             list<hash<auto>> records;
             if (response.content) {
                 records = (response.content,);

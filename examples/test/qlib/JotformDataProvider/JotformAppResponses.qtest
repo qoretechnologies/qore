@@ -346,6 +346,41 @@ public class JotformAppResponsesTest inherits QUnit::Test {
         assertEq(1, handler.requests.size());
         assertEq("GET", handler.requests[0].method);
 
+        # Unsafe/empty submissionID is refused before any HTTP request
+        foreach string bad_id in (("", ".", "..", "123/456", "123?x=1")) {
+            handler.requests = ();
+            assertThrows("JOTFORM-ERROR", "submissionID", sub () {
+                dp.doRequest({"submissionID": bad_id, "submission": {"email": "a@b.com"}});
+            }, NOTHING, sprintf("update-submission refuses bad submissionID %y", bad_id));
+            assertEq(0, handler.requests.size(), sprintf("update-submission sent 0 requests for %y", bad_id));
+        }
+
+        # Missing form_id in fetched submission raises JOTFORM-ERROR (not assertion failure)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": {"id": SampleSubmission.id}}},
+        );
+        assertThrows("JOTFORM-ERROR", "formID", sub () {
+            dp.doRequest({"submissionID": SampleSubmission.id, "submission": {"email": "a@b.com"}});
+        });
+        assertEq(1, handler.requests.size());
+
+        # Partial composite update: fullName with only "first" sends only submission[1_first]
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission.id}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission}},
+        );
+        dp.doRequest({
+            "formID": SampleForm.id,
+            "submissionID": SampleSubmission.id,
+            "fullName": {"first": "Augusta"},
+        });
+        assertEq((("submission[1_first]", "Augusta"),), parseFormEncoded(handler.requests[2].raw_body),
+            "partial composite fullName sends only first");
+
         # Valid update including checkbox list
         handler.requests = ();
         handler.queued_responses = (
@@ -369,6 +404,16 @@ public class JotformAppResponsesTest inherits QUnit::Test {
 
     deleteSubmissionTest() {
         AbstractDataProvider dp = provider.getChildProviderEx("delete-submission");
+
+        # Unsafe/empty submissionID is refused before any HTTP request
+        foreach string bad_id in (("", ".", "..", "123/456", "123#frag")) {
+            handler.requests = ();
+            assertThrows("JOTFORM-ERROR", "submissionID", sub () {
+                dp.doRequest({"submissionID": bad_id});
+            }, NOTHING, sprintf("delete-submission refuses bad submissionID %y", bad_id));
+            assertEq(0, handler.requests.size(), sprintf("delete-submission sent 0 requests for %y", bad_id));
+        }
+
         handler.requests = ();
         handler.queued_responses = (
             {"code": 200, "body": {"responseCode": 200, "message": "success", "content": "deleted"}},

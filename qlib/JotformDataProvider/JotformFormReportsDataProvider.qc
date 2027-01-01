@@ -101,10 +101,10 @@ public class JotformFormReportsDataProvider inherits JotformDataProviderBase {
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
         *string form_id = search_options.formID ?? formID;
-        if (!form_id.val()) {
+        if (!exists form_id) {
             throw "JOTFORM-ERROR", "formID is required to get form reports";
         }
-        hash<auto> response = doGet(sprintf("/form/%s/reports", encode_url(form_id, True)));
+        hash<auto> response = doGet(sprintf("/form/%s/reports", pathId(form_id, "formID")));
         list<hash<auto>> records = ();
         if (response.content) {
             # Ensure content is a list

@@ -81,13 +81,15 @@ public class JotformUpdateSubmissionDataProvider inherits JotformDataProviderBas
         @see https://api.jotform.com/docs/#post-submission-id
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        @assert(req.submissionID.val(), "submissionID is required to update a submission");
-
         # Extract plain value if submissionID comes from ref_data
-        string submission_id = req.submissionID.value ?? req.submissionID;
+        string submission_id = string(req.submissionID.value ?? req.submissionID ?? "");
+        string enc_submission_id = pathId(submission_id, "submissionID");
 
         # Get formID - required for transforming field names to qids
         *string form_id = req.formID.value ?? req.formID;
+        if (exists form_id) {
+            pathId(form_id, "formID");
+        }
 
         # Extract submission data - everything except formID and submissionID
         hash<auto> submission_data = req - ("formID", "submissionID");
@@ -115,10 +117,13 @@ public class JotformUpdateSubmissionDataProvider inherits JotformDataProviderBas
 
         # If formID not provided, get it from the submission
         if (!form_id) {
-            hash<auto> submission_info = doGet(sprintf("/submission/%s", encode_url(submission_id, True)));
+            hash<auto> submission_info = doGet(sprintf("/submission/%s", enc_submission_id));
             form_id = submission_info.content.form_id;
         }
-        @assert(form_id.val(), "formID is required to update a submission (either provide it or it will be fetched from the submission)");
+        if (!form_id.val()) {
+            throw "JOTFORM-ERROR", sprintf("could not determine formID for submission %y", submission_id);
+        }
+        pathId(form_id, "formID");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: updating submission %s with raw data: %y",
             submission_id, http_mask_value(submission_data)));
@@ -129,13 +134,13 @@ public class JotformUpdateSubmissionDataProvider inherits JotformDataProviderBas
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: transformed data: %y", http_mask_value(transformed_data)));
 
         # JotForm requires form-encoded POST for submissions, not JSON
-        hash<auto> response = doPostFormEncoded(sprintf("/submission/%s", encode_url(submission_id, True)),
+        hash<auto> response = doPostFormEncoded(sprintf("/submission/%s", enc_submission_id),
             transformed_data);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: update response=%y", http_mask_value(response)));
 
         # Fetch the updated submission to return full data
-        hash<auto> getResponse = doGet(sprintf("/submission/%s", encode_url(submission_id, True)));
+        hash<auto> getResponse = doGet(sprintf("/submission/%s", enc_submission_id));
         return getResponse.content;
     }
 
@@ -186,7 +191,7 @@ public class JotformUpdateSubmissionDataProvider inherits JotformDataProviderBas
     */
     private AbstractDataProviderType buildDynamicRequestType(string form_id) {
         # Get form questions from API
-        hash<auto> response = doGet(sprintf("/form/%s/questions", form_id));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(form_id, "formID")));
 
         # Build fields hash starting with formID and submissionID
         hash<string, AbstractDataField> fields = {
