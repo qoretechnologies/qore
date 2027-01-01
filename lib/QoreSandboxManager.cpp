@@ -72,6 +72,7 @@
 #include "qore/intern/QoreHashIterator.h"
 #include "qore/intern/QoreHashListIterator.h"
 #include "qore/intern/QC_TreeMap.h"
+#include "qore/intern/SqlMutationContext.h"
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 #include "qore/intern/typed_hash_decl_private.h"
