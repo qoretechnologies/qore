@@ -6474,13 +6474,14 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
         end_thread_cancellation();
 
         // a callback whose only failure is that it was refused entry into the Program of a module, which the module
-        // cleanup at the end of the process closes to the threads other than its own before it deletes the modules,
-        // is not reported, at any depth: the item's own Program (an operation that a module's code submitted, whose
-        // step completes while the modules are deleted), the Program of the class of the method that it calls (an
-        // HTTP client operation of a connection manager whose object belongs to its client's Program), or the Program
-        // of a timer's callback; the code of the closed Program does not run.  Any other exception is reported (one
-        // that a callback raised after it caught the refusal, for example).  A step (continuePoll()) gives the
-        // refusal as the operation's error, as before (qore#6685)
+        // cleanup at the end of the process closes to the threads other than its own before it deletes the modules, is
+        // not reported, at any depth: the item's own Program (an operation that a module's code submitted, whose step
+        // completes while the modules are deleted), the Program of the class of the method that it calls (an HTTP
+        // client operation of a connection manager whose object belongs to its client's Program), or the Program of a
+        // timer's callback; the code of the closed Program does not run.  The use of an object that was deleted,
+        // beside a refusal, is not reported either, as the objects of the modules are deleted at the same time.  Any
+        // other exception is reported (one that a callback raised after it caught the refusal, for example).  A step
+        // (continuePoll()) gives the refusal as the operation's error, as before (qore#6685)
         if (work_xsink && qore_module_entry_refusals() != module_entry_refusals
                 && qore_module_entry_refusals_only(&work_xsink)) {
             work_xsink.clear();

@@ -11895,13 +11895,19 @@ bool qore_module_entry_refusals_only(ExceptionSink* xsink) {
     if (!e) {
         return false;
     }
+    bool refused = false;
     for (; e; e = e->next) {
-        if (!qore_value_is_string(e->err, "PROGRAM-ERROR") || !qore_value_is_string(e->desc,
+        if (qore_value_is_string(e->err, "PROGRAM-ERROR") && qore_value_is_string(e->desc,
                 QORE_MODULE_PROGRAMS_CLOSED_DESC)) {
+            refused = true;
+            continue;
+        }
+        // the objects of the modules are deleted at the same time; only an error that the runtime raised is accepted
+        if (e->type != CT_BUILTIN || e->from_info || !qore_value_is_string(e->err, "OBJECT-ALREADY-DELETED")) {
             return false;
         }
     }
-    return true;
+    return refused;
 }
 
 namespace {

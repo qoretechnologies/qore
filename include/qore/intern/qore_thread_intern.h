@@ -7064,9 +7064,13 @@ DLLLOCAL bool qore_module_program_closed(const QoreProgram* pgm);
 */
 DLLLOCAL uint64_t qore_module_entry_refusals();
 
-//! Returns true if every exception in \a xsink is the refusal of an entry into the Program of a module once the
-//! module cleanup has closed them (see qore_module_entry_refusals()), and there is at least one
-/** A failure with any other exception is reported: it can be one that a callback raised after it caught the refusal,
+//! Returns true if \a xsink has the refusal of an entry into the Program of a module once the module cleanup has
+//! closed them (see qore_module_entry_refusals()), and nothing but such refusals and uses of deleted objects
+/** Code that is running when the modules are deleted can meet both: a call that is refused, and code that it runs on
+    exit that uses an object deleted with the modules.  \c OBJECT-ALREADY-DELETED is accepted only if the runtime
+    raised it, and only beside a refusal.
+
+    A failure with any other exception is reported: it can be one that a callback raised after it caught the refusal,
     or one of its own before code that it ran on exit was refused
 */
 DLLLOCAL bool qore_module_entry_refusals_only(ExceptionSink* xsink);
