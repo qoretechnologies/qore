@@ -68,7 +68,8 @@ setSharedStateProvenance() in a definition whose state is not "shared-source" (a
 is), for a "shared-held" definition that does not store its receiver as the member "sock" of each object that it
 creates, or that creates a C++ operation that the rule of the poll operations (qore#9732) refuses, and for a
 "shared-refused" definition that names a class that declares a value rule, unless the definition creates C++ operations
-that the rule of the poll operations refuses, and the class has that rule or holds no values.
+that the rule of the poll operations refuses, and the class has that rule or holds no values.  A class that is named
+only to read the type of the receiver, as in qore_get_object_base_type(self, QC_CHANNEL), is not one that it creates.
 
 The tests do not verify the other states: "own", "shared-plain" and "shared-checked" are accepted as they are written,
 and "shared-refused" is compared only for a definition whose body names the class that it creates as QC_<class>.
@@ -102,6 +103,8 @@ SET_SHARED = re.compile(r"(?:->|\.)\s*setSharedStateProvenance\s*\(")
 CALLER_VARIABLE = re.compile(r"\b(\w+)\s*\(\s*qore_new_caller_object\s*\(")
 HOLDS_RECEIVER = re.compile(r"\bqore_poll_op_set_member\s*\(\s*\*?(\w+)\s*,\s*\"([^\"]*)\"\s*,\s*"
                             r"self->objectRefSelf\s*\(\s*\)\s*,")
+#! the type of the receiver, or a type argument of it, as an object of the class named: no object of it is created
+RECEIVER_TYPE = re.compile(r"\bqore_get_object_base_type(?:_arg)?\s*\(\s*self\s*,\s*QC_\w+")
 #! the value rule of the poll operation classes, which judges the C++ operation that an object holds (qore#9732), the
 #! file that lists the operations that it accepts by their types, and the class that the other accepted ones derive from
 POLL_VISITOR = "qore_poll_operation_check_values"
@@ -291,7 +294,7 @@ def state_problems(listed, states, files, read=lambda rel: (ROOT / rel).read_tex
                     rv.append("%s %s: the value rule refuses the operations that it creates (%s): shared-held does not "
                               "hold" % (rel, name, ", ".join(sorted(ops - accepted)) or "none found"))
             if state == "shared-refused":
-                for cls in sorted(set(re.findall(r"\bQC_(\w+)", body)) & set(ruled)):
+                for cls in sorted(set(re.findall(r"\bQC_(\w+)", RECEIVER_TYPE.sub("", body))) & set(ruled)):
                     # an object of a class that holds no values (""), such as the EventNotifier of an operation, is
                     # accepted beside a refused operation, and shares no values
                     if ruled[cls] in (POLL_VISITOR, "") and ops and not ops & accepted:
@@ -697,6 +700,16 @@ X Foo::start() {
             # nothing is refused
             alone = both.replace("new ThePollOp(x)", "x")
             self.assertEqual(2, len(check("shared-refused", created, src=alone)), flags)
+
+        # the class of the receiver is named to read its type: no object of it is created
+        ruled = "\nqclass Notifier [arg=N* n; ns=Qore; values_visitor=other_values];" + src
+        for function in ("qore_get_object_base_type", "qore_get_object_base_type_arg"):
+            read = function + "(self, QC_NOTIFIER);"
+            self.assertEqual([], check("shared-refused", read, src=ruled), read)
+            # the type of another object, and an object of the class that is created beside it
+            self.assertEqual(1, len(check("shared-refused", read.replace("self", "other"), src=ruled)), read)
+            created = read + " new QoreObject(QC_NOTIFIER, pgm, en);"
+            self.assertEqual(1, len(check("shared-refused", created, src=ruled)), read)
 
     def test_scanner(self):
         """The scan finds creations, helper calls and scopes in their definitions, and reports the differences."""
