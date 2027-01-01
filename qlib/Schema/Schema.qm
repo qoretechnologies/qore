@@ -1160,6 +1160,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+    - Fixed @ref Schema::MigrationExecutor::getActionResults() to return an empty list before the first report.
 
     @section schema_v1_20_1 Schema Module v1.20.1
     - the error for a populate expression that is too large names the limit that it breaks (see @ref dpql_levels and
