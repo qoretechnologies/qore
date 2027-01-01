@@ -1746,6 +1746,20 @@
     as the work is lost: repeat the whole transaction (<a
     href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
 
+    @par A Transaction That Is Lost With Its Connection Must Be Rolled Back
+    @parblock
+    If the connection is lost in a transaction, the later calls of the thread for the same
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" or
+    @ref Qore::SQL::SQLStatement "SQLStatement" raise \c DATASOURCE-TRANSACTION-LOST until the thread calls
+    \c rollback(), so a part of the transaction is never committed alone. A \c commit() raises the exception once and
+    ends the transaction as well. \c inTransaction() and \c currentThreadInTransaction() return @ref True until then.
+
+    Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
+    the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
+    argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
+    of its own, so check the key and not the error code.
+    @endparblock
+
     @par Committing a Failed PostgreSQL Transaction Raises an Error
     From pgsql 3.9, @ref Qore::SQL::Datasource::commit() "Datasource::commit()" raises \c DBI:PGSQL:COMMIT-ERROR, not
     success, when PostgreSQL rolls back a transaction in which a statement failed. To keep earlier work, create a

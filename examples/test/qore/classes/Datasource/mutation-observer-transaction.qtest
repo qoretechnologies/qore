@@ -145,8 +145,26 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
         return errs;
     }
 
+    #! Checks that the calls of this thread are refused until it ends the transaction that was lost, and ends it
+    private endLost(AbstractDatasource ds, string info) {
+        assertTrue(ds.currentThreadInTransaction(), info);
+        assertEq(("DATASOURCE-TRANSACTION-LOST",), getErrs(sub () { ds.exec("tx:refused"); }), info);
+        ds.rollback();
+        assertFalse(ds.currentThreadInTransaction(), info);
+        assertEq((), Qore::DbiTest::take_committed(), info);
+    }
+
     #! Checks that the connection is free and that its next user, in another thread, stores only its own work
-    private checkNextUser(AbstractDatasource ds, string info) {
+    /** @param ds the datasource or the pool
+        @param info the name of the case
+        @param lost @ref True if work or a transaction that was started was lost with the connection, which this thread
+        must end first
+    */
+    private checkNextUser(AbstractDatasource ds, string info, *bool lost) {
+        if (lost) {
+            ds.clearMutationObserver();
+            endLost(ds, info);
+        }
         assertFalse(ds.currentThreadInTransaction(), info);
         ds.clearMutationObserver();
         Queue result();
@@ -516,7 +534,9 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
                         assertEq(more == "close" ? (Error, Error) : NOTHING, close_errs, info);
                         assertTrue(inlist(Error, call_errs), info + ": " + call_errs.join(", "));
                         assertEq((), Qore::DbiTest::take_committed(), info);
-                        checkNextUser(ds, info);
+                        # a statement that was executed is work that was lost, also if it started the transaction
+                        checkNextUser(ds, info, in_transaction
+                            || (event == SQL_MUTATION_EVENT_POST_EXEC && i.key != "select"));
                     }
                 }
             }
@@ -548,13 +568,14 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             code call = i.value;
             assertEq(("DBI-TEST-CONNECTION-ERROR",), getErrs(sub () { call(ds); }), i.key);
             assertEq((SQL_MUTATION_OUTCOME_LOST_CONNECTION,), outcomes, i.key);
-            assertFalse(ds.currentThreadInTransaction(), i.key);
+            endLost(ds, i.key);
 
             # the observer of the loss can lose the connection again
             *list<string> own_errs;
             observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () { own_errs = getErrs(sub () { call(ds); }); });
             assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", getErrs(sub () { call(ds); })), i.key);
             assertTrue(inlist("DBI-TEST-CONNECTION-ERROR", own_errs), i.key);
+            endLost(ds, i.key);
 
             # the write fence of the next transaction
             observe(ds, SQL_MUTATION_EVENT_PRE_EXEC, sub () { ds.exec("tx:fence"); });
@@ -563,6 +584,7 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
 
             # and the calls that an observer cannot make there
             assertEq(1, getErrs(sub () { call(ds); }).size(), i.key);
+            endLost(ds, i.key);
             *list<string> errs;
             ds.exec("tx:1");
             observe(ds, SQL_MUTATION_EVENT_POST_EXEC, sub () { errs = getErrs(sub () { ds.commit(); }); });
@@ -629,7 +651,7 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
         });
         assertTrue(inlist(Error, getErrs(sub () { ds.select("q"); })), "query");
         assertEq((), Qore::DbiTest::take_committed(), "query");
-        checkNextUser(ds, "query");
+        checkNextUser(ds, "query", True);
     }
 
     #! the describe() of a driver that executes the statement for it
@@ -732,12 +754,11 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             ds.exec("tx:1");
             observe(ds, SQL_MUTATION_EVENT_POST_EXEC, i.value);
             ds.setOption("fault", "idle-drop");
-            # the observer ended the transaction, so that the call leaves none
+            # the observer ended the transaction in the connection; the application gets the error and ends its own
             assertEq(("DBI-TEST-TRANSACTION-ERROR",), getErrs(sub () { ds.exec("tx:2"); }), i.key);
-            assertFalse(ds.currentThreadInTransaction(), i.key);
-            assertFalse(ds.inTransaction(), i.key);
+            assertTrue(ds.inTransaction(), i.key);
             assertEq(i.key == "repeat" ? ("tx:recovery",) : (), Qore::DbiTest::take_committed(), i.key);
-            checkNextUser(ds, i.key);
+            checkNextUser(ds, i.key, True);
         }
     }
 
@@ -862,7 +883,7 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             ds.setOption("fault", "");
         });
         assertTrue(inlist(Error, getErrs(sub () { ds.exec("dbitest-copy 10000"); })));
-        checkNextUser(ds, "after the copy");
+        checkNextUser(ds, "after the copy", True);
     }
 
     #! the observer can use the object when close() ends a bulk load
@@ -1099,7 +1120,8 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
                     assertEq((!server_commits, "op-1"), (ev.safe, ev.op), info + sprintf(": %y", ev));
                 }
                 ds.setAutoCommit(False);
-                checkNextUser(ds, info);
+                # the first statement of a transaction that it starts itself loses nothing but itself
+                checkNextUser(ds, info, !autocommit && inlist(i.key, ("select", "fetch", "bulk load")));
             }
         }
     }

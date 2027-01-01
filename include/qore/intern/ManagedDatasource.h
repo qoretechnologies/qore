@@ -44,6 +44,7 @@
 #include "qore/intern/DbiForkRegistry.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/qore_ds_private.h"
 
 #include <atomic>
 #include <memory>
@@ -345,7 +346,7 @@ public:
     }
 
     DLLLOCAL bool currentThreadInTransaction() const {
-        return lockTidInProcess() == q_gettid();
+        return lockTidInProcess() == q_gettid() || qore_ds_private::get(*this)->hasLostTransaction();
     }
 
     DLLLOCAL int64 currentThreadTransactionId() const {
@@ -361,7 +362,7 @@ public:
         child is a lock of the parent until the child gives it up (see lockTidInProcess()); both are atomic
     */
     DLLLOCAL bool inTransactionInProcess() const {
-        return isInTransaction() && lockTidInProcess() != -1;
+        return (isInTransaction() && lockTidInProcess() != -1) || qore_ds_private::get(*this)->hasLostTransaction();
     }
 
     DLLLOCAL QoreHashNode* getOptionHash(ExceptionSink* xsink);
@@ -402,6 +403,24 @@ public:
         }
         // only return "this" when there was an exception in startDBAction if we already had the lock
         return lockTid() == q_gettid() ? this : nullptr;
+    }
+
+    //! returns true if a commit or rollback ends a lost transaction of this thread without using the connection
+    /** False if the driver connected again itself and the thread still has the connection in a transaction, which is
+        rolled back then
+    */
+    DLLLOCAL bool endsLostTransaction() const;
+
+    DLLLOCAL virtual bool helperHasLostTransactionImpl() {
+        return qore_ds_private::get(*this)->hasLostTransaction();
+    }
+
+    DLLLOCAL virtual bool helperEndsLostTransactionImpl() {
+        return endsLostTransaction();
+    }
+
+    DLLLOCAL virtual const qore_ds_identity_t& helperGetIdentityImpl() const {
+        return qore_ds_private::get(*this)->identity;
     }
 
     DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) {

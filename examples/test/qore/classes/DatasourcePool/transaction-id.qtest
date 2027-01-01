@@ -367,8 +367,10 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
         assertThrows("DBI-TEST-CONNECTION-ERROR", sub () {
             pool.exec("insert into t values (1)");
         });
-        assertFalse(pool.currentThreadInTransaction(), "allocation released after abort-on-exec");
         assertEq(0, pool.currentThreadTransactionId(), "ID cleared to 0 after error release");
+        assertTrue(pool.currentThreadInTransaction(), "the transaction that was started is lost");
+        pool.rollback();
+        assertFalse(pool.currentThreadInTransaction(), "allocation released after abort-on-exec");
 
         # subsequent allocation on the same thread gets a new ID
         pool.beginTransaction();
@@ -588,6 +590,8 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
             ds.exec("insert into t values (1)");
         });
         assertEq(0, ds.currentThreadTransactionId(), "ID cleared to 0 after abort-on-exec");
+        assertTrue(ds.currentThreadInTransaction(), "the transaction that was started is lost");
+        ds.rollback();
 
         # close() while in transaction also clears the ID
         ds.setOption("fault", "");

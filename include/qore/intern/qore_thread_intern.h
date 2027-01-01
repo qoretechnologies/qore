@@ -7187,7 +7187,8 @@ class AbstractQoreThreadResource;
 */
 DLLLOCAL void qore_set_object_thread_resource(AbstractQoreThreadResource* r, ExceptionSink* xsink);
 
-//! identifies a Datasource or a DatasourcePool in the threads whose last commit with it failed (qore#9799)
+//! identifies a Datasource or a DatasourcePool in the threads whose last commit with it failed (qore#9799), or that
+//! lost a transaction with its connection
 /** A pool gives its identity to its connections, as a thread can get another connection for its next call.  A thread
     refers to the identity weakly, so neither a deleted datasource nor a thread that ends leaves anything behind, and
     a new datasource at the same address is not taken for the deleted one
@@ -7200,6 +7201,18 @@ DLLLOCAL void qore_thread_set_failed_commit(const qore_ds_identity_t& ds);
 DLLLOCAL bool qore_thread_has_failed_commit(const qore_ds_identity_t& ds);
 //! the current thread ended or repeated the work of a failed commit, if there was one
 DLLLOCAL void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds);
+
+//! records that a transaction of the current thread was lost with the connection
+/** A pool takes a lost connection back at once, and the next call of the thread gets another one, so the state belongs
+    to the thread and not to the connection.  It ends with a rollback, with a commit, which is refused, when the
+    application closes the datasource, and with the thread or the task of a thread of a thread pool
+*/
+DLLLOCAL void qore_thread_set_lost_transaction(const qore_ds_identity_t& ds);
+//! returns true if a transaction of the current thread was lost and the thread has not ended it yet
+DLLLOCAL bool qore_thread_has_lost_transaction(const qore_ds_identity_t& ds);
+//! the current thread ended the lost transaction, if there was one
+DLLLOCAL void qore_thread_clear_lost_transaction(const qore_ds_identity_t& ds);
+
 //! Returns the key of the count of the governed code that the thread runs in a QoreReleaseBound, or 0 if there is none
 /** For the constructor of a Program that governed code creates
 */

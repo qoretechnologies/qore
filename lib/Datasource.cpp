@@ -2775,6 +2775,10 @@ QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* ar
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
     }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("select", xsink)) {
+        return QoreValue();
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2799,6 +2803,10 @@ QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNod
     // SQL text of code whose sandbox refuses it (qore#9135)
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
+    }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("selectTyped", xsink)) {
+        return QoreValue();
     }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
@@ -2826,6 +2834,10 @@ QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, cons
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
     }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("selectColumnar", xsink)) {
+        return nullptr;
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2850,6 +2862,10 @@ QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode
     // SQL text of code whose sandbox refuses it (qore#9135)
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
+    }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("selectRows", xsink)) {
+        return QoreValue();
     }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
@@ -2876,6 +2892,10 @@ QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreLis
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
     }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("selectRowsTyped", xsink)) {
+        return QoreValue();
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2901,6 +2921,10 @@ QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListN
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
     }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("selectRow", xsink)) {
+        return nullptr;
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2925,6 +2949,10 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
     // SQL text of code whose sandbox refuses it (qore#9135)
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
+    }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (b->priv->checkLostTransaction("exec", xsink)) {
+        return QoreValue();
     }
     // a connection opened by the parent of a child process created with fork() is not used
     if (b->priv->forkCheck(xsink)) {
@@ -3060,6 +3088,10 @@ QoreValue Datasource::execRaw(const QoreString* query_str, ExceptionSink* xsink)
 int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* columns, const QoreHashNode* options,
         ExceptionSink* xsink) {
     assert(xsink);
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("bulkLoadBegin", xsink)) {
+        return -1;
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;
@@ -3076,6 +3108,11 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
     if (!(getCapabilities() & DBI_CAP_HAS_BULK_LOAD)) {
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "the '%s' driver does not implement native bulk loading",
             getDriverName());
+        return -1;
+    }
+    priv->endStaleBulkLoad();
+    // the observer that gets the end of that load can lose a transaction itself
+    if (priv->checkLostTransaction("bulkLoadBegin", xsink)) {
         return -1;
     }
     if (priv->bulk_load_active) {
@@ -3105,6 +3142,7 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
         rc = -1;
     } else {
         priv->bulk_load_active = rc == 0;
+        priv->bulk_load_conn_seq = priv->conn_seq;
     }
 
     // If an explicit transaction was started, record it even when the native mechanism is
@@ -3123,6 +3161,10 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
 
 int Datasource::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsink) {
     assert(xsink);
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("bulkLoadRows", xsink)) {
+        return -1;
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;
@@ -3146,6 +3188,12 @@ int Datasource::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsink) {
 
 int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
     assert(xsink);
+    // a transaction of this thread that was lost with its connection must be ended first; a load that is open in a
+    // connection that the driver made again itself is ended in any case, so that the next one can begin
+    const bool lost = priv->hasLostTransaction();
+    if (lost && !priv->bulk_load_active) {
+        return priv->checkLostTransaction("bulkLoadEnd", xsink);
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;
@@ -3157,7 +3205,11 @@ int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 
     // Clear first so an exception from the driver cannot leave the core session permanently active.
     priv->bulk_load_active = false;
-    int rc = qore_dbi_private::get(*priv->dsl)->bulkLoadEnd(this, success, xsink);
+    int rc = qore_dbi_private::get(*priv->dsl)->bulkLoadEnd(this, success && !lost, xsink);
+    if (lost && success) {
+        // the rows that were loaded before are gone
+        return priv->checkLostTransaction("bulkLoadEnd", xsink);
+    }
     if (rc && !*xsink) {
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "driver '%s' failed to end a native bulk-load operation",
             getDriverName());
@@ -3178,6 +3230,10 @@ QoreHashNode* Datasource::describe(const QoreString* query_str, const QoreListNo
     // SQL text of code whose sandbox refuses it (qore#9135)
     if (qore_check_caller_raw_sql(xsink)) {
         return {};
+    }
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("describe", xsink)) {
+        return nullptr;
     }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
@@ -3217,6 +3273,10 @@ int Datasource::beginImplicitTransaction(ExceptionSink* xsink) {
 }
 
 int Datasource::beginTransaction(ExceptionSink* xsink) {
+    // a transaction of this thread that was lost with its connection must be ended first
+    if (priv->checkLostTransaction("beginTransaction", xsink)) {
+        return -1;
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;
@@ -3279,6 +3339,13 @@ bool QoreDsObserverCall::isLive(const qore_ds_private* ds) {
 }
 
 int Datasource::commit(ExceptionSink* xsink) {
+    if (priv->hasLostTransaction()) {
+        if (priv->isopen && priv->inTransaction()) {
+            // the driver connected again: the transaction goes on there without the work that was lost
+            priv->rollback(xsink);
+        }
+        return priv->endLostTransaction(true, xsink);
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;
@@ -3295,6 +3362,10 @@ int Datasource::commit(ExceptionSink* xsink) {
 }
 
 int Datasource::rollback(ExceptionSink* xsink) {
+    if (priv->hasLostTransaction() && !(priv->isopen && priv->inTransaction())) {
+        // the transaction ended with its connection, so there is nothing to send to the server
+        return priv->endLostTransaction(false, xsink);
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return -1;

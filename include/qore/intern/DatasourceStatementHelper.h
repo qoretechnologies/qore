@@ -77,6 +77,21 @@ public:
         return helperRefSelfImpl();
     }
 
+    //! returns true if the calls of the current thread are refused because its transaction was lost
+    DLLLOCAL bool helperHasLostTransaction() {
+        return helperHasLostTransactionImpl();
+    }
+
+    //! returns true if a commit or rollback ends a lost transaction of this thread without using a connection
+    DLLLOCAL bool helperEndsLostTransaction() {
+        return helperEndsLostTransactionImpl();
+    }
+
+    //! returns the identity of the datasource or pool; see qore_ds_identity_t
+    DLLLOCAL const std::shared_ptr<const char>& helperGetIdentity() const {
+        return helperGetIdentityImpl();
+    }
+
     //! returns true if the current thread holds the connection \a ds
     /** \a ds is the connection that a statement uses: a connection of a DatasourcePool, or the Datasource, whose
         connection the thread holding its transaction lock uses
@@ -109,6 +124,9 @@ public:
         bool not_started) = 0;
     virtual DatasourceStatementHelper* helperRefSelfImpl() = 0;
     virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) = 0;
+    virtual bool helperHasLostTransactionImpl() = 0;
+    virtual bool helperEndsLostTransactionImpl() = 0;
+    virtual const std::shared_ptr<const char>& helperGetIdentityImpl() const = 0;
 };
 
 #endif

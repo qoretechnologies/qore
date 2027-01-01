@@ -805,6 +805,9 @@ db.commit();
     driver exception, leaving the transaction outcome unknown (since %Qore 3.0); see Datasource::commit() for the key
     that marks such exceptions
 
+    @throw DATASOURCE-TRANSACTION-LOST the connection was lost in the transaction of this thread before; the exception
+    ends the lost transaction (since %Qore 3.0)
+
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
     closed, before the connection can be used again, also after an error such as a locked database.  A commit()
     that the thread repeats with no work in between raises \c DATASOURCE-COMMIT-ERROR, as the work is lost: repeat the

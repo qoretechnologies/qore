@@ -386,7 +386,9 @@ other thread gets them before the outer call ends.
   been reported must not be followed by a loss of the same operation, which could be replayed
   (`setMutationConnectionLost()`).
 - The state of a failed commit (qore#9799) belongs to the application: `dispatchMutationEvent()` leaves it as it was
-  before the event, unless the observer itself committed work.
+  before the event, unless the observer itself committed work.  So does that of a lost transaction,
+  whatever the observer does; if the observer loses the connection while a transaction of the application is open, that
+  transaction is lost.
 
 No internal lock of the object is held while the observer runs, also when a thread's cleanup or `close()` rolls a
 transaction back or `close()` ends a bulk load.

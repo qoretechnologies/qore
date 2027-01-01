@@ -807,6 +807,46 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
     There is a timeout associated with the transaction lock; if a thread waits for the transaction lock for more than the timeout period, then an exception will be raised in the waiting thread. The timeout value can be read and changed with the Datasource::getTransactionLockTimeout() and Datasource::setTransactionLockTimeout() methods, respectively; a value of 0 or less means no timeout. The default transaction lock timeout value is 120 seconds.\n\n
     Note that the @ref Qore::SQL::SQLStatement "SQLStatement" class also grabs the transaction lock when executing if it is created using a %Datasource object in the constructor; for more information see the  @ref Qore::SQL::SQLStatement "SQLStatement" class documentation.  A statement destroyed in another thread than the one holding the transaction lock is closed by the thread holding the lock; see @ref Qore::SQL::SQLStatement::destructor() "SQLStatement::destructor()".
 
+    @anchor datasource_lost_transaction
+    @par Transactions Lost With Their Connection
+    If the connection to the server is lost in a transaction, the work done in the transaction is lost with it.  The
+    call that finds the loss raises the exception of the DBI driver.  After that, every call of the same thread that
+    uses the connection raises \c DATASOURCE-TRANSACTION-LOST, so that the rest of the transaction is not executed
+    alone with a new connection (since %Qore 3.0).  This holds for %Datasource, @ref Qore::SQL::DatasourcePool
+    "DatasourcePool" and @ref Qore::SQL::SQLStatement "SQLStatement" objects:
+    - \c rollback() ends the lost transaction without an error; then repeat the whole transaction
+    - \c commit() raises \c DATASOURCE-TRANSACTION-LOST and ends the lost transaction as well
+    - Datasource::close() and Datasource::reset(), the end of the thread and the end of the task of a
+      @ref Qore::Thread::ThreadPool "ThreadPool" end it, too
+    - Datasource::inTransaction() and Datasource::currentThreadInTransaction() return @ref True until it is ended
+    - other threads are not affected: the transaction lock, or the connection of a pool, is released at once unless the
+      DBI driver has connected again itself
+    - the argument of the exception is a hash with the key \c transaction_lost set to @ref True, which a DBI driver can
+      set in its own exceptions as well
+
+    A transaction started with Datasource::beginTransaction() is also lost if nothing was executed in it yet.  If the
+    first statement of a transaction that is started implicitly finds the loss, only the statement failed, and there is
+    no transaction to end.  With autocommit enabled, no transaction can be lost.  The calls of a mutation observer are
+    not refused.
+
+    @par Example: Repeating a Transaction
+    @code{.py}
+while (True) {
+    try {
+        on_error db.rollback();
+        on_success db.commit();
+        db.beginTransaction();
+        do_work(db);
+        break;
+    } catch (hash<ExceptionInfo> ex) {
+        if (!(ex.arg.typeCode() == NT_HASH && ex.arg.transaction_lost)) {
+            rethrow;
+        }
+    }
+}
+    @endcode
+    The \c RestartableTransaction class of the \c SqlUtil module does the same with a limit for the number of attempts.
+
     @anchor datasource_fork
     @par Child Processes Created with fork()
     A child process created with @ref Qore::fork() "fork()" has a copy of every %Datasource,
@@ -1336,6 +1376,9 @@ db.commit();
     transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
     for commit() until rollback() or a refused commit() ends the lost transaction); see the documentation of the DBI
     driver
+
+    @throw DATASOURCE-TRANSACTION-LOST the connection was lost in the transaction of this thread before; the exception
+    ends the lost transaction (since %Qore 3.0)
 
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
     closed, before the connection can be used again, also after an error such as a locked database.  A commit()

@@ -96,6 +96,10 @@
     @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a commit. See
     @ref porting_3_0_sql "Databases and SQL".
 
+    @par A Transaction That Is Lost With Its Connection Must Be Rolled Back
+    If the connection is lost in a transaction, later calls of the thread raise \c DATASOURCE-TRANSACTION-LOST until it
+    calls \c rollback(); then repeat the whole transaction. See @ref porting_3_0_sql "Databases and SQL".
+
     @par CSV Data Follows RFC 4180
     @ref csvutilintro "CsvUtil" doubles quotes to escape them and reads a backslash as an ordinary character. Set the
     \c quote_escape option to a backslash for files in the earlier format. See
