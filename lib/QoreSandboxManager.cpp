@@ -14389,6 +14389,11 @@ struct QorePinnedPath {
         return name ? name : pin.leaf.c_str();
     }
 
+    //! true if the name is the entry of a path that was pinned for operations with the entry itself
+    DLLLOCAL bool isEntryOnly(const char* name) const {
+        return entry_only && (!name || pin.leaf == name);
+    }
+
     //! raises a denial, or sets errno without an exception sink; returns -1
     DLLLOCAL int deny(const char* name, int err, const char* why, ExceptionSink* xsink) const {
         if (xsink) {
@@ -14767,7 +14772,7 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
         errno = EINVAL;
         return -1;
     }
-    if (!name && pin->entry_only) {
+    if (pin->isEntryOnly(name)) {
         return pin->deny(name, EACCES, "the path was pinned for an operation with the entry itself, which does not "
             "open it", xsink);
     }
@@ -14898,6 +14903,11 @@ int qore_pinned_path_access(const QorePinnedPath* pin, const char* name, int amo
     if (amode & ~(R_OK | W_OK)) {
         errno = EINVAL;
         return -1;
+    }
+    // on some systems, the file is opened for this
+    if (amode && pin->isEntryOnly(name)) {
+        return pin->deny(name, EACCES, "the path was pinned for an operation with the entry itself, which does not "
+            "use its content", xsink);
     }
     int need = ((amode & R_OK) ? QSEC_READ : 0) | ((amode & W_OK) ? QSEC_WRITE : 0);
     if (pin->check(name, need, need ? need : QSEC_READ, xsink)) {

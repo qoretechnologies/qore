@@ -171,7 +171,8 @@ layout changes.  The flags `QORE_PIN_TREE` and `QORE_PIN_ENTRY` are added later 
 `#ifdef QORE_PIN_TREE` for both; a module built with them gets `EINVAL` from a library that does not know them, which
 refuses the operation.
 `QoreSandboxManager::checkFilesystemTreeAccess()`, added with them, is a new nonvirtual exported member function; the
-layout of the class is unchanged.
+layout of the class is unchanged.  A module that calls it does not load with a library that does not have it, or ends
+with a symbol lookup error at the first call when symbols are bound lazily.
 
 `QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
 also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the

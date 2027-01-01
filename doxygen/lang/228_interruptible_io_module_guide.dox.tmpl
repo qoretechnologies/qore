@@ -364,7 +364,9 @@ while (true) {
     - With \c QORE_PIN_TREE, the policy must not deny anything below the path either: a module that renames a directory
       or makes a link passes it, as the files below get another path.  With \c QORE_PIN_ENTRY, only the entry itself
       is checked, and not where a link at the path leads: a module that makes, replaces or removes a link passes it; the
-      entry cannot be opened through such a pin.  A path whose directory does not exist yet cannot be pinned;
+      entry cannot be opened through such a pin.  Neither flag checks the target of a new link: check it with
+      <tt>QoreSandboxManager::checkFilesystemAccess()</tt>, for a hard link with the access to the content that the new
+      name gives.  A path whose directory does not exist yet cannot be pinned;
       <tt>QoreSandboxManager::checkFilesystemTreeAccess()</tt> asks the question of \c QORE_PIN_TREE by name.  Older
       versions of the library have none of these; test with <tt>\#ifdef QORE_PIN_TREE</tt>.
     - A path that reaches a descriptor whose file has no path (a pipe or a socket, as \c /dev/stdout does when the

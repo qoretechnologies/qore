@@ -623,6 +623,9 @@ hash<auto> sub pool_check(string path) {
             assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
                 (sandbox, h.id, "open", {"flags": (flag,)}), flag);
             assertEq({"rc": -1, "errno": EACCES}, op(sandbox, h.id, "open", {"flags": (flag,), "sink": False}), flag);
+            # also not by its name
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                (sandbox, h.id, "open", {"name": "link", "flags": (flag,)}), flag + " by name");
         }
         # the link is replaced by a file, which the directory pinned gets under another name first
         assertEq(0, op(sandbox, h.id, "open", {"name": "tmp", "flags": ("O_WRONLY", "O_CREAT", "O_EXCL"),
@@ -632,8 +635,15 @@ hash<auto> sub pool_check(string path) {
         assertEq("REGULAR", hlstat(link).type);
         assertEq("new", ReadOnlyFile::readTextFile(link));
         assertEq("secret", ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
-        assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
-            (sandbox, h.id, "open", {"flags": ("O_RDONLY",)}), "a regular file");
+        foreach hash<auto> name in ({}, {"name": "link"}) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                (sandbox, h.id, "open", name + {"flags": ("O_RDONLY",)}), "a regular file");
+            foreach string amode in ("R_OK", "W_OK") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                    (sandbox, h.id, "access", name + {"amode": (amode,)}), amode);
+            }
+            assertEq(0, op(sandbox, h.id, "access", name).rc, "the entry exists");
+        }
         # the link is removed
         unlink(link);
         symlink(secret, link);
@@ -654,6 +664,24 @@ hash<auto> sub pool_check(string path) {
             assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, other, mode, False, flags));
         }
         assertEq("SYMBOLIC-LINK", hlstat(other).type);
+        # the policy's own refusal comes first where the stored name of a file with several links is not clear (macOS)
+        if (get_default_encoding() == "UTF-8") {
+            string several = outside + DirSep + "ä";
+            File f();
+            f.open2(several, O_CREAT | O_WRONLY);
+            f.close();
+            on_exit unlink(several);
+            string second = outside + DirSep + "second";
+            assertEq(0, system(sprintf("ln '%s' '%s'", several, second)));
+            on_exit unlink(second);
+            try {
+                pin(sandbox, outside + DirSep + "Ä", mode, False, PinEntry);
+                fail("a file in another directory was pinned");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+                assertNRegex("stored", ex.desc);
+            }
+        }
         # names that are no entry
         foreach string name in ("/", ".", "..") {
             assertEq({"errno": EISDIR}, pin(sandbox, allowed + DirSep + name, mode, False, PinEntry), name);

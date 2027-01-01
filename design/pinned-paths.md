@@ -32,9 +32,10 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   check by name leaves the flag out, as it follows a link at the path, which has nothing below it itself.
 - `QORE_PIN_ENTRY` leaves out the first check by name, so that a link to a place that is not allowed can be replaced
   or removed: the decision is the check of the canonical path of the entry in the directory pinned, which fails closed
-  like the other one.  `qore_pinned_path_open()` refuses the entry of such a pin, so that it is used only to make,
-  replace, rename or remove an entry.  It cannot be combined with `QORE_PIN_RESOLVE_LEAF_LINK` (`EINVAL`).  On
-  Windows, where the check by name is the only one, it is made with the flag, too.
+  like the other one.  `qore_pinned_path_open()`, and `qore_pinned_path_access()` for more than `F_OK`, refuse the
+  entry of such a pin, also by its name, so that it is used only to make, replace, rename or remove an entry.  It
+  cannot be combined with `QORE_PIN_RESOLVE_LEAF_LINK` (`EINVAL`).  On Windows, where the check by name is the only
+  one, it is made with the flag, too.
 - The access pinned must not be 0 (`EINVAL`).
 - A path that reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket, as
   `/dev/stdout` can; a descriptor alias such as macOS `/dev/fd/N`) cannot be pinned.  Without a policy,

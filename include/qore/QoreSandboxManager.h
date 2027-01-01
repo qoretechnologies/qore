@@ -3012,8 +3012,10 @@ struct stat;
     which makes everything below its target available below the link.  Rules are compared with paths, so without the
     flag only the path itself is checked.  The symbolic links and the files below the path are not looked at.
 
-    The flag applies to the path that is pinned: to the end of the links with @ref QORE_PIN_RESOLVE_LEAF_LINK,
-    otherwise to the entry itself.  For a link at the path, these are the rules for paths below the name of the link.
+    The flag applies to the path that is pinned: to the end of the links and to the path of the link itself with
+    @ref QORE_PIN_RESOLVE_LEAF_LINK, otherwise to the entry itself.  For a link at the path, these are the rules for
+    paths below the name of the link.  On Windows, where a path is not pinned, the question is asked for the path by
+    its name, so a link at the path is followed and the rules for paths below its name are not looked at.
 
     The flag is defined together with @ref QORE_PIN_ENTRY and QoreSandboxManager::checkFilesystemTreeAccess(); a module
     can test with <tt>\#ifdef QORE_PIN_TREE</tt> if they are available.
@@ -3027,10 +3029,16 @@ struct stat;
     a place that the policy does not allow cannot be replaced or removed through the pinned path.  With it, only the
     canonical path of the entry in the directory pinned is checked, with the access given, as needed by a module that
     creates, replaces, renames or removes a link.  No operation with the pinned path follows the link, with or without
-    the flag.
+    the flag, except for a path used by its name (see qore_pin_path()).
 
-    A path pinned with the flag is only for operations with the entry: qore_pinned_path_open() refuses the entry
-    (\c FILESYSTEM-ACCESS-DENIED), whatever it is; other files of the directory can be opened as usual.
+    A path pinned with the flag is only for operations with the entry: qore_pinned_path_open(), and
+    qore_pinned_path_access() for more than \c F_OK, refuse the entry (\c FILESYSTEM-ACCESS-DENIED), whatever it is,
+    also if it is given by its name; other files of the directory can be opened as usual.  On a volume that ignores
+    the case of names, another spelling of its name counts as another file, which is checked with the policy.
+
+    Where a new link leads is not checked: the module checks the target with
+    QoreSandboxManager::checkFilesystemAccess(), for a hard link with the access to the content that the new name
+    gives.
 
     The access given is asked for the entry itself, also if it is a directory; if the operation gives what is below the
     directory another path, @ref QORE_PIN_TREE is needed as well, which asks in addition if the policy denies anything
@@ -3054,7 +3062,8 @@ struct stat;
 
     The path is checked with the policy of the code that calls the function (as
     <tt>QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy)</tt> gives it, so that a policy barrier is
-    honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
+    honored and governed code with no policy is denied), first by its name (except with @ref QORE_PIN_ENTRY on
+    systems where paths are pinned) and then by the canonical path pinned.
     The path is pinned also when no policy governs the code, so that the operations behave the same way with and
     without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
     as \c /proc/self/fd/1 does when the output of the process is a pipe), which a directory cannot hold: with no
@@ -3175,7 +3184,7 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
     \c O_NONBLOCK instead, where \c W_OK fails with \c ENXIO for such a FIFO.
 
     @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
-    \c QSEC_WRITE), as for access(2)
+    \c QSEC_WRITE), as for access(2); only \c F_OK for the entry of a path pinned with @ref QORE_PIN_ENTRY
 
     @return 0 for access, -1 otherwise (an exception is raised, or \c errno is set; see qore_pinned_path_open())
 
