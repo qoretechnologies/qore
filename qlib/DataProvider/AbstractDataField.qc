@@ -900,6 +900,18 @@ public class AbstractDataField inherits Qore::Serializable {
 
     #! Validates and converts a value using the field's type and allowed-value constraints
     private auto acceptsValueTyped(auto value) {
+        if (allowed_values || element_allowed_values) {
+            return acceptsRestrictedValue(value);
+        }
+        try {
+            return getType().acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, sprintf("%s (while setting field %y)", ex.desc, getName()), ex.arg;
+        }
+    }
+
+    #! Validates and converts a value of a field that has allowed values or allowed values for elements
+    private auto acceptsRestrictedValue(auto value) {
         try {
             auto orig = value;
             # first do any value / type filtering / conversions
@@ -909,8 +921,11 @@ public class AbstractDataField inherits Qore::Serializable {
             # no value, or null, which the type of an optional field accepts, is not one of its choices
             if (allowed_values && !allowed_values_creatable && exists value
                     && !(vtc == NT_NULL && (ftype.isOrNothingType() || ftype.getAcceptTypeHash()."null"))) {
-                *string num_fmt = DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value);
-                auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value, num_fmt);
+                # only a number can differ from the value that was given
+                auto check_value = value instanceof int || value instanceof number
+                    ? DataProviderAllowedValueKeys::getCheckValue(orig, value,
+                        DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value))
+                    : value;
                 if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
                     throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed values: %s",
                         getName(),

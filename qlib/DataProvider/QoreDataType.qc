@@ -348,8 +348,9 @@ public class QoreDataType inherits AbstractDataProviderType {
         \c INVALID-FUNCTION-ACCESS in a %Program with @ref Qore::PO_NO_REFLECTION
     */
     auto acceptsValue(auto value) {
-        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
-        if (blacklist_type_hash && blacklist_type_hash{tc}) {
+        # the methods of an object are not called to find out what it is
+        if (blacklist_type_hash
+                && blacklist_type_hash{Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()}) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", getName(),
                 Qore::type(value));
         }
@@ -358,7 +359,7 @@ public class QoreDataType inherits AbstractDataProviderType {
             return default_value;
         }
         # the language's conversion turns text that is no number or date into a zero value
-        if (soft_type && tc == NT_STRING && value.val()) {
+        if (soft_type && value instanceof string && value.val()) {
             switch ((own_class ? Priv::get_callable_type(type, "getBaseTypeCode") : type).getBaseTypeCode()) {
                 case NT_INT:
                 case NT_FLOAT:
@@ -378,7 +379,26 @@ public class QoreDataType inherits AbstractDataProviderType {
                     break;
             }
         }
-        return acceptsValueCheck(value, value);
+        if (constraints || allowed_values || element_allowed_values) {
+            return acceptsValueCheck(value, value);
+        }
+        # a value of a type without restrictions is only converted: this is done for each element of a list
+        try {
+            # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
+            # restrictions are read here and not in a function, as every conversion comes here
+            value = get_parse_options() & PO_NO_REFLECTION
+                ? Priv::assign_type_value(type, value, own_class)
+                : type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            # the only thing checked here is the value given by the caller, so this is a refused value and not a type
+            # error in the code; see AbstractDataProviderType::getValueErrorCode()
+            if (ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+            rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
+        }
+        checkConstraints(value);
+        return value;
     }
 
     #! Performs type conversion and constraint/allowed-value checks preserving the original pre-conversion input
@@ -407,7 +427,9 @@ public class QoreDataType inherits AbstractDataProviderType {
             rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
         }
         int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
-        auto check_value = ((allowed_values && !allowed_values_creatable) || constraints)
+        # only a number can differ from the value that was given
+        auto check_value = (value instanceof int || value instanceof number)
+                && ((allowed_values && !allowed_values_creatable) || constraints)
             ? DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format)
             : value;
         # no value, or null, which an optional type accepts, is not one of its choices

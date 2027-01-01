@@ -28,6 +28,7 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
         addTestCase("soft conversions from strings are checked", \softAcceptanceTest());
         addTestCase("scalar types with a default value", \defaultValueTest());
         addTestCase("a type that always accepts nothing has no mandatory equivalent", \mandatoryAutoTest());
+        addTestCase("a value without restrictions is only converted", \plainValueTest());
         set_return_value(main());
     }
 
@@ -470,6 +471,45 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
         }
     }
 
+    #! Only a type or a field with restrictions compares the value with the one given: a list asks for each element
+    plainValueTest() {
+        CountingType plain(AutoType);
+        object own = new OwnTypeCode();
+        foreach auto value in ((1, "a", 1.5, 1.5n, 2026-10-25, (1, 2), {"a": 1}, own, NULL)) {
+            assertEq(value, plain.acceptsValue(value));
+        }
+        assertNothing(plain.acceptsValue(NOTHING));
+        assertEq(0, plain.checks);
+        assertEq((1, 2, 3), new SoftListDataType(plain).acceptsValue((1, 2, 3)));
+        assertEq((1, 2, 3), new ListDataType(plain).acceptsValue((1, 2, 3)));
+        assertEq(0, plain.checks);
+        assertEq(0, own.calls);
+
+        CountingIntType plain_int();
+        assertEq(12, plain_int.acceptsValue("12"));
+        assertThrows("TYPE-VALUE-ERROR", \plain_int.acceptsValue(), "12a");
+        assertEq(0, plain_int.checks);
+
+        CountingType limited(IntType, NOTHING, NOTHING, NOTHING, NOTHING, <DataTypeConstraintInfo>{"minimum": 2});
+        assertEq(2, limited.acceptsValue(2));
+        assertEq(1, limited.checks);
+        assertThrows("TYPE-VALUE-ERROR", "at least 2", \limited.acceptsValue(), 1);
+
+        CountingField field("state", "the state", StringType);
+        assertEq("open", field.acceptsValue("open"));
+        assertThrows("TYPE-VALUE-ERROR", "while setting field .?state", \field.acceptsValue(), {"a": 1});
+        assertEq(0, field.checks);
+        field.setAllowedValues(("open", "closed"));
+        assertEq("open", field.acceptsValue("open"));
+        assertEq(1, field.checks);
+        assertThrows("FIELD-VALUE-ERROR", "while setting field .?state", \field.acceptsValue(), "lost");
+        CountingField list_field("states", "the states", AutoListType);
+        list_field.setElementAllowedValues(("open", "closed"));
+        assertEq(("open",), list_field.acceptsValue(("open",)));
+        assertEq(1, list_field.checks);
+        assertThrows("FIELD-VALUE-ERROR", \list_field.acceptsValue(), (("lost",),));
+    }
+
     #! An auto type accepts nothing, so its "mandatory" equivalent is itself, described as it is restored
     mandatoryAutoTest() {
         QoreDataType any(AutoType);
@@ -483,5 +523,63 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
         # a type with a mandatory form still has one
         AbstractDataProviderType optional_int = AbstractDataProviderType::get(IntOrNothingType);
         assertTrue(optional_int.getMandatoryType().isMandatory());
+    }
+}
+
+#! Has a method with the name of the one that every value has
+class OwnTypeCode {
+    public {
+        int calls = 0;
+    }
+
+    int typeCode() {
+        ++calls;
+        return NT_INT;
+    }
+}
+
+#! Counts the values that are compared with the restrictions of the type
+class CountingType inherits QoreDataType {
+    public {
+        int checks = 0;
+    }
+
+    constructor(Type type, *hash<auto> options, *hash<auto> tags, auto default_value, *hash<NameDescInfo> attr,
+            *hash<DataTypeConstraintInfo> limits) : QoreDataType(type, options, tags, default_value, attr) {
+        if (limits) {
+            setTypeConstraints(limits);
+        }
+    }
+
+    private auto acceptsValueCheck(auto value, auto orig, *string number_format) {
+        ++checks;
+        return QoreDataType::acceptsValueCheck(value, orig, number_format);
+    }
+}
+
+#! Counts the values that are compared with the restrictions of an integer type
+class CountingIntType inherits QoreSoftIntDataType {
+    public {
+        int checks = 0;
+    }
+
+    private auto acceptsValueCheck(auto value, auto orig, *string number_format) {
+        ++checks;
+        return QoreSoftIntDataType::acceptsValueCheck(value, orig, number_format);
+    }
+}
+
+#! Counts the values that are compared with the allowed values of the field
+class CountingField inherits QoreDataField {
+    public {
+        int checks = 0;
+    }
+
+    constructor(string name, string desc, Type type) : QoreDataField(name, desc, type) {
+    }
+
+    private auto acceptsRestrictedValue(auto value) {
+        ++checks;
+        return QoreDataField::acceptsRestrictedValue(value);
     }
 }
