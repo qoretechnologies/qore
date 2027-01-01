@@ -969,12 +969,16 @@ class FailedAppStartTest inherits QUnit::Test {
         nameModule(app, mod);
         assertEq(app, removeFailed(app, Own).name, "premise: the app waits for its next start");
 
-        # code that a sandbox governs loads the module from the module path: nothing is deferred
         {
-            Program p(PO_NEW_STYLE);
-            p.parse("%append-module-path " + dir.path + "\n", "failed-app-start-path");
+            # the process has no catalog worker, as when the module was loaded first by code that may not create its
+            # capability: nothing is deferred
+            StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+            auto start = starter.getValue();
+            assertTrue(exists start, "premise: registrations are deferred otherwise");
+            starter.setValue();
+            on_exit starter.setValue(start);
+            assertNothing(loadModule(mod), "premise: the module is loaded");
         }
-        assertNothing(sandboxed(sub () { load_module(mod); }));
         assertEq((app,), (map $1.name, DataProviderActionCatalog::getAllAppsNoInit(), $1.name == app),
             "premise: the registration ran at once");
         checkOwnClaim(app, mod);
