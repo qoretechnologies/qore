@@ -3,6 +3,7 @@
 # Copyright 2027 Qore Technologies, s.r.o.
 
 %modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
@@ -39,7 +40,6 @@ class HubReplies inherits AbstractHttpRequestHandler {
 class HuggingFaceAppResponsesTest inherits QUnit::Test {
     private {
         const Id = "studio/sample";
-        # ISO timestamps are tracked separately until the provider converts them.
         const Common = {
             "_id": "0123456789abcdef01234567", "id": Id, "author": "studio",
             "sha": "0123456789abcdef0123456789abcdef01234567", "private": False, "disabled": False,
@@ -60,12 +60,19 @@ class HuggingFaceAppResponsesTest inherits QUnit::Test {
             hash<auto> minimal = {"id": Id};
             addTestCase(kind + "/list", \check(), (kind + "/list", {"limit": 1}, ((details,), (minimal,), ())));
             addTestCase(kind + "/get", \check(), (kind + "/get", {"repo_id": Id}, (details, minimal)));
-            # Error paths only. Create returns fields not yet accepted by the response type.
-            # The Hub client does not specify a response body for delete.
+            foreach string field in (("lastModified", "createdAt")) {
+                hash<auto> dated = details + {field: "2025-02-02T00:00:00.000Z"};
+                addTestCase(kind + "/list " + field, \check(), (kind + "/list", {"limit": 1}, ((dated,),)));
+                addTestCase(kind + "/get " + field, \check(), (kind + "/get", {"repo_id": Id}, (dated,)));
+            }
             hash<auto> input = {"name": "sample"};
             if (kind == "spaces") {
                 input.space_sdk = "static";
             }
+            hash<auto> created = {"url": "https://hub.invalid/studio/sample", "name": "sample", "id": Common._id};
+            addTestCase(kind + "/create required fields", \check(), (kind + "/create", input, (created,)));
+            addTestCase(kind + "/create all fields", \check(), (kind + "/create", input,
+                (created + {"filesCopyPending": False},)));
             addTestCase(kind + "/create", \check(), (kind + "/create", input, ()));
             addTestCase(kind + "/delete", \check(), (kind + "/delete", {"repo_id": Id}, ()));
         }
@@ -75,8 +82,13 @@ class HuggingFaceAppResponsesTest inherits QUnit::Test {
             "choices": ({"index": 0, "message": {"role": "assistant", "content": "Hello"},
                 "finish_reason": "stop"},),
         };
+        hash<auto> detailed = chat + {"choices": (chat.choices[0] + {"logprobs": {"content": (
+            {"token": "Hello", "logprob": -0.5, "top_logprobs": ()},)}},)};
+        hash<auto> no_probs = chat + {"choices": (chat.choices[0] + {"logprobs": NOTHING},)};
+        addTestCase(Chat + " with logprobs", \check(), (Chat, {"model": Id, "logprobs": True,
+            "top_logprobs": 0, "messages": ({"role": "user", "content": "Hi"},)}, (detailed,)));
         addTestCase(Chat, \check(), (Chat, {"model": Id, "messages": ({"role": "user", "content": "Hi"},)},
-            (chat, chat - "object")));
+            (chat, no_probs, chat - "object")));
         set_return_value(main());
     }
 
@@ -106,7 +118,15 @@ class HuggingFaceAppResponsesTest inherits QUnit::Test {
             handler.answer = reply;
             auto actual = action.doRequest(input);
             assertEq(name == Chat ? reply + {"output_text": "Hello"} : reply, actual);
-            assertEq(actual, response.acceptsValue(actual));
+            auto expected = actual;
+            foreach string field in (("lastModified", "createdAt")) {
+                if (name =~ /list$/ && exists reply[0]{field}) {
+                    expected[0]{field} = 2025-02-02T00:00:00Z;
+                } else if (name =~ /get$/ && exists reply{field}) {
+                    expected{field} = 2025-02-02T00:00:00Z;
+                }
+            }
+            assertEq(expected, response.acceptsValue(actual));
         }
         assertEq(replies.size(), handler.calls);
         handler.status = name =~ /create$/ ? 409 : 404;
