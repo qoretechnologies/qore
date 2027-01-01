@@ -121,7 +121,8 @@
 
     @par Redeclaring a Constant of a Required Module
     A module, or code outside a module, can declare a public constant of a module that it requires again with the same
-    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    value, which Qore 2.2.1 refused for every constant. A different value causes a parse error that names the
+    module that supplied the constant and, if another module redeclared it, that module too (see
     @ref user_module_inherited_exports "inherited constants and functions"; <a
     href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
 
