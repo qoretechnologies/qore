@@ -56,13 +56,13 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time of item creation",
                 "desc": "Date and time of item creation",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the item was last modified",
                 "desc": "Date and time the item was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "eTag": {
                 "display_name": "ETag",

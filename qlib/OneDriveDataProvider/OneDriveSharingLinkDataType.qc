@@ -56,7 +56,7 @@ public class OneDriveSharingLinkDataType inherits HashDataType {
                 "display_name": "Expiration date",
                 "short_desc": "When the link expires",
                 "desc": "Date and time when the sharing link expires",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "hasPassword": {
                 "display_name": "Has password",

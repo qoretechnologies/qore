@@ -32,7 +32,7 @@
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.79
 %requires OneDriveRestClient >= 1.3
-%requires(reexport) OneDriveDataProvider >= 1.8
+%requires(reexport) OneDriveDataProvider >= 1.9
 %requires RestClientIo >= 1.45
 %requires FileLocationHandler
 
