@@ -272,6 +272,14 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
             throw "GITLAB-PROJECT-URL-ERROR", sprintf("URL %y names the GitLab instance but no project "
                 "within it; a project URL looks like \"https://gitlab.com/group/project\"", mask_diagnostic_url(url));
         }
+        if (!path.isEncodingValid()) {
+            throw "GITLAB-PROJECT-URL-ERROR", sprintf("project URL path is not valid in its encoding (%s)",
+                path.encoding());
+        }
+        if (path == "." || path == ".." || path.find(chr(0)) >= 0) {
+            throw "GITLAB-PROJECT-URL-ERROR", sprintf("URL %y does not name a valid GitLab project path",
+                mask_diagnostic_url(url));
+        }
         return path;
     }
 
