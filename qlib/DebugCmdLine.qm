@@ -49,6 +49,37 @@ module DebugCmdLine {
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
+    @par Example:
+    @code{.py}
+%requires DebugCmdLine
+
+class LocalDebugCmdLine inherits DebugCmdLine::DebugCommandLine {
+    public {
+        list<string> output = ();
+    }
+
+    public printfImpl(string fmt, ...) {
+        push output, vsprintf(fmt, argv);
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        return {"type": "response", "result": {}};
+    }
+}
+
+LocalDebugCmdLine cli(NOTHING, False);
+printf("location: %s\n", cli.formatLocation("sample.qr", 12, 4));
+printf("breakpoint: %s", cli.formatBreakpoint({
+    "id": 1,
+    "programId": 2,
+    "enabled": "true",
+    "policy": "none",
+    "threads": (),
+}));
+# location: sample.qr:12:5
+# breakpoint:  id: 1     pgmId: 2    enabled: true  policy: none   threads: []
+    @endcode
+
     @subsection dcl_v0_2_4 v0.2.4
     - cleared \c autoResumed state when starting the background resume thread fails
 

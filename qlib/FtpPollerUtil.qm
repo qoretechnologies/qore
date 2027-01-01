@@ -55,6 +55,22 @@ module FtpPollerUtil {
 
     The FtpPollerUtil module defines types for the \c FtpPoller module.
 
+    @par Example:
+    @code{.py}
+%requires FtpPollerUtil
+
+string bin_type = FtpPoller::FtpPollerBinaryFileEventInfoDataType
+    .getField("data").getType().getName();
+string text_type = FtpPoller::FtpPollerTextFileEventInfoDataType
+    .getField("data").getType().getName();
+printf("binary data type: %s\n", bin_type);
+printf("text data type: %s\n", text_type);
+printf("status: %s\n", FtpPoller::RS_MOVED);
+# binary data type: binary
+# text data type: string
+# status: MOVED
+    @endcode
+
     @section ftppollerutilrelnotes FtpPollerUtil Module Release Notes
 
     @section ftppollerutilv1_1 Version 1.1
