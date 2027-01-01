@@ -156,7 +156,10 @@ enum Bad {
       (ex: <tt>cast&lt;list&lt;hash&lt;H&gt;&gt;&gt;(l)</tt>), or by a type argument of a builtin class or function (ex:
       <tt>new Queue&lt;list&lt;hash&lt;H&gt;&gt;&gt;()</tt>).  The type decides: the value is refused also if it has all
       members, or if it is a list or hash without elements (ex: <tt>new list&lt;hash&lt;H&gt;&gt;()</tt>).  To use such
-      a hashdecl in an enum, give its members values instead of expressions, or give the enum member the value itself
+      a hashdecl in an enum, give its members values instead of expressions, or give the enum member the value itself.
+      If only the value shows the hashdecl (ex: a call of a method of an object with the type \c Queue that is a
+      <tt>Queue&lt;list&lt;hash&lt;H&gt;&gt;&gt;</tt>), the expression is refused when it would run, with the exception
+      \c ENUM-MEMBER-USER-CODE
     - the creation of a hash of a @ref hashdecl_generic "generic hashdecl" with type arguments while the generic
       hashdecl is still being initialized (ex: in an enum whose member is used by the initialization expression of a
       member of the generic hashdecl)

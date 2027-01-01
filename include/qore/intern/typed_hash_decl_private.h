@@ -1985,6 +1985,21 @@ protected:
     DLLLOCAL int checkInitCall(ExceptionSink* xsink, bool in_call) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+
+    //! Raises an exception and returns true if the initializer of a member is code that an enum member value would run
+    /** The value of an enum member is evaluated before the parse is committed and cannot use user code (qore#9207).
+        The uses that the types show are refused when the value is resolved (see parseRecordUserCode()); this check is
+        made directly before an initializer runs, for those that only the values show, such as a call through an object
+        of a builtin generic class whose type arguments the type of the expression does not have
+
+        @param mi the member, whose initializer is about to be evaluated
+        @param xsink receives the exception
+    */
+    DLLLOCAL bool enumMemberValueRefusesInit(const HashDeclMemberInfo& mi, ExceptionSink* xsink) const {
+        return !sys && mi.initIsCode() && qore_enum_member_eval_refuses_user_code(xsink,
+            "the initialization expression of a hashdecl member");
+    }
+
     //! implements initMembersInPlace()
     /** \a InStore: a store of the thread holds the lock of the changes through weak references or has a probe for the
         conversion of its value, which matters for the initializers that are code (qore#9670)

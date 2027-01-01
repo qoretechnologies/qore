@@ -127,6 +127,9 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
             "hashdecl-code-init-list-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
                 "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
                 "which cannot use user code",
+            "hashdecl-code-init-softlist-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
             "hashdecl-code-init-hash-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
                 "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
                 "which cannot use user code",
@@ -200,6 +203,12 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
                 "gives access to user code; enum member values must be constant expressions, which "
                 "cannot use user code (while initializing enum member 'E::A')",
             "thread-data-system-object": "1",
+            "thread-data-hashdecl-code-init": "ENUM-MEMBER-USER-CODE: the initialization expression of a hashdecl "
+                "member would run user code; enum member values must be constant expressions, which cannot use user "
+                "code (while initializing hashdecl 'WorkerCodeInit') (while folding values into type "
+                "'list<hash<WorkerCodeInit>>') (while initializing enum member 'E::A')",
+            "thread-data-hashdecl-code-init-runs": "0",
+            "thread-data-hashdecl-value-init": "5",
             "thread-data-nested-call-reference": "ENUM-MEMBER-USER-CODE: get_thread_data() returns a call reference or a closure, which "
                 "gives access to user code; enum member values must be constant expressions, which "
                 "cannot use user code (while initializing enum member 'E::A')",
