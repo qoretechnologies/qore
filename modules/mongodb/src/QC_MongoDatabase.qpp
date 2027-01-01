@@ -109,6 +109,7 @@ list<string> MongoDatabase::listCollectionNames() {
 MongoCollection coll = db.getCollection("users");
     @endcode
 
+    @throw MONGODB-DATABASE-ERROR the collection name contains a NUL character or the driver returned no collection
     @throw INVALID-ENCODING the name is not valid text in its encoding (it is converted to UTF-8 for the driver)
 */
 MongoCollection MongoDatabase::getCollection(string name) {
