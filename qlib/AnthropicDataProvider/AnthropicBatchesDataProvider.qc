@@ -141,7 +141,7 @@ public class AnthropicBatchGetDataProvider inherits AnthropicDataProviderCommon 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "messages/batches/" + req.batch_id).body;
+        return doRestCommand("GET", "messages/batches/" + resourceId(req.batch_id)).body;
     }
 }
 
@@ -205,7 +205,7 @@ public class AnthropicBatchCancelDataProvider inherits AnthropicDataProviderComm
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "messages/batches/" + req.batch_id + "/cancel").body;
+        return doRestCommand("POST", "messages/batches/" + resourceId(req.batch_id) + "/cancel").body;
     }
 }
 
