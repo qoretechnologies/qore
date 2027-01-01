@@ -77,8 +77,6 @@ module QUnit {
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-%modern
-
 %requires QUnit
 
 # Example module dependency:
@@ -112,8 +110,6 @@ public class QUnitTest inherits QUnit::Test {
     @code{.py}
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-
-%modern
 
 %requires QUnit
 
@@ -2303,7 +2299,7 @@ assertEq(5, function_that_should_return_five());
     #! Tests a value for inequality to an expected value with hard comparisons (types and values must be identical)
     /** @par Example:
         @code{.py}
-assertNeq(5, function_that_should_return_five());
+assertNeq(5, function_that_should_not_return_five());
         @endcode
 
         @param expected the value that should not be equal to the test value with a hard comparison
