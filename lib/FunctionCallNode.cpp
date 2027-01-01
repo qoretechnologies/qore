@@ -46,6 +46,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/typed_hash_decl_private.h"
 
 #include <string>
 #include <vector>
@@ -1144,6 +1145,15 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
         // function is not initialized for it, as it would be while the members of the enum are initialized
         if (parse_context.enum_ctx) {
             return -1;
+        }
+    }
+
+    // the arguments of a call of builtin code are converted to the types of its parameters, which can be made of the
+    // type arguments of the receiver or of the call (qore#9207); inferred type arguments are the types of the arguments
+    if (parse_context.user_code && parse_context.user_code->empty()) {
+        typed_hash_decl_private::parseRecordReceiverUserCode(receiver_type_info, parse_context);
+        for (const QoreTypeInfo* type_arg : explicit_type_args) {
+            typed_hash_decl_private::parseRecordUserCode(type_arg, parse_context);
         }
     }
 

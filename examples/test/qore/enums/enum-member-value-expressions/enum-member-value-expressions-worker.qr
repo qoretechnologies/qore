@@ -247,6 +247,13 @@ parse_check("hashdecl-code-init-new-list", "int sub f() { return 7; } hashdecl H
 parse_check("hashdecl-code-init-new-hash", "int sub f() { return 7; } hashdecl H { int x = f(); } "
     "enum E { A = (new hash<string, hash<H>>(get_thread_data(\"x\"))).a.x } "
     "int sub get() { return E::A; }");
+# ... also in the arguments of a call of a builtin class, which are converted to a type argument of the class
+parse_check("hashdecl-code-init-class", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new ListIterator<list<hash<H>>>(get_thread_data(\"x\"))).max() } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-class-method", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<Queue<list<hash<H>>>>(get_thread_data(\"x\")).size() } "
+    "int sub get() { return E::A; }");
 # a constant whose initialization expression uses user code that has not run yet, also through another constant
 parse_check("constant-user-function", "int sub f() { return 7; } const I = f(); enum E { A = I } "
     "int sub get() { return E::A; }");

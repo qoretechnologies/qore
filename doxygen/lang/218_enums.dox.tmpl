@@ -153,7 +153,10 @@ enum Bad {
       initialization expression that is not a value (ex: <tt>hash&lt;H&gt;{}</tt>, <tt>new hash&lt;H&gt;()</tt> or
       <tt>cast&lt;hash&lt;H&gt;&gt;(h)</tt>), as the expression runs when the hash is made; also if the hashdecl is named
       only by the type of a member, or by the element type of a list or hash that is created or is the type of a cast
-      (ex: <tt>cast&lt;list&lt;hash&lt;H&gt;&gt;&gt;(l)</tt>), whether or not the value has all members
+      (ex: <tt>cast&lt;list&lt;hash&lt;H&gt;&gt;&gt;(l)</tt>), whether or not the value has all members, and if it is
+      named so by a type argument of a builtin class or function (ex:
+      <tt>new Queue&lt;list&lt;hash&lt;H&gt;&gt;&gt;()</tt>); to use such a hashdecl in an enum, give its members values
+      instead of expressions, or give the enum member the value itself
     - a @ref closure "closure", a @ref call_reference "call reference", also to a builtin function, and a call of a
       code value
     - a call by name of a user function, of a static method of a user class or of a method of a user class

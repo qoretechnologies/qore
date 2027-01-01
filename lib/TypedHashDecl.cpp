@@ -1654,6 +1654,18 @@ void typed_hash_decl_private::parseRecordUserCode(const QoreTypeInfo* type_info,
     }
 }
 
+void typed_hash_decl_private::parseRecordReceiverUserCode(const QoreTypeInfo* receiver,
+        QoreParseContext& parse_context) {
+    if (!receiver || !parse_context.user_code || !parse_context.user_code->empty()) {
+        return;
+    }
+    if (const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(receiver)) {
+        for (const QoreTypeInfo* arg : pcti->getTypeArgs()) {
+            parseRecordUserCode(arg, parse_context);
+        }
+    }
+}
+
 int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLocation* loc,
         QoreParseContext& parse_context, QoreParseListNode* args, bool& runtime_check) const {
     // A constructor can be the first use of the declaration, before the parent has been resolved.

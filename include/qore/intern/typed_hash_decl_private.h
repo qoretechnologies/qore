@@ -514,6 +514,14 @@ public:
     */
     DLLLOCAL static void parseRecordUserCode(const QoreTypeInfo* type_info, QoreParseContext& parse_context);
 
+    //! Records a call with the type of a generic class as its receiver, in an expression that may not use user code
+    /** The arguments of the call are converted to the types of the parameters, which can be made of the type arguments
+        of the receiver: each is checked as by parseRecordUserCode()
+
+        @param receiver the type of the receiver; can be nullptr or a type without type arguments
+    */
+    DLLLOCAL static void parseRecordReceiverUserCode(const QoreTypeInfo* receiver, QoreParseContext& parse_context);
+
     DLLLOCAL int parseCheckHashDeclInitialization(const QoreProgramLocation* loc, const QoreTypeInfo* expTypeInfo,
             QoreValue exp, const char* context_action, bool& runtime_check, bool strict_check = true) const;
 

@@ -579,6 +579,9 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
                 mpath += "::";
                 mpath += mname;
                 parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+            } else {
+                // the arguments can be converted to a hashdecl that the type arguments of the class name
+                typed_hash_decl_private::parseRecordReceiverUserCode(typeInfo, parse_context);
             }
         } else if (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(objectTypeInfo, typeInfo)) {
             parse_context.recordUserCode("calls method", mname, "()");
