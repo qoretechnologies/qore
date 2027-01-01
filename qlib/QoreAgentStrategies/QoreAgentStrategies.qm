@@ -68,7 +68,6 @@ module QoreAgentStrategies {
     @par Example: Planning strategy
     @code{.py}
 %requires QoreAgentStrategies
-%modern
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
     "model": "gpt-4o"});
