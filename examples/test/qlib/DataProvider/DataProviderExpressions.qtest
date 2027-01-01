@@ -1467,6 +1467,33 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         # hash - string (key removal) is preserved
         assertEq({"b": 2}, eval_expr("-", ({"a": 1, "b": 2}, "a")));
 
+        # date, binary, and list partners with text keep pre-existing Qore semantics in both orders
+        date d = 2026-10-10T00:00:00Z;
+        assertEq(d - "2026-10-01", eval_expr("-", (d, "2026-10-01")));
+        assertEq("2026-10-01" - d, eval_expr("-", ("2026-10-01", d)));
+        assertEq(d - "P1D", eval_expr("-", (d, "P1D")));
+        assertEq("P1D" - d, eval_expr("-", ("P1D", d)));
+        assertEq(P5D - "P1D", eval_expr("-", (P5D, "P1D")));
+        assertEq("2026-10-01" - P5D, eval_expr("-", ("2026-10-01", P5D)));
+        foreach auto partner in (<deadbeef>, (1, 2)) {
+            assertNothing(eval_expr("-", (partner, "abc")));
+            assertNothing(eval_expr("-", ("abc", partner)));
+            assertNothing(eval_expr("*", (partner, "abc")));
+            assertNothing(eval_expr("*", ("abc", partner)));
+            assertEq(0.0, eval_expr("/", (partner, "2.25")));
+            assertEq(0, eval_expr("mod", (partner, "2.25")));
+        }
+
+        # bool partners with text use the numeric-text rule in both orders
+        assertEq(2.25n, eval_expr("*", ("2.25", True)));
+        assertEq(2.25n, eval_expr("*", (True, "2.25")));
+        assertEq(1.25n, eval_expr("-", ("2.25", True)));
+        assertEq(-1.25n, eval_expr("-", (True, "2.25")));
+        assertEq(2, eval_expr("*", ("2", True)));
+        assertEq("integer", eval_expr("*", ("2", True)).type());
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr("*", ("abc", True)); });
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr("*", (True, "abc")); });
+
         # Invalid text ("1,5", "", "   ", "abc", secret value) raises DATA-PROVIDER-EXPRESSION-ERROR
         # naming operator and argument position, never the value; empty text mentions nullif(x, "")
         foreach string op in ("*", "/", "-", "mod") {

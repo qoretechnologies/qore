@@ -712,6 +712,15 @@ bool sub dp_decimal_pair(int a, int b) {
         || (b == NT_NUMBER && (a == NT_INT || a == NT_FLOAT));
 }
 
+#! Operand types that pair with text under the numeric-text arithmetic rule (-, *, /, %)
+const DpArithTextPartnerTypes = {
+    NT_INT: True,
+    NT_FLOAT: True,
+    NT_NUMBER: True,
+    NT_BOOLEAN: True,
+    NT_STRING: True,
+};
+
 #! Converts a string operand of an arithmetic operator (-, *, /, %) to its numeric value
 /** Leading and trailing whitespace is trimmed before calling dp_text_numbers(), leaving dp_text_numbers() unchanged
     so comparison semantics are preserved.
@@ -808,7 +817,7 @@ auto sub dp_sub(auto a, auto b) {
         return a - b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if (at == NT_STRING || bt == NT_STRING) {
+        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
             return dp_arith_text_op(a, b, "-", at, bt);
         }
         auto result = try_decimal_float_op(a, b, "-");
@@ -819,10 +828,8 @@ auto sub dp_sub(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if (at == NT_HASH) {
-        return a - b;
-    }
-    if (at == NT_STRING || bt == NT_STRING) {
+    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
+            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
         return dp_arith_text_op(a, b, "-", at, bt);
     }
     return a - b;
@@ -836,7 +843,7 @@ auto sub dp_mul(auto a, auto b) {
         return a * b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if (at == NT_STRING || bt == NT_STRING) {
+        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
             return dp_arith_text_op(a, b, "*", at, bt);
         }
         auto result = try_decimal_float_op(a, b, "*");
@@ -847,7 +854,8 @@ auto sub dp_mul(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if (at == NT_STRING || bt == NT_STRING) {
+    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
+            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
         return dp_arith_text_op(a, b, "*", at, bt);
     }
     return a * b;
@@ -861,7 +869,7 @@ auto sub dp_div(auto a, auto b) {
         return a / b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if (at == NT_STRING || bt == NT_STRING) {
+        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
             return dp_arith_text_op(a, b, "/", at, bt);
         }
         auto result = try_decimal_float_op(a, b, "/");
@@ -872,7 +880,8 @@ auto sub dp_div(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if (at == NT_STRING || bt == NT_STRING) {
+    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
+            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
         return dp_arith_text_op(a, b, "/", at, bt);
     }
     return a / b;
@@ -886,7 +895,7 @@ auto sub dp_mod(auto a, auto b) {
         return a % b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if (at == NT_STRING || bt == NT_STRING) {
+        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
             return dp_arith_text_op(a, b, "%", at, bt);
         }
         auto result = try_decimal_float_op(a, b, "%");
@@ -897,7 +906,8 @@ auto sub dp_mod(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if (at == NT_STRING || bt == NT_STRING) {
+    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
+            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
         return dp_arith_text_op(a, b, "%", at, bt);
     }
     return a % b;
