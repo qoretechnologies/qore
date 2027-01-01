@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreOnnxExport
+
+%exec-class OnnxGraphBuilderUnitsTest
+
+public class OnnxGraphBuilderUnitsTest inherits QUnit::Test {
+    constructor() : Test("OnnxGraphBuilderUnitsTest", "1.0") {
+        addTestCase("OnnxGraphBuilder::makeAttrFloat and makeAttrFloats", \testAttrFloats());
+        addTestCase("OnnxGraphBuilder::makeAttrInt and makeAttrInts", \testAttrInts());
+        addTestCase("OnnxGraphBuilder::makeAttrString and makeAttrStrings", \testAttrStrings());
+        addTestCase("OnnxGraphBuilder::makeScalarOutput", \testMakeScalarOutput());
+        addTestCase("OnnxGraphBuilder::makeTensorInt64", \testMakeTensorInt64());
+
+        set_return_value(main());
+    }
+
+    testAttrFloats() {
+        # ONNX AttributeProto.AttributeType: FLOAT == 1, FLOATS == 6
+        hash<auto> a = QoreOnnxExport::OnnxGraphBuilder::makeAttrFloat("alpha", 0.25);
+        assertEq("alpha", a.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_FLOAT, a.type);
+        assertEq(1, a.type);
+        assertEq(0.25, a.f);
+
+        hash<auto> neg = QoreOnnxExport::OnnxGraphBuilder::makeAttrFloat("bias", -1.5);
+        assertEq(-1.5, neg.f);
+
+        hash<auto> arr = QoreOnnxExport::OnnxGraphBuilder::makeAttrFloats("scales", (1, 2.5, -3));
+        assertEq("scales", arr.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_FLOATS, arr.type);
+        assertEq(6, arr.type);
+        assertEq((1.0, 2.5, -3.0), arr.floats);
+        assertEq(NT_FLOAT, arr.floats[0].typeCode());
+
+        hash<auto> empty = QoreOnnxExport::OnnxGraphBuilder::makeAttrFloats("empty_f", ());
+        assertEq((), empty.floats);
+    }
+
+    testAttrInts() {
+        # ONNX AttributeProto.AttributeType: INT == 2, INTS == 7
+        hash<auto> a = QoreOnnxExport::OnnxGraphBuilder::makeAttrInt("axis", -1);
+        assertEq("axis", a.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_INT, a.type);
+        assertEq(2, a.type);
+        assertEq(-1, a.i);
+
+        hash<auto> big = QoreOnnxExport::OnnxGraphBuilder::makeAttrInt("seed", 4294967296);
+        assertEq(4294967296, big.i);
+
+        hash<auto> arr = QoreOnnxExport::OnnxGraphBuilder::makeAttrInts("pads", (0, "1", 2.9, -4));
+        assertEq("pads", arr.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_INTS, arr.type);
+        assertEq(7, arr.type);
+        assertEq((0, 1, 2, -4), arr.ints);
+        assertEq(NT_INT, arr.ints[1].typeCode());
+
+        hash<auto> empty = QoreOnnxExport::OnnxGraphBuilder::makeAttrInts("empty_i", ());
+        assertEq((), empty.ints);
+    }
+
+    testAttrStrings() {
+        # ONNX AttributeProto.AttributeType: STRING == 3, STRINGS == 8; values stored as UTF-8 bytes
+        hash<auto> a = QoreOnnxExport::OnnxGraphBuilder::makeAttrString("mode", "LINEAR");
+        assertEq("mode", a.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_STRING, a.type);
+        assertEq(3, a.type);
+        assertEq(NT_BINARY, a.s.typeCode());
+        assertEq(binary("LINEAR"), a.s);
+
+        hash<auto> uni = QoreOnnxExport::OnnxGraphBuilder::makeAttrString("label", "Praha-日本語");
+        assertEq(binary("Praha-日本語"), uni.s);
+
+        hash<auto> arr = QoreOnnxExport::OnnxGraphBuilder::makeAttrStrings("labels", ("cat", "dog", 42));
+        assertEq("labels", arr.name);
+        assertEq(QoreOnnxExport::ONNX_ATTR_STRINGS, arr.type);
+        assertEq(8, arr.type);
+        assertEq((binary("cat"), binary("dog"), binary("42")), arr.strings);
+        assertEq(NT_BINARY, arr.strings[2].typeCode());
+
+        hash<auto> empty = QoreOnnxExport::OnnxGraphBuilder::makeAttrStrings("empty_s", ());
+        assertEq((), empty.strings);
+    }
+
+    testMakeScalarOutput() {
+        # Default elem_type is ONNX_INT64 (TensorProto.DataType.INT64 == 7) with rank-1 symbolic batch dim "N"
+        hash<auto> def_out = QoreOnnxExport::OnnxGraphBuilder::makeScalarOutput("label");
+        assertEq("label", def_out.name);
+        assertEq(QoreOnnxExport::ONNX_INT64, def_out.type.tensor_type.elem_type);
+        assertEq(7, def_out.type.tensor_type.elem_type);
+        assertEq(({"dim_param": "N"},), def_out.type.tensor_type.shape.dim);
+
+        # Explicit elem_type override (ONNX_FLOAT == 1)
+        hash<auto> flt_out = QoreOnnxExport::OnnxGraphBuilder::makeScalarOutput(
+            "score", QoreOnnxExport::ONNX_FLOAT);
+        assertEq("score", flt_out.name);
+        assertEq(QoreOnnxExport::ONNX_FLOAT, flt_out.type.tensor_type.elem_type);
+        assertEq(1, flt_out.type.tensor_type.elem_type);
+        assertEq(({"dim_param": "N"},), flt_out.type.tensor_type.shape.dim);
+    }
+
+    testMakeTensorInt64() {
+        # ONNX TensorProto.DataType.INT64 == 7
+        hash<auto> t = QoreOnnxExport::OnnxGraphBuilder::makeTensorInt64(
+            "class_ids", (2, 2), (0, "1", -2, 3.7));
+        assertEq("class_ids", t.name);
+        assertEq((2, 2), t.dims);
+        assertEq(QoreOnnxExport::ONNX_INT64, t.data_type);
+        assertEq(7, t.data_type);
+        assertEq((0, 1, -2, 3), t.int64_data);
+        assertEq(NT_INT, t.int64_data[1].typeCode());
+        assertEq(NT_INT, t.int64_data[3].typeCode());
+
+        # Empty 1D int64 tensor
+        hash<auto> empty = QoreOnnxExport::OnnxGraphBuilder::makeTensorInt64("empty_ids", (0,), ());
+        assertEq("empty_ids", empty.name);
+        assertEq((0,), empty.dims);
+        assertEq((), empty.int64_data);
+    }
+}
