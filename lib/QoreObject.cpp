@@ -6658,8 +6658,9 @@ int qore_object_private::compareMemberObject(const char* mem, const QoreClass* c
     assert(!obj_cls->findAccessorMember(mem));
     const qore_class_private* member_class_ctx = obj_cls->runtimeGetMemberContext(mem, qore_class_private::get(*cls));
 
-    // the same object is stored again if the write checks or marks it (see the declaration); decided before the lock
-    // is taken, as a member write decides it
+    // the same object is stored again if the write checks or marks it (see the declaration).  Decided before the lock
+    // is taken, while the member write decides with the lock held (getLValueImpl()): if this object is registered in
+    // between, the registration finds "o" in the member and marks it itself, and a store left out changes nothing
     bool store = isShared();
     if (!store && isRegistered()) {
         const qore_object_private* opriv = o ? qore_object_private::get(*o) : nullptr;
