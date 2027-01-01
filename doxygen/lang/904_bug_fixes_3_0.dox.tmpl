@@ -1247,6 +1247,9 @@
       that holds the member is released first (#9672).
     - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
       thread, or if two iterators read each other's targets (#9672).
+    - Iterating an object calls only iterator methods that the iterating code can call: a public method of a parent
+      class that the object's class inherits privately is not one of them for code of an unrelated class.  If no
+      method is left, \c RUNTIME-OVERLOAD-ERROR is raised, as for a call.
     - the destructor of an object that only a module option (see @ref set_module_option() "set_module_option()") holds
       when the script ends now runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3 (<a
       href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
