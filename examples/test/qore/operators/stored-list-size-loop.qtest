@@ -114,13 +114,16 @@ class StoredListSizeLoopTest inherits QUnit::Test {
     }
 
     testUnchanged() {
-        bool ok = checkForms();
-        ok = checkTopLevelForms() && ok;
+        # Check the compiled form on stderr and the values on stdout from the same JIT run of each program.
+        hash<ExecModeHarness::ModeRunResult> rows = runWithStats(file);
+        bool ok = checkForms(rows);
+        hash<ExecModeHarness::ModeRunResult> top = runWithStats(toplevel_file);
+        ok = checkTopLevelForms(top) && ok;
         # the results without a change: the AST interpreter's and every other mode's are the known values
-        foreach list<string> run in (runs(file, "unchanged")) {
+        foreach list<string> run in (runs(file, "unchanged", rows)) {
             ok = checkUnchanged(run[0], run[1]) && ok;
         }
-        foreach list<string> run in (runs(toplevel_file, "unchanged")) {
+        foreach list<string> run in (runs(toplevel_file, "unchanged", top)) {
             ok = checkTopLevelUnchanged(run[0], run[1]) && ok;
         }
         first_passed = ok;
@@ -155,7 +158,8 @@ class StoredListSizeLoopTest inherits QUnit::Test {
     }
 
     #! returns the label and the output of each run of the program, the AST interpreter's first
-    private list<list<string>> runs(string file, string arg) {
+    private list<list<string>> runs(string file, string arg,
+            *hash<ExecModeHarness::ModeRunResult> jit = NOTHING) {
         list<list<string>> rv = ();
         list<list<string>> cmds = (("ast", sprintf("%s %s --exec-mode=ast %s %s", env, qore_bin, file, arg)),);
         cmds += map ($1, sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, $1, file, arg)), ExecModes;
@@ -164,7 +168,8 @@ class StoredListSizeLoopTest inherits QUnit::Test {
         push cmds, ("tiered, promoted", sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
             "%s %s", env, qore_bin, file, arg));
         foreach list<string> cmd in (cmds) {
-            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(cmd[1]);
+            hash<ExecModeHarness::ModeRunResult> res = cmd[0] == "jit" && jit
+                ? jit : ExecModeHarness::run_command(cmd[1]);
             assertEq(0, res.rc, sprintf("%s, %s: exit status (output: %y)", arg, cmd[0], res.out));
             push rv, (cmd[0], res.stdout);
         }
@@ -189,10 +194,13 @@ class StoredListSizeLoopTest inherits QUnit::Test {
         return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
     }
 
+    private hash<ExecModeHarness::ModeRunResult> runWithStats(string file) {
+        return ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 %s %s --exec-mode=jit %s unchanged",
+            env, qore_bin, file));
+    }
+
     #! only the loops whose condition reads the size, with a step of one, read the elements without an index check
-    private bool checkForms() {
-        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 %s %s "
-            "--exec-mode=jit %s unchanged", env, qore_bin, file));
+    private bool checkForms(hash<ExecModeHarness::ModeRunResult> res) {
         bool ok = res.rc == 0;
         assertEq(0, res.rc, "jit exit status");
         hash<string, int> bounded = {};
@@ -247,9 +255,7 @@ class StoredListSizeLoopTest inherits QUnit::Test {
     }
 
     #! the loops over the top-level list read with an index check, the same loop in a function without
-    private bool checkTopLevelForms() {
-        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 %s %s "
-            "--exec-mode=jit %s unchanged", env, qore_bin, toplevel_file));
+    private bool checkTopLevelForms(hash<ExecModeHarness::ModeRunResult> res) {
         bool ok = res.rc == 0;
         assertEq(0, res.rc, "top level, jit exit status");
         hash<string, int> bounded = {};
