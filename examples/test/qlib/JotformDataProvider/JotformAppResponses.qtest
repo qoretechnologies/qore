@@ -1,0 +1,473 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  JotformAppResponses.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires json
+
+%requires JotformRestClient
+%requires JotformDataProvider
+
+%exec-class JotformAppResponsesTest
+
+class RecordingJotformHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        list<hash<auto>> queued_responses = ();
+        hash<auto> default_body = {"responseCode": 200, "message": "success", "content": ()};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string raw_path = regex_subst(cx.raw_path, "^/", "");
+        list<string> pq = raw_path.split("?");
+        string path = pq[0];
+        *string query = pq.size() > 1 ? pq[1] : NOTHING;
+        *string body_str = exists body ? (body.typeCode() == NT_BINARY ? binary_to_string(body) : string(body)) : NOTHING;
+        requests += {
+            "method": hdr.method,
+            "path": path,
+            "query": query,
+            "apikey": hdr.apikey,
+            "content-type": hdr."content-type",
+            "raw_body": body_str,
+        };
+        hash<auto> resp_spec = queued_responses ? (shift queued_responses) : {"code": 200, "body": default_body};
+        return <HttpResponseInfo>{
+            "code": resp_spec.code ?? 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(resp_spec.body ?? default_body),
+        };
+    }
+}
+
+public class JotformAppResponsesTest inherits QUnit::Test {
+    private {
+        const TestApiKey = "test-jotform-key-0001";
+
+        const SampleForm = {
+            "id": "251234567890123",
+            "username": "qoreuser",
+            "title": "Workshop Registration",
+            "height": "539",
+            "status": "ENABLED",
+            "new": "2",
+            "count": "14",
+            "url": "https://form.jotform.com/251234567890123",
+            "type": "LEGACY",
+            "favorite": "0",
+            "archived": "0",
+            "created_at": "2026-01-01 09:00:00",
+            "updated_at": "2026-01-15 10:00:00",
+            "last_submission": "2026-01-15 12:00:00",
+        };
+
+        const SampleQuestions = {
+            "1": {"qid": "1", "name": "fullName", "text": "Full Name", "type": "control_fullname"},
+            "2": {"qid": "2", "name": "email", "text": "Email", "type": "control_email"},
+            "3": {"qid": "3", "name": "interests", "text": "Interests", "type": "control_checkbox"},
+        };
+
+        const SampleSubmission = {
+            "id": "6246813579000012345",
+            "form_id": "251234567890123",
+            "ip": "127.0.0.1",
+            "status": "ACTIVE",
+            "new": "1",
+            "flag": "0",
+            "notes": "",
+            "created_at": "2026-01-15 12:00:00",
+            "updated_at": "2026-01-15 12:05:00",
+            "answers": {
+                "1": {"name": "fullName", "text": "Full Name", "type": "control_fullname",
+                    "answer": {"first": "Ada", "last": "Lovelace"}},
+                "2": {"name": "email", "text": "Email", "type": "control_email", "answer": "ada@example.com"},
+                "3": {"name": "interests", "text": "Interests", "type": "control_checkbox",
+                    "answer": ("Math", "Engines")},
+            },
+        };
+
+        const SampleReport = {
+            "id": "3500000123456789",
+            "form_id": "251234567890123",
+            "title": "Visual Report",
+            "list_type": "visual",
+            "fields": "1,2,3",
+            "status": "ENABLED",
+            "created_at": "2026-01-10 12:00:00",
+            "updated_at": "2026-01-15 10:00:00",
+            "url": "https://www.jotform.com/report/3500000123456789",
+            "isProtected": "0",
+        };
+
+        HttpServer server;
+        RecordingJotformHandler handler();
+        JotformDataProvider::JotformDataProvider provider;
+    }
+
+    constructor() : Test("JotformAppResponsesTest", "1.0", \ARGV) {
+        addTestCase("factory and reference data", \factoryAndRefDataTest());
+        addTestCase("get-forms and get-form", \formsActionsTest());
+        addTestCase("get-form-submissions and get-submission", \submissionsReadActionsTest());
+        addTestCase("create-submission with composite and checkbox list fields", \createSubmissionTest());
+        addTestCase("update-submission with checkbox list and NOTHING/NULL refusal", \updateSubmissionTest());
+        addTestCase("delete-submission", \deleteSubmissionTest());
+        addTestCase("get-form-reports and missing formID", \formReportsTest());
+        addTestCase("JotformRecordIterator error with empty content and limit=0", \iteratorErrorsAndLimitTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("jotform-app-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("jotform", "", NOTHING, handler);
+        server.setDefaultHandler("jotform", handler);
+        JotformRestClient::JotformRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "apikey": TestApiKey,
+        });
+        provider = new JotformDataProvider::JotformDataProvider(rest);
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private hash<string, string> parseQuery(*string query) {
+        hash<string, string> rv = {};
+        if (!query.val()) {
+            return rv;
+        }
+        foreach string pair in (query.split("&")) {
+            list<string> kv = pair.split("=");
+            rv{decode_url(kv[0])} = kv.size() > 1 ? decode_url(kv[1]) : "";
+        }
+        return rv;
+    }
+
+    private list<list<string>> parseFormEncoded(string raw) {
+        list<list<string>> rv = ();
+        if (!raw.val()) {
+            return rv;
+        }
+        foreach string pair in (raw.split("&")) {
+            list<string> kv = pair.split("=");
+            # Keep literal key (including [ and ]) to verify brackets are not percent-encoded
+            push rv, (kv[0], kv.size() > 1 ? decode_url(kv[1]) : "");
+        }
+        return rv;
+    }
+
+    factoryAndRefDataTest() {
+        AbstractDataProviderFactory factory = DataProvider::getFactory("jotform");
+        assertEq("JotformDataProviderFactory", factory.className());
+
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": (SampleForm,)}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+        );
+        *list<hash<AllowedValueInfo>> forms = provider.getReferenceData("forms");
+        assertEq(1, forms.size());
+        assertEq(SampleForm.id, forms[0].value);
+        assertEq("user/forms", handler.requests[0].path);
+        assertEq(TestApiKey, handler.requests[0].apikey);
+
+        *list<hash<AllowedValueInfo>> qs = provider.getReferenceData("form_questions", {"formID": SampleForm.id});
+        assertEq(3, qs.size());
+        assertEq("form/" + SampleForm.id + "/questions", handler.requests[1].path);
+    }
+
+    formsActionsTest() {
+        AbstractDataProvider forms_dp = provider.getChildProviderEx("forms");
+        JotformFormDataType form_type();
+
+        # get-form (single lookup by formID)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleForm}},
+        );
+        list<hash<auto>> single = map $1, forms_dp.searchRecords(NOTHING, {"formID": SampleForm.id});
+        assertEq(1, single.size());
+        assertEq(SampleForm, single[0]);
+        assertTrue(exists form_type.acceptsValue(single[0]));
+        assertEq("GET", handler.requests[0].method);
+        assertEq("form/" + SampleForm.id, handler.requests[0].path);
+
+        # get-forms (filtered, ordered, limited)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": (SampleForm,)}},
+        );
+        list<hash<auto>> listed = map $1, forms_dp.searchRecords(NOTHING, {
+            "filter": {"status": "ENABLED"},
+            "orderby": "created_at",
+            "limit": 10,
+        });
+        assertEq(1, listed.size());
+        assertEq("user/forms", handler.requests[0].path);
+        hash<string, string> q = parseQuery(handler.requests[0].query);
+        assertEq({"status": "ENABLED"}, parse_json(q.filter));
+        assertEq("created_at", q.orderby);
+        assertEq("10", q.limit);
+        assertEq("0", q.offset);
+    }
+
+    submissionsReadActionsTest() {
+        AbstractDataProvider subs_dp = provider.getChildProviderEx("submissions");
+        JotformSubmissionDataType sub_type();
+
+        # Missing both formID and submissionID raises JOTFORM-ERROR before any request
+        handler.requests = ();
+        assertThrows("JOTFORM-ERROR", sub () {
+            subs_dp.searchRecords(NOTHING, {});
+        });
+        assertEq(0, handler.requests.size());
+
+        # get-submission by submissionID
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission}},
+        );
+        list<hash<auto>> one = map $1, subs_dp.searchRecords(NOTHING, {"submissionID": SampleSubmission.id});
+        assertEq(1, one.size());
+        assertEq(SampleSubmission, one[0]);
+        assertTrue(exists sub_type.acceptsValue(one[0]));
+        assertEq("submission/" + SampleSubmission.id, handler.requests[0].path);
+
+        # get-form-submissions with filter, orderby, limit
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": (SampleSubmission,)}},
+        );
+        list<hash<auto>> many = map $1, subs_dp.searchRecords(NOTHING, {
+            "formID": SampleForm.id,
+            "filter": {"status": "ACTIVE"},
+            "orderby": "created_at",
+            "limit": 5,
+        });
+        assertEq(1, many.size());
+        assertEq("form/" + SampleForm.id + "/submissions", handler.requests[0].path);
+        hash<string, string> q = parseQuery(handler.requests[0].query);
+        assertEq({"status": "ACTIVE"}, parse_json(q.filter));
+        assertEq("created_at", q.orderby);
+        assertEq("5", q.limit);
+    }
+
+    createSubmissionTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("create-submission");
+        handler.requests = ();
+        # 1: getRequestTypeWithDataImpl -> GET /form/{id}/questions
+        # 2: transformSubmissionData -> GET /form/{id}/questions
+        # 3: POST /form/{id}/submissions (form-encoded)
+        # 4: GET /submission/{id}
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success",
+                "content": {"submissionID": SampleSubmission.id}}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission}},
+        );
+        hash<auto> res = dp.doRequest({
+            "formID": SampleForm.id,
+            "fullName": {"first": "Ada", "last": "Lovelace"},
+            "email": "ada@example.com",
+            "interests": ("Math", "Engines"),
+        });
+        assertEq(SampleSubmission, res);
+        assertTrue(exists dp.getResponseType().acceptsValue(res));
+        assertEq(4, handler.requests.size());
+        hash<auto> post_req = handler.requests[2];
+        assertEq("POST", post_req.method);
+        assertEq("form/" + SampleForm.id + "/submissions", post_req.path);
+        assertRegex("application/x-www-form-urlencoded", post_req."content-type");
+
+        list<list<string>> kv = parseFormEncoded(post_req.raw_body);
+        hash<string, list<string>> by_key = {};
+        foreach list<string> p in (kv) {
+            push by_key{p[0]}, p[1];
+        }
+        assertEq(("Ada",), by_key{"submission[1_first]"});
+        assertEq(("Lovelace",), by_key{"submission[1_last]"});
+        assertEq(("ada@example.com",), by_key{"submission[2]"});
+        assertEq(("Math", "Engines"), by_key{"submission[3][]"});
+    }
+
+    updateSubmissionTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("update-submission");
+
+        # NOTHING / NULL field is refused with JOTFORM-UPDATE-ERROR before any POST (or GET submission)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+        );
+        assertThrows("JOTFORM-UPDATE-ERROR", "email", sub () {
+            dp.doRequest({
+                "formID": SampleForm.id,
+                "submissionID": SampleSubmission.id,
+                "email": NOTHING,
+            });
+        });
+        # Only the dynamic request-type questions fetch ran; no POST /submission/{id}
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+
+        # Unsafe/empty submissionID is refused before any HTTP request
+        foreach string bad_id in (("", ".", "..", "123/456", "123?x=1")) {
+            handler.requests = ();
+            assertThrows("JOTFORM-ERROR", "submissionID", sub () {
+                dp.doRequest({"submissionID": bad_id, "submission": {"email": "a@b.com"}});
+            }, NOTHING, sprintf("update-submission refuses bad submissionID %y", bad_id));
+            assertEq(0, handler.requests.size(), sprintf("update-submission sent 0 requests for %y", bad_id));
+        }
+
+        # Missing form_id in fetched submission raises JOTFORM-ERROR (not assertion failure)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": {"id": SampleSubmission.id}}},
+        );
+        assertThrows("JOTFORM-ERROR", "formID", sub () {
+            dp.doRequest({"submissionID": SampleSubmission.id, "submission": {"email": "a@b.com"}});
+        });
+        assertEq(1, handler.requests.size());
+
+        # Partial composite update: fullName with only "first" sends only submission[1_first]
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission.id}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission}},
+        );
+        dp.doRequest({
+            "formID": SampleForm.id,
+            "submissionID": SampleSubmission.id,
+            "fullName": {"first": "Augusta"},
+        });
+        assertEq((("submission[1_first]", "Augusta"),), parseFormEncoded(handler.requests[2].raw_body),
+            "partial composite fullName sends only first");
+
+        # Valid update including checkbox list
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleQuestions}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission.id}},
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": SampleSubmission}},
+        );
+        hash<auto> res = dp.doRequest({
+            "formID": SampleForm.id,
+            "submissionID": SampleSubmission.id,
+            "interests": ("Engines", "Poetry"),
+        });
+        assertEq(SampleSubmission, res);
+        hash<auto> post_req = handler.requests[2];
+        assertEq("POST", post_req.method);
+        assertEq("submission/" + SampleSubmission.id, post_req.path);
+        list<list<string>> kv = parseFormEncoded(post_req.raw_body);
+        assertEq((("submission[3][]", "Engines"), ("submission[3][]", "Poetry")), kv);
+    }
+
+    deleteSubmissionTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("delete-submission");
+
+        # Unsafe/empty submissionID is refused before any HTTP request
+        foreach string bad_id in (("", ".", "..", "123/456", "123#frag")) {
+            handler.requests = ();
+            assertThrows("JOTFORM-ERROR", "submissionID", sub () {
+                dp.doRequest({"submissionID": bad_id});
+            }, NOTHING, sprintf("delete-submission refuses bad submissionID %y", bad_id));
+            assertEq(0, handler.requests.size(), sprintf("delete-submission sent 0 requests for %y", bad_id));
+        }
+
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": "deleted"}},
+        );
+        hash<auto> res = dp.doRequest({"submissionID": SampleSubmission.id});
+        assertEq({"success": True, "message": "success"}, res);
+        assertTrue(exists dp.getResponseType().acceptsValue(res));
+        assertEq(1, handler.requests.size());
+        assertEq("DELETE", handler.requests[0].method);
+        assertEq("submission/" + SampleSubmission.id, handler.requests[0].path);
+    }
+
+    formReportsTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("reports");
+        JotformReportDataType rep_type();
+
+        # Missing formID raises JOTFORM-ERROR before any request
+        handler.requests = ();
+        assertThrows("JOTFORM-ERROR", "formID", sub () {
+            dp.searchRecords(NOTHING, {});
+        });
+        assertEq(0, handler.requests.size());
+
+        # Normal report fetch
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 200, "message": "success", "content": (SampleReport,)}},
+        );
+        list<hash<auto>> reps = map $1, dp.searchRecords(NOTHING, {"formID": SampleForm.id});
+        assertEq(1, reps.size());
+        assertEq(SampleReport, reps[0]);
+        assertTrue(exists rep_type.acceptsValue(reps[0]));
+        assertEq("GET", handler.requests[0].method);
+        assertEq("form/" + SampleForm.id + "/reports", handler.requests[0].path);
+    }
+
+    iteratorErrorsAndLimitTest() {
+        AbstractDataProvider forms_dp = provider.getChildProviderEx("forms");
+        AbstractDataProvider subs_dp = provider.getChildProviderEx("submissions");
+
+        # limit=0 returns 0 records and makes 0 HTTP requests
+        handler.requests = ();
+        assertEq(0, (map $1, forms_dp.searchRecords(NOTHING, {"limit": 0})).size());
+        assertEq(0, (map $1, subs_dp.searchRecords(NOTHING, {"formID": SampleForm.id, "limit": 0})).size());
+        assertEq(0, handler.requests.size(), "limit=0 made zero HTTP requests");
+
+        # API error with empty content raises JOTFORM-API-ERROR (not silently swallowed as EOF)
+        handler.requests = ();
+        handler.queued_responses = (
+            {"code": 200, "body": {"responseCode": 401, "message": "You're not authorized", "content": ()}},
+        );
+        assertThrows("JOTFORM-API-ERROR", "not authorized", sub () {
+            map $1, forms_dp.searchRecords(NOTHING, {"limit": 5});
+        });
+        assertEq(1, handler.requests.size());
+    }
+}
