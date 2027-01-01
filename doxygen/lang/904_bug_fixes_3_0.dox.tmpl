@@ -355,9 +355,9 @@
     - the parse error of a statement that assigns a list without parentheses (<tt>l = 1, 2, 3;</tt>) says that only
       the first element is assigned and that the list needs parentheses, instead of only "statement has no effect
       (list)" (see @ref list_assignment_parentheses "lists"; issue #1946)
-    - with white space before the opening parenthesis, \c chomp, \c trim and \c splice now call the function when
-      the first argument cannot be an lvalue (<tt>trim ("x ")</tt>), but \c splice remains an operator when more
-      of the expression follows the closing parenthesis, as in <tt>splice ("abcd", 1) + "x"</tt>
+    - with white space before the opening parenthesis, \c chomp, \c trim and \c splice modify an lvalue in place
+      but call the function for a non-lvalue as in <tt>trim ("x ")</tt>. A following operator matters too.
+      <tt>splice ("abcd", 1) + "x"</tt> raises \c PARSE-EXCEPTION. Write <tt>splice("abcd", 1) + "x"</tt> for <tt>"ax"</tt>
       (see @ref keyword_operator_or_function "the operator or the function", issue #1867)
     - parsing or loading a long chain of classes, each inheriting the previous one (see @ref inheritance), took time
       that grew with the fourth power of its length, as each class walked the whole hierarchy again for each of its
