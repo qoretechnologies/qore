@@ -321,6 +321,7 @@ l = ("aaa" =~ x/(a)a/g);                       # ("a",)
     @code{.py}
     str =~ s/(\w+)/\U$1/g;            # uppercase all words
     str =~ s/(\w+)/\L\u$1/g;          # Title Case (lowercase then capitalize first)
+    str = "test";
     str =~ s/test/\Ufoo\E bar/;       # "FOO bar" — \E stops uppercase
     @endcode
 
