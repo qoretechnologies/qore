@@ -754,10 +754,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!constraints) {
             return;
         }
-        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
-        if (constraints.enum_values && exists value
-                && !(tc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))
-                && tc != NT_LIST && tc != NT_HASH) {
+        if (constraints.enum_values && exists value) {
             checkEnumConstraint(value);
         }
         switch (value.typeCode()) {
@@ -962,7 +959,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format));
     }
 
+    #! Checks a value against the accepted values; a list, a hash and an accepted @ref null are not checked
     private:internal checkEnumConstraint(auto value) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (tc == NT_LIST || tc == NT_HASH
+                || (tc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))) {
+            return;
+        }
         *hash<auto> cache = enum_cache;
         if (!exists cache) {
             cache = makeEnumCache(constraints);
@@ -972,7 +975,6 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                 Priv::write_unshared_cache(self, sub () { enum_cache = cache; });
             }
         }
-        int tc = value.typeCode();
         if (tc == NT_NULL) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %s", getName(),
                 value, formatConstraintValue(constraints.enum_values));

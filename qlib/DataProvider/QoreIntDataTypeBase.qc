@@ -112,7 +112,9 @@ public class QoreIntDataTypeBase inherits QoreDataType {
             }
         }
 
-        *int rv = QoreDataType::acceptsValueCheck(value, orig, number_format);
+        *int rv = constraints || allowed_values || element_allowed_values
+            ? acceptsValueCheck(value, orig, number_format)
+            : QoreDataType::acceptsValue(value);
         if (exists rv) {
             if (exists options."number.min" && rv < options."number.min") {
                 rv = options."number.min";
