@@ -54,8 +54,12 @@ class OperatorRootEffectTest(unittest.TestCase):
             r' = nullptr;\n#endif', (ROOT / 'lib/QoreLib.cpp').read_text(), re.M)
         if debug_entry is None:
             raise AssertionError('missing actual debug parse entry definition')
+        narrowed = re.search(r'^void ParseNode::markNarrowedType\([^\n]*\{\n.*?^\}',
+            (ROOT / 'lib/QoreLib.cpp').read_text(), re.M | re.S)
+        if narrowed is None:
+            raise AssertionError('missing actual narrowed type marking')
         (cls.output / 'operator-base-parse.inc').write_text(body.group(0) + '\n' + policy.group(0) + '\n'
-            + debug_entry.group(0) + '\n')
+            + debug_entry.group(0) + '\n' + narrowed.group(0) + '\n')
         text = (ROOT / 'include' / HEADER).read_text()
         original, count = re.subn(r'        if constexpr \(std::is_convertible_v<const T\*, const LValueOperatorNode\*>\) \{\n'
             r'            return true;\n        \} else \{\n'
