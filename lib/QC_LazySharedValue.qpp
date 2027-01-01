@@ -150,12 +150,22 @@ LazySharedValue::constructor(code builder, bool require_shared = False) [flags=N
         return;
     }
     bool shared = v->isProcessShared();
-    self->setPrivate(CID_LAZYSHAREDVALUE, v.release());
+    QoreLazySharedValue* ptr = v.release();
+    self->setPrivate(CID_LAZYSHAREDVALUE, ptr);
+    ptr->attachScanHolder(*self, CID_LAZYSHAREDVALUE);
     // a process-shared object is shared state of trusted code: sandboxed code cannot delete it (see
     // SandboxManager::shareObject())
     if (shared && qore_caller_creates_shared_objects()) {
         qore_object_private::get(*self)->setShared();
     }
+}
+
+//! Destroys the object
+/** Detaches the object from garbage-collector private-data scanning and releases its private data.
+*/
+LazySharedValue::destructor() {
+    v->detachScanHolder();
+    v->deref(xsink);
 }
 
 //! Copying is not supported

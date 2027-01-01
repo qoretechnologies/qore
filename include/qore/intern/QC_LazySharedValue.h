@@ -44,6 +44,7 @@
 #include <vector>
 
 class QoreSandboxContext;
+class qore_object_private;
 
 DLLLOCAL extern qore_classid_t CID_LAZYSHAREDVALUE;
 DLLLOCAL extern QoreClass* QC_LAZYSHAREDVALUE;
@@ -95,7 +96,7 @@ struct QoreLazySharedFailure {
 
 //! The private data shared by LazySharedValue and LazySharedMap: the builder, its trusted build capability, the lock
 //! and the condition of the builds (qore#7684)
-class QoreLazySharedBase : public AbstractPrivateData {
+class QoreLazySharedBase : public AbstractScannablePrivateData {
 public:
     //! Creates the object; raises SANDBOX-CAPABILITY-ERROR if the builder is a bound callback or a capability
     /** The object is process-shared if the creating code may create a trusted build of the builder (see
@@ -120,13 +121,22 @@ public:
 
     //! true if the object was created
     DLLLOCAL operator bool() const {
-        return builder;
+        return initialized;
     }
 
     //! true if the value is built as trusted code for every caller, false for a private value
     DLLLOCAL bool isProcessShared() const {
-        return build_cap;
+        return process_shared;
     }
+
+    //! Attaches the owning QoreObject so the garbage collector scans the builder and published values
+    DLLLOCAL void attachScanHolder(QoreObject& self, qore_classid_t cid);
+
+    //! Detaches the owning QoreObject when the object is destroyed
+    DLLLOCAL void detachScanHolder();
+
+    //! Reports the builder and published values to the garbage collector without blocking on builds
+    DLLLOCAL virtual bool scanValues(QorePrivateDataScanner& scanner) override;
 
     //! returns a new list of the builder and the published values, referenced, or nullptr for lack of memory
     //! (qore#7745)
@@ -140,6 +150,14 @@ protected:
     //! the builder as a trusted build capability (SandboxManager::createTrustedBuildCall()); nullptr for a private
     //! value
     ResolvedCallReferenceNode* build_cap = nullptr;
+    //! true if the object was constructed successfully
+    bool initialized = false;
+    //! true if the object is process-shared (fixed at construction; stays true after build_cap is released)
+    bool process_shared = false;
+    //! the owning object registered for garbage-collector scanning (weak tRef), or nullptr
+    qore_object_private* scan_holder = nullptr;
+    //! the class ID registered with QoreObject::addPrivateDataScan()
+    qore_classid_t scan_cid = 0;
     //! the trusting sandboxes that governed the code that created a process-shared value (referenced), or nullptr
     /** The build is detached from them (QoreSandboxDetachHelper): what the builder creates does not record them, so
         that the published value does not bring their interrupts and limits to every caller (qore#7745); nullptr if no
@@ -188,6 +206,12 @@ protected:
     //! Adds the published values to \a l, referenced; called with the lock held (qore#7745)
     DLLLOCAL virtual void addValuesForCheck(QoreListNode& l) const = 0;
 
+    //! Reports the published values to the garbage collector; called with the lock held
+    DLLLOCAL virtual bool scanValuesLocked(QorePrivateDataScanner& scanner) const = 0;
+
+    //! Called with the lock held when a build succeeds; returns true if builder and build_cap can now be released
+    DLLLOCAL virtual bool shouldReleaseBuilderLocked() = 0;
+
     //! Returns the value of \a entry, building it on this thread or waiting for the thread that builds it
     /** Called with the lock held; the lock is held again when it returns.
 
@@ -195,13 +219,18 @@ protected:
         @param args the arguments of the builder
         @param timeout_ms the most to wait for another thread's build, 0 for no limit
         @param what what is built, for exceptions
+        @param rv set to the referenced built value when returning 1
+        @param released_builder set to the builder to deref outside the lock if it can now be released
+        @param released_build_cap set to the build capability to deref outside the lock if it can now be released
         @param xsink for exceptions
 
         @return 1 with \a rv set if the value is built, 0 if the thread that built the value failed and the caller must
         look up the entry again, -1 if an exception was raised
     */
     DLLLOCAL int getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry, const QoreListNode* args,
-            int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink);
+            int64 timeout_ms, const char* what, QoreValue& rv,
+            ResolvedCallReferenceNode*& released_builder, ResolvedCallReferenceNode*& released_build_cap,
+            ExceptionSink* xsink);
 
     //! Called with the lock held when the build of \a entry failed, before the waiters are woken
     DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) = 0;
@@ -281,6 +310,14 @@ protected:
             l.push(entry->value.refSelf(), nullptr);
         }
     }
+
+    DLLLOCAL bool scanValuesLocked(QorePrivateDataScanner& scanner) const override {
+        return entry && entry->built && scanner.scan(entry->value);
+    }
+
+    DLLLOCAL bool shouldReleaseBuilderLocked() override {
+        return true;
+    }
     //! set once the value is published
     std::atomic<bool> built{false};
 
@@ -319,8 +356,25 @@ protected:
             }
         }
     }
+
+    DLLLOCAL bool scanValuesLocked(QorePrivateDataScanner& scanner) const override {
+        for (const auto& i : entries) {
+            if (i.second->built && scanner.scan(i.second->value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    DLLLOCAL bool shouldReleaseBuilderLocked() override {
+        ++built_count;
+        return max_size > 0 && built_count >= max_size;
+    }
+
     //! the most entries, 0 for no limit
     int64 max_size;
+    //! number of entries whose builds have succeeded (protected by l)
+    int64 built_count = 0;
 
     DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) override;
 

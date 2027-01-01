@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires QUnit
+
+%exec-class LazySharedCycleGcTest
+
+class Tracked {
+    public {
+        static Mutex lck();
+        static hash<string, int> destroyed = {};
+        string tag;
+    }
+
+    constructor(string t) {
+        tag = t;
+    }
+
+    destructor() {
+        AutoLock al(lck);
+        destroyed{tag} = (destroyed{tag} ?? 0) + 1;
+    }
+
+    static int count(string tag) {
+        AutoLock al(lck);
+        return destroyed{tag} ?? 0;
+    }
+
+    static reset() {
+        AutoLock al(lck);
+        destroyed = {};
+    }
+}
+
+class ValueOwner {
+    public {
+        string tag;
+        *LazySharedValue lv;
+    }
+
+    constructor(string t) {
+        tag = t;
+    }
+
+    destructor() {
+        AutoLock al(Tracked::lck);
+        Tracked::destroyed{tag} = (Tracked::destroyed{tag} ?? 0) + 1;
+    }
+}
+
+class CyclicPayload {
+    public {
+        string tag;
+        *object back;
+    }
+
+    constructor(string t, *object b) {
+        tag = t;
+        back = b;
+    }
+
+    destructor() {
+        AutoLock al(Tracked::lck);
+        Tracked::destroyed{tag} = (Tracked::destroyed{tag} ?? 0) + 1;
+    }
+}
+
+class MapOwner {
+    public {
+        string tag;
+        *LazySharedMap lm;
+    }
+
+    constructor(string t) {
+        tag = t;
+    }
+
+    destructor() {
+        AutoLock al(Tracked::lck);
+        Tracked::destroyed{tag} = (Tracked::destroyed{tag} ?? 0) + 1;
+    }
+}
+
+public class LazySharedCycleGcTest inherits QUnit::Test {
+    constructor() : Test("LazySharedCycleGcTest", "1.0") {
+        addTestCase("LazySharedValue: owner cycle collected before build", \valueCycleBeforeBuildTest());
+        addTestCase("LazySharedValue: builder released after successful build", \valueBuilderReleasedAfterBuildTest());
+        addTestCase("LazySharedValue: failed build keeps builder and collects cycle", \valueFailedBuildTest());
+        addTestCase("LazySharedValue: published value cycle collected", \valuePublishedCycleTest());
+        addTestCase("LazySharedValue: builder drops last outside ref during build", \builderDropsSelfRefTest());
+        addTestCase("LazySharedValue: two callers with drop and failure", \twoCallersDropAndFailTest());
+        addTestCase("LazySharedMap: unlimited map cycle and max_size builder release", \mapCycleAndMaxSizeTest());
+        addTestCase("LazySharedValue: DGC scan does not wait for running build", \scanDoesNotWaitForBuildTest());
+        set_return_value(main());
+    }
+
+    private static code makeOwnerAndCapBuilder(ValueOwner owner, string cap_tag) {
+        Tracked captured(cap_tag);
+        return auto sub () {
+            return owner.tag + ":" + captured.tag;
+        };
+    }
+
+    private static code makeFailOnceBuilder(ValueOwner owner, string cap_tag) {
+        Tracked captured(cap_tag);
+        int attempts = 0;
+        return auto sub () {
+            ++attempts;
+            if (attempts == 1) {
+                throw "TEST-BUILD-FAIL", "first attempt fails";
+            }
+            return owner.tag + ":" + captured.tag;
+        };
+    }
+
+    private static code makeAlwaysFailBuilder(ValueOwner owner, string cap_tag) {
+        Tracked captured(cap_tag);
+        return auto sub () {
+            throw "TEST-BUILD-FAIL", owner.tag + ":" + captured.tag;
+        };
+    }
+
+    private static code makeMapBuilder(MapOwner owner, string cap_tag, bool reject_bad = False) {
+        Tracked captured(cap_tag);
+        return auto sub (string k) {
+            if (reject_bad && k == "bad") {
+                throw "BAD-KEY", "bad";
+            }
+            return owner.tag + ":" + captured.tag + ":" + k;
+        };
+    }
+
+    private valueCycleBeforeBuildTest() {
+        Tracked::reset();
+        {
+            ValueOwner owner("v_before_owner");
+            owner.lv = new LazySharedValue(makeOwnerAndCapBuilder(owner, "v_before_cap"));
+            assertFalse(owner.lv.isBuilt());
+            assertTrue(owner.lv.isProcessShared());
+            assertEq(0, Tracked::count("v_before_cap"));
+            assertEq(0, Tracked::count("v_before_owner"));
+        }
+        # Both owner and captured helper must be collected without ever calling get()
+        assertEq(1, Tracked::count("v_before_owner"));
+        assertEq(1, Tracked::count("v_before_cap"));
+    }
+
+    private valueBuilderReleasedAfterBuildTest() {
+        Tracked::reset();
+        {
+            ValueOwner owner("v_after_owner");
+            owner.lv = new LazySharedValue(makeOwnerAndCapBuilder(owner, "v_after_cap"));
+            assertEq(0, Tracked::count("v_after_cap"));
+
+            auto val = owner.lv.get();
+            assertEq("v_after_owner:v_after_cap", val);
+            assertTrue(owner.lv.isBuilt());
+            # isProcessShared() must stay True after build_cap is released
+            assertTrue(owner.lv.isProcessShared());
+            # Builder (and its capture) must be released immediately after get() succeeds,
+            # even while owner and owner.lv are still alive
+            assertEq(1, Tracked::count("v_after_cap"));
+            assertEq(0, Tracked::count("v_after_owner"));
+            # Subsequent get() returns cached value
+            assertEq("v_after_owner:v_after_cap", owner.lv.get());
+        }
+        assertEq(1, Tracked::count("v_after_owner"));
+    }
+
+    private valueFailedBuildTest() {
+        Tracked::reset();
+        # Part 1: failure must NOT release builder so next caller succeeds
+        {
+            ValueOwner owner("v_fail_retry_owner");
+            owner.lv = new LazySharedValue(makeFailOnceBuilder(owner, "v_fail_retry_cap"));
+            assertThrows("TEST-BUILD-FAIL", \owner.lv.get());
+            assertFalse(owner.lv.isBuilt());
+            # Builder still held after failure
+            assertEq(0, Tracked::count("v_fail_retry_cap"));
+            # Second call succeeds and releases builder
+            assertEq("v_fail_retry_owner:v_fail_retry_cap", owner.lv.get());
+            assertTrue(owner.lv.isBuilt());
+            assertEq(1, Tracked::count("v_fail_retry_cap"));
+        }
+        assertEq(1, Tracked::count("v_fail_retry_owner"));
+
+        # Part 2: owner dropped after a failed build (never succeeds) -> cycle still collected
+        {
+            ValueOwner owner("v_fail_drop_owner");
+            owner.lv = new LazySharedValue(makeAlwaysFailBuilder(owner, "v_fail_drop_cap"));
+            assertThrows("TEST-BUILD-FAIL", \owner.lv.get());
+            assertFalse(owner.lv.isBuilt());
+            assertEq(0, Tracked::count("v_fail_drop_cap"));
+        }
+        assertEq(1, Tracked::count("v_fail_drop_owner"));
+        assertEq(1, Tracked::count("v_fail_drop_cap"));
+    }
+
+    private valuePublishedCycleTest() {
+        Tracked::reset();
+        {
+            ValueOwner owner("v_pub_owner");
+            owner.lv = new LazySharedValue(auto sub () {
+                return new CyclicPayload("v_pub_payload", owner);
+            });
+            CyclicPayload p = owner.lv.get();
+            assertEq("v_pub_payload", p.tag);
+            assertTrue(p.back === owner);
+            remove p;
+            assertEq(0, Tracked::count("v_pub_owner"));
+            assertEq(0, Tracked::count("v_pub_payload"));
+        }
+        # Cycle owner -> lv -> entry.value (CyclicPayload) -> owner must be collected
+        assertEq(1, Tracked::count("v_pub_owner"));
+        assertEq(1, Tracked::count("v_pub_payload"));
+    }
+
+    private builderDropsSelfRefTest() {
+        Tracked::reset();
+        hash<auto> box = {};
+        code make_builder = code sub () {
+            Tracked captured("drop_self_cap");
+            return auto sub () {
+                string s = captured.tag;
+                # Drop the last outside reference to the LazySharedValue while its builder is running
+                remove box.lv;
+                return "built:" + s;
+            };
+        };
+        box.lv = new LazySharedValue(make_builder());
+        assertEq(0, Tracked::count("drop_self_cap"));
+        auto val = box.lv.get();
+        assertEq("built:drop_self_cap", val);
+        assertFalse(exists box.lv);
+        assertEq(1, Tracked::count("drop_self_cap"));
+    }
+
+    private twoCallersDropAndFailTest() {
+        Tracked::reset();
+        # Part 1: two callers, builder drops outside ref while Thread 2 waits
+        {
+            hash<auto> box = {};
+            Counter in_build(1);
+            Counter release_build(1);
+            Counter t2_done(1);
+            code make_builder = code sub () {
+                Tracked captured("two_drop_cap");
+                return auto sub () {
+                    in_build.dec();
+                    release_build.waitForZero();
+                    string s = captured.tag;
+                    remove box.lv;
+                    return "ok:" + s;
+                };
+            };
+            box.lv = new LazySharedValue(make_builder());
+            LazySharedValue t2_ref = box.lv;
+            auto t2_val;
+            *hash<ExceptionInfo> t2_ex;
+            background sub () {
+                on_exit t2_done.dec();
+                try {
+                    in_build.waitForZero();
+                    LazySharedValue local_lv = remove t2_ref;
+                    release_build.dec();
+                    t2_val = local_lv.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    t2_ex = ex;
+                }
+            }();
+            auto t1_val = box.lv.get();
+            t2_done.waitForZero();
+            assertNothing(t2_ex);
+            assertEq("ok:two_drop_cap", t1_val);
+            assertEq("ok:two_drop_cap", t2_val);
+            assertEq(1, Tracked::count("two_drop_cap"));
+        }
+
+        # Part 2: Thread 1 fails while Thread 2 waits -> builder stays alive for Thread 2 to succeed
+        {
+            Counter in_build(1);
+            Counter t2_waiting(1);
+            Counter t2_done(1);
+            code make_builder = code sub () {
+                Tracked captured("two_fail_cap");
+                int attempts = 0;
+                return auto sub () {
+                    ++attempts;
+                    if (attempts == 1) {
+                        in_build.dec();
+                        t2_waiting.waitForZero();
+                        throw "FIRST-FAIL", "first caller fails";
+                    }
+                    return "recovered:" + captured.tag;
+                };
+            };
+            LazySharedValue lv(make_builder());
+            auto t2_val;
+            *hash<ExceptionInfo> t2_ex;
+            background sub () {
+                on_exit t2_done.dec();
+                try {
+                    in_build.waitForZero();
+                    t2_waiting.dec();
+                    t2_val = lv.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    t2_ex = ex;
+                }
+            }();
+            assertThrows("FIRST-FAIL", \lv.get());
+            t2_done.waitForZero();
+            assertNothing(t2_ex);
+            assertEq("recovered:two_fail_cap", t2_val);
+            assertTrue(lv.isBuilt());
+            assertEq(1, Tracked::count("two_fail_cap"));
+        }
+    }
+
+    private mapCycleAndMaxSizeTest() {
+        Tracked::reset();
+        # Part 1: unlimited LazySharedMap keeps builder across keys, collects cycle on drop
+        {
+            MapOwner owner("m_unlim_owner");
+            owner.lm = new LazySharedMap(makeMapBuilder(owner, "m_unlim_cap"));
+            assertEq("m_unlim_owner:m_unlim_cap:a", owner.lm.get("a"));
+            # Builder still alive for future keys
+            assertEq(0, Tracked::count("m_unlim_cap"));
+            assertEq("m_unlim_owner:m_unlim_cap:b", owner.lm.get("b"));
+            assertEq(0, Tracked::count("m_unlim_cap"));
+        }
+        assertEq(1, Tracked::count("m_unlim_owner"));
+        assertEq(1, Tracked::count("m_unlim_cap"));
+
+        # Part 2: unlimited LazySharedMap cycle collected before any get()
+        {
+            MapOwner owner("m_before_owner");
+            owner.lm = new LazySharedMap(makeMapBuilder(owner, "m_before_cap"));
+        }
+        assertEq(1, Tracked::count("m_before_owner"));
+        assertEq(1, Tracked::count("m_before_cap"));
+
+        # Part 3: LazySharedMap with max_size=2 releases builder once both entries are built
+        {
+            MapOwner owner("m_max_owner");
+            owner.lm = new LazySharedMap(makeMapBuilder(owner, "m_max_cap", True), 2);
+            assertEq("m_max_owner:m_max_cap:k1", owner.lm.get("k1"));
+            assertEq(0, Tracked::count("m_max_cap"));
+            # Failed key does not count toward max_size and does not release builder
+            assertThrows("BAD-KEY", \owner.lm.get(), ("bad",));
+            assertEq(0, Tracked::count("m_max_cap"));
+            # Second successful key reaches max_size=2 -> builder released immediately
+            assertEq("m_max_owner:m_max_cap:k2", owner.lm.get("k2"));
+            assertEq(1, Tracked::count("m_max_cap"));
+            assertTrue(owner.lm.isProcessShared());
+            assertThrows("SHARED-INIT-ERROR", \owner.lm.get(), ("k3",));
+        }
+        assertEq(1, Tracked::count("m_max_owner"));
+
+        # Part 4: LazySharedMap published value closes cycle back to owner
+        {
+            MapOwner owner("m_pub_owner");
+            owner.lm = new LazySharedMap(auto sub (string k) {
+                return new CyclicPayload("m_pub_payload_" + k, owner);
+            });
+            CyclicPayload p = owner.lm.get("x");
+            assertTrue(p.back === owner);
+            remove p;
+            assertEq(0, Tracked::count("m_pub_owner"));
+        }
+        assertEq(1, Tracked::count("m_pub_owner"));
+        assertEq(1, Tracked::count("m_pub_payload_x"));
+    }
+
+    private scanDoesNotWaitForBuildTest() {
+        Tracked::reset();
+        Counter in_build(1);
+        Counter finish_build(1);
+        Counter build_done(1);
+        ValueOwner owner("scan_owner");
+        owner.lv = new LazySharedValue(auto sub () {
+            in_build.dec();
+            finish_build.waitForZero();
+            return "done:" + owner.tag;
+        });
+        auto build_rv;
+        *hash<ExceptionInfo> build_ex;
+        background sub () {
+            on_exit build_done.dec();
+            try {
+                build_rv = owner.lv.get();
+            } catch (hash<ExceptionInfo> ex) {
+                build_ex = ex;
+            }
+        }();
+        in_build.waitForZero();
+        # While Thread 1 is blocked inside the builder, trigger DGC scans involving owner.lv:
+        # scanValues() must NOT wait for the build.
+        {
+            CyclicPayload tmp("scan_tmp", owner);
+            owner.tag = "scan_owner";
+            remove tmp;
+        }
+        assertEq(1, Tracked::count("scan_tmp"));
+        # Now let the build complete
+        finish_build.dec();
+        build_done.waitForZero();
+        assertNothing(build_ex);
+        assertEq("done:scan_owner", build_rv);
+        remove owner;
+        assertEq(1, Tracked::count("scan_owner"));
+    }
+}
