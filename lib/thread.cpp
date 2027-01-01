@@ -29533,7 +29533,7 @@ std::mutex& openssl_thread_end_lock = openssl_thread_end_lock_storage.value;
 #ifdef DEBUG
 //! the hold of a thread that ends in OpenSSL (see qore_dbg_openssl_thread_end_hold()); never freed
 /** Its mutex ranks directly after the lock of the ending threads: the held thread takes it with that lock held, and the
-    fork handler of that lock takes it before it waits
+    fork handler of that lock and the signal thread take it before they wait
 */
 struct QoreDbgOpenSslEndHold {
     std::mutex m;
@@ -29544,8 +29544,10 @@ struct QoreDbgOpenSslEndHold {
     bool fork_waits = false;
     //! the last hold has ended
     bool ended = false;
-    //! the last hold was ended by fork(), and the held thread had the library's lock, so that fork() waited for it
-    bool guarded = false;
+    //! the signal thread, for whose end fork() waits first, has come to its own end in OpenSSL
+    bool signal_waits = false;
+    //! what ended the last hold, if the held thread had the library's lock, which was waited for
+    const char* ended_by = nullptr;
 };
 //! true while the thread has openssl_thread_end_lock
 constinit thread_local bool dbg_has_openssl_thread_end_lock = false;
@@ -29602,21 +29604,31 @@ void q_end_openssl_thread() {
 void qore_dbg_openssl_thread_end_hold(int timeout_ms) {
     std::unique_lock<std::mutex> l(dbg_openssl_end_hold->m);
     dbg_openssl_end_hold->fork_waits = false;
+    dbg_openssl_end_hold->signal_waits = false;
     dbg_openssl_end_hold->ended = false;
     dbg_openssl_end_hold->held = true;
     dbg_openssl_end_hold->cv.notify_all();
-    bool forked = dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
-        [] () { return dbg_openssl_end_hold->fork_waits; });
+    bool waited = dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_openssl_end_hold->fork_waits || dbg_openssl_end_hold->signal_waits; });
     dbg_openssl_end_hold->held = false;
-    dbg_openssl_end_hold->guarded = forked && dbg_has_openssl_thread_end_lock;
+    dbg_openssl_end_hold->ended_by = !waited || !dbg_has_openssl_thread_end_lock ? nullptr
+        : (dbg_openssl_end_hold->fork_waits ? "fork" : "signal thread");
     dbg_openssl_end_hold->ended = true;
     dbg_openssl_end_hold->cv.notify_all();
 }
 
-bool qore_dbg_openssl_thread_end_guarded(int timeout_ms) {
+const char* qore_dbg_openssl_thread_end_ended_by(int timeout_ms) {
     std::unique_lock<std::mutex> l(dbg_openssl_end_hold->m);
     return dbg_openssl_end_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
-        [] () { return dbg_openssl_end_hold->ended; }) && dbg_openssl_end_hold->guarded;
+        [] () { return dbg_openssl_end_hold->ended; }) ? dbg_openssl_end_hold->ended_by : nullptr;
+}
+
+void qore_dbg_openssl_signal_thread_ends() {
+    std::lock_guard<std::mutex> l(dbg_openssl_end_hold->m);
+    if (dbg_openssl_end_hold->held) {
+        dbg_openssl_end_hold->signal_waits = true;
+        dbg_openssl_end_hold->cv.notify_all();
+    }
 }
 
 bool qore_dbg_openssl_thread_end_wait_held(int timeout_ms) {

@@ -919,6 +919,9 @@ void QoreSignalManager::signal_handler_thread() {
     qore_thread_local_storage_cleanup();
 
     // a handler can have used OpenSSL; native code can call fork() while the thread ends
+#ifdef DEBUG
+    qore_dbg_openssl_signal_thread_ends();
+#endif
     q_end_openssl_thread();
 
     qore_counter_ops(tcount).dec();

@@ -12,6 +12,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class ForkEndingOpenSslThreadTest
 
@@ -27,6 +28,7 @@ class ForkEndingOpenSslThreadTest inherits QUnit::Test {
     constructor() : QUnit::Test("ForkEndingOpenSslThreadTest", "1.0", \ARGV) {
         addTestCase("fork() while a thread ends in OpenSSL", \endingThreadTest());
         addTestCase("threads that used OpenSSL and ended", \endedThreadsTest());
+        addTestCase("without signal handling", \withoutSignalsTest());
         set_return_value(main());
     }
 
@@ -82,6 +84,8 @@ class ForkEndingOpenSslThreadTest inherits QUnit::Test {
             testSkip("dbg_hold_openssl_thread_end() is only registered in a library-debug build");
         }
         string expected = SHA256("qore");
+        # fork() stops the signal thread first, which also waits for the held thread; without it fork() itself waits
+        string waits = Option::HAVE_SIGNAL_HANDLING ? "signal thread" : "fork";
         for (int i = 0; i < 3; ++i) {
             Queue q();
             background sub () {
@@ -96,8 +100,8 @@ class ForkEndingOpenSslThreadTest inherits QUnit::Test {
             assertTrue(call_function("dbg_wait_openssl_thread_end_held", Deadline.durationMilliseconds()),
                 "the thread is held in OpenSSL");
             assertEq(expected, runChild(), "round " + i);
-            assertTrue(call_function("dbg_openssl_thread_end_guarded", Deadline.durationMilliseconds()),
-                "the thread was held with the lock that fork() waits for, and fork() ended the hold");
+            assertEq(waits, call_function("dbg_openssl_thread_end_ended_by", Deadline.durationMilliseconds()),
+                "the thread was held with the lock that was waited for");
             # the lock is free again in the parent
             assertEq(expected, ForkEndingOpenSslThreadTest::hashInThread());
         }
@@ -113,5 +117,19 @@ class ForkEndingOpenSslThreadTest inherits QUnit::Test {
             assertEq(expected, ForkEndingOpenSslThreadTest::hashInThread());
             assertEq(expected, runChild(), "round " + i);
         }
+    }
+
+    withoutSignalsTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("this process runs without signal handling");
+        }
+        int rc;
+        string output = backquote(sprintf("'%s' -b '%s' 2>&1", TestInterpreter::qore_interpreter(),
+            get_script_path()), \rc);
+        assertEq(0, rc, output);
+        assertRegex("Ran [0-9]+ test cases", output);
     }
 }
