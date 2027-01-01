@@ -36,6 +36,7 @@
     - \c arguments.q: arguments whose element type a loop changes, which a parameter with an element type refuses
     - \c map-typed-code.q: the map operators over a list with an element type, whose expression calls a typed code
       reference that gives a value of another type
+    - \c map-cast.q: the map operators whose expression is a cast, which have the type that the cast names
 
     The programs are in \c declared-auto-types/.
 */
@@ -46,11 +47,11 @@ class DeclaredAutoTypesTest inherits QUnit::Test {
 
         #! the programs; the output of each is in its .expected file
         const Programs = ("rows", "overload", "variant-kept", "variant-refused", "literal", "references", "operators",
-            "operators-hash", "containers", "arguments", "map-typed-code");
+            "operators-hash", "containers", "arguments", "map-typed-code", "map-cast");
 
         #! the programs that are also compiled with qcc
         const CompiledPrograms = ("rows", "variant-kept", "literal", "references", "operators", "operators-hash",
-            "containers", "arguments", "map-typed-code");
+            "containers", "arguments", "map-typed-code", "map-cast");
     }
 
     constructor() : QUnit::Test("DeclaredAutoTypesTest", "1.0", \ARGV) {

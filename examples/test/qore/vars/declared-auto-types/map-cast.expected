@@ -1,0 +1,17 @@
+cast in map, values: list<int> list<int> hash<string, int> hash<string, int>
+cast in map, values, twin: list<int> list<int> hash<string, int> hash<string, int>
+cast in map, no value: list<int> list<int> hash<string, int> hash<string, int>
+cast in map, no value, twin: list<int> list<int> hash<string, int> hash<string, int>
+or-nothing cast in map, no value: list<*int> hash<string, *int>
+or-nothing cast in map, no value, twin: list<*int> hash<string, *int>
+cast to containers in map, no value: list<list<int>> list<hash<string, int>> list<hash<ExceptionInfo>>
+cast to containers in map, no value, twin: list<list<int>> list<hash<string, int>> list<hash<ExceptionInfo>>
+cast of a cast in map, values: list<float> list<string> hash<string, string>
+cast of a cast in map, values, twin: list<float> list<string> hash<string, string>
+cast of a cast in map, no value: list<float> list<*string> hash<string, string>
+cast of a cast in map, no value, twin: list<float> list<*string> hash<string, string>
+cast to a type without an element type in map, values: list<list> list<hash> hash<string, list>
+cast to a type without an element type in map, values, twin: list<list> list<hash> hash<string, list>
+cast to a type without an element type in map, no value: list<list<auto>> list<hash<auto>> hash<string, list<auto>>
+cast to a type without an element type in map, no value, twin: list<list<auto>> list<hash<auto>> hash<string, list<auto>>
+no cast in map, no value: list<auto>
