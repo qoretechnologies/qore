@@ -417,6 +417,10 @@ void QoreLinearRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y,
     }
 
     // Form sparse normal equations: (X^T * X) * beta = X^T * y
+    // with an intercept the equations are dense
+    if (mlCheckMemory(sparseNormalBytes(X, fit_intercept), "LinearRegression sparse fit", xsink)) {
+        return;
+    }
     SparseMatrixXd XtX = (X.transpose() * X).pruned();
     VectorXd Xty = X.transpose() * y;
 
@@ -441,6 +445,9 @@ void QoreLinearRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y,
         Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
         // Need column-major for SimplicialLDLT
         Eigen::SparseMatrix<double> XtX_colmajor = XtX;
+        if (sparseCheckFactor(XtX_colmajor, "LinearRegression sparse fit", xsink)) {
+            return;
+        }
         solver.compute(XtX_colmajor);
         if (solver.info() != Eigen::Success) {
             xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",

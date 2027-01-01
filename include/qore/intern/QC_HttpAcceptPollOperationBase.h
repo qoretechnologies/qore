@@ -40,6 +40,7 @@
 #include "qore/QoreSSLPrivateKey.h"
 #include "qore/ReferenceHolder.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollOutput.h"
 
 #include <atomic>
 #include <optional>
@@ -145,9 +146,10 @@ public:
         return ssl;
     }
 
-    //! Returns the negotiated ALPN protocol, or nullptr
-    DLLLOCAL const char* getNegotiatedProtocol() const {
-        return negotiated_protocol.empty() ? nullptr : negotiated_protocol.c_str();
+    //! Returns the negotiated ALPN protocol, or an empty string; can be called in any thread
+    DLLLOCAL std::string getNegotiatedProtocol() const {
+        QorePollOutputLocker ol(this);
+        return negotiated_protocol;
     }
 
     //! Returns the client socket QoreObject (ref'd), or nullptr if not yet accepted
@@ -240,7 +242,15 @@ private:
     std::optional<bool> ssl_accept_all_certs;
     bool keep_alpn;                         //!< No HTTP version given: ALPN protocols of the listener are kept
     std::string http_version;               //!< HTTP version mode string
-    std::string negotiated_protocol;        //!< Negotiated ALPN protocol
+    std::string negotiated_protocol;        //!< Negotiated ALPN protocol; set with setNegotiatedProtocol()
+
+    //! Sets the protocol for the getters, which can be called in any thread
+    DLLLOCAL void setNegotiatedProtocol(const char* protocol) {
+        std::string value(protocol);
+        QorePollOutputLocker ol(this);
+        negotiated_protocol.swap(value);
+    }
+
     QoreHashNode* peer_info = nullptr;      //!< Numeric peer address info captured on accept
     QoreHashNode* socket_info = nullptr;    //!< Numeric local address info captured on accept
 

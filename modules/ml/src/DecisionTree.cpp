@@ -13,6 +13,7 @@
 
 #include <limits>
 #include <new>
+#include <set>
 #include <stdexcept>
 
 // the class labels of a classification fit are converted to integers: each must be a number in the int range
@@ -82,6 +83,14 @@ void QoreDecisionTree::fit(const MatrixXd& X, const VectorXd& y,
         }
         if (target) {
             new_target = *target;
+        }
+        // each leaf has a probability for each class
+        size_t n_new_classes = 0;
+        if (task == "classification") {
+            n_new_classes = std::set<double>(y.data(), y.data() + y.size()).size();
+        }
+        if (mlCheckMemory(FlatTree::getFitBytes(X.rows(), max_depth, n_new_classes), "DecisionTree fit", xsink)) {
+            return;
         }
         FlatTree new_tree;
         new_tree.fit(X, y, max_depth, min_samples_split, min_samples_leaf,
@@ -320,7 +329,9 @@ QoreListNode* QoreDecisionTree::getTreeData(ExceptionSink* xsink) const {
             }
             nh->setKeyValue("class_probs", probs.release(), xsink);
         }
-        rv->push(nh.release(), xsink);
+        if (*xsink || rv->push(nh.release(), xsink)) {
+            return nullptr;
+        }
     }
     return rv.release();
 }

@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class UpsertFromSelectCommitBlockTest
+
+#! upsertFromSelectCommit() with the "commit_block" option, which commits while the source is read
+class UpsertFromSelectCommitBlockTest inherits QUnit::Test {
+    constructor() : Test("UpsertFromSelectCommitBlock", "1.0", \ARGV) {
+        addTestCase("the source table has the same datasource", \selectTest(), True);
+        addTestCase("the source table has another datasource", \selectTest(), False);
+        addTestCase("an iterator that reads from the same datasource", \iteratorTest());
+        set_return_value(main());
+    }
+
+    private Datasource getDatasource() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        ds.open();
+        foreach string name in (("src", "tgt")) {
+            ds.exec(sprintf("create table %s (id integer not null primary key, val integer not null)", name));
+        }
+        map ds.exec("insert into src values (%v, %v)", $1, $1 * 10), 1..7;
+        ds.commit();
+        return ds;
+    }
+
+    selectTest(bool same) {
+        Datasource source = getDatasource();
+        Datasource target = same ? source : getDatasource();
+        on_exit { source.rollback(); target.rollback(); }
+        foreach int strategy in ((AbstractTable::UpsertInsertFirst, AbstractTable::UpsertUpdateFirst,
+            AbstractTable::UpsertSelectFirst, AbstractTable::UpsertAuto)) {
+            string label = sprintf("strategy %d", strategy);
+            target.exec("delete from tgt");
+            target.commit();
+            Table src(source, "src");
+            Table tgt(target, "tgt");
+            # every row is given once, also with a condition that binds a value
+            int calls = 0;
+            *hash<string, int> rv = tgt.upsertFromSelectCommit(src, {"where": {"id": op_gt(1)}, "orderby": "id"},
+                strategy, {"commit_block": 2, "info_callback": sub (string table, hash<auto> row, int code) {
+                    ++calls;
+                    assertEq(row.id * 10, row.val, label);
+                    assertLe(6, calls, label);
+                }});
+            assertEq(6, calls, label);
+            assertEq({"inserted": 6}, rv, label);
+            assertEq((2, 3, 4, 5, 6, 7), (map $1.id, target.selectRows("select id from tgt order by id")), label);
+            assertFalse(target.currentThreadInTransaction(), label);
+        }
+    }
+
+    #! The rows are not given again from the first one
+    iteratorTest() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        Table src(ds, "src");
+        Table tgt(ds, "tgt");
+        assertThrows("SQLSTATEMENT-ERROR", "the result of its last execution has ended", sub () {
+            tgt.insertFromIteratorCommit(src.getRowIterator({"orderby": "id"}), {"commit_block": 2});
+        });
+        # the rows of the first block were committed
+        assertEq((1, 2), (map $1.id, ds.selectRows("select id from tgt order by id")));
+    }
+}

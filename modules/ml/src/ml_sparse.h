@@ -70,4 +70,31 @@ DLLLOCAL SparseMatrixXd qoreTripletListToSparse(int rows, int cols,
 DLLLOCAL QoreListNode* sparseToQoreTripletList(const SparseMatrixXd& sparse,
     ExceptionSink* xsink);
 
+//! The bytes that a fit needs for the columns of a sparse matrix, or SIZE_MAX if there is no such size
+/** The number of columns is an argument, so what has a value for each column is not bounded by the data: the
+    coefficients, the norms, what the solver has for each column, and the indices of copies of the matrix.  These are at
+    most 128 bytes for each column.
+*/
+DLLLOCAL size_t sparseColumnBytes(const SparseMatrixXd& X);
+
+//! The bytes that a fit with the normal equations X^T * X of a sparse matrix can need, or SIZE_MAX
+/** A row with n values gives n * n products, so the result can be much larger than the matrix.
+
+    @param X the matrix
+    @param dense if the equations are solved as a dense matrix; otherwise @ref sparseCheckFactor() must be called too
+*/
+DLLLOCAL size_t sparseNormalBytes(const SparseMatrixXd& X, bool dense);
+
+//! Checks the memory for the factor that Eigen::SimplicialLDLT makes of a symmetric sparse matrix
+/** The factor can have many more values than the matrix.  Their number follows from the places of the values alone; it
+    is counted with the order of the columns that the solver uses, and nothing of that size is allocated for it.  It is
+    only counted if a memory limit applies.
+
+    The matrix, the copy that @p A was made from and the part of it that the solver orders exist beside the factor and
+    are included.
+
+    @return 0 if the memory may be allocated, -1 if not (a \c SANDBOX-MEMORY-LIMIT exception was raised)
+*/
+DLLLOCAL int sparseCheckFactor(const Eigen::SparseMatrix<double>& A, const char* what, ExceptionSink* xsink);
+
 #endif // _QORE_MODULE_ML_SPARSE_H

@@ -269,8 +269,7 @@ cmake --build build --target plugin-type-verify-dataframe
     - nullable element buffers such as \c buffer<*int64>, because the v1 helper
       ABI does not carry a validity bitmap;
     - \c buffer<bool>, because it is bit-packed rather than byte-addressable;
-    - \c buffer<string>, because it is variable-width offset storage rather
-      than a fixed-width numeric frame;
+    - \c buffer<string>, because its elements have no fixed width;
     - mixed element storage between the result and input buffers;
     - result/input aliasing, because the v1 helper ABI exposes distinct output
       and input frames.

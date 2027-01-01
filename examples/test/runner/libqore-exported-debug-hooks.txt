@@ -47,6 +47,7 @@ qore_dbg_static_var_write_locked
 qore_rt_dbg_front_cache_misses
 
 # called by name from the native code that the JIT and qcc generate (lib/QoreIRToLLVM.cpp)
+qore_rt_dbg_check_fast_entry_param
 qore_rt_dbg_step
 qore_rt_dbg_step_aot
 qore_rt_dbg_step_event

@@ -36,6 +36,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 //! Abstract poll operation object returned by Socket polling methods
 /** This class implements the polling logic and the state machine behind it
@@ -116,7 +117,7 @@ T SocketPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
         QoreReceiverCallerCreationScope creation_scope(self);
         return creator->getOutput();
     }
-    return poll->getOutput();
+    return qore_sb_adopted(poll->getOutput());
 }
 
 //! Requests that the operation abort

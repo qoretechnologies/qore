@@ -41,6 +41,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <atomic>
 #include <limits>
@@ -414,9 +415,6 @@ public:
     }
 
 protected:
-    // cached state string for getStateImpl() lifetime
-    mutable std::string cached_state;
-
     DLLLOCAL const char* getStateImpl() const override {
         // the state of an inner C++ operation without a getState() in Qore is read without a Qore method call, so
         // it can be read on the async I/O thread, which drives such an operation
@@ -429,6 +427,9 @@ protected:
             ValueHolder rv(inner_obj->evalMethod("getState", nullptr, &xsink), &xsink);
             if (!xsink && rv->getType() == NT_STRING) {
                 QoreStringValueHelper state(*rv);
+                // the text is valid until the thread asks any delegating operation for its state again; other threads
+                // can ask at the same time
+                static thread_local std::string cached_state;
                 cached_state.assign(state->c_str(), state->size());
                 return cached_state.c_str();
             }
@@ -686,7 +687,7 @@ auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
         QoreReceiverCallerCreationScope creation_scope(self);
         return creator->getOutput();
     }
-    return poll->getOutput();
+    return qore_sb_adopted(poll->getOutput());
 }
 
 //! Called when the operation completes

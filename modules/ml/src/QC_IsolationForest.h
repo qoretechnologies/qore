@@ -137,9 +137,9 @@ private:
     //! Build a single isolation tree from a subsample
     DLLLOCAL IsolationTree buildTree(const MatrixXd& data, const std::vector<int>& indices);
 
-    //! Recursively build tree nodes
-    DLLLOCAL int buildNode(IsolationTree& tree, const MatrixXd& data,
-        const std::vector<int>& indices, int depth, int max_d);
+    //! Makes the nodes: each node before its children, and the left child with all below it before the right one
+    DLLLOCAL void buildNodes(IsolationTree& tree, const MatrixXd& data,
+        const std::vector<int>& sample_indices, int max_d);
 
     //! Score a single point (must be called with mtx held)
     DLLLOCAL QoreHashNode* scoreInternal(const RowVectorXd& point, ExceptionSink* xsink) const;

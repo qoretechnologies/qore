@@ -32,6 +32,7 @@
 #include <qore/QoreFile.h>
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/qore_qf_private.h"
 #include "qore/intern/qore_encoding_private.h"
@@ -315,6 +316,9 @@ int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsin
 class FileReadPollState : public AbstractPollState {
 public:
     DLLLOCAL FileReadPollState(ExceptionSink* xsink, qore_qf_private* file, ssize_t size) : file(file), size(size) {
+        if (size > 0 && qore_sb_check_alloc(static_cast<size_t>(size), xsink, "startPollRead()")) {
+            return;
+        }
         if (size > 0 && bin->preallocate(size, xsink)) {
             return;
         }
@@ -486,11 +490,11 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
                         max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
                     ok = false;
                 } else {
-                    data = str.release();
+                    qore_poll_output_set(this, data, static_cast<SimpleValueQoreNode*>(str.release()));
                 }
             }
         } else {
-            data = d.release();
+            qore_poll_output_set(this, data, static_cast<SimpleValueQoreNode*>(d.release()));
         }
         if (ok) {
             state = FPS_READ_DONE;
@@ -3175,6 +3179,10 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
         limit = DEFAULT_FILE_BUFSIZE;
     }
 
+    // the buffer has the size asked for, whatever there is to read
+    if (qore_sb_check_alloc(static_cast<size_t>(limit), xsink, "readShortBinary()")) {
+        return nullptr;
+    }
     // nothing is read if there is no memory for it
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (rv->preallocate(limit, xsink)) {

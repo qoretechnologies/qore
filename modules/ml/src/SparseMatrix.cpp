@@ -54,6 +54,9 @@ QoreSparseMatrix::QoreSparseMatrix(SparseMatrixXd&& mat) : matrix(std::move(mat)
 QoreListNode* QoreSparseMatrix::toDense(ExceptionSink* xsink) const {
     // the dense form has a value for each cell
     MatrixXd dense;
+    if (mlCheckMemory(mlMatrixBytes(getRows(), getCols()), "SparseMatrix toDense", xsink)) {
+        return nullptr;
+    }
     try {
         dense = sparseToDense(matrix);
     } catch (const std::bad_alloc&) {
@@ -155,7 +158,11 @@ QoreSparseMatrix* QoreSparseMatrix::deserializeState(const uint8_t* data, size_t
         return nullptr;
     }
 
-    // the storage of a sparse matrix grows with its dimensions
+    // the storage of a sparse matrix grows with its dimensions, which the state only names
+    if (mlCheckMemory(mlBytes(static_cast<size_t>(rows) + static_cast<size_t>(cols),
+            2 * sizeof(SparseMatrixXd::StorageIndex)), "SparseMatrix", xsink)) {
+        return nullptr;
+    }
     try {
         SparseMatrixXd sparse(rows, cols);
         if (!triplets.empty()) {
