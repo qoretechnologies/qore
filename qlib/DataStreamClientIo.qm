@@ -1034,6 +1034,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         request fails on the server as well: see @ref datastreamclientio_failed_source
 
         @return response headers + deserialized YAML body
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> sendRawStream(code<auto()> scb, string method, *string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -1169,6 +1171,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param hdr optional extra headers
 
         @return response headers
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> getRawStream(code<nothing(hash<auto>)> recv_callback, string method, *string path, auto body,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
