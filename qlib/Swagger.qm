@@ -886,7 +886,6 @@ public class SwaggerLoader {
         detected automatically
         @param opts options as per @ref SwaggerSchema::SwaggerOptions
 
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with JSON module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
         schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
@@ -918,7 +917,6 @@ public class SwaggerLoader {
         @param opts options as per @ref SwaggerSchema::SwaggerOptions
 
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -950,7 +948,6 @@ public class SwaggerLoader {
         @param opts options as per \c SwaggerOptions
 
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -982,7 +979,6 @@ public class SwaggerLoader {
         @param str the file content to parse
 
         @throws EMPTY-SCHEMA-FILE schema file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML schema specification with the xml module unavailable
     */
     static hash<auto> parseSchemaContent(string filepath, string str) {
@@ -4614,9 +4610,6 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         @param headers a reference to a hash of HTTP headers
 
         @throw DESERIALIZATION-ERROR invalid content-type
-        @throws INVALID-PARAMETER-NAME invalid parameter name
-        @throws INVALID-PARAMETER-LOCATION invalid parameter location
-        @throws MISSING-PARAMETER missing parameter and parameter has no default value
     */
     parseRequest(PathItemObject pio, reference<hash<UriQueryInfo>> h, reference<auto> body, reference<hash> headers) {
         # validate message
@@ -6690,8 +6683,7 @@ public class ParameterItemsSchemaObject inherits SchemaObject {
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
-        @throws INVALID-FIELD-VALUE field has invalid value
-        @throws INVALID-COLLECTION-FORMAT invalid collectionFormat value
+        @throws INVALID-FIELD-VALUE a field has an invalid value, including an unknown \c collectionFormat
         @throws INVALID-REFERENCE cannot resolve reference; unknown attributes in description
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
