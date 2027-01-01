@@ -104,9 +104,6 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         string list_address = search_options.list_address.value ?? search_options.list_address;
-        if (!list_address.val()) {
-            throw "MAILGUN-ERROR", "list_address is required to list members";
-        }
 
         hash<auto> params;
 

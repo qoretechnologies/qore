@@ -97,14 +97,8 @@ public class MailgunGetMailingListMemberDataProvider inherits MailgunDataProvide
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string list_address = req.list_address.value ?? req.list_address;
-        if (!list_address.val()) {
-            throw "MAILGUN-ERROR", "list_address is required";
-        }
 
         string member_address = req.member_address;
-        if (!member_address.val()) {
-            throw "MAILGUN-ERROR", "member_address is required";
-        }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting a member of list %s", list_address));
 

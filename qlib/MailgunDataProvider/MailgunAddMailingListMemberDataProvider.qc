@@ -124,9 +124,6 @@ public class MailgunAddMailingListMemberDataProvider inherits MailgunDataProvide
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string list_address = req.list_address.value ?? req.list_address;
-        if (!list_address.val()) {
-            throw "MAILGUN-ERROR", "list_address is required";
-        }
 
         string address = req.address;
         if (!address.val()) {

@@ -795,6 +795,18 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             "apikey": "fake-key",
             "api_domain": "mg.example.com",
         });
+        foreach string action in ("get-mailing-list-member", "delete-mailing-list-member") {
+            AbstractDataProvider dp = provider.getChildProvider(action);
+            foreach string key in ("list_address", "member_address") {
+                foreach string invalid in ("", "   ", ".", "..") {
+                    hash<auto> input = {"list_address": "list@example.invalid", "member_address": "user@example.invalid"};
+                    input{key} = invalid;
+                    assertThrows("MAILGUN-ERROR", \dp.doRequest(), (input,));
+                    assertEq(0, handler.requests.size());
+                }
+            }
+        }
+
         AbstractDataProvider send = provider.getChildProvider("send-email");
         hash<auto> email = {"from": "sender@example.invalid", "to": "to@example.invalid", "subject": "Test"};
         hash<auto> options = DataProviderActionCatalog::getAppActionEx("Mailgun", "send-email").options;

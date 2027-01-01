@@ -318,6 +318,10 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Encodes an address as one path segment, preserving the literal address separator
     static string addressSegment(string address) {
+        string segment = trim(address);
+        if (!segment || segment == "." || segment == "..") {
+            throw "MAILGUN-ERROR", "Mailing list and member addresses cannot be blank or dot segments";
+        }
         return regex_subst(encode_url(address, True), "%40", "@");
     }
 

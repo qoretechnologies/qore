@@ -41,7 +41,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -639,9 +639,10 @@ printf("Sent: %s\n", result.id);
 
     @section mailgundataproviderrelnotes Release Notes
 
-    @subsection mailgundataproviderv1_12 MailgunDataProvider v1.12
+    @subsection mailgundataproviderv1_13 MailgunDataProvider v1.13
     - Email and member creation use multipart forms. Email requires a text or HTML body.
     - Domain lists use v4. Member requests encode addresses and use boolean subscription filters.
+    - Mailing list requests reject blank addresses and dot segments before sending a request.
     - Route searches expose the skip option and response types accept additional Mailgun fields.
 
     @subsection mailgundataproviderv1_11 MailgunDataProvider v1.11
