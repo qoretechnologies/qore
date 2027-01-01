@@ -37,7 +37,7 @@
 module OneDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Microsoft OneDrive via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -405,6 +405,10 @@ module OneDriveDataProvider {
     - @ref OneDriveDataProvider::OneDriveDataProvider "OneDriveDataProvider": the main data provider class
 
     @section onedrivedataproviderrelnotes Release Notes
+
+    @subsection onedrivedataproviderv1_8 OneDriveDataProvider v1.8
+    - drive and item creation and modification times and sharing link and upload session expiration times
+      now accept the ISO 8601 strings returned by Microsoft Graph
 
     @subsection onedrivedataproviderv1_7 OneDriveDataProvider v1.7
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
