@@ -48,6 +48,7 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         addTestCase("stored formats", \storedTest());
         addTestCase("stored version IDs", \storedIdTest());
         addTestCase("the file of the metadata", \metadataFileTest());
+        addTestCase("the name of the directory", \directoryNameTest());
         addTestCase("null characters", \nullTest());
         set_return_value(main());
     }
@@ -234,6 +235,38 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         assertEq(<01>, backend.loadArtifact("m", "a.meta"));
         assertEq(<00>, backend.loadArtifact("m", "a"));
         assertEq(meta, ReadOnlyFile::readTextFile(file));
+
+        # the file of the metadata is not taken for an artifact, and prune() leaves it
+        backend.registerVersion("m", <02>, version("a.meta", "ort",
+            (<ModelArtifactInfo>{"name": "config", "format": "json"},)));
+        unlink(tmp.path + "/m/v_a.meta.onnx");
+        backend.tag("m", "a", "keep");
+        changeIndex(tmp.path, hash<auto> sub (hash<auto> index) {
+            # only the second registration of the ID
+            index.versions = (index.versions[0], index.versions[2]);
+            return index;
+        });
+        assertEq(<02>, backend.loadArtifact("m", "a.meta"));
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadNamedArtifact(), ("m", "a.meta", "config"));
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "b.meta"));
+        assertEq(1, backend.prune("m", <PruneOptions>{"keep_latest": 0}));
+        assertEq(meta, ReadOnlyFile::readTextFile(file));
+        assertEq(<00>, backend.loadArtifact("m", "a"));
+        assertEq(("registry.json", "v_a", "v_a/manifest.json", "v_a.json", "v_a.meta.json"), tree(tmp.path + "/m"));
+        # such a version is not registered any more, but its ID has the name of that file
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "a.meta"));
+    }
+
+    directoryNameTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("1", "onnx"));
+        list<string> before = tree(tmp.path);
+        assertThrows("ML-REGISTRY-ERROR", "name of the directory", \backend.registerVersion(),
+            ("m", <01>, version("1.onnx", "qml")));
+        assertEq(before, tree(tmp.path), "nothing is written");
+        assertEq(<00>, backend.loadArtifact("m", "1"));
+        assertEq(("1",), (map $1.version_id, backend.listVersions("m")));
     }
 
     nullTest() {

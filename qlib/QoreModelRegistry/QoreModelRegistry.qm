@@ -382,7 +382,8 @@ reg.loadExecutable("torch-source", vid);
       is allowed as before
     - the format of a version or artifact is checked like its name: it has 1 to 50 letters, digits, hyphens,
       underscores, and plus signs; see @ref QoreModelRegistry::AbstractModelRegistryBackend::validateFormat(). A stored
-      version with another format can still be listed and deleted
+      version with another format can still be listed, but not loaded; \c prune() removes its entry, and its artifact
+      file stays until the model is deleted
     - @ref QoreModelRegistry::FilesystemBackend loads and prunes the artifact of a version in any format; before, it
       found only \c "qml", \c "onnx", and \c "json" files
 

@@ -106,7 +106,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         }
 
         # the metadata of a version is in "v_<version>.meta.json"
-        if (version_id =~ /[.]meta\z/ && ext == "json") {
+        if (!FilesystemBackend::canHaveFormat(version_id, ext)) {
             throw "ML-REGISTRY-ERROR", sprintf("invalid version_id '%s' for the format '%s': the file of the metadata "
                 "of another version would have the same name", version_id, ext);
         }
@@ -115,6 +115,13 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         string model_dir = getModelDir(name);
         if (!is_dir(model_dir)) {
             mkdir_ex(model_dir, 0755, True);
+        }
+
+        # checked before anything is written: "v_<version>.<format>" can be the name of the directory of this version
+        string version_dir = getVersionDir(model_dir, version_id);
+        if (is_file(version_dir)) {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid version_id '%s': the artifact of another version has the name "
+                "of the directory '%s'", version_id, version_dir);
         }
 
         # Save artifact to file (extension matches format)
@@ -201,6 +208,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         # Try known extensions in order of likelihood
         *string artifact_file;
         foreach string ext in (KnownFormats) {
+            if (!FilesystemBackend::canHaveFormat(version_id, ext)) {
+                continue;
+            }
             string candidate = getPrimaryFile(model_dir, version_id, ext);
             if (is_file(candidate)) {
                 artifact_file = candidate;
@@ -211,8 +221,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             # a version in any other format
             foreach hash<ModelVersionInfo> version in (listVersions(name)) {
                 if (version.version_id == version_id) {
-                    string candidate = getPrimaryFile(model_dir, version_id, version.format ?? "qml");
-                    if (is_file(candidate)) {
+                    string format = version.format ?? "qml";
+                    string candidate = getPrimaryFile(model_dir, version_id, format);
+                    if (FilesystemBackend::canHaveFormat(version_id, format) && is_file(candidate)) {
                         artifact_file = candidate;
                     }
                     break;
@@ -244,9 +255,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             hash<ModelVersionInfo> meta = getVersionMetadata(name, version_id);
             foreach hash<ModelArtifactInfo> artifact_info in (meta.artifacts) {
                 if (artifact_info.name == artifact_name) {
-                    string primary_file = getPrimaryFile(model_dir, version_id,
-                        artifact_info.format ?? meta.format ?? "qml");
-                    if (is_file(primary_file)) {
+                    string format = artifact_info.format ?? meta.format ?? "qml";
+                    string primary_file = getPrimaryFile(model_dir, version_id, format);
+                    if (FilesystemBackend::canHaveFormat(version_id, format) && is_file(primary_file)) {
                         File f();
                         f.open(primary_file, O_RDONLY);
                         return f.readBinary(-1);
@@ -398,8 +409,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             if (keep) {
                 push kept, versions[i];
             } else {
-                # Delete artifact files: all known extensions and that of the version's own format; a stored format that
-                # is not valid is in no file name
+                # Delete artifact files: all known extensions and that of the version's own format. No file name is made
+                # from a stored format that is not valid: a file that was stored with one stays until deleteModel()
                 string base = model_dir + DirSep + "v_"
                     + versions[i].version_id;
                 list<string> exts = KnownFormats;
@@ -409,6 +420,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
                     push exts, format;
                 }
                 foreach string ext in (exts) {
+                    if (!FilesystemBackend::canHaveFormat(versions[i].version_id, ext)) {
+                        continue;
+                    }
                     string artifact_file = getPrimaryFile(model_dir, versions[i].version_id, ext);
                     if (is_file(artifact_file)) {
                         if (unlink(artifact_file)) {
@@ -688,6 +702,14 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             f.open(manifest_file, O_CREAT | O_WRONLY | O_TRUNC, 0644);
             f.write(make_json(metadata, JGF_ADD_FORMATTING));
         }
+    }
+
+    #! Private: returns False if the file of the primary artifact would be that of the metadata of another version
+    /** The metadata of the version "a" are in "v_a.meta.json", which would also be the file of a version "a.meta" in
+        the format "json"
+    */
+    private static bool canHaveFormat(string version_id, string format) {
+        return format != "json" || version_id !~ /[.]meta\z/;
     }
 
     #! Private: returns the path of the primary artifact of a version
