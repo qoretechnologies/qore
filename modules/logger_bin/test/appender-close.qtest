@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires FsUtil
 %requires QUnit
 %requires Logger
 
@@ -72,6 +73,7 @@ public class AppenderCloseTest inherits QUnit::Test {
         addTestCase("the queue during a close", \queueTest());
         addTestCase("an error in the close", \errorTest());
         addTestCase("an appender with a queue", \queuedTest());
+        addTestCase("closing and reopening the file after rotation", \rotateFileTest());
         set_return_value(main());
     }
 
@@ -236,5 +238,37 @@ public class AppenderCloseTest inherits QUnit::Test {
         assertEq((), appender.takeEvents());
         queue.process();
         assertEq(("open", "log before", "close", "closed"), appender.takeEvents());
+    }
+
+    private rotateFileTest() {
+        TmpDir dir("logger-close-");
+        string path = dir.path + "/events.log";
+        LoggerAppenderFile app("archive", new LoggerLayoutPattern("%m%n"), path, "UTF-8");
+        app.openFile();
+        on_exit app.closeFile();
+        assertTrue(app.getFile().isOpen());
+        app.writeLifecycleMarker("disabled", NOTHING);
+        app.setLifecycleMarkers(True);
+        app.writeLifecycleMarker("rotated", "příliš");
+        rename(path, path + ".old");
+        app.reopen();
+        assertTrue(app.getFile().isOpen());
+        app.writeLifecycleMarker("resumed", NOTHING);
+        app.closeFile();
+        assertFalse(app.getFile().isOpen());
+        app.writeLifecycleMarker("closed", "");
+        string old = ReadOnlyFile::readTextFile(path + ".old", "UTF-8");
+        string current = ReadOnlyFile::readTextFile(path, "UTF-8");
+        assertEq(1, old.split("\n").size());
+        assertTrue(old.endsWith(" action=rotated file=" + path + " příliš\n"));
+        assertEq(1, current.split("\n").size());
+        assertTrue(current.endsWith(" action=resumed file=" + path + "\n"));
+
+        app.openFile();
+        string detail = strmul("字", 4096);
+        app.writeLifecycleMarker("archived", detail);
+        LoggerAppenderFile::closeFileStatic(app.getFile());
+        assertFalse(app.getFile().isOpen());
+        assertTrue(ReadOnlyFile::readTextFile(path, "UTF-8").endsWith(" " + detail + "\n"));
     }
 }
