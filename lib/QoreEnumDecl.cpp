@@ -272,7 +272,8 @@ QoreEnumDecl* qore_enum_decl_private::newEnumDecl(const char* n, const QoreTypeI
 }
 
 bool qore_enum_decl_private::equal(const qore_enum_decl_private& other, bool redeclaration) const {
-    if (orig == other.orig) {
+    // copies of the same declaration share its serial number, which no other declaration ever has
+    if (decl_seq == other.decl_seq) {
         return true;
     }
     if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size()) {
