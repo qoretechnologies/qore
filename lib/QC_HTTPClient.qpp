@@ -1494,7 +1494,7 @@ if (resp.status_code == 200) {
     @par Example:
     @code{.py}
 # Send a WebSocket text frame over HTTP/2
-binary frame = ws_encode_frame(WS_OP_TEXT, "Hello, WebSocket!");
+binary frame = ws_encode_frame("Hello, WebSocket!", 1, True);
 httpclient.sendHttp2StreamData(stream_id, frame);
     @endcode
 
@@ -1518,10 +1518,12 @@ nothing HTTPClient::sendHttp2StreamData(int stream_id, *binary data, softbool en
 
     @par Example:
     @code{.py}
+%requires WebSocketUtil
 # Read WebSocket data over HTTP/2
 *binary data = httpclient.readHttp2StreamData(stream_id, 5000);
 if (data) {
-    hash<auto> frame = ws_decode_frame(data);
+    # This example assumes the read returned one complete frame.
+    hash<auto> frame = ws_parse_frame(data, NOTHING);
     # Process WebSocket frame
 }
     @endcode
@@ -1546,7 +1548,7 @@ if (data) {
     @par Example:
     @code{.py}
 # Send a WebSocket text frame over HTTP/3
-binary frame = ws_encode_frame(WS_OP_TEXT, "Hello, WebSocket!");
+binary frame = ws_encode_frame("Hello, WebSocket!", 1, True);
 httpclient.sendHttp3StreamData(stream_id, frame);
     @endcode
 
@@ -1570,10 +1572,12 @@ nothing HTTPClient::sendHttp3StreamData(int stream_id, *binary data, softbool en
 
     @par Example:
     @code{.py}
+%requires WebSocketUtil
 # Read WebSocket data over HTTP/3
 *binary data = httpclient.readHttp3StreamData(stream_id, 5000);
 if (data) {
-    hash<auto> frame = ws_decode_frame(data);
+    # This example assumes the read returned one complete frame.
+    hash<auto> frame = ws_parse_frame(data, NOTHING);
     # Process WebSocket frame
 }
     @endcode
@@ -3283,13 +3287,14 @@ nothing HTTPClient::sendWithRecvCallback(code receive_callback, *binary body, st
 
     @par Example:
     @code{.py}
+%requires Util
 # save the HTTP response body directly to a file with a random file name
-string fn = tmp_location() + DirSep + get_random_string() + ".tmp"
+string fn = tmp_location() + DirSep + get_random_string() + ".tmp";
 FileOutputStream output_stream(fn);
 # log the "X-Logme" header
 code receive_callback = sub (hash<auto> h) {
     if (h.hdr."x-logme")
-        log("X-Logme: %y", h.hdr."x-logme");
+        printf("X-Logme: %y\n", h.hdr."x-logme");
 };
 httpclient.send(output_stream: output_stream, body: data, method: "POST", path: "/path",
     headers: {"Content-Type": "application/x-yaml"}, receive_callback: receive_callback);
@@ -3417,13 +3422,14 @@ nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data b
 
     @par Example:
     @code{.py}
+%requires Util
 # save the HTTP response body directly to a file with a random file name
-string fn = tmp_location() + DirSep + get_random_string() + ".tmp"
+string fn = tmp_location() + DirSep + get_random_string() + ".tmp";
 FileOutputStream output_stream(fn);
 # log the "X-Logme" header
 code receive_callback = sub (hash<auto> h) {
     if (h.hdr."x-logme")
-        log("X-Logme: %y", h.hdr."x-logme");
+        printf("X-Logme: %y\n", h.hdr."x-logme");
 };
 # write the "X-Content-Done" header when done
 code trailers_callback = *hash<auto> sub () {

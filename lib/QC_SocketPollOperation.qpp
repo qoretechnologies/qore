@@ -152,7 +152,7 @@ SocketPollOperation::copy() {
     AbstractPollOperation<auto> op = sock.startPollQuicConnect(host, port);
     # ... drive connection to ready ...
     # Migrate to a new network path:
-    op.migrateQuicConnection();
+    cast<SocketPollOperation>(op).migrateQuicConnection();
     @endcode
 
     Creates a new connected UDP socket, initiates QUIC path migration via
