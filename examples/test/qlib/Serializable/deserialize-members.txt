@@ -3,7 +3,7 @@
 # class per line; checked by deserialize-members.qtest.
 # Each deserializeMembers() method was checked: it keeps no value for one of these members from the data of its class.
 # The library ignores them in the data of a class without such a method.
-ConnectionProvider::AbstractConnection (deserializeMembers): creator_lent_restrictions creator_may_load_classes creator_may_receive creator_program_id creator_proof creator_restrictions creator_target credential_redaction_cache logger own_safe_url read_ca_paths redaction_cache redaction_cache_lock sandbox_check state_lock transient_info
+ConnectionProvider::AbstractConnection (deserializeMembers): creator_lent_restrictions creator_may_load_classes creator_may_receive creator_program_id creator_proof creator_restrictions creator_target credential_redaction_cache logger own_safe_url read_ca_paths redaction_cache redaction_cache_lock sandbox_access_app sandbox_check state_lock transient_info
 ConnectionProvider::FilesystemConnection (deserializeMembers): logger transient_info
 DataProvider::AbstractDataProcessor (serializeMembers): in_dispatch in_flush_dispatch keep_limit keep_limited keep_what kept_count kept_size record_count record_size replaced_count replaced_size thread_local_data
 DataProvider::DataProviderTypeCache (deserializeMembers): rwlock
