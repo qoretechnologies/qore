@@ -1239,6 +1239,10 @@
       with each cipher that processes data in parts
     - a cancellation, a program interrupt or a sandbox limit ends the wait of the \c history_save() and \c history_load()
       functions of the \c linenoise module for the other end of a named pipe (see @ref cancel_open "Cancellation Points")
+    - @ref Qore::File::getLockInfo() "File::getLockInfo()" initializes the <tt>struct flock</tt> passed to
+      <tt>fcntl(F_GETLK)</tt> to query a write lock over the whole file (\c F_WRLCK, \c start 0, \c len 0,
+      \c whence \c SEEK_SET, all other fields 0) instead of passing uninitialized memory, which failed with
+      \c FILE-LOCK-ERROR (\c EINVAL)
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 

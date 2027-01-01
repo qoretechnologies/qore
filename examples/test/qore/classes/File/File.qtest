@@ -84,6 +84,7 @@ class FileTest inherits QUnit::Test {
         addTestCase("8-byte integers are written whole", \int8WriteTest());
         addTestCase("a regular file is always ready for a poll", \regularFilePollTest());
         addTestCase("a regular file is reported to each wait for it", \regularFileWaitAgainTest());
+        addTestCase("File::getLockInfo()", \getLockInfoTest());
         set_return_value(main());
     }
 
@@ -386,5 +387,122 @@ class FileTest inherits QUnit::Test {
         assertEq(-1, tmp.file.getPollableDescriptor(), "a closed file has no descriptor");
         tmp.file.open2(tmp.path, O_RDONLY);
         assertGe(0, tmp.file.getPollableDescriptor(), "a reopened file has a descriptor");
+    }
+
+    #! Verifies File::getLockInfo() on an unlocked file, a closed file, and files locked by a child process
+    getLockInfoTest() {
+        if (!Option::HAVE_FILE_LOCKING) {
+            testSkip("file locking is not available");
+        }
+        TmpFile tmp("qore-File-lockinfo-");
+        tmp.file.write("01234567890123456789");
+        tmp.file.close();
+
+        # closed file must raise FILE-LOCK-ERROR
+        File closed();
+        assertThrows("FILE-LOCK-ERROR", \closed.getLockInfo());
+
+        File f();
+        f.open2(tmp.path, O_RDWR);
+        on_exit f.close();
+
+        # unlocked file
+        hash<auto> info = f.getLockInfo();
+        assertEq(F_UNLCK, info.type, "unlocked: type is F_UNLCK");
+        assertEq(SEEK_SET, info.whence, "unlocked: whence is SEEK_SET");
+        assertEq(0, info.start, "unlocked: start is 0");
+        assertEq(0, info.len, "unlocked: len is 0");
+        assertEq(0, info.pid, "unlocked: pid is 0");
+
+        # positive control: a process does not conflict with its own lock
+        assertEq(0, f.lock(F_WRLCK), "parent acquires whole-file write lock");
+        info = f.getLockInfo();
+        assertEq(F_UNLCK, info.type, "own lock does not conflict");
+        assertEq(SEEK_SET, info.whence, "own lock: whence is SEEK_SET");
+        assertEq(0, f.lock(F_UNLCK), "parent releases whole-file write lock");
+
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available for cross-process lock verification");
+        }
+
+        # child holds whole-file write lock
+        checkChildLock(tmp.path, f, F_WRLCK, 0, 0, "whole-file write lock");
+
+        # child holds byte-range read lock
+        checkChildLock(tmp.path, f, F_RDLCK, 5, 10, "byte-range read lock");
+
+        # file is unlocked again after child exits
+        info = f.getLockInfo();
+        assertEq(F_UNLCK, info.type, "after child exits: type is F_UNLCK");
+        assertEq(SEEK_SET, info.whence, "after child exits: whence is SEEK_SET");
+        assertEq(0, info.start, "after child exits: start is 0");
+        assertEq(0, info.len, "after child exits: len is 0");
+        assertEq(0, info.pid, "after child exits: pid is 0");
+    }
+
+    private checkChildLock(string path, File parent_file, int lock_type, int start, int len, string label) {
+        hash<PipeInfo> ready = File::getPipe();
+        hash<PipeInfo> release = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            ready.read.close();
+            release.write.close();
+            try {
+                File cf();
+                cf.open2(path, O_RDWR);
+                int rc = cf.lock(lock_type, start, len, SEEK_SET);
+                if (rc != 0) {
+                    ready.write.write(sprintf("ERR:lock returned %d\n", rc));
+                    Qore::exit(1);
+                }
+                ready.write.write("LOCKED\n");
+                # wait for parent to inspect the lock
+                release.read.read(1, 30s);
+                cf.close();
+                Qore::exit(0);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    ready.write.write(sprintf("ERR:%s: %s\n", ex.err, ex.desc));
+                } catch () {
+                }
+                Qore::exit(1);
+            }
+        }
+        ready.write.close();
+        release.read.close();
+        assertGt(0, pid, label + ": child forked");
+        on_exit {
+            try {
+                release.write.write("G");
+                release.write.close();
+            } catch () {
+            }
+            # wait for child to close ready.write (EOF) when it exits
+            try {
+                while (*binary b = ready.read.readBinary(256, 30s)) {
+                }
+            } catch () {
+                kill(pid, SIGKILL);
+            }
+            ready.read.close();
+        }
+        string msg = "";
+        while (msg !~ /\n/) {
+            *binary chunk = ready.read.readBinary(1, 30s);
+            if (!chunk) {
+                break;
+            }
+            msg += chunk.toString();
+        }
+        msg = trim(msg);
+        assertEq("LOCKED", msg, label + ": child acquired lock");
+
+        hash<auto> info = parent_file.getLockInfo();
+        assertEq(lock_type, info.type, label + ": type matches");
+        assertEq(SEEK_SET, info.whence, label + ": whence is SEEK_SET");
+        assertEq(start, info.start, label + ": start matches");
+        assertEq(len, info.len, label + ": len matches");
+        assertEq(pid, info.pid, label + ": pid matches child");
     }
 }
