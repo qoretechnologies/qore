@@ -208,9 +208,11 @@ static bool q_policy_entry_name(int dirfd, const std::string& leaf, std::string&
         return true;
     }
     if (fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+        // the assignment can change errno
+        int err = errno;
         name = leaf;
         // with these errors, the operation does not reach an entry either, and reports the error
-        return errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG || errno == EACCES || errno == ELOOP;
+        return err == ENOENT || err == ENOTDIR || err == ENAMETOOLONG || err == EACCES || err == ELOOP;
     }
     if ((S_ISDIR(sbuf.st_mode) || sbuf.st_nlink == 1) && q_get_stored_entry_name(dirfd, leaf.c_str(), name)
             && !name.empty() && name.find('/') == std::string::npos) {
@@ -13897,15 +13899,12 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     // it without following a link, so the decision applies to the directory pinned; the error names the path as given
     pin.procfs = q_procfs_at(pin.dirfd, pin.leaf.c_str());
 #ifdef __APPLE__
+    bool stored_name = true;
     if (entry) {
         // the last component was not resolved: the policy is asked for its name as it is stored
         std::string stored;
-        if (!q_policy_entry_name(pin.dirfd, pin.leaf, stored)) {
-            if (sm) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the name under which it is "
-                    "stored cannot be found out", qore_msg_path(name).c_str());
-                return -1;
-            }
+        stored_name = q_policy_entry_name(pin.dirfd, pin.leaf, stored);
+        if (!stored_name) {
             stored = pin.leaf;
         }
         pin.canon = canon_parent == "/" ? "/" + stored : canon_parent + "/" + stored;
@@ -13915,6 +13914,14 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             xsink)) {
         return -1;
     }
+#ifdef __APPLE__
+    // raised only if the policy allows the name given, so that the text tells nothing of a path that it denies
+    if (sm && !stored_name) {
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the name under which it is stored "
+            "cannot be found out", qore_msg_path(name).c_str());
+        return -1;
+    }
+#endif
     if (pin.dir_required) {
         if (entry) {
             // a name ending with '/' keeps it for an operation on an entry (that does not follow a link with it), to
@@ -14448,8 +14455,9 @@ struct QorePinnedPath {
         } else {
 #ifdef __APPLE__
             std::string stored;
-            if (!q_policy_entry_name(pin.dirfd, name, stored)) {
-                return deny(name, EACCES, "the name under which it is stored cannot be found out", xsink);
+            bool stored_name = q_policy_entry_name(pin.dirfd, name, stored);
+            if (!stored_name) {
+                stored = name;
             }
 #else
             const char* stored = name;
@@ -14457,6 +14465,12 @@ struct QorePinnedPath {
             std::string canon = canon_dir == "/" ? std::string("/") + stored : canon_dir + "/" + stored;
             ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
                 displayName(name).c_str(), policy_need, q_procfs_at(pin.dirfd, name), xsink ? xsink : &local_xsink);
+#ifdef __APPLE__
+            // raised only if the policy allows the name given, as in q_pin_path_intern()
+            if (ok && !stored_name) {
+                return deny(name, EACCES, "the name under which it is stored cannot be found out", xsink);
+            }
+#endif
         }
         if (!ok) {
             if (!xsink) {
