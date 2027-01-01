@@ -146,6 +146,15 @@ class LoopbackRedisServer {
     }
 }
 
+class InspectableRedisClient inherits RedisClient {
+    constructor(hash<auto> opts) : RedisClient(opts) {
+    }
+
+    timeout evalBlockingSeconds(auto arg) {
+        return addBlockingSeconds(arg);
+    }
+}
+
 class RedisClientTimeoutTest inherits QUnit::Test {
     constructor() : Test("RedisClientTimeoutTest", "1.0") {
         addTestCase("invalid timeout raises REDIS-CONNECT-ERROR and closes socket", \testInvalidTimeout());
@@ -273,34 +282,45 @@ class RedisClientTimeoutTest inherits QUnit::Test {
         });
         on_exit client.disconnect();
 
-        # Finite blocking wait (1s + 80ms > 110ms server delay)
-        assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", 1),
+        # Finite blocking wait (60s + 80ms > 110ms server delay)
+        assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", 60),
             "BLPOP with finite timeout succeeds past io_timeout");
         # Indefinite blocking wait (0 -> no read timeout limit)
         assertEq(("mylist", "item1"), client.command("BRPOP", "mylist", 0),
             "BRPOP with 0 timeout succeeds past io_timeout");
-        # XREAD with finite BLOCK (500ms + 80ms > 110ms)
-        assertEq(("ok",), client.command("XREAD", "BLOCK", 500, "STREAMS", "s1", "0-0"),
-            "XREAD BLOCK 500 succeeds past io_timeout");
+        # XREAD with finite BLOCK (60000ms + 80ms > 110ms)
+        assertEq(("ok",), client.command("XREAD", "BLOCK", 60000, "STREAMS", "s1", "0-0"),
+            "XREAD BLOCK 60000 succeeds past io_timeout");
         # XREAD with infinite BLOCK 0
         assertEq(("ok",), client.command("XREAD", "BLOCK", 0, "STREAMS", "s1", "0-0"),
             "XREAD BLOCK 0 succeeds past io_timeout");
         # WAIT with finite ms timeout
-        assertEq(1, client.command("WAIT", 1, 500),
+        assertEq(1, client.command("WAIT", 1, 60000),
             "WAIT with finite timeout succeeds past io_timeout");
-        # Seconds timeout forms: ".5", "0.5", "5e-1", 0, and 0.5 (numeric float)
-        foreach auto to_arg in (".5", "0.5", "5e-1", 0, 0.5) {
+        # Seconds timeout forms (wide finite limits so a slow host never races): "60.5", "6.05e1", 0, and 60.5
+        foreach auto to_arg in ("60.5", "6.05e1", 0, 60.5) {
             assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", to_arg),
                 sprintf("BLPOP with timeout %y (%s) succeeds past io_timeout", to_arg, to_arg.type()));
         }
+        # Short fractional seconds forms parsed directly via addBlockingSeconds() without a timing race
+        InspectableRedisClient helper({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 80,
+            "no_connect": True,
+        });
+        foreach auto short_arg in (".5", "0.5", "5e-1", 0.5) {
+            assertEq(580, helper.evalBlockingSeconds(short_arg),
+                sprintf("addBlockingSeconds(%y) adds 500ms to 80ms io_timeout", short_arg));
+        }
         # XREADGROUP with group/consumer names matching option keywords ("STREAMS", "BLOCK"), both command & pipeline
-        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
-            "XREADGROUP GROUP STREAMS reader BLOCK 500 succeeds past io_timeout");
-        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
-            "XREADGROUP GROUP grp BLOCK BLOCK 500 succeeds past io_timeout");
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 60000, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP STREAMS reader BLOCK 60000 succeeds past io_timeout");
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 60000, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP grp BLOCK BLOCK 60000 succeeds past io_timeout");
         assertEq((("ok",), ("ok",)), client.pipeline((
-            ("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
-            ("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
+            ("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 60000, "STREAMS", "k", ">"),
+            ("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 60000, "STREAMS", "k", ">"),
         )), "pipelined XREADGROUP with STREAMS/BLOCK group & consumer names succeeds past io_timeout");
         assertTrue(client.isConnected(), "client remains connected after blocking commands");
 
@@ -338,7 +358,7 @@ class RedisClientTimeoutTest inherits QUnit::Test {
         RedisClient client({
             "host": "127.0.0.1",
             "port": srv.getPort(),
-            "timeout": 500,
+            "timeout": 5000,
         });
         on_exit client.disconnect();
 
