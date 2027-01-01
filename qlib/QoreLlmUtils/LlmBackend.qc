@@ -1987,18 +1987,6 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return opts.telemetry_observer ?? config_h.telemetry_observer;
     }
 
-    #! Returns the options that a call gives its provider, which reports its retries to the call's observer
-    /** The provider's \c "retry" events (see @ref AbstractLlmProvider::nextRetryDelay()) are reported to
-        \a observer, the observer of the call from @ref getTelemetryObserver(), whether it was given for the call or
-        for the backend, with the operation, model and telemetry context of the other events of the call.
-
-        @param observer the observer of the call
-        @param operation the operation of the call's telemetry events
-        @param opts the options of the call
-
-        @return \a opts unchanged if there is no observer, otherwise \a opts with an observer that reports the
-        provider's retry events
-    */
     #! Allocates a per-call LlmAttemptTracker ONLY when observer listens for attempts (zero allocations otherwise)
     private *LlmAttemptTracker createAttemptTracker(*hash<LlmTelemetryObserver> observer, string operation,
             *hash<LlmRequestOptions> opts,
@@ -2037,6 +2025,19 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             : NOTHING;
     }
 
+    #! Returns the options that a call gives its provider, which reports its retries to the call's observer
+    /** The provider's \c "retry" events (see @ref AbstractLlmProvider::nextRetryDelay()) are reported to
+        \a observer, the observer of the call from @ref getTelemetryObserver(), whether it was given for the call or
+        for the backend, with the operation, model and telemetry context of the other events of the call.
+
+        @param observer the observer of the call
+        @param operation the operation of the call's telemetry events
+        @param opts the options of the call
+        @param attempt_tracker the optional tracker that records failed attempts before retries
+
+        @return \a opts unchanged if there is no observer, otherwise \a opts with an observer that reports the
+        provider's retry events
+    */
     private *hash<LlmRequestOptions> withRetryTelemetry(*hash<LlmTelemetryObserver> observer, string operation,
             *hash<LlmRequestOptions> opts, *LlmAttemptTracker attempt_tracker) {
         if (!observer) {
@@ -3090,7 +3091,10 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
     }
 
     #! Updates an OpenAI-compatible stream state from a stream event through the provider hooks
-    /** @return the OpenAI-shaped tool-call deltas in the event
+    /** @param state the stream state to update in place
+        @param event the event received from the provider
+
+        @return the OpenAI-shaped tool-call deltas in the event
     */
     private list<hash<auto>> updateStreamState(reference<hash<auto>> state,
             hash<ChatStreamEvent> event) {
