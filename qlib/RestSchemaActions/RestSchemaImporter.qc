@@ -1099,9 +1099,12 @@ public class RestSchemaImporter {
         @return a reference that neither the document nor another declaration uses
     */
     private static string getRetainedName(string ref, hash<auto> schema, hash<string, auto> needed) {
+        # a reference can write a name in more than one form
+        hash<string, bool> used = map {RestSchemaImporter::getCanonicalReference($1): True}, keys needed;
         string base = ref + RetainedSuffix;
         string rv = base;
-        for (int i = 2; exists RestSchemaPruner::resolveRef(schema, rv) || needed.hasKey(rv); ++i) {
+        for (int i = 2; exists RestSchemaPruner::resolveRef(schema, rv)
+            || used{RestSchemaImporter::getCanonicalReference(rv)}; ++i) {
             rv = base + i;
         }
         return rv;
