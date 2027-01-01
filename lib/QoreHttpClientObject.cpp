@@ -873,14 +873,19 @@ static const char* get_reported_request_target(const char* method, const char* t
 }
 
 // returns the absolute-form request target that the HTTP/1 client sends through a plain HTTP proxy, as
-// Http1ClientPollOperationPriv::submitRequest() makes it: the origin with no default port, then the target in
-// origin-form, or the origin alone for the asterisk-form of OPTIONS (RFC 9112 sections 3.2.2 and 3.2.4)
+// Http1ClientPollOperationPriv::submitRequest() makes it: the origin with no default port (for a UNIX socket URL, the
+// encoded path of the socket), then the target in origin-form, or the origin alone for the asterisk-form of OPTIONS
+// (RFC 9112 sections 3.2.2 and 3.2.4)
 static std::string get_plain_proxy_request_target(const con_info& c, const char* method, const char* target) {
     std::string buf;
     QoreHttpTargetForm form;
     const char* t = qore_http_request_target(method, target, buf, form);
     std::string rv = "http://";
-    rv += (!c.port || c.port == 80) ? qore_url_host(c.host) : qore_url_authority(c.host, c.port);
+    if (c.is_unix) {
+        rv += c.unix_urlencoded_path;
+    } else {
+        rv += (!c.port || c.port == 80) ? qore_url_host(c.host) : qore_url_authority(c.host, c.port);
+    }
     if (form != QoreHttpTargetForm::Asterisk) {
         rv += *t ? t : "/";
     }
@@ -6054,8 +6059,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         @param client_conn the client's URL that the request made its origin decisions with, whose credentials answer
         a 401 challenge (qore#9281)
         @param proxy_conn the request's copy of the client's proxy URL, which its connection manager connects
-        through: its credentials answer a 407 challenge, never the client's current ones, which another thread can
-        change meanwhile (qore#9509)
+        through: its credentials answer a 407 challenge of the proxy to a plain request, never the client's current
+        ones, which another thread can change meanwhile (qore#9509)
         @param headers the headers that the caller gave for the request: a 401 challenge to a request whose
         \c Authorization header the caller gave, also without a value, is not answered with the client's credentials
         @param nh request headers (will be modified to add auth header)
@@ -6079,6 +6084,12 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             return false;
         }
 
+        // only a proxy that gets the request itself is answered, as for each request without TLS: a 407 of the server
+        // in a CONNECT tunnel is no challenge of the proxy, and the answer would be left out of the repeated request
+        if (code == 407 && (!proxy_conn.has_url() || req_conn.ssl)) {
+            return false;
+        }
+
         // the first Digest challenge that can be answered is used (RFC 7616 section 3.7), and Basic only without one
         const std::vector<AuthChallenge> challenges = getAuthChallenges(ans, challenge_hdr);
         QoreStringNode* auth_value = nullptr;
@@ -6094,7 +6105,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             // the absolute-form for a proxy challenge to a request sent through a plain HTTP proxy
             std::string target_buf;
             const char* digest_uri;
-            if (code == 407 && proxy_conn.has_url() && !req_conn.ssl && !req_conn.is_unix) {
+            if (code == 407) {
                 target_buf = get_plain_proxy_request_target(req_conn, meth, mpath);
                 digest_uri = target_buf.c_str();
             } else {

@@ -551,6 +551,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     - the client has already answered a challenge to the request, also one of the proxy
     - the caller gave an \c Authorization header (for a \c 401 response)
     - the request was sent or redirected to another origin (for a \c 401 response)
+    - a server that is not the proxy sent a \c 407 response, such as one in a \c CONNECT tunnel
     - the \c error_passthru option is set
     - the operation is a poll operation, such as from @ref startPollSendRecv()
 

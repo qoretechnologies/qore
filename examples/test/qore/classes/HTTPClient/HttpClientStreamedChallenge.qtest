@@ -35,9 +35,13 @@ hashdecl ReceivedRequest {
 }
 
 #! a server on 127.0.0.1 that records its requests with their bodies; each response closes its connection
+/** As a proxy, it is also the server at the end of a CONNECT tunnel
+*/
 class ChallengeServer {
     public {
         int port;
+        #! the \c Proxy-Authorization values of the CONNECT requests; read after stop()
+        list<*string> tunnels();
         #! the errors of the server; read after stop()
         list<string> errors();
     }
@@ -104,6 +108,14 @@ class ChallengeServer {
         }
         if (!data.size() || TestConnectionCount::rejectForeign(c)) {
             return True;
+        }
+        if (data =~ /^CONNECT /) {
+            tunnels += (data =~ x/\r\nproxy-authorization: *([^\r]*)\r\n/i)[0];
+            c.send("HTTP/1.1 200 Connection established\r\n\r\n");
+            c.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            c.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            c.upgradeServerToSSL(Timeout);
+            data = readTo(c, "", "\r\n\r\n");
         }
         int end = data.find("\r\n\r\n") + 4;
         string head = data.substr(0, end);
@@ -220,12 +232,14 @@ class HttpClientStreamedChallengeTest inherits QUnit::Test {
     constructor() : Test("HttpClientStreamedChallenge", "1.0", \ARGV) {
         addTestCase("a challenge is answered", \answeredTest());
         addTestCase("a challenge of a proxy is answered", \proxyTest());
+        addTestCase("a proxy challenge of another server", \otherProxyChallengeTest());
         addTestCase("a challenge is answered once", \onceTest());
         addTestCase("a challenge that is not answered", \unansweredTest());
         addTestCase("the challenge that is answered", \choiceTest());
         addTestCase("a body that cannot be sent again", \streamedBodyTest());
         addTestCase("a redirect without the streamed body", \redirectTest());
         addTestCase("a challenge of another origin", \otherOriginTest());
+        addTestCase("a redirect to another origin after a challenge", \answerRedirectTest());
         addTestCase("a connection that is used again", \serverTest());
         addTestCase("a data stream after a challenge", \dataStreamTest());
         addTestCase("the request with the answer fails", \failedAnswerTest());
@@ -289,17 +303,60 @@ class HttpClientStreamedChallengeTest inherits QUnit::Test {
     }
 
     proxyTest() {
-        foreach string way in (Ways) {
-            ChallengeServer proxy((ProxyChallenge, Welcome));
-            on_exit proxy.stop();
-            hash<auto> h = request(getClient("http://other.invalid:81", {"proxy": proxy.getUrl("puser:ppass@")}),
-                way);
-            assertEq("welcome", h.body, way);
-            list<hash<ReceivedRequest>> l = proxy.stop();
-            assertEq(2, l.size(), way);
-            assertEq(("question", "question"), (map $1.body, l), way);
-            assertRegex("^Digest .*username=\"puser\"", l[1].proxy_authorization, way);
-            assertEq((), proxy.errors, way);
+        # the request for a UNIX socket URL is sent to the proxy as well
+        foreach string host in (("other.invalid:81", "socket=%2Fother.sock")) {
+            foreach string way in (Ways) {
+                string label = host + ": " + way;
+                ChallengeServer proxy((ProxyChallenge, Welcome));
+                on_exit proxy.stop();
+                hash<auto> h = request(getClient("http://" + host, {"proxy": proxy.getUrl("puser:ppass@")}), way);
+                assertEq("welcome", h.body, label);
+                list<hash<ReceivedRequest>> l = proxy.stop();
+                assertEq(2, l.size(), label);
+                assertEq(("question", "question"), (map $1.body, l), label);
+                assertRegex("^Digest .*username=\"puser\"", l[1].proxy_authorization, label);
+                # the answer names the target of the request as it is sent
+                assertEq(l[1].line.split(" ")[1], (l[1].proxy_authorization =~ x/, uri="([^"]*)"/)[0], label);
+                assertEq((), proxy.errors, label);
+            }
+        }
+    }
+
+    #! a 407 response that is not from the proxy is not answered: the request is sent once
+    otherProxyChallengeTest() {
+        # the server in a tunnel through the proxy, and one without a proxy
+        foreach bool tunnel in ((True, False)) {
+            foreach string way in (Ways + "send") {
+                string label = sprintf("tunnel %y: %s", tunnel, way);
+                ChallengeServer srv((ProxyChallenge,));
+                on_exit srv.stop();
+                HTTPClient hc = tunnel
+                    ? getClient("https://user:pass@other.invalid:444", {"proxy": srv.getUrl("puser:ppass@")})
+                    : getClient(srv.getUrl());
+                hc.acceptAllCertificates(True);
+                if (way == "callback" || way == "output stream") {
+                    hash<auto> h = request(hc, way);
+                    assertEq("who are you?", h.body, label);
+                    if (way == "callback") {
+                        assertEq(({"status": 407, "answered": NOTHING},), h.headers, label);
+                    }
+                } else {
+                    hash<ExceptionInfo> ex = getError(sub () {
+                        if (way == "send") {
+                            hc.send("question", "POST", "/a");
+                        } else {
+                            HttpClientStreamedChallengeTest::request(hc, way);
+                        }
+                    });
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label);
+                    assertEq(407, ex.arg.status_code, label);
+                }
+                list<hash<ReceivedRequest>> l = srv.stop();
+                assertEq(("question",), (map $1.body, l), label);
+                assertNothing(l[0].proxy_authorization, label);
+                assertEq(tunnel ? 1 : 0, srv.tunnels.size(), label);
+                assertEq((), srv.errors, label);
+            }
         }
     }
 
@@ -455,6 +512,30 @@ class HttpClientStreamedChallengeTest inherits QUnit::Test {
             assertEq(1, srv.stop().size(), way);
             list<hash<ReceivedRequest>> l = other.stop();
             assertEq(("POST /b HTTP/1.1",), (map $1.line, l), way);
+            assertNothing(l[0].authorization, way);
+            assertEq((), srv.errors + other.errors, way);
+        }
+    }
+
+    #! the answer to a challenge does not go to the target of a redirect at another origin
+    answerRedirectTest() {
+        foreach string way in (Ways + "send") {
+            ChallengeServer other((Welcome,));
+            on_exit other.stop();
+            ChallengeServer srv((Challenge, sprintf("HTTP/1.1 307 Temporary Redirect\r\nLocation: %s/b\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n", other.getUrl(""))));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            string body = way == "send"
+                ? hc.send("question", "POST", "/a").body
+                : request(hc, way).body;
+            assertEq("welcome", body, way);
+            list<hash<ReceivedRequest>> l = srv.stop();
+            assertEq(2, l.size(), way);
+            assertRegex("^Digest ", l[1].authorization, way);
+            l = other.stop();
+            assertEq(("POST /b HTTP/1.1",), (map $1.line, l), way);
+            assertEq(("question",), (map $1.body, l), way);
             assertNothing(l[0].authorization, way);
             assertEq((), srv.errors + other.errors, way);
         }
