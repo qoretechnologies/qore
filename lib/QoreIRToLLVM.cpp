@@ -1727,6 +1727,9 @@ enum QoreValueTypeCheckFlags : uint8_t {
     The parameter must be exactly int, float, bool or string, or the optional type of one of these, and the parse-time
     type of the argument the same type or its optional type: for an argument of another type the call would usually be
     bound in the end, so it is not checked first
+
+    \a arg_ti is the type that the parser gave the argument, also if it is no fact about the value (an argument that is
+    read through a reference, see qore_get_call_arg_value_type()): it selects the check and is used for nothing else
 */
 static uint8_t qore_ir_value_type_check_flags(const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
     if (!QoreTypeInfo::hasType(param_ti) || !QoreTypeInfo::hasType(arg_ti)
@@ -1841,7 +1844,10 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (!arg_ti) {
                 return false;
             }
-            const uint8_t type_check = date_kind_guards ? qore_ir_value_type_check_flags(param_ti, arg_ti) : 0;
+            // the type that the parser gave the argument only says which check is worth making: the value may have
+            // another type (qore_get_call_arg_value_type()), and is then bound.  Every other rule below uses arg_ti
+            const uint8_t type_check = date_kind_guards
+                ? qore_ir_value_type_check_flags(param_ti, (*arg_types)[static_cast<size_t>(arg_start + i)]) : 0;
             auto set_check = [&](uint8_t check) {
                 date_kind_guards->resize(static_cast<size_t>(nargs));
                 (*date_kind_guards)[static_cast<size_t>(i)] = check;

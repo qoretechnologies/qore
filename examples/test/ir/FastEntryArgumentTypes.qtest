@@ -28,8 +28,8 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
 
         #! the calls of each case with checked arguments that bind them in native code
         /** They are bound if a value does not pass the check of its type at the call: a sum of variables without a value.
-            An argument that is read through a reference is bound, as the target type of the reference is no fact
-            about the value; one that reads the variable itself is checked, also when a reference is made to it.
+            An argument that is read through a reference is checked as well: the target type of the reference is no
+            fact about the value, and a value of another type is bound.
             get_plain_int(), whose result two of the cases pass, binds an argument itself.  The cases that are not
             listed also call methods through an object or pass values held in nodes, which one of the two compilers binds
         */
@@ -48,7 +48,7 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             "guarded-loop-variable": 0,
             "guarded-captured": 0,
             "guarded-referenced": 0,
-            "guarded-dereferenced": 1,
+            "guarded-dereferenced": 0,
             "guarded-string": 0,
             "guarded-number": 0,
             "guarded-values": 1,

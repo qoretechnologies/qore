@@ -894,8 +894,8 @@ class Source {
                 rv += " " + f_value_int(a + 1);
                 return rv;
             }
-            # an argument that is read through a reference is bound: the target type of the reference is no fact about
-            # the value
+            # an argument that is read through a reference: its value is checked at the call, as the target type of the
+            # reference is no fact about it
             case "guarded-dereferenced": {
                 int a = 7;
                 reference<int> r = \a;
