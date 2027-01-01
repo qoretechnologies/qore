@@ -155,6 +155,10 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
     #! Continues the poll operation
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if more I/O is needed, or nothing when the
         transfer is complete
+
+        @throw FTP-POLL-ERROR the operation is not ready and has nothing to wait for
+
+        @throw LOCATION-ERROR the server refused the change of directory
     */
     *hash<SocketPollInfo> continuePoll() {
         while (True) {
