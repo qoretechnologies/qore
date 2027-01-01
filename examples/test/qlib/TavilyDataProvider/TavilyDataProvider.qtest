@@ -164,7 +164,13 @@ public class TavilyDataProviderTest inherits QUnit::Test {
         assertEq(("general", "news", "finance"),
             (map $1.value, by_id."search".options.topic.allowed_values));
 
-        # "html_tags" is accepted by /extract but not by /crawl, so the two do not share a list
+        assertTrue(exists by_id."get-research".options.include_usage);
+        assertEq(("day", "week", "month", "year", "d", "w", "m", "y"),
+            (map $1.value, by_id."search".options.time_range.allowed_values));
+        assertEq(("filter", "boost", "restrict", "prefer"),
+            (map $1.value, by_id."search".options.include_domains_mode.allowed_values));
+
+        # Keep the legacy "html_tags" choice for existing extract flows. It is omitted on the wire.
         assertEq(("markdown", "text", "html_tags"),
             (map $1.value, by_id."extract".options.format.allowed_values));
         assertEq(("markdown", "text"),

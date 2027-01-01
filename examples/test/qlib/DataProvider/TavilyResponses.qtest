@@ -17,6 +17,7 @@
 
 class TavilyRequestRecorder inherits AbstractHttpRequestHandler {
     public {
+        hash<auto> request;
         int calls = 0;
         int status = 200;
         auto reply;
@@ -26,6 +27,7 @@ class TavilyRequestRecorder inherits AbstractHttpRequestHandler {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
             return <HttpResponseInfo>{"code": 404};
         }
+        request = {"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body.toString()) : NOTHING};
         ++calls;
         return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json(reply)};
@@ -107,7 +109,36 @@ class TavilyResponses inherits QUnit::Test {
                     (row.name, row.input, row.short_status ?? 200, row.short));
             }
         }
+        addTestCase("documented and legacy options", \checkOptions(), url);
         set_return_value(main());
+    }
+
+    private checkOptions(string url) {
+        recorder.status = 200;
+        recorder.reply = {};
+        hash<auto> search = {"query": "guide", "include_published_date": True, "filter_by_published_date": True,
+            "max_age_hours": 0, "time_range": "w", "include_answer": False, "include_raw_content": True,
+            "include_domains": ("example.invalid",), "include_domains_mode": "prefer"};
+        AbstractDataProvider dp = root.getChildProviderEx("search");
+        dp.doRequest(search);
+        assertEq(search, recorder.request.body);
+        dp.doRequest(search + {"days": 3, "include_domains_mode": "boost"});
+        assertEq(search, recorder.request.body);
+        dp.doRequest(search + {"include_domains_mode": "filter"});
+        assertEq(search + {"include_domains_mode": "restrict"}, recorder.request.body);
+        hash<auto> extractInput = {"urls": (url,), "include_published_date": True};
+        root.getChildProviderEx("extract").doRequest(extractInput + {"format": "html_tags"});
+        assertEq(extractInput, recorder.request.body);
+        dp = root.getChildProviderEx("get-research");
+        foreach bool usage in (True, False) {
+            dp.doRequest({"request_id": "a+b", "include_usage": usage});
+            assertEq("/research/a%2Bb?include_usage=" + (usage ? "true" : "false"), recorder.request.path);
+        }
+        int before = recorder.calls;
+        foreach string invalid in ("", " ", ".", "..") {
+            assertThrows("INVALID-REQUEST", \dp.doRequest(), ({"request_id": invalid},));
+        }
+        assertEq(before, recorder.calls);
     }
 
     private checkErrors(hash<auto> row) {
@@ -132,6 +163,10 @@ class TavilyResponses inherits QUnit::Test {
         recorder.status = status;
         recorder.reply = reply;
         auto result = dp.doRequest(input);
+        bool get = name == "get-research" || name == "usage";
+        assertEq(get ? "GET" : "POST", recorder.request.method);
+        assertEq(name == "get-research" ? "/research/r1" : "/" + name, recorder.request.path);
+        assertEq(get ? NOTHING : input, recorder.request.body);
         assertEq(recorder.reply, result);
         assertEq(result, dp.getResponseType().acceptsValue(result));
     }
