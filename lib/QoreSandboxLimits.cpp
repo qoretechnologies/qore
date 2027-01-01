@@ -980,12 +980,29 @@ QoreSandboxCallBudget::~QoreSandboxCallBudget() {
     if (QoreSandboxCallBudget* cb = cleanup_budget.load(std::memory_order_relaxed)) {
         cb->deref();
     }
+    if (QoreSandboxCallBudget* by = used_up_by.load(std::memory_order_relaxed)) {
+        by->deref();
+    }
     if (charge) {
         charge->deref();
     }
     if (manager) {
         manager->deref(nullptr);
     }
+}
+
+void QoreSandboxCallBudget::setUsedUpBy(QoreSandboxCallBudget* other) {
+    // no chain and no cycle: the other budget has a time limit, or is a cleanup budget, and never has such a reference
+    if (!isTimed() && !is_cleanup && other != this && (other->isTimed() || other->is_cleanup)) {
+        other->ref();
+        QoreSandboxCallBudget* expected = nullptr;
+        if (!used_up_by.compare_exchange_strong(expected, other, std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            // another thread of the same deletion was first
+            other->deref();
+        }
+    }
+    setUsedUp(other->expired_kind);
 }
 
 QoreSandboxCallBudget* QoreSandboxCallBudget::getOrCreateCleanupBudget(bool* created) const {
@@ -997,7 +1014,8 @@ QoreSandboxCallBudget* QoreSandboxCallBudget::getOrCreateCleanupBudget(bool* cre
     }
     // no time limit: the limit for each period is one as well
     if (!isTimed()) {
-        return nullptr;
+        QoreSandboxCallBudget* by = used_up_by.load(std::memory_order_acquire);
+        return !by || by->is_cleanup ? by : by->getOrCreateCleanupBudget(created);
     }
     if (QoreSandboxCallBudget* existing = cleanup_budget.load(std::memory_order_acquire)) {
         return existing;
@@ -2401,7 +2419,7 @@ void QoreSandboxBudgetStack::markUsedUp(const void* owner, const QoreSandboxBudg
     for (auto i = frames.rbegin(), e = frames.rend(); i != e && i->owner == owner; ++i) {
         if (!i->budget->lost_kinds && !i->expired_before
                 && std::find(in.begin(), in.end(), i->budget) != in.end()) {
-            const QoreSandboxCallBudget* other = nullptr;
+            QoreSandboxCallBudget* other = nullptr;
             for (const Frame& frame : frames) {
                 if (frame.budget != i->budget && frame.budget->manager == i->budget->manager
                         && !frame.budget->lost_kinds && frame.budget->isExpired()) {
@@ -2415,7 +2433,7 @@ void QoreSandboxBudgetStack::markUsedUp(const void* owner, const QoreSandboxBudg
                 continue;
             }
             if (!i->budget->isOver()) {
-                i->budget->setUsedUp(other->expired_kind);
+                i->budget->setUsedUpBy(other);
             }
             // if another expired budget of the same sandbox already reported SANDBOX-TIMEOUT during this destructor,
             // mark this deletion/release budget reported too so it does not raise a second SANDBOX-TIMEOUT if it
@@ -2897,30 +2915,32 @@ void QoreSandboxBudgetStack::raise(const QoreSandboxCallBudget* budget, Exceptio
         return;
     }
     budget->setReported();
-    unsigned kind = budget->isExpired() ? budget->expired_kind
-        : budget->used_up_kind.load(std::memory_order_relaxed);
+    // a budget without a time limit was used up with the limit of another one, which the exception names
+    const QoreSandboxCallBudget* by = budget->used_up_by.load(std::memory_order_acquire);
+    const QoreSandboxCallLimits& limits = (by ? by : budget)->limits;
+    unsigned kind = by ? by->expired_kind : (budget->isExpired() ? budget->expired_kind
+        : budget->used_up_kind.load(std::memory_order_relaxed));
     if (!kind) {
-        const QoreSandboxCallLimits& limits = budget->limits;
         kind = limits.wall_time_ms > 0 || !limits.hasCpuLimit() ? QSB_LIMIT_WALL_TIME
             : (limits.cpu_time_ms > 0 ? QSB_LIMIT_CPU_TIME : QSB_LIMIT_CPU_PERIOD);
     }
     const QoreException* prev_tail = qore_es_private::getTail(xsink);
     ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
     if (kind == QSB_LIMIT_CPU_PERIOD) {
-        arg->setKeyValue("cpu_period_limit", budget->limits.cpu_period_limit_ms, xsink);
-        arg->setKeyValue("cpu_period", budget->limits.cpu_period_ms, xsink);
+        arg->setKeyValue("cpu_period_limit", limits.cpu_period_limit_ms, xsink);
+        arg->setKeyValue("cpu_period", limits.cpu_period_ms, xsink);
         xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox CPU "
-            "time limit of " QLLD " ms in " QLLD " ms was exceeded", operation, budget->limits.cpu_period_limit_ms,
-            budget->limits.cpu_period_ms));
+            "time limit of " QLLD " ms in " QLLD " ms was exceeded", operation, limits.cpu_period_limit_ms,
+            limits.cpu_period_ms));
     } else if (kind == QSB_LIMIT_CPU_TIME) {
-        arg->setKeyValue("cpu_time_limit", budget->limits.cpu_time_ms, xsink);
+        arg->setKeyValue("cpu_time_limit", limits.cpu_time_ms, xsink);
         xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox CPU "
-            "time limit of " QLLD " ms was exceeded", operation, budget->limits.cpu_time_ms));
+            "time limit of " QLLD " ms was exceeded", operation, limits.cpu_time_ms));
     } else {
         assert(kind == QSB_LIMIT_WALL_TIME);
-        arg->setKeyValue("wall_time_limit", budget->limits.wall_time_ms, xsink);
+        arg->setKeyValue("wall_time_limit", limits.wall_time_ms, xsink);
         xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox wall time "
-            "limit of " QLLD " ms was exceeded", operation, budget->limits.wall_time_ms));
+            "limit of " QLLD " ms was exceeded", operation, limits.wall_time_ms));
     }
     qore_es_private::markSandboxTimeoutException(xsink, budget->getId(), prev_tail);
 }

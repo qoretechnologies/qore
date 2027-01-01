@@ -325,6 +325,12 @@ public:
         used_up.store(true, std::memory_order_release);
     }
 
+    //! As setUsedUp(), with the other budget that has expired
+    /** A budget without a time limit has no second budget of its own: it shares the one of \a other then, so that the
+        cleanup of the objects that are left has an end that is certain (see getCleanupBudget())
+    */
+    DLLLOCAL void setUsedUpBy(QoreSandboxCallBudget* other);
+
     //! Returns true if the budget has expired or is used up (see setUsedUp())
     DLLLOCAL bool isOver() const {
         return isExpired() || used_up.load(std::memory_order_acquire);
@@ -337,7 +343,9 @@ public:
 
     //! Returns true if allocating the one-time cleanup budget failed (refuse post-expiry operations; qore#9788)
     DLLLOCAL bool isCleanupAllocFailed() const {
-        return cleanup_alloc_failed.load(std::memory_order_acquire);
+        // a budget that was used up with another one has the cleanup budget of that one
+        const QoreSandboxCallBudget* by = used_up_by.load(std::memory_order_acquire);
+        return (by ? by : this)->cleanup_alloc_failed.load(std::memory_order_acquire);
     }
 
     //! Returns the remaining time in microseconds for a timed or lost wall/CPU budget, or -1 if untimed
@@ -373,13 +381,19 @@ public:
     }
 
     //! Returns the one-time cleanup budget for this budget if already created, or nullptr (qore#9788)
+    /** That of another budget for one that has no time limit and was used up with the other one (setUsedUpBy())
+    */
     DLLLOCAL QoreSandboxCallBudget* getCleanupBudget() const {
+        if (QoreSandboxCallBudget* by = used_up_by.load(std::memory_order_acquire)) {
+            return by->is_cleanup ? by : by->cleanup_budget.load(std::memory_order_acquire);
+        }
         return cleanup_budget.load(std::memory_order_acquire);
     }
 
     //! Returns or lazily creates the one-time cleanup budget for an uncontrolled sandbox (qore#9788)
-    /** Returns nullptr if this budget is itself a cleanup budget, is a lost-budget marker, has no time limits,
-        or its manager is a restricted sandbox (!getUncontrolledApiPolicy()).
+    /** Returns nullptr if this budget is itself a cleanup budget, is a lost-budget marker, has no time limits (and was
+        not used up with another budget, whose cleanup budget it shares, see setUsedUpBy()), or its manager is a
+        restricted sandbox (!getUncontrolledApiPolicy()).
         @param created if non-null, set to true if this call created the cleanup budget (so the caller must
         schedule it with QoreSandboxBudgetTimer::attach(..., true))
     */
@@ -441,6 +455,9 @@ private:
     std::atomic<unsigned> used_up_kind{0};
     //! true once the budget is used up without having expired (see setUsedUp()); other threads can hold the budget
     std::atomic<bool> used_up{false};
+    //! the budget with a time limit, or the cleanup budget, with which this one was used up (referenced); set once, and
+    //! only if this budget has no time limit
+    std::atomic<QoreSandboxCallBudget*> used_up_by{nullptr};
     //! process-unique monotonic ID of this budget (never 0, never reused; qore#9788)
     uint64_t id = 0;
     //! true once this budget's expiration has been reported via SANDBOX-TIMEOUT (qore#9788)
