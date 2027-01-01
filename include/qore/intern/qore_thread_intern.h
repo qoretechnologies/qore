@@ -9814,10 +9814,11 @@ private:
 
 //! The part that the Program that created a call reference takes in a call of the reference (qore#9709)
 /** - A sandboxed Program makes the call, whoever calls the reference: for the length of the call, the thread enters the
-      Program as it does for the Program's own code, a closure for example.  Every decision about the calling code is
-      then about this Program, and everything that the entry brings with it (thread entry handlers, sandbox budgets, no
-      deferral of cancellation for restricted code) is that of a call of the Program's code.  A Program that was deleted
-      is not entered: the call is refused, as that of its closure is.
+      Program as it does for the Program's own code, a closure for example, and has its parse options: a builtin that
+      the reference names runs no statement, which would set them.  Every decision about the calling code is then about
+      this Program, and everything that the entry brings with it (thread entry handlers, sandbox budgets, no deferral
+      of cancellation for restricted code) is that of a call of the Program's code.  A Program that was deleted is not
+      entered: the call is refused, as that of its closure is.
     - Any other Program with thread entry handlers is counted as entered, and its handlers run before and after the
       target, each in a complete entry into the Program of its own; the target runs for the code that calls the
       reference.
@@ -9870,6 +9871,9 @@ private:
     RuntimeParseOptionsOverrideHelper po_override;
     //! for a sandboxed Program
     std::optional<ProgramThreadCountContextHelper> context;
+    //! the run-time parse options of the thread and of its RuntimeConfig, with \c call_context_set
+    QoreParseOptions old_po;
+    QoreParseOptions old_rc_po;
     QoreProgram* old_call_context = nullptr;
     bool call_context_set = false;
     bool counted = false;
