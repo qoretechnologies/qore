@@ -8,12 +8,9 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ExitCancellation.qm
 %requires QoreRepl
 %requires FsUtil
-
-%try-module process
-%define NoProcess
-%endtry
 
 %exec-class ReplThreadEventsTest
 
@@ -42,6 +39,7 @@ class ReplThreadEventsTest inherits QUnit::Test {
         addTestCase("destructor", \sessionDestructor());
         addTestCase("without listeners", \withoutListeners());
         addTestCase("process exit", \processExit());
+        addTestCase("process exit with a pending cancellation", \cancelledProcessExit());
         addTestCase("notice levels", \noticeLevels());
         addTestCase("summary notices", \summaryNotices());
         addTestCase("all notices", \allNotices());
@@ -413,18 +411,8 @@ class ReplThreadEventsTest inherits QUnit::Test {
     }
 
     processExit() {
-%ifdef NoProcess
-        testSkip("the process module is required");
-%else
         # a process waits for its background threads before it ends: the module stops the thread that delivers the
         # events before that, so a session with a listener does not keep the process from ending, wherever it is kept
-        string qore = TestInterpreter::qore_interpreter();
-        # Process searches PATH for a command without a directory
-        if (qore =~ /\//) {
-            qore = realpath(qore);
-        }
-        string qlib = realpath(get_script_dir() + "/../../../../qlib");
-        TmpDir tmp("repl-exit-");
         hash<string, string> scripts = {
             "listener removed": "QoreRepl::QoreRepl repl({\"history_file\": NOTHING});\n"
                 "int id = repl.addEventListener(sub (hash<QoreRepl::ReplEvent> ev) {});\n"
@@ -439,28 +427,32 @@ class ReplThreadEventsTest inherits QUnit::Test {
                 "repl.addEventListener(sub (hash<QoreRepl::ReplEvent> ev) { repl.getThreadNoticeLevel(); });\n"
                 "repl.eval(\"background sub () {}()\");\n",
         };
-        foreach hash<auto> i in (scripts.pairIterator()) {
-            string script = tmp.path + "/exit-" + $# + ".q";
-            {
-                File f();
-                f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
-                f.write(sprintf("%%modern\n%%prepend-module-path %s\n%%requires QoreRepl\n%sprintf(\"done\\n\");\n",
-                    qlib, i.value));
-            }
-            StringOutputStream out();
-            StringOutputStream err();
-            Process p(qore, (script,), {"stdout": out, "stderr": err});
-            # a hang fails the test instead of stalling the run
-            bool done = p.wait(60s);
-            if (!done) {
-                p.terminate();
-                p.wait();
-            }
-            assertTrue(done, i.key + ": the process ended");
-            assertEq(0, p.exitCode(), i.key + ": " + err.getData());
-            assertEq("done\n", out.getData(), i.key);
+        map checkProcessExit($1.key, $1.value + "printf(\"done\\n\");\n", "done\n"), scripts.pairIterator();
+    }
+
+    cancelledProcessExit() {
+        # the main thread is cancelled before the module stops the delivery
+        checkProcessExit("pending cancellation", "our QoreRepl::QoreRepl repl({\"history_file\": NOTHING});\n"
+            "repl.addEventListener(sub (hash<QoreRepl::ReplEvent> ev) {});\n"
+            "cancel_at_exit();\n", ExitCancellation::Output);
+    }
+
+    #! runs code that uses the module in a process of its own, which must end by itself with the given output
+    private checkProcessExit(string label, string code_str, string expected) {
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("repl-exit-");
+        string script = tmp.path + "/exit.q";
+        {
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(sprintf("%%modern\n%%prepend-module-path %s\n%%requires %s\n%%requires QoreRepl\n%s", qlib,
+                realpath(get_script_dir() + "/../../ExitCancellation.qm"), code_str));
         }
-%endif
+        # a hang fails the test instead of stalling the run
+        hash<EndedChildInfo> r = TestInterpreter::run_to_end(get_script_path(), script, 60s);
+        assertTrue(r.ended, label + ": the process ended");
+        assertEq(expected, r.output, label);
+        assertEq(0, r.rc, label);
     }
 
     #! returns a thread event for the notice tests

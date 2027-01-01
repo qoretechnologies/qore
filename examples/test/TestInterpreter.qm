@@ -167,9 +167,74 @@ public namespace TestInterpreter {
 
     #! returns the shell-quoted child interpreter options from child_interpreter_options() joined by spaces
     public string sub quoted_child_interpreter_options(*string script, *list<string> extra_opts) {
-        list<string> quoted = map "'" + replace($1, "'", "'\\''") + "'",
-            child_interpreter_options(script, extra_opts);
+        list<string> quoted = map shell_quoted($1), child_interpreter_options(script, extra_opts);
         return quoted.join(" ");
+    }
+
+    #! returns the string quoted for the shell
+    string sub shell_quoted(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! the result of run_to_end()
+    public hashdecl EndedChildInfo {
+        #! @ref Qore::True if the process ended by itself
+        bool ended;
+
+        #! the exit status of the process, as Qore::system() returns it
+        int rc;
+
+        #! what the process wrote to stdout and stderr
+        string output;
+    }
+
+    #! runs a script in a child process with child_interpreter_options() and kills it if it does not end in time
+    /** For a test of the end of a process: a child that never ends fails the test instead of stopping the run
+
+        @param test_script the path of the test's script: \c get_script_path() called in the test
+        @param child_script the path of the script to run
+        @param limit the time that the process may take
+
+        @throw TEST-INTERPRETER-ERROR the process did not start in the time that it may take
+    */
+    public hash<EndedChildInfo> sub run_to_end(*string test_script, string child_script, timeout limit) {
+        string pid_file = child_script + ".pid";
+        string output_file = child_script + ".out";
+        # the shell that writes its PID becomes the interpreter
+        string command = sprintf("echo $$ > %s; exec %s %s %s > %s 2>&1", shell_quoted(pid_file),
+            shell_quoted(qore_interpreter()), quoted_child_interpreter_options(test_script),
+            shell_quoted(child_script), shell_quoted(output_file));
+        Queue result();
+        background sub () {
+            int rc = -1;
+            on_exit result.push(rc);
+            rc = system(command);
+        }();
+        bool ended = True;
+        int rc;
+        try {
+            rc = result.get(limit);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            ended = False;
+            int pid = is_file(pid_file) ? ReadOnlyFile::readTextFile(pid_file).toInt() : 0;
+            # 0 and negative values name process groups
+            if (pid <= 1) {
+                throw "TEST-INTERPRETER-ERROR", sprintf("the child process for %y did not start in time", child_script);
+            }
+            # a process that has ended meanwhile is not there any more
+            if (result.empty()) {
+                kill(pid, SIGKILL);
+            }
+            rc = result.get();
+        }
+        return <EndedChildInfo>{
+            "ended": ended,
+            "rc": rc,
+            "output": ReadOnlyFile::readTextFile(output_file),
+        };
     }
 
     #! returns the numeric ExecMode (\c EM_AST, \c EM_IR, \c EM_JIT, \c EM_TIERED) expected in child processes
