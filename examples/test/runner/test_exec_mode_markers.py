@@ -447,6 +447,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/index-writer-filesystem.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-3.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-4.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",

@@ -16,7 +16,7 @@
 
 %exec-class QlibAllModulesLoadPart1
 
-#! runs part 1 of 2 of the cases of QlibAllModulesLoadBase: the functional domains of Qorus interfaces (#5803)
+#! runs part 1 of 4 of QlibAllModulesLoadBase: functional domains, slice 1 of 3 (#5803)
 class QlibAllModulesLoadPart1 inherits QlibAllModulesLoadBase {
     constructor() : QlibAllModulesLoadBase("QlibAllModulesLoadPart1", 1) {
     }
