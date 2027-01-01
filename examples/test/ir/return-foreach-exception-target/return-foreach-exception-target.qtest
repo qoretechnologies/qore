@@ -19,6 +19,10 @@
     element again and closes the scope again: an exception raised there would restore an older element and close an
     enclosing scope early.
 
+    A return in an on_exit handler, whose code is lowered in the place of the exit, leaves the blocks and the loop around
+    the handler's block as well: what is lowered for them has the exception targets outside each of them, not the cleanup
+    of the handler's block, which has been left (ref-handler-return, value-handler-return, handler-returns).
+
     Each script next to the test returns out of a foreach in another way; the IR that it is lowered to must have no
     instruction whose handler restores an implicit element or exits a scope that the path before it in its block has
     already restored or exited, and its output must be that of the AST interpreter (its .expected file) in every
@@ -28,7 +32,7 @@ class ReturnForeachExceptionTargetTest inherits QUnit::Test {
     public {
         #! the scripts
         const Scripts = ("ref-value-return", "ref-expression-return", "fused-in-ref-return", "handler-at-return",
-            "ref-break-handler");
+            "ref-break-handler", "ref-handler-return", "value-handler-return", "handler-returns");
     }
 
     private {
@@ -95,9 +99,11 @@ class ReturnForeachExceptionTargetTest inherits QUnit::Test {
 
     #! returns the instructions of an IR dump whose handler restores an implicit element or exits a scope again
     /** In each block, the implicit elements that the path restores (pop.implicit.element) and the scopes that it exits
-        inline (scope.exit ... inline) are recorded; an instruction after them whose exception target leads, through
-        the branches and checks of the handler blocks, to the restoration of one of these elements or to an exit of one
-        of these scopes is returned.
+        (scope.exit, but one that only trims the handlers of a scope that stays open) are recorded; an instruction
+        after them whose exception target leads, through the branches and checks of the handler blocks, to the
+        restoration of one of these elements or to an exit of one of these scopes is returned.  The dump has only the
+        IR of the top-level code of the script, so the functions of handler-returns are checked by qcc, which verifies
+        the IR that it writes.
     */
     static list<string> checkIr(string dump) {
         hash<string, list<string>> blocks;
@@ -144,7 +150,7 @@ class ReturnForeachExceptionTargetTest inherits QUnit::Test {
                     }
                 }
                 if (*string v = (l =~ x/^pop\.implicit\.element (%[0-9]+)/)[0]) popped{v} = True;
-                else if (*string s = (l =~ x/^scope\.exit scope=([0-9]+) inline/)[0]) exited{s} = True;
+                else if (*string s = (l =~ x/^scope\.exit scope=([0-9]+)(?! trim)/)[0]) exited{s} = True;
             }
         }
         return bad;

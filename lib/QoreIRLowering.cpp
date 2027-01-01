@@ -2258,7 +2258,8 @@ bool LVList::mayHoldObject() const {
 
 // documented in QoreIRAnalysis.h
 bool qore_ir_type_may_hold_object(const QoreTypeInfo* ti, int depth) {
-    if (!QoreTypeInfo::needsScan(ti)) {
+    // a call reference needs no scan, but one to a pseudo-method holds its value, such as the list in \f().size()
+    if (!QoreTypeInfo::needsScan(ti) && QoreTypeInfo::parseReturns(ti, NT_FUNCREF) == QTI_NOT_EQUAL) {
         return false;
     }
     if (depth >= 8) {
@@ -7963,9 +7964,12 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
     size_t unwound_temp_depth = builder.getTempScopeDepth();
     // The code lowered after an entry's cleanup has left it: its exceptions go to the handlers outside the entry, not
     // to those of the blocks, implicit elements and loops that the exit has already closed, whose handlers would
-    // close them again (qore#6643).  The exception stack is cut back to its size when the entry was pushed, if it
-    // still holds the same targets there (a walk from the code of a handler lowered inline has a stack of its own,
-    // see lowerHandlersAtExit()), and restored once the walk ends, for the code that follows it in the lowering.
+    // close them again (qore#6643).  The exception stack is cut back to its size when the entry was pushed, and
+    // restored once the walk ends, for the code that follows it in the lowering.
+    // A walk from the code of a handler lowered inline has a stack of its own, which starts with the cleanup of the
+    // handler's block (see lowerHandlerAtExit()): it does not hold the targets of the entries below the handler's
+    // barrier, so the target outside of such an entry replaces it.  Without this, code lowered for the blocks and
+    // loops around the handler's block kept the cleanup of that block as its target, whose scope the walk has closed.
     struct ExceptionStackRestore {
         std::vector<QoreIRBasicBlock*>& stack;
         std::vector<QoreIRBasicBlock*> saved;
@@ -7976,16 +7980,28 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
             }
         }
         void cutTo(const BlockCleanupEntry& entry) {
-            if (entry.exception_depth >= stack.size()
-                    || (entry.exception_depth ? stack[entry.exception_depth - 1] : nullptr)
-                        != entry.outer_exception_target) {
+            // a barrier is no block that the walk leaves: the scope of its handler is still open after it
+            if (entry.type == BlockCleanupEntry::HandlerBarrier) {
+                return;
+            }
+            const size_t depth = entry.exception_depth;
+            const bool same_stack = depth <= stack.size()
+                && (depth ? stack[depth - 1] : nullptr) == entry.outer_exception_target;
+            if (same_stack && depth == stack.size()) {
                 return;
             }
             if (!cut) {
                 saved = stack;
                 cut = true;
             }
-            stack.resize(entry.exception_depth);
+            if (same_stack) {
+                stack.resize(depth);
+                return;
+            }
+            stack.clear();
+            if (entry.outer_exception_target) {
+                stack.push_back(entry.outer_exception_target);
+            }
         }
     } exception_stack_restore{exception_stack, {}};
     for (size_t i = top_depth; i > target_depth; --i) {
@@ -13054,7 +13070,9 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
     if (!right.isValid() || !qore_mutation_operand_has_own_scope(lvalue, false)) {
         return;
     }
-    if (isImmediateCleanupFreeType(getExprTypeInfo(right_expr))) {
+    // the release of an operand whose type cannot hold an object, such as a string, runs no destructor, so it is left
+    // to the end of the statement: an instruction here would add blocks and an exception edge to the code of each `+=`
+    if (!qore_ir_lvalue_type_may_hold_object(getExprTypeInfo(right_expr))) {
         return;
     }
     bool right_needs_release = false;
@@ -13065,7 +13083,10 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
         right_needs_release = !isLocalNonClosureVar(rvar)
             || (rvar->getTypeInfo() && QoreTypeInfo::isReference(rvar->getTypeInfo()));
     } else if (right_expr.getType() == NT_SELF_VARREF || right_expr.getType() == NT_CLASS_VARREF
-            || qore_ir_expr_gives_owned_value(right_expr)) {
+            || qore_ir_expr_gives_owned_value(right_expr)
+            // a new call reference, which holds the value of a pseudo-method, such as the list in \f().size(); it is
+            // no value for qore_ir_expr_is_temporary(), which also decides on arguments and elements of literals
+            || dynamic_cast<const ParseObjectMethodReferenceNode*>(right_expr.getInternalNode())) {
         right_needs_release = true;
     }
     if (right_needs_release) {
@@ -13594,10 +13615,9 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     // a float local that the parse knows to be assigned, given the result of a call without arguments through a
     // code<float()> local of this frame: += adds the result natively (AddAssignFloat) whatever it is at runtime, as
     // AddAssignFloat converts its operand as the AST operator does (qore_plus_equals_float_operand(): a char as its
-    // one-character string), as the signature alone does not prove the result to be a float.  The result's temporary
-    // scope closes after the store, before the enclosing expression is evaluated, as the AST operator releases its
-    // operand then: the release of an owned result can run a destructor that raises an exception; see
-    // design/qore-ir-spec.md, "Native float accumulation"
+    // one-character string), as the signature alone does not prove the result to be a float.  The result is held
+    // until the end of the statement, as the operand of any compound assignment to a variable of a type without
+    // references (qore#10035); see design/qore-ir-spec.md, "Native float accumulation"
     if (float_local && !changesThroughLValue(float_local) && parse_context
             && parse_context->isLocalDefinitelyAssigned(float_local->ref.id)
             && builder.getExceptionTempScopeId()
@@ -13614,28 +13634,20 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                 && (!callback->getArgs() || !callback->getArgs()->size())
                 && getAnalysis(op->getLeft(), callback_lhs_analysis)
                 && callback_lhs_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
-            builder.createPushTempMark(nullptr);
             QoreIRValue right = lowerExpression(right_expr, error);
             if (!right.isValid() || blockHasTerminator(builder.getBlock())) {
-                builder.abandonTempScope();
                 return right;
             }
             QoreIRValue left = loadVarRef(float_local, error, "callback plus-equals", op->getLeft());
             if (!left.isValid()) {
-                builder.abandonTempScope();
                 return QoreIRValue();
             }
             QoreIRValue result = lowerBinaryOpOrInvoke(QoreIROpcode::AddAssignFloat, expr, left, right, op->loc,
                 error);
             if (!result.isValid() || !storeVarRef(float_local, result, error, "callback plus-equals", &right_expr)) {
-                builder.abandonTempScope();
                 return QoreIRValue();
             }
-            QoreIRInstruction* keep = builder.createDiscardTempsKeep(result, op->loc);
-            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
-                keep->exception_target = handler;
-            }
-            return keep->result;
+            return result;
         }
     }
 
@@ -20527,6 +20539,9 @@ QoreIRValue QoreIRLowering::tryEmitLValuePathOp(QoreIROpcode opcode, const QoreV
     }
     path_inst->mode = mode;
     path_inst->compound_op = compound_op;
+    // the AST interpreter makes the same decision (QoreMutationOperandHolder)
+    path_inst->operand_held = opcode == QoreIROpcode::LValuePathCompound
+        && !qore_mutation_operand_has_own_scope(lvalue, false);
     path_inst->unary_op = unary_op;
     path_inst->binary_mut_op = binary_mut_op;
     path_inst->ref_rv = ref_rv;

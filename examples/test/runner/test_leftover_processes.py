@@ -78,7 +78,7 @@ class LeftoverProcessesTest(unittest.TestCase):
                 helper = subprocess.Popen(["unshare", "-U", "--map-root-user", "sleep", "301"],
                                           start_new_session=True, stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                leaked = subprocess.Popen(["sleep", "302"], start_new_session=True, stdin=subprocess.DEVNULL,
+                leaked = subprocess.Popen(["sleep", "00000302"], start_new_session=True, stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 # the helper has made its user namespace once its namespace differs from this process's: the runner
                 # must not look for survivors before (no waiting by time: the child's exec is what changes it)
@@ -99,8 +99,9 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.assertIn("pid %d (" % leaked_pid, result.output)
             self.assertIn("comm sleep", result.output)
             self.assertIn("test ./examples/test/tests/leaks.qtest", result.output)
-            self.assertNotIn("302", result.output)
-            self.assertNotIn("FAILURE: the test left processes running; they are killed: ***\n  pid %d" % helper_pid,
+            # its arguments are not printed (no process id contains this text: it has leading zeros)
+            self.assertNotIn("00000302", result.output)
+            self.assertNotIn("FAILURE: the test left processes running; they are killed: ***\n  pid %d (" % helper_pid,
                              result.output)
             self.assertEqual(1, result.output.count("not ending process %d:" % helper_pid),
                              "the skipped helper is noted once\n" + result.output)
@@ -226,7 +227,7 @@ class LeftoverProcessesTest(unittest.TestCase):
             tree = RunnerTree(directory)
             tree.add_test("detaches.qtest", f"""\
                 import subprocess
-                p = subprocess.Popen(["sleep", "304"], start_new_session=True, stdin=subprocess.DEVNULL,
+                p = subprocess.Popen(["sleep", "00000304"], start_new_session=True, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 open({str(tree.root / "pid")!r}, "w").write(str(p.pid))
                 """)
@@ -235,7 +236,8 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.assertNotEqual(0, result.returncode, result.output)
             self.assertIn("comm sleep", result.output)
             self.assertIn("test ./examples/test/tests/detaches.qtest", result.output)
-            self.assertNotIn("304", result.output)
+            # its arguments are not printed (no process id contains this text: it has leading zeros)
+            self.assertNotIn("00000304", result.output)
 
 
 def write_fake_podman(tree, log, rm_rc=0, inspect_rc=0):

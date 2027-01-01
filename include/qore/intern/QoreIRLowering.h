@@ -1026,7 +1026,8 @@ private:
         lowerMutationOperand() closes the operand's inner temp scope with DiscardTempsKeep so the operand's own value
         survives into the compound assignment.  Once the compound assignment has run, emit ReleaseOwnedTemp so the
         operand's own temporary value is released at operator end (matching QoreMutationOperandHolder in the AST
-        interpreter, qore#10035); a value already consumed by += is a no-op.
+        interpreter, qore#10035); a value already consumed by += is a no-op.  An operand whose type cannot hold an
+        object is released with the statement's temporaries, as its release cannot be observed.
     */
     void releaseOwnScopeCompoundOperand(const QoreValue& lvalue, const QoreValue& right_expr,
         QoreIRValue right, const QoreProgramLocation* loc);

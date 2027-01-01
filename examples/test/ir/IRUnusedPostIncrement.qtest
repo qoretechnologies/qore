@@ -23,7 +23,8 @@
     type is a plain int, float or number type, including a hash key (whose path the fixed-aggregate scalar replacement
     can remove).  An lvalue of another type (an untyped lvalue, a reference) can have a type at run time that refuses
     the result, and the error must name the post operator, as the AST interpreter's does: its IR is that of the pre
-    form with the post operation of the lvalue path.
+    form with the post operation of the lvalue path.  For a reference<int>, both forms use the int variant of their
+    operation (pre-inc-int, post-inc-int), which changes an int as the general operation does.
 
     The test compares the IR of functions that differ only in the form of the operator, as the AOT compiler dumps it
     (QORE_AOT_DUMP_IR), for every kind of lvalue, and counts the IR instructions of a function of 10 and of 20 such
@@ -92,7 +93,7 @@ class C {
             "object member", "list element");
 
         #! the kinds of lvalues whose type can refuse the result at run time, whose IR shows the post operation of the
-        #! lvalue path, so that the error names the post operator
+        #! lvalue path, so that the error names the post operator; an int reference has the int variant of it
         const PostPathKinds = ("untyped local", "untyped global", "int reference", "untyped hash key");
     }
 
@@ -230,7 +231,8 @@ public namespace %s {
             assertFalseRegex(post_form, post{kind}, kind);
         }
         foreach string kind in (PostPathKinds) {
-            assertRegex("lvalue\\.path\\.unary " + post_form + " -> ", post{kind}, kind);
+            assertRegex("lvalue\\.path\\.unary " + post_form + (kind == "int reference" ? "-int" : "") + " -> ",
+                post{kind}, kind);
         }
         assertFalseRegex(post_form, post."C::updateSelf", "self members");
         assertFalseRegex(post_form, post."C::updateStatic", "static member");

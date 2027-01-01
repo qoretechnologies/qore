@@ -26888,6 +26888,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         // compiling with a partial answer would make it permanent
         size_t reuse_check_count = 0;
         if (!qore_ir_find_invoke_store_moves(func, invoke_store_moves, &reuse_check_count)
+                || !qore_ir_find_released_add_operands(func, released_add_operands, &reuse_check_count)
                 || !qore_ir_find_reused_call_args(func, reused_call_args, &reuse_check_count)) {
             error = "cancelled during LLVM reused call argument analysis";
             return false;
@@ -54329,11 +54330,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // qore_rt_lv_path_assign_consume().
             auto consume_rhs = [&](uint32_t rhs_id) -> bool {
                 auto alloca_it = invoke_alloca_map.find(rhs_id);
-                auto uses_it = operand_remaining_uses.find(rhs_id);
                 auto def_it = value_def_block.find(rhs_id);
                 if (alloca_it == invoke_alloca_map.end()
                         || !nanboxed_values.count(rhs_id)
-                        || (uses_it != operand_remaining_uses.end() && uses_it->second > 1)
+                        || !isLastOperandUse(rhs_id)
                         || weak_load_result_ids.count(rhs_id)
                         || def_it == value_def_block.end()
                         || (def_it->second != current_lowering_block_ && !invoke_store_moves.count(rhs_id))) {
@@ -54444,8 +54444,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!rhs_val) { return false; }
                     llvm::Value* rhs_boxed = boxValue(rhs_val, inst->operands[0].id);
                     // += appends a value it is handed over to a list, as the AST interpreter does; see
-                    // qore_rt_lv_path_compound_consume()
-                    bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                    // qore_rt_lv_path_compound_consume(); the operand of a += on a variable of a type without
+                    // references is held until the end of the statement
+                    bool consume = path_inst->takesOperandOver()
                         && consume_rhs(inst->operands[0].id);
                     if (direct_self_mutation) {
                         auto ft = llvm::FunctionType::get(i64_type,
@@ -55149,14 +55150,19 @@ llvm::Value* QoreIRToLLVM::emitAnyCmpFastPath(llvm::CmpInst::Predicate int_pred,
 }
 
 // documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isLastOperandUse(uint32_t value_id) const {
+    auto uses_it = operand_remaining_uses.find(value_id);
+    return uses_it == operand_remaining_uses.end() || uses_it->second <= 1 || released_add_operands.count(value_id);
+}
+
+// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::emitAddAssignOperandRelease(const QoreIRInstruction* inst, llvm::Value* rhs,
         llvm::Value* result, llvm::Function* llvm_func, llvm::Module& module) {
     if (!inst || inst->operands.size() < 2) {
         return;
     }
     uint32_t rhs_id = inst->operands[1].id;
-    auto uses_it = operand_remaining_uses.find(rhs_id);
-    if ((uses_it != operand_remaining_uses.end() && uses_it->second > 1) || weak_store_results.count(rhs_id)
+    if (!isLastOperandUse(rhs_id) || weak_store_results.count(rhs_id)
             || !irValueMayBeContainer(rhs_id)) {
         return;
     }

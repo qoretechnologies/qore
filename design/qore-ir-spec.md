@@ -446,12 +446,12 @@ and a store of the sum too, when:
   lvalue, called without arguments;
 - the function has an exception temp scope.
 
-The call's result gets a temp scope of its own (`PushTempMark` before the
-call, `DiscardTempsKeep` of the sum after the store): the AST operator
-releases its operand when the operation ends, before the enclosing expression
-is evaluated, and the release of an owned result (an object that the callee
-returned) can run a destructor that raises an exception, which goes to the
-handler of the enclosing try block.  `QORE_DISABLE_IR_FLOAT_CALLBACK_ADD`
+The call's result is a temporary of the statement, as the operand of any
+compound assignment to a variable of a type without references is: an owned
+result (an object that the callee returned) is released when the statement
+ends, after the rest of the enclosing expression was evaluated, and an
+exception that its destructor raises then goes to the handler of the enclosing
+try block.  `QORE_DISABLE_IR_FLOAT_CALLBACK_ADD`
 disables only this form.  `IRFloatCallbackAdd.qtest` compares the output of
 the IR interpreter, the JIT, tiered execution and compiled code (`qcc -O0` and
 `-O3`) with the AST interpreter's, with and without the native addition, for
