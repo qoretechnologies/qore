@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%prepend-module-path "${SCRIPT_DIR}"
+%requires BuiltinContextFixture
+
+%exec-class ModuleContextTest
+
+class ModuleContextTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Module context", "1.0", \ARGV) {
+        addTestCase("module name during and after initialization", \moduleName());
+        set_return_value(main());
+    }
+
+    private moduleName() {
+        assertEq(("BuiltinContextFixture", "BuiltinContextFixture"), BuiltinContextFixture::loadedNames());
+        assertNothing(get_module_context_name());
+        assertThrows("NO-MODULE-CONTEXT", \get_module_context_name_ex());
+    }
+}

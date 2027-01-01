@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class WordReadersTest
+
+class WordReadersTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Word readers", "1.0", \ARGV) {
+        addTestCase("byte order on text and binary data", \byteOrder());
+        addTestCase("incomplete words and invalid offsets", \bounds());
+        set_return_value(main());
+    }
+
+    private byteOrder() {
+        string text = "ABCDEFGH";
+        binary bytes = binary(text);
+        assertEq(0x4142, get_word_16(text));
+        assertEq(0x4142, get_word_16(bytes));
+        assertEq(0x4241, get_word_16_lsb(text));
+        assertEq(0x4241, get_word_16_lsb(bytes));
+        assertEq(0x41424344, get_word_32(text));
+        assertEq(0x41424344, get_word_32(bytes));
+        assertEq(0x44434241, get_word_32_lsb(text));
+        assertEq(0x44434241, get_word_32_lsb(bytes));
+        assertEq(0x4142434445464748, get_word_64(text));
+        assertEq(0x4142434445464748, get_word_64(bytes));
+        assertEq(0x4847464544434241, get_word_64_lsb(text));
+        assertEq(0x4847464544434241, get_word_64_lsb(bytes));
+        assertEq(0xc3a9, get_word_16("é"));
+        assertEq(0x41a9c342, get_word_32_lsb("BéA"));
+        assertEq(0x41424344, get_word_32(strmul(text, 4096)));
+    }
+
+    private bounds() {
+        string text = "ABCDEFGH";
+        binary bytes = binary(text);
+        assertNothing(get_word_16(""));
+        assertNothing(get_word_16(binary()));
+        assertNothing(get_word_16("A"));
+        assertNothing(get_word_16(binary("A")));
+        assertNothing(get_word_16(text, -1));
+        assertNothing(get_word_16(bytes, -1));
+        assertNothing(get_word_16(text, 8));
+        assertNothing(get_word_16(bytes, 8));
+        assertNothing(get_word_16_lsb(""));
+        assertNothing(get_word_16_lsb(binary()));
+        assertNothing(get_word_16_lsb("A"));
+        assertNothing(get_word_16_lsb(binary("A")));
+        assertNothing(get_word_16_lsb(text, -1));
+        assertNothing(get_word_16_lsb(bytes, -1));
+        assertNothing(get_word_16_lsb(text, 8));
+        assertNothing(get_word_16_lsb(bytes, 8));
+        assertNothing(get_word_32(""));
+        assertNothing(get_word_32(binary()));
+        assertNothing(get_word_32("ABC"));
+        assertNothing(get_word_32(binary("ABC")));
+        assertNothing(get_word_32(text, -1));
+        assertNothing(get_word_32(bytes, -1));
+        assertNothing(get_word_32(text, 8));
+        assertNothing(get_word_32(bytes, 8));
+        assertNothing(get_word_32_lsb(""));
+        assertNothing(get_word_32_lsb(binary()));
+        assertNothing(get_word_32_lsb("ABC"));
+        assertNothing(get_word_32_lsb(binary("ABC")));
+        assertNothing(get_word_32_lsb(text, -1));
+        assertNothing(get_word_32_lsb(bytes, -1));
+        assertNothing(get_word_32_lsb(text, 8));
+        assertNothing(get_word_32_lsb(bytes, 8));
+        assertNothing(get_word_64(""));
+        assertNothing(get_word_64(binary()));
+        assertNothing(get_word_64("ABCDEFG"));
+        assertNothing(get_word_64(binary("ABCDEFG")));
+        assertNothing(get_word_64(text, -1));
+        assertNothing(get_word_64(bytes, -1));
+        assertNothing(get_word_64(text, 8));
+        assertNothing(get_word_64(bytes, 8));
+        assertNothing(get_word_64_lsb(""));
+        assertNothing(get_word_64_lsb(binary()));
+        assertNothing(get_word_64_lsb("ABCDEFG"));
+        assertNothing(get_word_64_lsb(binary("ABCDEFG")));
+        assertNothing(get_word_64_lsb(text, -1));
+        assertNothing(get_word_64_lsb(bytes, -1));
+        assertNothing(get_word_64_lsb(text, 8));
+        assertNothing(get_word_64_lsb(bytes, 8));
+    }
+}
