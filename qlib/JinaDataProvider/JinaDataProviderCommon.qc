@@ -23,6 +23,14 @@
 */
 
 public namespace JinaDataProvider {
+#! Reject identifiers that do not name a resource after path normalization
+sub checkJinaPathId(string id) {
+    string segment = trim(id);
+    if (!segment || segment == "." || segment == "..") {
+        throw "INVALID-REQUEST", "Jina resource IDs cannot be blank or dot segments";
+    }
+}
+
 public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider {
     public {
         const DefaultJinaUrl = "https://api.jina.ai";
@@ -169,6 +177,16 @@ public class JinaSchemaActionDataProvider inherits RestSchemaActionDataProvider 
     */
     constructor(RestSchemaActionSet action_set, RestSchemaActionOperation op,
             RestClient::AbstractRestClient rest) : RestSchemaActionDataProvider(action_set, op, rest) {
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        switch (getName()) {
+            case "get-model": checkJinaPathId(req.model_id); break;
+            case "delete-classifier": checkJinaPathId(req.classifier_id); break;
+            case "get-batch":
+            case "cancel-batch": checkJinaPathId(req.batch_id); break;
+        }
+        return RestSchemaActionDataProvider::doRequestImpl(req, request_options);
     }
 
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> opts) {
