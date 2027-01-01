@@ -99,6 +99,9 @@ hash<auto> sub use_all() {
             "top": "top42",
         };
 
+        #! the classes of the test that have a subclass
+        const ParentClasses = {"Animal": True, "Dog": True};
+
         #! the path of the test module
         const ModulePath = get_script_dir() + "/namespace-merge-fault/NsMergeFaultMod.qm";
     }
@@ -153,6 +156,37 @@ hash<auto> sub use_all() {
         assertEq((), h.index_errors);
     }
 
+    #! checks the changes of a failed merge that made classes hold the data of their parent classes
+    /** The first Program that takes a class from another one makes the class hold a reference to the constants and one
+        to the static variables of its parent class, once for all Programs (qore_class_private::holdParentData()).
+        These references stay if the merge fails afterwards, and end with the data of the class.
+
+        @param changes the changes: the state of each changed class before and after the merge; a class that both
+        Programs have is there for each of them
+        @param held the parent classes that are held already, by the Program and their addresses; the new ones are added
+        @param label the label of the assertions
+    */
+    private checkHeldParents(list<string> changes, reference<hash<string, bool>> held, string label) {
+        hash<string, list<string>> states;
+        foreach string change in (changes) {
+            *list<*string> m = (change =~ x/^(source|target): \S+: class '(\w+)' \((0x[0-9a-f]+)\) \w+: (refs .*)$/);
+            assertTrue(exists m && ParentClasses{m[1]}, label + ": " + change);
+            if (!exists m) {
+                continue;
+            }
+            states{m[0] + m[2]} += (m[3],);
+        }
+        foreach hash<auto> i in (states.pairIterator()) {
+            # only once for each parent class of a Program
+            assertFalse(held{i.key} ?? False, label);
+            held{i.key} = True;
+            assertEq(2, i.value.size(), label);
+            *list<*string> old = (i.value[0] =~ x/^(refs \d+) const (\d+) data (\d+) (.*)$/);
+            assertEq(sprintf("%s const %d data %d %s", old[0], old[1].toInt() + 1, old[2].toInt() + 1, old[3]),
+                i.value[1], label);
+        }
+    }
+
     #! merges \a source into \a target, with the merge failing at each of its fault points before it is made
     /** @param source the Program with the declarations
         @param target the Program that they are added to
@@ -162,6 +196,7 @@ hash<auto> sub use_all() {
         @return the result of the merge that was made; its number of fault points is the number of failures
     */
     private hash<auto> stepMerge(Program source, Program target, *code check, bool sparse = False) {
+        hash<string, bool> held;
         for (int step = 1;; step += sparse ? 1 + step / 20 : 1) {
             hash<auto> h = callHook("dbg_namespace_merge_fault", (source, target, step));
             string label = sprintf("fault point %d", step);
@@ -176,6 +211,14 @@ hash<auto> sub use_all() {
                 return h;
             }
             assertEq(step, h.points, label);
+            if (h.changes) {
+                checkHeldParents(h.changes, \held, label);
+                # the same failure again changes nothing: a reference that is lost would be counted each time
+                h = callHook("dbg_namespace_merge_fault", (source, target, step));
+                assertTrue(h.fault, label);
+                assertEq(step, h.points, label);
+                assertEq((), h.index_errors, label);
+            }
             assertEq((), h.changes, label);
             if (check) {
                 check();
