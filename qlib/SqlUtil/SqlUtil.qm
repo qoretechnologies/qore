@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.45";
+    version = "3.46";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -892,6 +892,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_46 SqlUtil v3.46
+    - @ref SqlUtil::AbstractTable::parseDpqlSearchExpression() "DPQL comparisons" now preserve the grouping of
+      nested comparisons on PostgreSQL, MySQL, SQLite and Firebird and reject them on Oracle and SQL Server
 
     @section sqlutilv3_45 SqlUtil v3.45
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction" and
@@ -7857,75 +7861,37 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_LT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s < %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_LT, args);
             },
         },
         OP_LE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s <= %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_LE, args);
             },
         },
         OP_GT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s > %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_GT, args);
             },
         },
         OP_GE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s >= %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_GE, args);
             },
         },
         OP_NE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                bool null0 = (args[0] === NULL || !exists args[0]);
-                bool null1 = (args[1] === NULL || !exists args[1]);
-                if (null0 && null1) {
-                    return "1 = 0";
-                }
-                if (null0) {
-                    return sprintf("%s is not null",
-                        info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
-                }
-                if (null1) {
-                    return sprintf("%s is not null",
-                        info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"));
-                }
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
-                return sprintf("%s != %s", exp0, exp1);
+                return info.table.getComparisonExpression(\info, role, OP_NE, args);
             },
         },
         OP_EQ: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_EQ},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                bool null0 = (args[0] === NULL || !exists args[0]);
-                bool null1 = (args[1] === NULL || !exists args[1]);
-                if (null0 && null1) {
-                    return "1 = 1";
-                }
-                if (null0) {
-                    return sprintf("%s is null",
-                        info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
-                }
-                if (null1) {
-                    return sprintf("%s is null",
-                        info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"));
-                }
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
-                return sprintf("%s = %s", exp0, exp1);
+                return info.table.getComparisonExpression(\info, role, OP_EQ, args);
             },
         },
         OP_BETWEEN: {

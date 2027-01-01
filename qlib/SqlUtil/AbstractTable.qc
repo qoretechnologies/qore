@@ -7424,6 +7424,10 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
         #! the operator that a list given for a column in the set clause of an update is described with
         const ListAssignmentOp = "=";
 
+        const ComparisonSql = {
+            OP_LT: "<", OP_LE: "<=", OP_GT: ">", OP_GE: ">=", OP_EQ: "=", OP_NE: "!=",
+        };
+
         #! the operators whose argument is a list of single values
         const SeveralValueOps = {
             OP_BETWEEN: True,
@@ -10134,6 +10138,45 @@ string sql = table.getSelectSql(sh, \args);
         return has_count ? (text, position, count) : (text, position);
     }
 
+    private bool supportsNestedComparisonsImpl() {
+        return True;
+    }
+
+    private:internal static bool isComparisonArg(auto arg) {
+        if (!(arg instanceof hash<DataProviderExpression>) || !arg.exp
+                || AbstractDataProvider::isEncodingInvalid(arg.exp)) {
+            return False;
+        }
+        return exists ComparisonSql{OperatorAliasMap{arg.exp} ?? arg.exp};
+    }
+
+    #! Renders a binary comparison, checking both operands before binding either one
+    /** @throw EXPRESSION-ERROR the database cannot compare a comparison result
+        @since %SqlUtil 3.46
+    */
+    string getComparisonExpression(reference<hash<QueryInfo>> info, int role, string op, list<auto> args) {
+        bool left = isComparisonArg(args[0]);
+        bool right = isComparisonArg(args[1]);
+        if ((left || right) && !supportsNestedComparisonsImpl()) {
+            throw "EXPRESSION-ERROR", sprintf("%s does not support a nested comparison as a comparison operand",
+                self.className());
+        }
+        if (op == OP_EQ || op == OP_NE) {
+            bool null0 = (args[0] === NULL || !exists args[0]);
+            bool null1 = (args[1] === NULL || !exists args[1]);
+            if (null0 && null1) {
+                return op == OP_EQ ? "1 = 1" : "1 = 0";
+            }
+            if (null0 || null1) {
+                string value = getExpressionArg(\info, role, args[null0 ? 1 : 0], AbstractDataProviderTypeMap."any");
+                return (left || right ? "(" + value + ")" : value) + (op == OP_EQ ? " is null" : " is not null");
+            }
+        }
+        string a = getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+        string b = getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+        return sprintf("%s %s %s", left ? "(" + a + ")" : a, ComparisonSql{op}, right ? "(" + b + ")" : b);
+    }
+
     string getExpressionArg(reference<hash<QueryInfo>> info, int role, auto arg,
             AbstractDataProviderType expected_type) {
         if (arg instanceof hash<DataProviderFieldReference>) {
@@ -11330,7 +11373,10 @@ hash<SqlResultInfo> info = table.delWithInfo({"name": name});
     }
 
     #! Parses a DPQL search expression string for this table
-    /** @param dpql the DPQL search expression to parse; field references must match table columns
+    /** A comparison used as an operand of another comparison is parenthesized on PostgreSQL, MySQL, SQLite and
+        Firebird and raises \c EXPRESSION-ERROR on Oracle and SQL Server.
+
+        @param dpql the DPQL search expression to parse; field references must match table columns
 
         @return the parsed expression
 
