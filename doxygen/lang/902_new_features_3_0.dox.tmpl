@@ -16,6 +16,10 @@
       @ref strict-warnings "%strict-warnings", \c --strict-warnings or \c WARN_STRICT
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
+    - default @ref unassigned-variable warning (in @ref Qore::WARN_DEFAULT "WARN_DEFAULT" and
+      @ref Qore::WARN_ALL "WARN_ALL", excluded from @ref Qore::WARN_MODULES "WARN_MODULES") for proven unassigned
+      local reads and non-\c our top-level variables in threads, plus \c qcc \c -w / \c --enable-warning (enabled
+      for %Qore's own \c qlib AOT builds; <a href="https://github.com/qoretechnologies/qore/issues/10491">issue 10491</a>)
     - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug", which
       cannot declare global variables, nor local variables in their expressions (see @ref enable-debug;
       <a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>,

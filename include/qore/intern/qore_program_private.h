@@ -10745,6 +10745,93 @@ private:
     //! the missing return checks of the code that the parse is initializing (issue #5940)
     QoreMissingReturnChecks missing_return_checks;
 
+public:
+    //! A read of a top-level local variable (without "our") inside a user function body before any assignment (qore#10491)
+    struct TopLevelThreadRead {
+        const LocalVar* lvar;
+        const QoreProgramLocation* loc;
+        bool in_deferred;
+    };
+
+    //! A direct thread start of a user function recorded during parseInit (qore#10491)
+    struct ThreadStartCheck {
+        const QoreFunction* func;
+        const AbstractQoreFunctionVariant* variant;
+        size_t call_arg_count;
+        bool has_arg_count;
+        const QoreProgramLocation* loc;
+        const char* spawn_kind;
+    };
+
+    //! Per-function stack tracker active while parse-initializing a user function body (qore#10491)
+    struct ActiveTopLevelReadTracker {
+        const UserVariantBase* uvb;
+        int entry_deferred_depth;
+        std::unordered_set<const LocalVar*> assigned;
+        std::vector<TopLevelThreadRead> reads;
+    };
+
+    ActiveTopLevelReadTracker* active_top_level_tracker = nullptr;
+    std::unordered_map<const UserVariantBase*, std::vector<TopLevelThreadRead>> top_level_thread_reads;
+    std::vector<ThreadStartCheck> thread_start_checks;
+
+    DLLLOCAL void clearThreadTopLevelVarChecks() noexcept {
+        active_top_level_tracker = nullptr;
+        top_level_thread_reads.clear();
+        thread_start_checks.clear();
+    }
+
+    DLLLOCAL void runThreadTopLevelVarChecks();
+
+    DLLLOCAL static void recordBackgroundThreadStart(QoreProgram* pgm, QoreValue exp, const QoreProgramLocation* loc);
+    DLLLOCAL static void recordCallableThreadStart(QoreProgram* pgm, QoreValue arg0, size_t call_arg_count,
+        const QoreProgramLocation* loc, const char* spawn_kind);
+
+    struct ThreadTopLevelVarCheckHelper {
+        qore_program_private& pp;
+        DLLLOCAL explicit ThreadTopLevelVarCheckHelper(qore_program_private& pp) : pp(pp) {
+            pp.clearThreadTopLevelVarChecks();
+        }
+        DLLLOCAL ~ThreadTopLevelVarCheckHelper() {
+            pp.clearThreadTopLevelVarChecks();
+        }
+    };
+
+    struct ActiveTopLevelReadTrackerScope {
+        qore_program_private* pp;
+        ActiveTopLevelReadTracker* prev;
+        ActiveTopLevelReadTracker tracker;
+        bool active;
+
+        DLLLOCAL ActiveTopLevelReadTrackerScope(QoreProgram* pgm, const UserVariantBase* uvb, int deferred_depth)
+                : pp(pgm ? qore_program_private::get(*pgm) : nullptr),
+                  prev(pp ? pp->active_top_level_tracker : nullptr),
+                  tracker{uvb, deferred_depth, {}, {}},
+                  active(pp && uvb && (pp->pwo.getWarnMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+            if (pp) {
+                pp->active_top_level_tracker = active ? &tracker : nullptr;
+            }
+        }
+
+        DLLLOCAL ~ActiveTopLevelReadTrackerScope() {
+            if (pp) {
+                pp->active_top_level_tracker = prev;
+                if (active && !tracker.reads.empty()) {
+                    auto& dst = pp->top_level_thread_reads[tracker.uvb];
+                    for (const auto& r : tracker.reads) {
+                        if (r.in_deferred && tracker.assigned.count(r.lvar)) {
+                            continue;
+                        }
+                        dst.push_back(r);
+                    }
+                    if (dst.empty()) {
+                        pp->top_level_thread_reads.erase(tracker.uvb);
+                    }
+                }
+            }
+        }
+    };
+
     /**
         get safely debug program pointer. The debug program instance itself must exist. It's not a matter of
         locking as the flow goes to QoreDebugProgram

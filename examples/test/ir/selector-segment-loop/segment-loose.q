@@ -47,9 +47,11 @@ sub main() {
         }
         foreach auto x in (l[n, n..n + 2]) {
             printf("  body %y\n", x);
+%disable-warning unassigned-variable
         }
         return l;
     });
+%enable-warning unassigned-variable
     t("fe local selectors", auto sub () {
         list<int> l;
         foreach auto x in (l[f("a", 0), f("b", 1)..f("c", 2)]) {

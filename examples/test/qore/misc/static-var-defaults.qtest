@@ -112,11 +112,13 @@ class StaticVarDefaultsTest inherits QUnit::Test {
         assertEq(NOTHING, h.member_list);
         assertEq(NOTHING, StaticVarDefaultsGlobalHash);
         assertEq(NOTHING, StaticVarDefaultsGlobalList);
+%disable-warning unassigned-variable
         hash<string, int> local_hash;
         list<int> local_list;
         assertEq(NOTHING, local_hash);
         assertEq(NOTHING, local_list);
     }
+%enable-warning unassigned-variable
 
     initializerWins() {
         assertEq({"z": 26}, StaticVarDefaultsHolder::initialized);

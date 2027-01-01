@@ -74,6 +74,7 @@ foreach list<auto> args in (
 printf("z=%y g=%d\n", z, g);
 
 # another thread has its own values, and its sets do not change those of this thread
+%disable-warning unassigned-variable
 our Queue q();
 sub in_thread() {
     q.push(vars());
@@ -82,6 +83,7 @@ sub in_thread() {
     q.push(sprintf("thread: z=%y t=%y", z, t));
 }
 background in_thread();
+%enable-warning unassigned-variable
 foreach string v in (q.get()) {
     printf("thread var %s\n", v);
 }

@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - default unassigned-variable diagnostics in parse, module load, and qcc
+# test-exec-mode: parent - checks Program::parse() and JSON diagnostics in-process and via child qore/qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+%requires json
+
+%exec-class UnassignedVariableWarningTest
+
+class UnassignedVariableWarningTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("UnassignedVariableWarningTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+
+        addTestCase("warning category constants and masks", \constantsTest());
+        addTestCase("proven unassigned local warns by default with structured diagnostics", \unassignedLocalWarnTest());
+        addTestCase("exclusions do not warn under unassigned-variable", \unassignedLocalExclusionsTest());
+        addTestCase("mutating operators are writes, not reads", \mutatingOperatorsTest());
+        addTestCase("top-level non-our variable read in another thread", \threadTopLevelWarnTest());
+        addTestCase("top-level variable thread exclusions", \threadTopLevelExclusionsTest());
+        addTestCase("modules with unassigned locals load cleanly and report via load_module_warn", \moduleLoadTest());
+        addTestCase("qcc compiles clean code and programs without spurious warnings", \qccTest());
+
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private list<hash<auto>> parseDiagsJson(string code, *string extra_opts) {
+        string cmd = sprintf("%s %s --diag-format=json %s -e %s 2>&1",
+            env, qore_bin, extra_opts ?? "", shellQuote(code));
+        string out = trim(backquote(cmd));
+        assertTrue(out.size() > 0 && out[0] == "[", "expected JSON array from --diag-format=json: " + out);
+        return parse_json(out);
+    }
+
+    private list<hash<ExceptionInfo>> parseWarnings(string code, int warn_mask = WARN_DEFAULT) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        *hash<ExceptionInfo> w = p.parse(code, "test", warn_mask);
+        list<hash<ExceptionInfo>> rv = ();
+        while (w) {
+            push rv, w;
+            w = w.next;
+        }
+        return rv;
+    }
+
+    constantsTest() {
+        assertTrue((WARN_DEFAULT & WARN_UNASSIGNED_VARIABLE) != 0, "WARN_UNASSIGNED_VARIABLE in WARN_DEFAULT");
+        assertTrue((WARN_ALL & WARN_UNASSIGNED_VARIABLE) != 0, "WARN_UNASSIGNED_VARIABLE in WARN_ALL");
+        assertEq(0, WARN_MODULES & WARN_UNASSIGNED_VARIABLE, "WARN_UNASSIGNED_VARIABLE excluded from WARN_MODULES");
+        assertEq(0, WARN_STRICT & WARN_UNASSIGNED_VARIABLE, "WARN_UNASSIGNED_VARIABLE not in WARN_STRICT");
+        string list_out = backquote(sprintf("%s %s -i 2>&1", env, qore_bin));
+        assertRegex("unassigned-variable", list_out, "qore -i lists unassigned-variable");
+    }
+
+    unassignedLocalWarnTest() {
+        # Basic proven unassigned local read
+        list<hash<auto>> diags = parseDiagsJson("sub c() { int i; printf(\"%y\\n\", i); }");
+        list<hash<auto>> uv = select diags, $1.id == "UNINITIALIZED-LOCAL-READ";
+        assertEq(1, uv.size(), "one UNINITIALIZED-LOCAL-READ diagnostic: " + sprintf("%y", diags));
+        assertEq("warning", uv[0].severity);
+        assertEq("UNASSIGNED-VARIABLE", uv[0].code);
+        assertEq(WARN_UNASSIGNED_VARIABLE, uv[0].warningCode);
+        assertEq("i", uv[0].facts.variable);
+        assertEq("int", uv[0].facts.declaredType);
+        assertEq("unassigned", uv[0].facts.assignmentState);
+        assertTrue(uv[0].hint.size() > 0);
+        assertTrue(uv[0].suggestions.size() > 0);
+
+        # Silenced by %disable-warning unassigned-variable
+        list<hash<auto>> silenced = parseDiagsJson(
+            "%disable-warning unassigned-variable\nsub c() { int i; printf(\"%y\\n\", i); }");
+        assertEq(0, (select silenced, $1.id == "UNINITIALIZED-LOCAL-READ").size());
+
+        # %ifdef active vs inactive
+        list<hash<auto>> ifdef_off = parseDiagsJson("sub c() { int i;\n%ifdef NO_SUCH_DEF\ni = 1;\n%endif\nprintf(\"%y\", i); }");
+        assertEq(1, (select ifdef_off, $1.id == "UNINITIALIZED-LOCAL-READ").size(), "inactive %ifdef still warns");
+        list<hash<auto>> ifdef_on = parseDiagsJson("%define HAS_DEF\nsub c() { int i;\n%ifdef HAS_DEF\ni = 1;\n%endif\nprintf(\"%y\", i); }");
+        assertEq(0, (select ifdef_on, $1.id == "UNINITIALIZED-LOCAL-READ").size(), "active %ifdef assigns and does not warn");
+    }
+
+    unassignedLocalExclusionsTest() {
+        list<hash<auto>> cases = (
+            {"name": "optional type", "code": "sub c() { *int i; printf(\"%y\", i); }"},
+            {"name": "exists check", "code": "sub c() { int i; bool b = exists i; }"},
+            {"name": "reference with backslash", "code": "sub init(reference<int> r) { r = 1; } sub c() { int i; init(\\i); printf(\"%y\", i); }"},
+            {"name": "closure capture", "code": "sub c() { int i; code f = sub () { i = 1; }; f(); printf(\"%y\", i); }"},
+            {"name": "assigned on every if/else branch", "code": "sub c(bool b) { int i; if (b) { i = 1; } else { i = 2; } printf(\"%y\", i); }"},
+            {"name": "assigned on some branch (unknown, language-traps only)", "code": "sub c(bool b) { int i; if (b) { i = 1; } printf(\"%y\", i); }"},
+            {"name": "assigned in switch with default", "code": "sub c(int k) { int i; switch (k) { case 1: i = 1; break; default: i = 2; break; } printf(\"%y\", i); }"},
+            {"name": "assigned in loop", "code": "sub c() { int i; for (int k = 0; k < 2; ++k) { if (k == 1) { printf(\"%y\", i); } i = k; } }"},
+            {"name": "try/catch assignment", "code": "sub c() { int i; try { i = 1; } catch () {} printf(\"%y\", i); }"},
+            {"name": "read after delete", "code": "sub c() { int i = 1; delete i; printf(\"%y\", i); }"},
+            {"name": "read after remove", "code": "sub c() { int i = 1; remove i; printf(\"%y\", i); }"},
+            {"name": "our variable", "code": "our int g; sub c() { printf(\"%y\", g); }"},
+        );
+        foreach hash<auto> row in (cases) {
+            list<hash<ExceptionInfo>> ws = parseWarnings(row.code, WARN_DEFAULT);
+            list<hash<ExceptionInfo>> uv = select ws, $1.err == "UNASSIGNED-VARIABLE";
+            assertEq(0, uv.size(), row.name + ": unexpected warning: " + sprintf("%y", uv));
+        }
+
+        # Confirm conditional assignment still warns under language-traps
+        list<hash<ExceptionInfo>> lt = parseWarnings("sub c(bool b) { int i; if (b) { i = 1; } printf(\"%y\", i); }",
+            WARN_LANGUAGE_TRAPS);
+        assertEq(1, (select lt, $1.err == "LANGUAGE-TRAP").size(), "unknown state still warns under language-traps");
+
+        # Confirm no UNASSIGNED-VARIABLE warning after a parse error is already raised
+        list<hash<auto>> after_err = parseDiagsJson("sub c() { NoSuchClass o(); printf(\"%y\", o); }");
+        assertEq(0, (select after_err, $1.id == "UNINITIALIZED-LOCAL-READ").size(),
+            "no cascade warning after parse error");
+    }
+
+    mutatingOperatorsTest() {
+        list<hash<auto>> cases = (
+            {"name": "post-increment", "code": "sub c() { int i; i++; }"},
+            {"name": "pre-increment", "code": "sub c() { int i; ++i; }"},
+            {"name": "post-decrement", "code": "sub c() { int i; i--; }"},
+            {"name": "pre-decrement", "code": "sub c() { int i; --i; }"},
+            {"name": "+=", "code": "sub c() { int i; i += 1; }"},
+            {"name": "-=", "code": "sub c() { int i; i -= 1; }"},
+            {"name": "*=", "code": "sub c() { int i; i *= 2; }"},
+            {"name": "/=", "code": "sub c() { int i; i /= 2; }"},
+            {"name": "push", "code": "sub c() { list<int> l; push l, 1; }"},
+            {"name": "unshift", "code": "sub c() { list<int> l; unshift l, 1; }"},
+            {"name": "splice", "code": "sub c() { list<int> l; splice l, 0, 0, 1; }"},
+            {"name": "member target assignment", "code": "sub c() { hash<auto> h; h.a = 1; }"},
+            {"name": "member target increment", "code": "sub c() { hash<auto> h; h.a++; }"},
+            {"name": "element target assignment", "code": "sub c() { list<int> l; l[0] = 1; }"},
+            {"name": "element target increment", "code": "sub c() { list<int> l; l[0]++; }"},
+            {"name": "union list element increment", "code": "typedef Lists = union<list<int>, list<string>>; sub c() { Lists u; u[0]++; }"},
+        );
+        foreach hash<auto> row in (cases) {
+            list<hash<ExceptionInfo>> ws = parseWarnings(row.code, WARN_DEFAULT);
+            list<hash<ExceptionInfo>> uv = select ws, $1.err == "UNASSIGNED-VARIABLE";
+            assertEq(0, uv.size(), row.name + ": unexpected warning: " + sprintf("%y", uv));
+        }
+    }
+
+    threadTopLevelWarnTest() {
+        # 1. background f() with function declared BEFORE
+        {
+            list<hash<auto>> diags = parseDiagsJson(
+                "Queue q(10);\nsub work() { q.push(1); }\nbackground work();");
+            list<hash<auto>> uv = select diags, $1.id == "UNSHARED-TOP-LEVEL-VAR-IN-THREAD";
+            assertEq(1, uv.size(), "background before: " + sprintf("%y", diags));
+            assertEq("UNASSIGNED-VARIABLE", uv[0].code);
+            assertEq("q", uv[0].facts.variable);
+            assertEq("work", uv[0].facts.function);
+            assertEq("background", uv[0].facts.spawnKind);
+            assertEq("true", uv[0].facts.topLevelLocal);
+            assertEq(1, uv[0].relatedLocations.size());
+            assertEq("threadStart", uv[0].relatedLocations[0].role);
+        }
+
+        # 2. background f() with function declared AFTER
+        {
+            list<hash<auto>> diags = parseDiagsJson(
+                "Queue q(10);\nbackground work();\nsub work() { q.push(1); }");
+            list<hash<auto>> uv = select diags, $1.id == "UNSHARED-TOP-LEVEL-VAR-IN-THREAD";
+            assertEq(1, uv.size(), "background after: " + sprintf("%y", diags));
+            assertEq("background", uv[0].facts.spawnKind);
+        }
+
+        # 3. call_async(\f()) with function declared AFTER
+        {
+            list<hash<auto>> diags = parseDiagsJson(
+                "Queue q(10);\nFuture f = call_async(\\work());\nsub work() { q.push(1); }");
+            list<hash<auto>> uv = select diags, $1.id == "UNSHARED-TOP-LEVEL-VAR-IN-THREAD";
+            assertEq(1, uv.size(), "call_async after: " + sprintf("%y", diags));
+            assertEq("call_async", uv[0].facts.spawnKind);
+        }
+
+        # 4. ThreadPool::submit(\f()) with function declared AFTER
+        {
+            list<hash<auto>> diags = parseDiagsJson(
+                "Queue q(10);\nThreadPool tp(1);\ntp.submit(\\work());\nsub work() { q.push(1); }");
+            list<hash<auto>> uv = select diags, $1.id == "UNSHARED-TOP-LEVEL-VAR-IN-THREAD";
+            assertEq(1, uv.size(), "ThreadPool::submit after: " + sprintf("%y", diags));
+            assertEq("ThreadPool::submit", uv[0].facts.spawnKind);
+        }
+    }
+
+    threadTopLevelExclusionsTest() {
+        list<hash<auto>> cases = (
+            {"name": "our variable", "code": "our Queue q(10);\nsub work() { q.push(1); }\nbackground work();"},
+            {"name": "closure in background", "code": "Queue q(10);\nbackground sub () { q.push(1); }();"},
+            {"name": "closure in call_async", "code": "Queue q(10);\nFuture f = call_async(sub () { q.push(1); });"},
+            {"name": "closure in ThreadPool::submit", "code": "Queue q(10);\nThreadPool tp(1);\ntp.submit(sub () { q.push(1); });"},
+            {"name": "assigned before read", "code": "Queue q(10);\nsub work() { q = new Queue(10); q.push(1); }\nbackground work();"},
+            {"name": "conditionally assigned before read", "code": "Queue q(10);\nsub work(bool c) { if (c) { q = new Queue(10); } q.push(1); }\nbackground work(True);"},
+            {"name": "assigned later in loop", "code": "Queue q(10);\nsub work() { for (int i = 0; i < 2; ++i) { if (i == 1) { q.push(1); } q = new Queue(10); } }\nbackground work();"},
+            {"name": "indirect callee not reported", "code": "Queue q(10);\nsub helper() { q.push(1); }\nsub work() { helper(); }\nbackground work();"},
+            {"name": "exists check", "code": "Queue q(10);\nsub work() { bool b = exists q; }\nbackground work();"},
+            {"name": "exists guard before read", "code": "Queue q(10);\nsub work() { if (exists q) { q.push(1); } }\nbackground work();"},
+            {"name": "user call_async not builtin", "code": "namespace X { public auto sub call_async(code c) { return c(); } }\nint n = 5;\nsub work() { printf(\"%d\", n); }\nX::call_async(\\work());"},
+            {"name": "reference with backslash", "code": "Queue q(10);\nsub init(reference<Queue> r) { r = new Queue(10); }\nsub work() { init(\\q); q.push(1); }\nbackground work();"},
+            {"name": "passed as argument", "code": "Queue q(10);\nsub work(Queue x) { x.push(1); }\nbackground work(q);"},
+            {"name": "disabled warning", "code": "%disable-warning unassigned-variable\nQueue q(10);\nsub work() { q.push(1); }\nbackground work();"},
+        );
+        foreach hash<auto> row in (cases) {
+            list<hash<ExceptionInfo>> ws = parseWarnings(row.code, WARN_DEFAULT);
+            list<hash<ExceptionInfo>> uv = select ws, $1.err == "UNASSIGNED-VARIABLE";
+            assertEq(0, uv.size(), row.name + ": unexpected warning: " + sprintf("%y", uv));
+        }
+    }
+
+    moduleLoadTest() {
+        TmpDir tmp("qore-unassigned-var-mod-");
+        string mdir = tmp.path;
+        string msrc = mdir + "/UnassignedMod.qm";
+        {
+            File f();
+            f.open2(msrc, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\nmodule UnassignedMod { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; license = \"MIT\"; }\n"
+                "public namespace UnassignedMod {\n"
+                "    public auto sub probe() { int i; return i; }\n"
+                "}\n");
+        }
+
+        # 1. Plain %requires loads cleanly with no output
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+            env, shellQuote(mdir), qore_bin,
+            shellQuote("%requires UnassignedMod\nprintf(\"ok:%y\\n\", UnassignedMod::probe());")), \rc);
+        assertEq(0, rc, "plain %requires succeeded: " + out);
+        assertEq("ok:null", trim(out), "plain %requires produced no warning output");
+
+        # 2. %enable-all-warnings in calling program still loads module cleanly with no output
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+            env, shellQuote(mdir), qore_bin,
+            shellQuote("%enable-all-warnings\n%requires UnassignedMod\nprintf(\"ok:%y\\n\", UnassignedMod::probe());")), \rc);
+        assertEq(0, rc, "%enable-all-warnings + %requires succeeded: " + out);
+        assertEq("ok:null", trim(out), "%enable-all-warnings + %requires produced no warning output");
+
+        # 3. load_module() loads cleanly with no output
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+            env, shellQuote(mdir), qore_bin,
+            shellQuote("load_module(\"UnassignedMod\");\nprintf(\"ok:%y\\n\", call_function(\"UnassignedMod::probe\"));")), \rc);
+        assertEq(0, rc, "load_module() succeeded: " + out);
+        assertEq("ok:null", trim(out), "load_module() produced no warning output");
+
+        # 4. load_module_warn(..., WARN_DEFAULT) reports UNASSIGNED-VARIABLE
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+            env, shellQuote(mdir), qore_bin,
+            shellQuote("*hash<ExceptionInfo> w = load_module_warn(\"UnassignedMod\", WARN_DEFAULT);\n"
+                "printf(\"%s|%s\\n\", w.err ?? \"none\", w.desc ?? \"\");")), \rc);
+        assertEq(0, rc, "load_module_warn() succeeded: " + out);
+        assertRegex("^UNASSIGNED-VARIABLE\\|local variable 'i'", trim(out),
+            "load_module_warn(WARN_DEFAULT) reports UNASSIGNED-VARIABLE: " + out);
+
+        # 5. Module without %modern and separated directory module (.qc) also load cleanly and report via load_module_warn
+        {
+            File f();
+            f.open2(mdir + "/PlainMod.qm", O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%new-style\n%require-types\nmodule PlainMod { version = \"1.0\"; desc = \"plain\"; author = \"Qore\"; license = \"MIT\"; }\n"
+                "public namespace PlainMod { public auto sub probe() { int i; return i; } }\n");
+            mkdir(mdir + "/SepMod");
+            f.open2(mdir + "/SepMod/SepMod.qm", O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\nmodule SepMod { version = \"1.0\"; desc = \"sep\"; author = \"Qore\"; license = \"MIT\"; }\n");
+            f.open2(mdir + "/SepMod/SepHelper.qc", O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("public namespace SepMod { public auto sub probe() { int i; return i; } }\n");
+        }
+        foreach string mname in (("PlainMod", "SepMod")) {
+            out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+                env, shellQuote(mdir), qore_bin,
+                shellQuote(sprintf("%%requires %s\nprintf(\"ok:%%y\\n\", %s::probe());", mname, mname))), \rc);
+            assertEq(0, rc, mname + " plain %requires succeeded: " + out);
+            assertEq("ok:null", trim(out), mname + " plain %requires produced no warning output");
+            out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+                env, shellQuote(mdir), qore_bin,
+                shellQuote(sprintf("*hash<ExceptionInfo> w = load_module_warn(\"%s\", WARN_DEFAULT);\n"
+                    "printf(\"%%s|%%s\\n\", w.err ?? \"none\", w.desc ?? \"\");", mname))), \rc);
+            assertEq(0, rc, mname + " load_module_warn() succeeded: " + out);
+            assertRegex("^UNASSIGNED-VARIABLE\\|local variable 'i'", trim(out),
+                mname + " load_module_warn(WARN_DEFAULT) reports UNASSIGNED-VARIABLE: " + out);
+        }
+
+        # 6. qcc compiles and loads .qmod cleanly with no output
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string qmod = mdir + "/UnassignedMod.qmod";
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s 2>&1",
+            env, shellQuote(mdir), qcc_bin, shellQuote(qmod), shellQuote(msrc)), \rc);
+        assertEq(0, rc, "qcc compiled module: " + out);
+        assertTrue(is_file(qmod), ".qmod created");
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -ne %s 2>&1",
+            env, shellQuote(mdir), qore_bin,
+            shellQuote("%requires UnassignedMod\nprintf(\"ok:%s\\n\", basename(get_module_hash().UnassignedMod.filename));")), \rc);
+        assertEq(0, rc, "loading .qmod succeeded: " + out);
+        assertEq("ok:UnassignedMod.qmod", trim(out), "loading .qmod produced no warning output");
+    }
+
+    qccTest() {
+        TmpDir tmp("qore-unassigned-var-qcc-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string src = tmp.path + "/prog.qr";
+        string exe = tmp.path + "/prog";
+        {
+            File f();
+            f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\n"
+                "our Queue q(10);\n"
+                "sub work() { q.push(42); }\n"
+                "int i;\n"
+                "i++;\n"
+                "list<int> l;\n"
+                "push l, i;\n"
+                "background work();\n"
+                "printf(\"%d,%d\\n\", l[0], q.get());\n");
+        }
+        int rc;
+        string out = backquote(sprintf("%s %s -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(exe), shellQuote(src)), \rc);
+        assertEq(0, rc, "qcc compiled clean program: " + out);
+        assertNRegex("UNASSIGNED-VARIABLE", out, "no UNASSIGNED-VARIABLE warning on clean program");
+        hash<ModeRunResult> run_res = ExecModeHarness::run_command(sprintf("%s %s", env, shellQuote(exe)));
+        assertEq(0, run_res.rc, "compiled executable ran: " + run_res.stderr);
+        assertEq("1,42", trim(run_res.stdout), "compiled executable output");
+        assertEq("", trim(run_res.stderr), "no unexpected stderr from compiled executable");
+
+        # qcc -w with a warning outside the default mask (language-traps) on a single script:
+        # reported and rc == 0 without -r; fatal with -r
+        string lt_src = tmp.path + "/lt_single.qr";
+        string lt_exe = tmp.path + "/lt_single";
+        {
+            File f();
+            f.open2(lt_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub f(bool b) { int x; if (b) { x = 1; } printf(\"%y\\n\", x); }\nf(True);\n");
+        }
+        out = backquote(sprintf("%s %s -w language-traps -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(lt_exe), shellQuote(lt_src)), \rc);
+        assertEq(0, rc, "qcc -w language-traps single script succeeds without -r: " + out);
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w language-traps single script reports warning: " + out);
+        out = backquote(sprintf("%s %s -w language-traps -r -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(lt_exe), shellQuote(lt_src)), \rc);
+        assertNeq(0, rc, "qcc -w language-traps -r single script fails");
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w language-traps -r reports warning: " + out);
+
+        # qcc -w with two scripts in one -c call
+        string batch_a = tmp.path + "/batch_a.qr";
+        string batch_b = tmp.path + "/batch_b.qr";
+        string batch_out = tmp.path + "/batch_out";
+        mkdir(batch_out);
+        {
+            File f();
+            f.open2(batch_a, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub fa(bool b) { int ax; if (b) { ax = 1; } printf(\"%y\\n\", ax); }\n");
+            f.open2(batch_b, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub fb(bool b) { int bx; if (b) { bx = 1; } printf(\"%y\\n\", bx); }\n");
+        }
+        out = backquote(sprintf("%s %s -c -w language-traps --output-dir=%s %s %s 2>&1",
+            env, qcc_bin, shellQuote(batch_out), shellQuote(batch_a), shellQuote(batch_b)), \rc);
+        assertEq(0, rc, "qcc -c -w language-traps two scripts succeeds without -r: " + out);
+        assertRegex("local variable 'ax'", out, "qcc -c reports warning for first script: " + out);
+        assertRegex("local variable 'bx'", out, "qcc -c reports warning for second script: " + out);
+        out = backquote(sprintf("%s %s -c -w language-traps -r --output-dir=%s %s %s 2>&1",
+            env, qcc_bin, shellQuote(batch_out), shellQuote(batch_a), shellQuote(batch_b)), \rc);
+        assertNeq(0, rc, "qcc -c -w language-traps -r two scripts fails");
+
+        # qcc -w on a module (-m): stops compilation even without -r
+        string mod_src = tmp.path + "/WarnMod.qm";
+        string mod_out = tmp.path + "/WarnMod.qmod";
+        {
+            File f();
+            f.open2(mod_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\nmodule WarnMod { version = \"1.0\"; desc = \"t\"; author = \"Qore\"; license = \"MIT\"; }\n"
+                "public auto sub probe() { int x; return x; }\n");
+        }
+        out = backquote(sprintf("%s %s -m -w unassigned-variable -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(mod_out), shellQuote(mod_src)), \rc);
+        assertNeq(0, rc, "qcc -m -w unassigned-variable fails without -r");
+        assertRegex("UNASSIGNED-VARIABLE", out, "qcc -m -w unassigned-variable reports warning: " + out);
+
+        # qcc -w repeated twice enables both warnings
+        string both_src = tmp.path + "/both.qr";
+        string both_exe = tmp.path + "/both";
+        {
+            File f();
+            f.open2(both_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub f(bool b) { int u; int c; if (b) { c = 1; } printf(\"%y %y\\n\", u, c); }\nf(True);\n");
+        }
+        out = backquote(sprintf("%s %s -w unassigned-variable -w language-traps -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(both_exe), shellQuote(both_src)), \rc);
+        assertEq(0, rc, "qcc -w twice succeeds without -r: " + out);
+        assertRegex("UNASSIGNED-VARIABLE", out, "qcc -w twice reports UNASSIGNED-VARIABLE: " + out);
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w twice reports LANGUAGE-TRAP: " + out);
+
+        # qcc -w with unknown warning name fails with error
+        out = backquote(sprintf("%s %s -w no-such-warning -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(both_exe), shellQuote(src)), \rc);
+        assertNeq(0, rc, "qcc -w unknown warning fails");
+        assertRegex("unknown warning name", out, "qcc -w unknown warning error message: " + out);
+    }
+}

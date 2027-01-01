@@ -121,6 +121,7 @@ class HashLiteralTypePropagationTest inherits QUnit::Test {
     }
 
     testOptionalContainerSlotsAcceptNothing() {
+%disable-warning unassigned-variable
         hash<auto> optional_hash;
         hash<string, *hash<auto>> result = {
             "draftmap": optional_hash,
@@ -139,6 +140,7 @@ class HashLiteralTypePropagationTest inherits QUnit::Test {
             "latest_draft": latest_draft,
         };
 
+%enable-warning unassigned-variable
         assertTrue(!result.latest_draft, "optional hashdecl member keeps NOTHING");
     }
 

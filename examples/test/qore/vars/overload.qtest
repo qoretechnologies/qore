@@ -221,10 +221,12 @@ public class OverloadTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+%disable-warning unassigned-variable
     runtimeExactTest() {
         Mutex m;
         assertEq(0, exact_1(m));
     }
+%enable-warning unassigned-variable
 
     paramTypeErrorTest() {
         {

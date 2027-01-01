@@ -770,6 +770,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
     |\c -e, <tt>\--entry=FN</tt>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default: the class of <tt>%exec-class</tt>, or \c main() without one). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |\c -r, \c --warnings-are-errors|Treat Qore parser warnings as fatal compile errors
+    |\c -w, <tt>--enable-warning=NAME</tt>|Enable %Qore parser warning \c NAME (repeatable); a warning enabled with \c -w stops the compilation of a module (\c -m), where warnings are errors, whereas for a script it is only reported unless \c -r is given
     |\c --diag-format=json|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of <tt>qore --diag-format=json</tt> (also with the environment variable \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)
     |\c --dump-info|Inspect embedded AOT metadata without executing code

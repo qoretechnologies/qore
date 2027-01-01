@@ -977,6 +977,8 @@ static std::vector<std::string> parse_defines;
 //! Sets the parse defines (--define NAME[=VALUE]) on \a pgm before it parses: a define without a value is True, and a
 //! value is read as by qore's -D (QoreProgram::parseCmdLineDefines()); an invalid value is raised in \a xsink
 //! (issue #6564)
+static int extra_warn_mask = 0;
+
 static void qcc_apply_parse_defines(QoreProgram* pgm, ExceptionSink& xsink, ExceptionSink& wsink) {
     // the last definition of a name counts, in declaration order: a name without a value is True
     std::map<std::string, std::pair<bool, std::string>> last;
@@ -997,7 +999,7 @@ static void qcc_apply_parse_defines(QoreProgram* pgm, ExceptionSink& xsink, Exce
         }
     }
     if (!values.empty()) {
-        pgm->parseCmdLineDefines(xsink, wsink, QP_WARN_DEFAULT, values);
+        pgm->parseCmdLineDefines(xsink, wsink, QP_WARN_DEFAULT | extra_warn_mask, values);
     }
 }
 // --parse-option=NAME OR's a `PO_*` flag into the
@@ -1729,6 +1731,8 @@ static void print_usage(const char* prog) {
            "                         a module, or -c (specify at link time).\n");
     printf("  -r, --warnings-are-errors\n"
            "                         Treat Qore parser warnings as fatal compile errors\n");
+    printf("  -w, --enable-warning=NAME\n"
+           "                         Enable Qore parser warning NAME (may be repeated)\n");
     printf("      --diag-format=json Report the parse errors and warnings of the compiled\n"
            "                         code as one JSON array on stdout at the end of the run\n"
            "                         (also QORE_DIAG_FORMAT=json); by default each is one\n"
@@ -1868,6 +1872,7 @@ static struct option long_options[] = {
     {"archive",           no_argument,       nullptr, 'a'},
     {"entry",             required_argument, nullptr, 'e'},
     {"warnings-are-errors", no_argument,     nullptr, 'r'},
+    {"enable-warning",    required_argument, nullptr, 'w'},
     {"verbose",           no_argument,       nullptr, 'v'},
     {"help",              no_argument,       nullptr, 'h'},
     {"version",           no_argument,       nullptr, 'V'},
@@ -1876,7 +1881,7 @@ static struct option long_options[] = {
 
 static int parse_options_cmdline(int argc, char** argv) {
     int opt;
-    while ((opt = getopt_long(argc, argv, "o:O:mcSt:TL:l:age:rvhV", long_options, nullptr)) != -1) {
+    while ((opt = getopt_long(argc, argv, "o:O:mcSt:TL:l:age:rw:vhV", long_options, nullptr)) != -1) {
         switch (opt) {
             case 0x12a: {  // --file-prefix-map
                 const std::string map(optarg);
@@ -2128,6 +2133,15 @@ static int parse_options_cmdline(int argc, char** argv) {
             case 'r':
                 warnings_are_errors = true;
                 break;
+            case 'w': {
+                int code = get_warning_code(optarg);
+                if (!code) {
+                    fprintf(stderr, "error: unknown warning name '%s'\n", optarg);
+                    return 1;
+                }
+                extra_warn_mask |= code;
+                break;
+            }
             case 'v':
                 verbose = true;
                 break;
@@ -11283,6 +11297,7 @@ int main(int argc, char** argv) {
 
     bool batch_compile_arguments = compile_only && !context_dir
         && (optind + 1 < argc);
+    QoreAOT::setExtraWarningMask(extra_warn_mask);
     if (!file_prefix_maps.empty()) {
         // Incremental .qo workflows use physical source identities to preload and bind sibling
         // declarations. Deployment path maps apply to one final executable or whole module only.
@@ -13177,7 +13192,7 @@ int main(int argc, char** argv) {
             fprintf(stderr, "error: %s\n", error.c_str());
             rc = 1;
         } else {
-            qpgm->parseFile(source_file, &xsink, &wsink, QP_WARN_DEFAULT);
+            qpgm->parseFile(source_file, &xsink, &wsink, QP_WARN_DEFAULT | extra_warn_mask);
         }
 
         if (rc) {
