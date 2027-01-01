@@ -363,6 +363,35 @@ int sub add_assign_ref_in_expr<T>(*T x, reference<int> target, int new_val) {
     return int(x);
 }
 
+# Two-parameter generic function for testing entry dispatch with ref as 1st, 2nd, both, or neither argument
+list<int> sub two_param_rw<T, U>(*T a, *U b, int n) {
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        s += int(a) + int(b);
+    }
+    a = s;
+    b = s + 1;
+    return (int(a), int(b));
+}
+
+# Two-parameter read-only generic function for testing ref as 1st, 2nd, both, or neither argument
+int sub two_param_ro<T, U>(*T a, *U b, int n) {
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        s += int(a) + int(b);
+    }
+    return s;
+}
+
+# Assigns a reference inside the body (must NOT use no-ref body)
+int sub assign_ref_in_body<T>(*T x, reference<int> target, int n) {
+    x = \target;
+    for (int i = 0; i < n; ++i) {
+        x = int(x) + 1;
+    }
+    return int(x);
+}
+
 public class GenericRefParamTest inherits QUnit::Test {
     constructor() : Test("GenericRefParamTest", "1.0") {
         addTestCase("issue forms: generic function and generic method", \testIssueForms());
@@ -375,6 +404,7 @@ public class GenericRefParamTest inherits QUnit::Test {
         addTestCase("recursive call, default arg, and fallback cases", \testRecursiveDefaultAndFallbacks());
         addTestCase("IK operators: +=, ++, push, element/member write, remove, forward", \testIkOperatorsAndForward());
         addTestCase("read-only T/*T, guarded release, and destructor exception order", \testReadOnlyAndReleaseOrder());
+        addTestCase("two-body dispatch: first/second/both ref args and in-body ref assign", \testTwoBodyDispatch());
         set_return_value(main());
     }
 
@@ -710,5 +740,43 @@ public class GenericRefParamTest inherits QUnit::Test {
         assertThrows("CALL-ERR", "v=77", sub () {
             read_and_raising_call<reference<int>>(\rv);
         });
+    }
+
+    testTwoBodyDispatch() {
+        # neither argument is a reference (fast no-ref body)
+        assertEq((20, 21), two_param_rw<int, int>(2, 3, 4));
+        assertEq(20, two_param_ro<int, int>(2, 3, 4));
+
+        # reference as first argument only (slow ref body)
+        int a1 = 2;
+        assertEq((20, 21), two_param_rw<reference<int>, int>(\a1, 3, 4));
+        assertEq(20, a1);
+        a1 = 2;
+        assertEq(20, two_param_ro<reference<int>, int>(\a1, 3, 4));
+
+        # reference as second argument only (slow ref body)
+        int b1 = 3;
+        assertEq((20, 21), two_param_rw<int, reference<int>>(2, \b1, 4));
+        assertEq(21, b1);
+        b1 = 3;
+        assertEq(20, two_param_ro<int, reference<int>>(2, \b1, 4));
+
+        # reference as both arguments (distinct targets)
+        int a2 = 2;
+        int b2 = 3;
+        assertEq((20, 21), two_param_rw<reference<int>, reference<int>>(\a2, \b2, 4));
+        assertEq(20, a2);
+        assertEq(21, b2);
+        assertEq(164, two_param_ro<reference<int>, reference<int>>(\a2, \b2, 4));
+
+        # reference as both arguments (aliased same target)
+        int ab = 2;
+        assertEq((17, 17), two_param_rw<reference<int>, reference<int>>(\ab, \ab, 4));
+        assertEq(17, ab);
+
+        # reference assigned inside the body to a *T parameter that held no reference at entry
+        int target = 10;
+        assertEq(15, assign_ref_in_body<reference<int>>(NOTHING, \target, 5));
+        assertEq(15, target);
     }
 }
