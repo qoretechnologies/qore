@@ -918,8 +918,11 @@ public class AbstractDataField inherits Qore::Serializable {
             # no value, or null, which the type of an optional field accepts, is not one of its choices
             if (allowed_values && !allowed_values_creatable && exists value
                     && !(vtc == NT_NULL && (ftype.isOrNothingType() || ftype.getAcceptTypeHash()."null"))) {
-                *string num_fmt = DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value);
-                auto check_value = DataProviderAllowedValueKeys::getCheckValue(orig, value, num_fmt);
+                # only a number can differ from the value that was given
+                auto check_value = value instanceof int || value instanceof number
+                    ? DataProviderAllowedValueKeys::getCheckValue(orig, value,
+                        DataProviderAllowedValueKeys::resolveNumberFormat(ftype, orig, value))
+                    : value;
                 if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
                     throw "FIELD-VALUE-ERROR", sprintf("field %y does not accept value %s; allowed values: %s",
                         getName(),

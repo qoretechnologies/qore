@@ -427,7 +427,9 @@ public class QoreDataType inherits AbstractDataProviderType {
             rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
         }
         int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
-        auto check_value = ((allowed_values && !allowed_values_creatable) || constraints)
+        # only a number can differ from the value that was given
+        auto check_value = (value instanceof int || value instanceof number)
+                && ((allowed_values && !allowed_values_creatable) || constraints)
             ? DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format)
             : value;
         # no value, or null, which an optional type accepts, is not one of its choices
