@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. — MIT License
+%modern
+%exec-class TogetherActionRequests
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestConnectionCount.qm
+%requires TogetherDataProvider
+%requires TogetherRestClient
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+
+class TogetherRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        auto reply;
+        int status;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        calls += {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "idempotency": hdr."idempotency-key" ?? hdr."Idempotency-Key",
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return status == 204 ? makeResponse(204, NOTHING)
+            : makeResponse(status, make_json(reply), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class TogetherActionRequests inherits QUnit::Test {
+    private {
+        TogetherRecorder handler();
+        AbstractDataProvider root;
+    }
+
+    constructor() : Test("Together action requests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("fixture", handler);
+        root = new TogetherDataProvider::TogetherDataProvider(new TogetherRestClient::TogetherRestClientIo({
+            "apikey": "fixture", "url": "http://127.0.0.1:" + port, "http_version": "1.1",
+        }));
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.name, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    # Literal requests from the Together v1 and v2 contracts, independent of the action manifests.
+    private list<hash<auto>> cases() {
+        string chat = "meta-llama/Llama-3.3-70B-Instruct-Turbo";
+        string embed = "BAAI/bge-base-en-v1.5";
+        string image = "black-forest-labs/FLUX.1-schnell";
+        string stamp = "2026-01-02T03:04:05Z";
+        string batch = "550e8400-e29b-41d4-a716-446655440000";
+        return (
+            {"name": "add-lora-adapter-to-endpoint", "method": "POST", "path": "v1/endpoints/e-1/adapters",
+                "input": {"endpointId": "e-1", "model_id": "org/model"}, "body": {"model_id": "org/model"},
+                "reply": {"model_id": "org/model"}},
+            {"name": "update-addon", "method": "PUT", "path": "v1/compute/clusters/c-1/addons/a-1",
+                "input": {"cluster_id": "c-1", "addon_id": "a-1", "config": {}}, "body": {"config": {}},
+                "reply": {"name": "monitor", "add_on_type": "monitor", "config": {}, "state": {}}},
+            {"name": "create-inference-checkpoint", "method": "POST",
+                "path": "v1/rl/training-sessions/s-1/operations/inference-checkpoint",
+                "input": {"session_id": "s-1", "Idempotency-Key": "op-2"}, "idempotency": "op-2",
+                "reply": {"id": "cp-1", "status": "TRAINING_OPERATION_STATUS_PENDING"}},
+            {"name": "get-inference-checkpoint-operation",
+                "path": "v1/rl/training-sessions/s-1/operations/inference-checkpoint/cp-1",
+                "input": {"session_id": "s-1", "operation_id": "cp-1"},
+                "reply": {"id": "cp-1", "status": "TRAINING_OPERATION_STATUS_RUNNING"}},
+            {"name": "stop-model-resources", "method": "POST", "path": "v1/rl/model-resources/m-1/stop",
+                "input": {"model_resources_id": "m-1", "force": False}, "query": {"force": "false"},
+                "reply": {"id": "m-1", "status": "MODEL_RESOURCES_STATUS_STOPPING", "status_details": {},
+                    "base_model": chat, "compute_config": {"num_generator_replicas": 1, "num_trainer_replicas": 1},
+                    "lora_enabled": False, "created_at": stamp, "updated_at": stamp, "optimizer_config": {},
+                    "created_by": "owner", "inactive_timeout": 600}},
+            {"name": "dedicated-create-deployment", "method": "POST",
+                "path": "v2/projects/p-1/endpoints/e-1/deployments",
+                "input": {"projectId": "p-1", "endpointId": "e-1", "validateOnly": True,
+                    "name": "preview", "modelId": "m-1", "autoscaling": {}},
+                "query": {"validateOnly": "true"}, "body": {"name": "preview", "modelId": "m-1", "autoscaling": {}},
+                "reply": {"id": "d-1", "projectId": "p-1", "endpointId": "e-1", "name": "preview",
+                    "createdAt": stamp, "updatedAt": stamp, "modelId": "m-1", "modelRevisionId": "r-1",
+                    "model": chat, "autoscaling": {"minReplicas": 1, "maxReplicas": 2},
+                    "configId": "cfg-1", "config": "default", "etag": "tag-1",
+                    "hardware": "H100", "trafficMode": "TRAFFIC_MODE_LIVE",
+                    "status": {"state": "DEPLOYMENT_STATE_PROVISIONING", "message": "starting"}}},
+            {"name": "dedicated-update-model", "method": "PATCH", "path": "v2/projects/p-1/models/m-1",
+                "input": {"projectId": "p-1", "id": "m-1", "updateMask": "description", "description": "preview"},
+                "query": {"updateMask": "description"}, "body": {"description": "preview"},
+                "reply": {"id": "m-1", "projectId": "p-1", "organizationId": "o-1", "name": "model",
+                    "description": "preview", "weights": {}, "visibility": "VISIBILITY_PRIVATE"}},
+            {"name": "chat-completion", "method": "POST", "path": "v1/chat/completions",
+                "input": {"model": chat, "messages": ({"role": "user", "content": "Hi"},), "max_tokens": 10},
+                "body": {"model": chat, "messages": ({"role": "user", "content": "Hi"},), "max_tokens": 10},
+                "reply": {"id": "chat-1", "object": "chat.completion", "created": 1700000000, "model": chat,
+                    "prompt": (), "choices": ({"index": 0, "message": {"role": "assistant", "content": "Hello"},
+                        "finish_reason": "stop"},)}},
+            {"name": "create-embeddings", "method": "POST", "path": "v1/embeddings",
+                "input": {"model": embed, "input": ("one", "two")},
+                "body": {"model": embed, "input": ("one", "two")},
+                "reply": {"object": "list", "model": embed, "data": (
+                    {"index": 0, "object": "embedding", "embedding": (0.1, 0.2)},
+                    {"index": 1, "object": "embedding", "embedding": (0.3, 0.4)})}},
+            {"name": "generate-image", "method": "POST", "path": "v1/images/generations",
+                "input": {"model": image, "prompt": "a lake", "steps": 4},
+                "body": {"model": image, "prompt": "a lake", "steps": 4},
+                "reply": {"id": "gen-1", "model": image, "object": "list",
+                    "data": ({"type": "url", "url": "https://example.test/lake.png", "index": 0},)}},
+            {"name": "get-queue-metrics", "path": "v1/queue/metrics",
+                "input": {"model": chat}, "query": {"model": chat},
+                "reply": {"messages_running": 1, "messages_waiting": 2, "total_jobs": 3}},
+            {"name": "update-deployment", "method": "PATCH", "path": "v1/deployments/deploy-1",
+                "input": {"id": "deploy-1", "description": "preview"}, "body": {"description": "preview"},
+                "reply": {"id": "deploy-1", "description": "preview"}},
+            {"name": "update-shared-volume", "method": "PUT", "path": "v1/compute/clusters/storage/volumes",
+                "input": {"volume_id": "vol-1", "size_tib": 2}, "body": {"volume_id": "vol-1", "size_tib": 2},
+                "reply": {"volume_id": "vol-1", "volume_name": "data", "size_tib": 2, "status": "available"}},
+            {"name": "cancel-batch", "method": "POST", "path": "v1/batches/" + batch + "/cancel",
+                "input": {"id": batch}, "reply": {"id": batch, "status": "CANCELLED"}},
+            {"name": "create-batch", "method": "POST", "path": "v1/batches", "status": 201,
+                "input": {"endpoint": "/v1/chat/completions", "input_file_id": "file-1"},
+                "body": {"endpoint": "/v1/chat/completions", "input_file_id": "file-1"},
+                "reply": {"job": {"id": batch}}},
+            {"name": "weights-sync", "method": "POST", "path": "v1/rl/training-sessions/s-1/operations/weights-sync",
+                "input": {"session_id": "s-1", "Idempotency-Key": "op-1",
+                    "weight_sync_type": "WEIGHT_SYNC_TYPE_SYNCHRONOUS"},
+                "idempotency": "op-1", "body": {"weight_sync_type": "WEIGHT_SYNC_TYPE_SYNCHRONOUS"},
+                "reply": {"id": "sync-1", "status": "TRAINING_OPERATION_STATUS_PENDING"}},
+            {"name": "remove-lora-adapter-from-endpoint", "method": "DELETE", "path": "v1/endpoints/e-1/adapters",
+                "input": {"endpointId": "e-1", "model_id": "org/model"}, "body": {"model_id": "org/model"},
+                "reply": {"model_id": "org/model", "deleted": True}},
+            {"name": "delete-endpoint", "method": "DELETE", "path": "v1/endpoints/e-1",
+                "input": {"endpointId": "e-1"}, "status": 204},
+            {"name": "dedicated-list-model-configurations", "path": "v2/projects/p-1/configs",
+                "input": {"projectId": "p-1", "limit": 2, "after": "a+b&c"},
+                "query": {"limit": "2", "after": "a+b&c"}, "reply": {"object": "list", "data": ()}},
+            {"name": "dedicated-delete-endpoint", "method": "DELETE", "path": "v2/projects/p-1/endpoints/e-2",
+                "input": {"projectId": "p-1", "id": "e-2", "etag": "tag-1"}, "query": {"etag": "tag-1"},
+                "reply": {}}
+        );
+    }
+
+    private checkAction(hash<auto> row) {
+        handler.calls = ();
+        handler.reply = row.reply;
+        handler.status = row.status ?? 200;
+        AbstractDataProvider dp = root.getChildProviderEx(row.name);
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        assertEq(0, handler.calls.size());
+        auto result = dp.doRequest(row.input);
+        assertEq(1, handler.calls.size());
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method ?? "GET", call.method);
+        assertEq(row.path, call.path);
+        assertEq(row.query ?? {}, call.query);
+        assertEq(row.idempotency, call.idempotency);
+        assertEq(row.body, call.body);
+        auto expected = row.reply;
+        if (row.name == "chat-completion") {
+            expected.created = 1970-01-01Z + seconds(1700000000);
+        }
+        assertEq(expected, result);
+        if (handler.status == 204) {
+            assertNothing(dp.getResponseType());
+        } else {
+            dp.getResponseType().acceptsValue(result);
+        }
+        handler.reply = {"message": "Not Found"};
+        handler.status = 404;
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        assertEq(2, handler.calls.size());
+        assertEq(call, handler.calls[1]);
+    }
+}
