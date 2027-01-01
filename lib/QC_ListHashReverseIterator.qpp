@@ -97,7 +97,7 @@ qclass ListHashReverseIterator [arg=QoreListHashReverseIterator* i; ns=Qore; vpa
 
     @par Example:
     @code{.py}
-ListHashIterator i(l);
+ListHashReverseIterator i(l);
     @endcode
 
     @note the constructor's argument is @ref softlist_type "softlist" so that it can also accept @ref nothing

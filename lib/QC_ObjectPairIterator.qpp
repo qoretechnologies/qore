@@ -46,7 +46,7 @@ extern QoreClass* QC_OBJECTITERATOR;
        }
        constructor() {
           attr1 = 1;
-          attr2 = now();
+          attr2 = 2026-01-02Z;
        }
     }
     Class1 o();
@@ -57,7 +57,7 @@ extern QoreClass* QC_OBJECTITERATOR;
     }
 
     iter: hash: (key : "attr1", value : 1)
-    iter: hash: (key : "attr2", value : 2013-04-17 16:37:26 Wed +02:00 (CEST))
+    iter: hash: (key : "attr2", value : 2026-01-02 00:00:00.000000 Fri +00:00 (UTC))
     @endcode
 
     @note

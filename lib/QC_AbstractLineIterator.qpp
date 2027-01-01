@@ -156,8 +156,11 @@ abstract string AbstractLineIterator::getValue();
 
     @par Example:
     @code{.py}
-list<string> list = "some,'text with spaces, and commas, here is another one! ,',here".split(",", "'");
-# returns ("some", ", and commas, here is another one! ,", "here")
+DataLineIterator it("one,'two, three',four");
+if (it.next()) {
+    list<string> fields = it.getSplitLine(",", "'");
+    # fields is ("one", "two, three", "four")
+}
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different

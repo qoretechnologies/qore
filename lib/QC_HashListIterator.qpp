@@ -218,7 +218,7 @@ hash<auto> HashListIterator::getValue() [flags=RET_VALUE_ONLY] {
     @par Example:
     @code{.py}
 while (i.next()) {
-    printf(" + row %d: %y\n", i.index(), i.getValue());
+    printf(" + row %d: %y\n", i.index(), i.getRow());
 }
     @endcode
 

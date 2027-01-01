@@ -67,7 +67,10 @@ QoreObject* qore_new_hash_pair_iterator_object(QoreProgram* pgm, const QoreHashN
 //! Key/value pair returned by hash and object pair iterators
 /** @par Example:
     @code{.py}
-hash<KeyValueInfo<int>> pair = {"key": "id", "value": 1};
+HashPairIterator<int> it({"id": 1});
+if (it.next()) {
+    hash<KeyValueInfo<int>> pair = it.getValue();
+}
     @endcode
 
     @since %Qore 3.0
