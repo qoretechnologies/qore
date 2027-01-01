@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Subscribe to GraphQL events over a local WebSocket connection.
+# Run   qore examples/graphqlsubscriptions.qr
+# Needs GraphQLHandler, HttpServer, WebSocketClient, json and a free local port.
+
 #! @file graphqlsubscriptions.qr example GraphQL subscriptions over WebSocket
 
 /*  graphqlsubscriptions.qr Copyright (C) 2026 Qore Technologies, s.r.o.

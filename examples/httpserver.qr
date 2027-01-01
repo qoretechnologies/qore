@@ -1,9 +1,13 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Serve files from a directory over HTTP until interrupted.
+# Run   qore examples/httpserver.qr --bind=127.0.0.1:8080 --dir=DIR
+# Needs HttpServer, a free port and a readable directory intended for serving.
+
 # @file httpserver.qr example program using the HttpServer module
 
-/*  httpserver.qr Copyright 2012 - 2023 David Nichols
+/*  httpserver.qr Copyright 2012 - 2026 David Nichols
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -23,16 +27,6 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 */
-
-/*  Version History
-    * 1.0: initial example program showing usage of the HttpServer user module
-
-    This is a very simple HTTP server program using the HttpServer user module.
-    To exit the program, send it an appropriate signal (SIGTERM, SIGINT, SIGHUP,
-    SIGUSR1, SIGUSR2) or interrupt it on the console (which sends the process a
-    SIGINT which is handled like other signals)
-*/
-
 
 # execute the httpServer class as the application object
 %exec-class httpServer
@@ -67,7 +61,7 @@ class httpServer {
         HttpServer hs;
 
         # command line options
-        hash opt;
+        hash<auto> opt;
     }
 
     # no public members

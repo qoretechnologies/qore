@@ -1,15 +1,6 @@
-# AOT Phase 4 slice 10 script-mode demo — supporting file.
-#
-# Compiled per-file via `qcc -c`; cross-file references from
-# main.q resolve when that file is compiled with `-L <this dir>`
-# because this file's declarations get preloaded into the compile
-# program via QoreAOTBinaryMultiDeserializer.
-#
-# At runtime the host links lib.qo + main.qo + -lqore, calls each
-# file's `qore_<app>_<file>_script_register(pgm)` entry, then
-# dispatches into compute() via the slice 8 public C API.
-
-%modern
+# Define the multiplier and the two constants used by compute().
+# Load lib.qc before main.q and call compute() in the same program.
+# The AOT example uses examples/aot/qo_script_test.sh and a Qore build with qcc.
 
 class Helper {
     int multiply(int a, int b) {

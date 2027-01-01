@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Ask an agent to match delayed shipments to orders and read the contract terms.
+# Run   qore examples/late-shipment-agent.qr
+# Needs a configured model service and the database and CSV modules listed below.
+
 #! @file late-shipment-agent.qr example of an AI agent that works with data, documents, and limits
 
 /*  late-shipment-agent.qr Copyright (C) 2026 Qore Technologies, s.r.o.

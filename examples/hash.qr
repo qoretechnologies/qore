@@ -1,12 +1,12 @@
 #!/usr/bin/env qore
 
-#
-# simple test program to demonstrate the basic use of
-# hashes in qore
-#
+# Store strings under named keys and print each key with its value.
+# Run   qore examples/hash.qr
+# Only Qore is needed.
+
 # by Wolfgang.Ritzinger <aargon@rat.at>
 
-hash h = {};
+hash<string, string> h = {};
 
 h.gugu = "hatscha";
 h.cool = "cool";
