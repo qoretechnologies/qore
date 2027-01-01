@@ -485,11 +485,11 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
                         max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
                     ok = false;
                 } else {
-                    data = str.release();
+                    qore_poll_output_set(this, data, static_cast<SimpleValueQoreNode*>(str.release()));
                 }
             }
         } else {
-            data = d.release();
+            qore_poll_output_set(this, data, static_cast<SimpleValueQoreNode*>(d.release()));
         }
         if (ok) {
             state = FPS_READ_DONE;

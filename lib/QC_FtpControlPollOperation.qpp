@@ -134,7 +134,11 @@ bool FtpControlPollOperationPriv::goalReached() const {
             return true;
         }
         // Login goal: reached when logged in and no pending command
-        return login_complete && pending_cmd.empty();
+        if (!login_complete) {
+            return false;
+        }
+        QorePollOutputLocker ol(this);
+        return pending_cmd.empty();
     }
     return false;
 }
@@ -167,19 +171,28 @@ const char* FtpControlPollOperationPriv::getStateImpl() const {
 }
 
 QoreValue FtpControlPollOperationPriv::getOutput() const {
-    if (!*last_response && last_code == 0) {
+    int code;
+    SimpleRefHolder<QoreStringNode> response;
+    {
+        QorePollOutputLocker ol(this);
+        code = last_code;
+        if (*last_response) {
+            response = (*last_response)->stringRefSelf();
+        }
+    }
+    if (!response && !code) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     ExceptionSink dummy;
-    h->setKeyValue("code", last_code, &dummy);
-    if (*last_response) {
+    h->setKeyValue("code", code, &dummy);
+    if (response) {
         // Return a copy rather than a shared ref: callers (e.g.
         // QoreFtpClient::sendControlMessage) splice the response in place to
         // strip the leading "NNN " code prefix.  Sharing last_response means
         // those mutations would corrupt the priv's own copy and trip the
         // QoreString CoW assertion (ref>1 mutation).
-        h->setKeyValue("message", (*last_response)->copy(), &dummy);
+        h->setKeyValue("message", response->copy(), &dummy);
     }
     h->setKeyValue("login_complete", login_complete, &dummy);
     return h.release();
@@ -206,13 +219,17 @@ int FtpControlPollOperationPriv::submitCommand(const char* cmd, const char* arg,
         return -1;
     }
     // Build the command string
-    pending_cmd = cmd;
+    std::string command = cmd;
     if (arg && *arg) {
-        pending_cmd += ' ';
-        pending_cmd += arg;
+        command += ' ';
+        command += arg;
     }
-    pending_cmd += "\r\n";
+    command += "\r\n";
     command_complete = false;
+    {
+        QorePollOutputLocker ol(this);
+        pending_cmd.swap(command);
+    }
     return 0;
 }
 
@@ -319,8 +336,11 @@ QoreHashNode* FtpControlPollOperationPriv::continuePoll(ExceptionSink* xsink) {
         case FtpCtrlState::READY:
             // Check for pending command
             if (!pending_cmd.empty()) {
-                std::string cmd = std::move(pending_cmd);
-                pending_cmd.clear();
+                std::string cmd;
+                {
+                    QorePollOutputLocker ol(this);
+                    pending_cmd.swap(cmd);
+                }
                 response_accum.clear();
                 phase = FtpCtrlPhase::COMMAND;
                 if (startSendData(cmd.c_str(), cmd.size(), xsink)) {
@@ -437,9 +457,13 @@ QoreHashNode* FtpControlPollOperationPriv::handleRecvLine(ExceptionSink* xsink) 
     if (llen >= 4 && qore_isdigit(lstr[0]) && qore_isdigit(lstr[1]) && qore_isdigit(lstr[2])
             && lstr[3] == ' ') {
         // Final line — extract response code
-        last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');
         response_accum.chomp();
-        last_response = new QoreStringNode(response_accum);
+        SimpleRefHolder<QoreStringNode> response(new QoreStringNode(response_accum));
+        {
+            QorePollOutputLocker ol(this);
+            last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');
+            response = last_response.swap(response.release());
+        }
         response_accum.clear();
         return dispatchResponse(xsink);
     }
@@ -1042,6 +1066,7 @@ void FtpPortAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
 }
 
 QoreValue FtpPortAcceptPollOperationPriv::getOutput() const {
+    QorePollOutputLocker ol(this);
     if (*client_sock_obj) {
         (*client_sock_obj)->ref();
         return *client_sock_obj;
@@ -1108,7 +1133,7 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink
     }
 
     // Extract QoreSocketObject from the QoreObject
-    client_sock_obj = output.releaseAs<QoreObject>();
+    qore_poll_output_set(this, client_sock_obj, output.releaseAs<QoreObject>(), xsink);
     client_sock = static_cast<QoreSocketObject*>(
         (*client_sock_obj)->getReferencedPrivateData(CID_SOCKET, xsink));
     if (*xsink || !client_sock) {

@@ -132,7 +132,7 @@ int HttpKeepAlivePollOperationPriv::getValuesForCheck(QoreListNode& values) cons
             op = header_op;
         }
     }
-    // header_output is not read, as no lock protects it: it is the request header received, a hash of strings
+    // header_output is not read: it is the request header received, a hash of strings
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
@@ -158,9 +158,11 @@ void HttpKeepAlivePollOperationPriv::releaseHeaderOp(ExceptionSink* xsink) {
 }
 
 QoreValue HttpKeepAlivePollOperationPriv::getOutput() const {
-    if (header_output) {
-        header_output->ref();
-        return header_output;
+    {
+        QorePollOutputLocker ol(this);
+        if (header_output) {
+            return header_output->hashRefSelf();
+        }
     }
 
     ExceptionSink xsink;
@@ -197,10 +199,14 @@ void HttpKeepAlivePollOperationPriv::resetForIdle() {
         ExceptionSink xsink;
         releaseHeaderOp(&xsink);
     }
-    if (header_output) {
-        header_output->deref(nullptr);
-        header_output = nullptr;
-    }
+    setHeaderOutput(nullptr);
+}
+
+void HttpKeepAlivePollOperationPriv::setHeaderOutput(QoreHashNode* output) {
+    ReferenceHolder<QoreHashNode> old(nullptr);
+    QorePollOutputLocker ol(this);
+    old = header_output;
+    header_output = output;
 }
 
 void HttpKeepAlivePollOperationPriv::cleanup(ExceptionSink* xsink) {
@@ -346,8 +352,7 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueHeaderPoll(ExceptionSink* 
             return nullptr;
         }
         QoreValue output = header_op->getOutput();
-        header_output = output.getType() == NT_HASH
-            ? output.get<QoreHashNode>() : nullptr;
+        setHeaderOutput(output.getType() == NT_HASH ? output.get<QoreHashNode>() : nullptr);
         return nullptr;
     }
     return info;

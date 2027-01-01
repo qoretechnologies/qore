@@ -1285,6 +1285,16 @@ The child shares the connection with its parent: its step reads what the peer ha
 session holds unsent, and a close of the socket in the child shuts the connection down for both.  Only a step that finds
 nothing to read or to send leaves the connection of the parent as it is.
 
+### What other threads read of a poll operation
+
+`getOutput()`, `goalReached()` and `getState()` can be called in any thread while another one makes a step or an abort.
+A step keeps what it works on for itself.  A value with a reference, or one that is larger than a machine word, is given
+to these methods with `QorePollOutputLocker` held (`QorePollOutput.h`): a small lock that belongs to the address of the
+operation, as the layout of the exported operation classes cannot change.  Nothing else is done while it is held: no
+other lock is taken, no value is released and no other code runs, so a step that waits in a blocking call or a callback
+never holds up a getter.  An output is given only when it is complete, and the step does not change it afterwards.
+`PollPipeline` publishes its whole state in the same way with a lock of its own (`QC_PollPipeline.h`).
+
 ### Waits that stay guarded
 
 Operations that genuinely block stay guarded and must **not** grow a fast path —

@@ -38,6 +38,7 @@
 #include "qore/QoreSocketObject.h"
 #include "qore/InputStream.h"
 #include "qore/OutputStream.h"
+#include "qore/intern/QorePollOutput.h"
 
 #include <atomic>
 #include <string>
@@ -187,6 +188,8 @@ private:
 
     // Receive buffer (RETR/LIST)
     SimpleRefHolder<BinaryNode> recv_data;
+    //! @ref recv_data once the transfer has ended, for getOutput(): nothing is added to it any more
+    SimpleRefHolder<BinaryNode> output;
     SimpleRefHolder<OutputStream> recv_output_stream;
     //! the maximum size in bytes of the data in recv_data, 0 = no limit (qore#10296)
     int64 max_recv_size = 0;
@@ -207,6 +210,8 @@ private:
     DLLLOCAL void closeDataSocket(ExceptionSink* xsink);
     DLLLOCAL void closeAndSetClosed(ExceptionSink* xsink);
     DLLLOCAL void setClosed();
+    DLLLOCAL void setDone();
+    DLLLOCAL void setOutput();
 
     // --- State handlers ---
     DLLLOCAL QoreHashNode* handleConnecting(ExceptionSink* xsink);

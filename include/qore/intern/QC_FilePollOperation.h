@@ -36,6 +36,7 @@
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/qore_qf_private.h"
 #include "qore/QoreFile.h"
+#include "qore/intern/QorePollOutput.h"
 
 #include <memory>
 
@@ -75,6 +76,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const {
+        QorePollOutputLocker ol(this);
         return data ? data->refSelf() : QoreValue();
     }
 
