@@ -721,6 +721,12 @@ const DpArithTextPartnerTypes = {
     NT_STRING: True,
 };
 
+#! Returns @ref True if a pair of operands uses the numeric-text arithmetic rule (-, *, /, %)
+bool sub dp_is_arith_text_pair(int at, int bt) {
+    return (at == NT_STRING && DpArithTextPartnerTypes{bt})
+        || (bt == NT_STRING && DpArithTextPartnerTypes{at});
+}
+
 #! Converts a string operand of an arithmetic operator (-, *, /, %) to its numeric value
 /** Leading and trailing whitespace is trimmed before calling dp_text_numbers(), leaving dp_text_numbers() unchanged
     so comparison semantics are preserved.
@@ -739,7 +745,10 @@ auto sub dp_arith_text_value(string value, string op, int arg_pos, bool as_float
         throw "DATA-PROVIDER-EXPRESSION-ERROR",
             sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
     }
-    string trimmed = trim(value);
+    string text = (value.encoding() == "UTF-8" || value.encoding() == "US-ASCII")
+        ? value
+        : convert_encoding(value, "UTF-8");
+    string trimmed = trim(text);
     if (!trimmed.val()) {
         throw "DATA-PROVIDER-EXPRESSION-ERROR",
             sprintf("operator %y argument %d cannot be empty text; use nullif(x, \"\") to treat empty text as a "
@@ -750,7 +759,15 @@ auto sub dp_arith_text_value(string value, string op, int arg_pos, bool as_float
         throw "DATA-PROVIDER-EXPRESSION-ERROR",
             sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
     }
-    return as_float ? parsed.floating.toFloat() : parsed.exact;
+    if (as_float) {
+        return parsed.floating.toFloat();
+    }
+    auto exact = parsed.exact;
+    if (exact.typeCode() == NT_NUMBER && trimmed.find(".") < 0 && trimmed.find("e") < 0 && trimmed.find("E") < 0
+            && exact >= MININT && exact <= MAXINT) {
+        return int(exact);
+    }
+    return exact;
 }
 
 #! Evaluates -, *, /, or % when at least one operand is a string
@@ -817,9 +834,6 @@ auto sub dp_sub(auto a, auto b) {
         return a - b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
-            return dp_arith_text_op(a, b, "-", at, bt);
-        }
         auto result = try_decimal_float_op(a, b, "-");
         if (exists result) {
             return result;
@@ -828,8 +842,7 @@ auto sub dp_sub(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
-            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
+    if (dp_is_arith_text_pair(at, bt)) {
         return dp_arith_text_op(a, b, "-", at, bt);
     }
     return a - b;
@@ -843,9 +856,6 @@ auto sub dp_mul(auto a, auto b) {
         return a * b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
-            return dp_arith_text_op(a, b, "*", at, bt);
-        }
         auto result = try_decimal_float_op(a, b, "*");
         if (exists result) {
             return result;
@@ -854,8 +864,7 @@ auto sub dp_mul(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
-            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
+    if (dp_is_arith_text_pair(at, bt)) {
         return dp_arith_text_op(a, b, "*", at, bt);
     }
     return a * b;
@@ -869,9 +878,6 @@ auto sub dp_div(auto a, auto b) {
         return a / b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
-            return dp_arith_text_op(a, b, "/", at, bt);
-        }
         auto result = try_decimal_float_op(a, b, "/");
         if (exists result) {
             return result;
@@ -880,8 +886,7 @@ auto sub dp_div(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
-            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
+    if (dp_is_arith_text_pair(at, bt)) {
         return dp_arith_text_op(a, b, "/", at, bt);
     }
     return a / b;
@@ -895,9 +900,6 @@ auto sub dp_mod(auto a, auto b) {
         return a % b;
     }
     if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
-        if ((at == NT_STRING && bt == NT_FLOAT) || (bt == NT_STRING && at == NT_FLOAT)) {
-            return dp_arith_text_op(a, b, "%", at, bt);
-        }
         auto result = try_decimal_float_op(a, b, "%");
         if (exists result) {
             return result;
@@ -906,8 +908,7 @@ auto sub dp_mod(auto a, auto b) {
     if (dp_decimal_pair(at, bt)) {
         return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
     }
-    if ((at == NT_STRING && DpArithTextPartnerTypes{bt})
-            || (bt == NT_STRING && DpArithTextPartnerTypes{at})) {
+    if (dp_is_arith_text_pair(at, bt)) {
         return dp_arith_text_op(a, b, "%", at, bt);
     }
     return a % b;

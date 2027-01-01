@@ -1467,6 +1467,10 @@ public class ColumnarExpressionFilter {
                 return;
             }
             if (result.vector || rhs.vector) {
+                # text operands in -, *, /, % follow row text-number conversion and error rules
+                if (op != DP_OP_PLUS && (isText(result.value) || isText(rhs.value))) {
+                    return evalBufferExpressionAsList(records, expr);
+                }
                 # A dense kernel can convert a number scalar to the buffer element type or a
                 # decimal buffer to doubles. Both lose the decimal semantics of the row expression.
                 if (isDecimalOperand(result.value) || isDecimalOperand(rhs.value)) {
@@ -1483,10 +1487,6 @@ public class ColumnarExpressionFilter {
                 }
                 # there is no remainder of whole columns without a float
                 if (op == DP_OP_MOD && !isFloatOperand(result.value) && !isFloatOperand(rhs.value)) {
-                    return evalBufferExpressionAsList(records, expr);
-                }
-                # text operands in -, *, /, % follow row text-number conversion and error rules
-                if (op != DP_OP_PLUS && (isText(result.value) || isText(rhs.value))) {
                     return evalBufferExpressionAsList(records, expr);
                 }
                 if (result.value.typeCode() == NT_BUFFER
