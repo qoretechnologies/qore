@@ -23,6 +23,7 @@ class ProbeType inherits QoreDataType {
             "shared_object": shared_object,
             "frozen": frozen,
             "pattern_cache": pattern_cache,
+            "enum_cache": enum_cache,
         };
     }
 }
@@ -62,6 +63,7 @@ string sub change_path(DataProvider::AbstractDataProviderType t) {
                 "shared_object": False,
                 "frozen": True,
                 "pattern_cache": {"src": "marker"},
+                "enum_cache": {"strings": {"marker": True}},
             },
         });
         hash<auto> data = info._index{info._data._index}._members;
@@ -77,6 +79,8 @@ string sub change_path(DataProvider::AbstractDataProviderType t) {
         hash<SerializationInfo> value = info;
         value._data = written.pattern_cache;
         assertEq({"src": "marker"}, Serializable::deserialize(value), "the cache is in the data");
+        value._data = written.enum_cache;
+        assertEq({"strings": {"marker": True}}, Serializable::deserialize(value), "the enum cache is in the data");
         return cast<ProbeType>(Serializable::deserialize(info).type);
     }
 
@@ -87,6 +91,7 @@ string sub change_path(DataProvider::AbstractDataProviderType t) {
         assertTrue(t.getMarks().shared_object, "the type can be shared, as trusted code reads it");
         assertEq(False, t.getMarks().frozen, "frozen");
         assertNothing(t.getMarks().pattern_cache, "pattern_cache");
+        assertNothing(t.getMarks().enum_cache, "enum_cache");
         assertEq("abc", t.acceptsValue("abc"));
     }
 
