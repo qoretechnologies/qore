@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
@@ -1674,7 +1675,7 @@ bool Http3ServerPollOperation::goalReached() [flags=RET_VALUE_ONLY] {
     @return the HTTP/3 request hash, or NOTHING if no request is available
 */
 *hash<auto> Http3ServerPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns the socket
@@ -1752,6 +1753,12 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
     QoreRegisteredStore rs(self);
     if (rs.check(args, "send a stream with", xsink)) {
+        return QoreValue();
+    }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (chunk_size > 0 && qore_sb_check_alloc(static_cast<size_t>(chunk_size), xsink,
+            "Http3ServerPollOperation::startSendStreamingResponse()")) {
         return QoreValue();
     }
     // body ref is owned by QPP ReferenceHolder; transfer ownership to the operation

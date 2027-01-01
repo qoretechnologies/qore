@@ -418,6 +418,11 @@ after it is rebuilt.
 `qore_cancellable_openat()` and `qore_enable_open_cancellation()`, with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
 add exported functions under API 2.4.
 
+`q_sb_check_alloc()` and `q_sb_has_memory_limit()` (qore/QoreSandboxManager.h) add exported functions under API 2.4
+(#10368, #10369): a check of a request for memory against the limit of the sandbox, and whether there is one.  The
+inline read methods of `InputStream` call the first; a module built with the earlier headers keeps its own copies of
+them without the check, and works as before.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

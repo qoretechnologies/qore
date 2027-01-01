@@ -55,6 +55,13 @@ static bool polyCountTerms(int64_t degree, bool include_bias, bool interaction_o
     return true;
 }
 
+int QorePolynomialFeatures::checkTerms(uint64_t n_terms, int64_t features, ExceptionSink* xsink) const {
+    // each term is a list of up to degree feature indices, which are all different for interaction terms
+    size_t indices = interaction_only ? std::min(static_cast<int64_t>(degree), features) : degree;
+    return mlCheckMemory(mlBytes(n_terms, sizeof(Term) + mlBytes(indices, sizeof(int))), "PolynomialFeatures terms",
+        xsink);
+}
+
 void QorePolynomialFeatures::generateTerms() {
     terms.clear();
 
@@ -192,6 +199,10 @@ int QorePolynomialFeatures::fitLocked(const MatrixXd& X, std::vector<Term>& prev
         return -1;
     }
 
+    if (checkTerms(n_terms, X.cols(), xsink)) {
+        return -1;
+    }
+
     // the new terms replace the previous ones, which are kept in prev_terms to be restored if the fit fails
     prev_terms.clear();
     prev_terms.swap(terms);
@@ -237,6 +248,9 @@ MatrixXd QorePolynomialFeatures::transformLocked(const MatrixXd& X, ExceptionSin
     }
 
     MatrixXd result;
+    if (mlCheckMemory(mlMatrixBytes(X.rows(), n_output_cols), "PolynomialFeatures output", xsink)) {
+        return result;
+    }
     try {
         result.resize(X.rows(), n_output_cols);
     } catch (const std::bad_alloc&) {
@@ -283,7 +297,9 @@ QoreListNode* QorePolynomialFeatures::getOutputFeatureNames(
 
     ReferenceHolder<QoreListNode> names(new QoreListNode(stringTypeInfo), xsink);
     for (const auto& term : terms) {
-        names->push(new QoreStringNode(termName(term)), xsink);
+        if (names->push(new QoreStringNode(termName(term)), xsink)) {
+            return nullptr;
+        }
     }
     return names.release();
 }
@@ -345,6 +361,9 @@ QorePolynomialFeatures* QorePolynomialFeatures::deserializeState(
     std::unique_ptr<QorePolynomialFeatures> pf(new QorePolynomialFeatures(d, ib, io));
     pf->n_features = nf;
     pf->field_names = std::move(fnames);
+    if (pf->checkTerms(n_terms, nf, xsink)) {
+        return nullptr;
+    }
     try {
         pf->generateTerms();
     } catch (const std::bad_alloc&) {

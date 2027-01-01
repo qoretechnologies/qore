@@ -89,6 +89,10 @@ QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
 
     size_t n = dates->size();
     size_t nf = features.size();
+    // a feature can be listed more than once
+    if (mlCheckMemory(mlBytes(mlBytes(n, nf), sizeof(QoreValue)), "DateTimeFeatures result", xsink)) {
+        return nullptr;
+    }
 
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
     for (size_t i = 0; i < n; ++i) {
@@ -106,7 +110,9 @@ QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
                 row->push(0.0, xsink);
             }
         }
-        result->push(row.release(), xsink);
+        if (*xsink || result->push(row.release(), xsink)) {
+            return nullptr;
+        }
     }
 
     return result.release();

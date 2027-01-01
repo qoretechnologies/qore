@@ -282,6 +282,9 @@ QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
     bool additive = (seasonal_type == "additive");
 
     try {
+        if (mlCheckMemory(mlBytes(steps, sizeof(QoreValue)), "HoltWinters forecast", xsink)) {
+            return nullptr;
+        }
         ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
 
         // the damped trend factor phi^1 + phi^2 + ... + phi^h is accumulated across the steps
@@ -308,7 +311,9 @@ QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
                 fc = (level + damped_trend) * seasonal[season_idx];
             }
 
-            rv->push(fc, xsink);
+            if (rv->push(fc, xsink)) {
+                return nullptr;
+            }
         }
 
         return rv.release();

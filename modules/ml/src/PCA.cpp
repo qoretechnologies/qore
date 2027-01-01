@@ -63,6 +63,12 @@ void QorePCA::doFit(const MatrixXd& data, ExceptionSink* xsink, const std::vecto
             return;
         }
 
+        // the covariance matrix and its eigenvectors have the square of the number of features; there are up to four
+        // such matrices at once
+        if (mlCheckMemory(mlMatrixBytes(d, d, 4), "PCA fit", xsink)) {
+            return;
+        }
+
         // the new state is computed first and replaces the model's state only when the fit succeeds, so that a
         // failed fit leaves the previous model as it was
 

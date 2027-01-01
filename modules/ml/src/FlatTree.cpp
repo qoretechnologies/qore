@@ -143,114 +143,126 @@ FlatTree::SplitResult FlatTree::findBestSplit(const Eigen::MatrixXd& X,
     return best;
 }
 
-// --- Recursive tree builder ---
+// --- Tree builder ---
 
-int FlatTree::buildNode(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
-        const std::vector<int>& indices, int depth, int max_depth,
+void FlatTree::buildNodes(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
+        std::vector<int>&& all_indices, int max_depth,
         int min_samples_split, int min_samples_leaf,
         const std::string& criterion, const std::string& task,
-        std::mt19937& rng, const std::vector<int>* feature_subset) {
-    int node_idx = (int)nodes.size();
-    nodes.emplace_back();
-    CARTNode& node = nodes[node_idx];
-    node.n_samples = (int)indices.size();
-    node.impurity = computeImpurity(y, indices, criterion, classes);
+        const std::vector<int>* feature_subset) {
+    //! a node that is not made yet
+    struct PendingNode {
+        std::vector<int> indices;   //!< its samples
+        int depth;
+        int parent;                 //!< the node that it is a child of; -1 for the root
+        bool left;                  //!< which child it is
+    };
+    // a list and no recursion: a tree can have as many levels as samples.  The lists of the pending nodes have no
+    // sample in common, so that together they are never longer than the list of all samples
+    std::vector<PendingNode> pending;
+    pending.push_back({std::move(all_indices), 0, -1, false});
 
-    // Check stopping conditions
-    bool make_leaf = false;
-    if (max_depth > 0 && depth >= max_depth) {
-        make_leaf = true;
-    }
-    if ((int)indices.size() < min_samples_split) {
-        make_leaf = true;
-    }
-    // Check if all targets are the same
-    {
-        bool all_same = true;
-        double first = y(indices[0]);
-        for (size_t i = 1; i < indices.size(); ++i) {
-            if (y(indices[i]) != first) {
-                all_same = false;
-                break;
-            }
+    while (!pending.empty()) {
+        PendingNode work = std::move(pending.back());
+        pending.pop_back();
+        const std::vector<int>& indices = work.indices;
+
+        int node_idx = (int)nodes.size();
+        nodes.emplace_back();
+        if (work.parent >= 0) {
+            (work.left ? nodes[work.parent].left : nodes[work.parent].right) = node_idx;
         }
-        if (all_same) {
+        CARTNode& node = nodes[node_idx];
+        node.n_samples = (int)indices.size();
+        node.impurity = computeImpurity(y, indices, criterion, classes);
+
+        // Check stopping conditions
+        bool make_leaf = false;
+        if (max_depth > 0 && work.depth >= max_depth) {
             make_leaf = true;
         }
-    }
+        if ((int)indices.size() < min_samples_split) {
+            make_leaf = true;
+        }
+        // Check if all targets are the same
+        {
+            bool all_same = true;
+            double first = y(indices[0]);
+            for (size_t i = 1; i < indices.size(); ++i) {
+                if (y(indices[i]) != first) {
+                    all_same = false;
+                    break;
+                }
+            }
+            if (all_same) {
+                make_leaf = true;
+            }
+        }
 
-    if (!make_leaf) {
-        // Determine features to consider
-        std::vector<int> features;
-        if (feature_subset) {
-            features = *feature_subset;
+        if (!make_leaf) {
+            // Determine features to consider
+            std::vector<int> features;
+            if (feature_subset) {
+                features = *feature_subset;
+            } else {
+                features.resize(n_features);
+                std::iota(features.begin(), features.end(), 0);
+            }
+
+            SplitResult split = findBestSplit(X, y, indices, criterion, task, features);
+
+            if (split.feature >= 0 && !split.left_indices.empty()
+                    && !split.right_indices.empty()
+                    && (int)split.left_indices.size() >= min_samples_leaf
+                    && (int)split.right_indices.size() >= min_samples_leaf) {
+                // Internal node
+                node.feature_index = split.feature;
+                node.threshold = split.threshold;
+                node.weighted_impurity_reduction = split.gain * node.n_samples / total_samples;
+
+                // the left child is made next, with all nodes below it, and then the right one
+                pending.push_back({std::move(split.right_indices), work.depth + 1, node_idx, false});
+                pending.push_back({std::move(split.left_indices), work.depth + 1, node_idx, true});
+                continue;
+            }
+        }
+
+        // Leaf node
+        if (task == "classification") {
+            // Majority class and class probabilities
+            // an ordered map: a tie for the majority class goes to the smallest class label, whatever the order of a
+            // hash table
+            std::map<int, int> counts;
+            for (int i : indices) {
+                counts[classKey(y(i))]++;
+            }
+            int best_class = 0;
+            int best_count = 0;
+            for (const auto& p : counts) {
+                if (p.second > best_count) {
+                    best_count = p.second;
+                    best_class = p.first;
+                }
+            }
+            node.value = (double)best_class;
+
+            // Class probabilities
+            node.class_probs.resize(n_classes, 0.0);
+            for (int c = 0; c < n_classes; ++c) {
+                auto it = counts.find(classKey(classes[c]));
+                if (it != counts.end()) {
+                    node.class_probs[c] = (double)it->second / indices.size();
+                }
+            }
         } else {
-            features.resize(n_features);
-            std::iota(features.begin(), features.end(), 0);
-        }
-
-        SplitResult split = findBestSplit(X, y, indices, criterion, task, features);
-
-        if (split.feature >= 0 && !split.left_indices.empty()
-                && !split.right_indices.empty()
-                && (int)split.left_indices.size() >= min_samples_leaf
-                && (int)split.right_indices.size() >= min_samples_leaf) {
-            // Internal node
-            node.feature_index = split.feature;
-            node.threshold = split.threshold;
-            node.weighted_impurity_reduction = split.gain * node.n_samples / total_samples;
-
-            // Build children (note: nodes vector may reallocate, so don't hold references)
-            int left_idx = buildNode(X, y, split.left_indices, depth + 1,
-                max_depth, min_samples_split, min_samples_leaf,
-                criterion, task, rng, feature_subset);
-            int right_idx = buildNode(X, y, split.right_indices, depth + 1,
-                max_depth, min_samples_split, min_samples_leaf,
-                criterion, task, rng, feature_subset);
-
-            nodes[node_idx].left = left_idx;
-            nodes[node_idx].right = right_idx;
-            return node_idx;
+            // Regression: mean of target values
+            double sum = 0;
+            for (int i : indices) {
+                sum += y(i);
+            }
+            node.value = sum / indices.size();
         }
     }
-
-    // Leaf node
-    if (task == "classification") {
-        // Majority class and class probabilities
-        // an ordered map: a tie for the majority class goes to the smallest class label, whatever the order of a hash
-        // table
-        std::map<int, int> counts;
-        for (int i : indices) {
-            counts[classKey(y(i))]++;
-        }
-        int best_class = 0;
-        int best_count = 0;
-        for (const auto& p : counts) {
-            if (p.second > best_count) {
-                best_count = p.second;
-                best_class = p.first;
-            }
-        }
-        nodes[node_idx].value = (double)best_class;
-
-        // Class probabilities
-        nodes[node_idx].class_probs.resize(n_classes, 0.0);
-        for (int c = 0; c < n_classes; ++c) {
-            auto it = counts.find(classKey(classes[c]));
-            if (it != counts.end()) {
-                nodes[node_idx].class_probs[c] = (double)it->second / indices.size();
-            }
-        }
-    } else {
-        // Regression: mean of target values
-        double sum = 0;
-        for (int i : indices) {
-            sum += y(i);
-        }
-        nodes[node_idx].value = sum / indices.size();
-    }
-
-    return node_idx;
 }
 
 // --- Public fit ---
@@ -292,8 +304,27 @@ void FlatTree::fit(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
 
     // Build tree
     nodes.reserve(2 * indices.size());  // rough upper bound
-    buildNode(X, y, indices, 0, max_depth, min_samples_split, min_samples_leaf,
-        criterion, task, rng, feature_subset);
+    buildNodes(X, y, std::move(indices), max_depth, min_samples_split, min_samples_leaf,
+        criterion, task, feature_subset);
+}
+
+size_t FlatTree::getFitBytes(size_t rows, int max_depth, size_t n_classes) {
+    // fit() reserves two nodes for each sample
+    size_t bytes = mlBytes(mlBytes(rows, 2), sizeof(CARTNode));
+    // each leaf has the probabilities of the classes, and at least one sample
+    size_t leaves = rows;
+    if (max_depth > 0 && max_depth < 62) {
+        leaves = std::min(leaves, static_cast<size_t>(1) << max_depth);
+    }
+    return mlAddBytes(bytes, mlBytes(mlBytes(leaves, n_classes), sizeof(double)));
+}
+
+size_t FlatTree::getBytes() const {
+    size_t bytes = mlBytes(nodes.capacity(), sizeof(CARTNode));
+    for (const CARTNode& node : nodes) {
+        bytes = mlAddBytes(bytes, mlBytes(node.class_probs.capacity(), sizeof(double)));
+    }
+    return bytes;
 }
 
 // --- Predict ---

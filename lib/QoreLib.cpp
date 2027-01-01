@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreAllocFailure.h"
 
 #include <exception>
@@ -68,6 +69,7 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreTeardownIteration.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <algorithm>
 #include <atomic>
@@ -990,6 +992,9 @@ static void process_opt_string(QoreString& tbuf, QoreValue qv, int type, int opt
 // limit is checked before any is used
 static constexpr int QORE_SPRINTF_MAX_FIELD = INT_MAX - 1024;
 
+// the largest field width or precision that is not checked against the sandbox memory limit
+static constexpr int QORE_SPRINTF_CHECKED_FIELD = 4096;
+
 // the conversions whose field width or precision is checked against QORE_SPRINTF_MAX_FIELD
 static const char QORE_SPRINTF_LIMITED_CONVERSIONS[] = "swpdoxXaAeEfFgG";
 
@@ -1064,6 +1069,17 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
             && strchr(QORE_SPRINTF_LIMITED_CONVERSIONS, *param)) {
         process_opt_limit_error(str, param, xsink);
         return static_cast<int>(param - str);
+    }
+    // the field is built in a string of its own and then copied to the output: a large one is checked against the
+    // sandbox memory limit first
+    if ((width > QORE_SPRINTF_CHECKED_FIELD || decimals > QORE_SPRINTF_CHECKED_FIELD) && *param
+        && strchr(QORE_SPRINTF_LIMITED_CONVERSIONS, *param)) {
+        // only the floating-point conversions use a precision
+        int field = strchr("aAeEfFgG", *param) ? std::max(width, decimals) : width;
+        if (field > 0
+            && qore_sb_check_alloc(qore_sb_mul(static_cast<size_t>(field), 2), xsink, "string formatting")) {
+            return static_cast<int>(param - str);
+        }
     }
 
     char p = *param;
@@ -1237,6 +1253,8 @@ static QoreStringNode* qore_sprintf_intern(ExceptionSink* xsink, const QoreStrin
         ? (arg_list ? arg_list->size() : 0)
         : QORE_MIN(static_cast<size_t>(last_arg), arg_list ? arg_list->size() : 0);
 
+    // the bytes that the arguments add to the text
+    QoreTextWork work(**buf);
     //printd(5, "qore_sprintf_intern() bs: %d arg_offset: %zd arg_size: %zd last_arg: %d arg_list: %p (%zd) fmt: '%s'\n", broken_sprintf, arg_offset, arg_size, last_arg, arg_list, arg_list ? arg_list->size() : 0, fmt->c_str());
     for (size_t i = 0; i < l; ++i) {
         if (pstr[i] == '%' && (!broken_sprintf || arg_offset < arg_size)) {
@@ -1250,7 +1268,7 @@ static QoreStringNode* qore_sprintf_intern(ExceptionSink* xsink, const QoreStrin
                 use_arg = false;
             }
             i += process_opt(*buf, (char*)&pstr[i], param_value, field, arg_used, xsink);
-            if (*xsink) {
+            if (*xsink || work.check(xsink)) {
                 return nullptr;
             }
             if (use_arg && !arg_used) {

@@ -170,29 +170,54 @@ public:
         return root->external_data ? root->external_validity : root->validity_buffer.data();
     }
 
-    DLLLOCAL uint64_t* stringOffsets() {
-        assert(b->element_type == QoreBufferElementType::String);
-        return reinterpret_cast<uint64_t*>(storageRoot()->data_buffer.data());
+    //! The start of the storage of a buffer<string>
+    /** The storage is this header, one entry of 8 bytes for each element, the records, and spare room for more of them.
+        An entry is the position of the record of the element in the storage, or 0 for an empty string; a record is the
+        length of the string (8 bytes, not aligned) and its bytes.  Zeroed storage is therefore a complete storage of
+        empty strings.
+
+        An element is assigned by adding a record in the spare room and then storing the entry in one step; bytes that
+        are in use are never overwritten.  When there is no room, the storage is built anew and replaced as a whole.  A
+        buffer is written with the storage lock of its root held; readers don't take it, so a buffer that a thread
+        changes while another one reads it needs a lock of the program.
+    */
+    struct StringHeader {
+        //! the bytes of all records, also of those that no element uses any more
+        uint64_t used;
+        //! the bytes of the records that no element uses any more
+        uint64_t dead;
+        //! the bytes of the strings of all elements that are not null, without the lengths in their records (qore#9631)
+        uint64_t text;
+    };
+
+    //! One string in the storage of a buffer
+    struct StringRef {
+        const char* ptr;
+        size_t len;
+    };
+
+    //! Returns the bytes that the record of a string of \a len bytes takes; an empty string has none
+    DLLLOCAL static size_t stringRecordSize(size_t len) {
+        return len ? sizeof(uint64_t) + len : 0;
     }
 
-    DLLLOCAL const uint64_t* stringOffsets() const {
-        assert(b->element_type == QoreBufferElementType::String);
-        return reinterpret_cast<const uint64_t*>(storageRoot()->data_buffer.data());
-    }
-
-    DLLLOCAL char* stringBytes() {
-        assert(b->element_type == QoreBufferElementType::String);
-        QoreBufferNode* root = storageRoot();
-        return reinterpret_cast<char*>(root->data_buffer.data() + qore_buffer_node_private(root).dataByteSize(root->length));
-    }
-
-    DLLLOCAL const char* stringBytes() const {
+    //! Returns the string of an element of the storage root; the string of a null element has no meaning
+    DLLLOCAL StringRef getString(size_t physical) const {
         assert(b->element_type == QoreBufferElementType::String);
         const QoreBufferNode* root = storageRoot();
-        return reinterpret_cast<const char*>(root->data_buffer.data() + qore_buffer_node_private(root).dataByteSize(root->length));
+        assert(physical < root->length);
+        const uint8_t* data = root->data_buffer.data();
+        const uint64_t* entries = reinterpret_cast<const uint64_t*>(data + sizeof(StringHeader));
+        uint64_t pos = __atomic_load_n(entries + physical, __ATOMIC_ACQUIRE);
+        if (!pos) {
+            return {"", 0};
+        }
+        uint64_t len;
+        memcpy(&len, data + pos, sizeof(len));
+        return {reinterpret_cast<const char*>(data + pos + sizeof(len)), static_cast<size_t>(len)};
     }
 
-    //! Returns the size in bytes of the data of \a n_length elements (for strings: of their offsets)
+    //! Returns the size in bytes of the data of \a n_length elements (for strings: without their records)
     /** @return the size, or the largest size_t if the size does not fit in a size_t; such storage cannot be allocated
     */
     DLLLOCAL static size_t getDataByteSize(QoreBufferElementType type, size_t n_length);
@@ -202,14 +227,23 @@ public:
     }
 
     //! Checks the size of a buffer before it is made
-    /** @param type the element type
+    /** The size is checked against the memory limits of the current thread first, and then against what can be
+        addressed
+
+        @param type the element type
         @param nullable if the elements can be NOTHING
         @param n_length the number of elements
-        @param xsink \c BUFFER-SIZE-ERROR is raised here if storage of the size cannot be addressed
+        @param xsink \c SANDBOX-MEMORY-LIMIT is raised here if the size does not fit the memory limit of the sandbox,
+        \c BUFFER-SIZE-ERROR if storage of the size cannot be addressed; nullptr: no check is made
 
         @return 0 if the size can be addressed, -1 if not (an exception was raised)
     */
     DLLLOCAL static int checkSize(QoreBufferElementType type, bool nullable, size_t n_length, ExceptionSink* xsink);
+
+    //! Checks the size of a copy of this buffer, or of a part of it, before it is made
+    DLLLOCAL int checkCopySize(size_t n_length, ExceptionSink* xsink) const {
+        return checkSize(b->element_type, b->nullable_elements, n_length, xsink);
+    }
 
     DLLLOCAL static void resizeStorageImpl(QoreBufferNode* b, size_t n_length);
 
@@ -324,8 +358,10 @@ public:
     }
 
     //! Returns the bytes of the values of a range of elements that are stored with a variable length (qore#9631)
-    /** Only the offsets are read, and the validity bitmap if the storage has null elements; nothing is copied,
-        converted or read from a device.
+    /** For all elements of a storage, the number is kept in the storage; for a part of them, the lengths of the
+        elements are added, and the validity bitmap is read if the storage has null elements.  Nothing is copied,
+        converted or read from a device.  Strings that the storage still has after their elements were assigned again
+        are not counted.
 
         @param b the buffer or view
         @param start the first element, relative to \a b; not greater than its size
@@ -391,7 +427,42 @@ public:
         return fillStringImpl(b, value, xsink);
     }
 
+#ifdef DEBUG
+    //! Returns the size, the used and the no longer used bytes of the storage of a buffer<string> (tests, qore#10452)
+    DLLLOCAL QoreHashNode* getStringStorageInfo();
+#endif
+
+    //! Assigns a string to one element
     DLLLOCAL static int setStringValueImpl(QoreBufferNode* b, size_t index, QoreValue value, ExceptionSink* xsink);
+
+    //! Makes one element of a buffer<*string> null
+    DLLLOCAL static int setStringNullImpl(QoreBufferNode* b, size_t index, ExceptionSink* xsink);
+
+    DLLLOCAL int setStringNull(size_t index, ExceptionSink* xsink) {
+        return setStringNullImpl(b, index, xsink);
+    }
+
+    //! Changes one element of a buffer<string>
+    /** @param b the storage root; its storage lock is held
+        @param physical the index of the element in \a b
+        @param str the new string; nullptr makes the element null
+        @param len the length of \a str in bytes
+        @param xsink for errors
+
+        @return 0 for OK, -1 if an exception was raised; \a b is then unchanged
+
+        @throw std::bad_alloc if the memory for new storage cannot be allocated; \a b is then unchanged
+    */
+    DLLLOCAL static int setStringUnlockedImpl(QoreBufferNode* b, size_t physical, const char* str, size_t len,
+        ExceptionSink* xsink);
+
+    //! Builds the storage of a buffer<string> anew with one element changed, without the records that are not used
+    /** The parameters, the result and the errors are those of setStringUnlockedImpl()
+
+        @param live the bytes of the records of all elements, with the changed one
+    */
+    DLLLOCAL static int rebuildStringStorageImpl(QoreBufferNode* b, size_t physical, const char* str, size_t len,
+        size_t live, ExceptionSink* xsink);
 
     DLLLOCAL int setStringValue(size_t index, QoreValue value, ExceptionSink* xsink) {
         return setStringValueImpl(b, index, value, xsink);

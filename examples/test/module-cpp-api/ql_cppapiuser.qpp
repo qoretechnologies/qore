@@ -3875,6 +3875,43 @@ nothing sb_mem_free(int handle) {
     return QoreValue();
 }
 
+//! Checks a size with q_sb_check_alloc()
+/** @param size the number of bytes; -1 for the largest size
+
+    @throw SANDBOX-MEMORY-LIMIT the request does not fit the memory limit of the sandbox
+*/
+nothing sb_mem_check(int size) {
+    q_sb_check_alloc(static_cast<size_t>(size), xsink, "sb_mem_check()");
+    return QoreValue();
+}
+
+//! Receives data with QoreSocketObject::recvBinary()
+/** @param sock the Socket object
+    @param size the number of bytes
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a Socket
+*/
+binary sb_socket_object_recv(object sock, int size) {
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(
+        sock->getReferencedPrivateData(CID_SOCKET, xsink)), xsink);
+    if (!s) {
+        return QoreValue();
+    }
+    return s->recvBinary(static_cast<int>(size), 300000, xsink);
+}
+
+//! Connects a QoreSocket and receives data with QoreSocket::recvBinary()
+/** @param port the port on the local host
+    @param size the number of bytes
+*/
+binary sb_socket_recv(int port, int size) {
+    QoreSocket sock;
+    if (sock.connectINET("127.0.0.1", static_cast<int>(port), 300000, xsink)) {
+        return QoreValue();
+    }
+    return sock.recvBinary(static_cast<qore_offset_t>(size), 300000, xsink);
+}
+
 //! Returns the restriction predicates of the sandbox manager that governs the current thread
 /** Resolves the manager with QoreSandboxManagerHelper (the manager of a call through several sandboxed Programs is
     their composition), and reports QoreSandboxManager::restricts(), networkRestricts(), filesystemRestricts() and

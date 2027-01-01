@@ -125,8 +125,12 @@ void QoreIsolationForest::fitLocked(const StateLock& lk,
         std::vector<int> all_indices(data.rows());
         std::iota(all_indices.begin(), all_indices.end(), 0);
 
+        // each tree is built in memory for twice the number of its samples, which it keeps
+        const size_t tree_bytes = mlBytes(2 * static_cast<size_t>(actual_sample_size), sizeof(ITreeNode));
+
         for (int t = 0; t < n_trees; ++t) {
-            if (qore_check_cancel(xsink, "IsolationForest fit")) {
+            if (qore_check_cancel(xsink, "IsolationForest fit")
+                || mlCheckMemory(mlBytes(static_cast<size_t>(t) + 1, tree_bytes), "IsolationForest fit", xsink)) {
                 restoreModel();
                 return;
             }
@@ -171,92 +175,111 @@ IsolationTree QoreIsolationForest::buildTree(const MatrixXd& data,
         }
     }
 
-    buildNode(tree, data, indices, 0, max_d);
+    buildNodes(tree, data, indices, max_d);
     return tree;
 }
 
-int QoreIsolationForest::buildNode(IsolationTree& tree, const MatrixXd& data,
-    const std::vector<int>& indices, int depth, int max_d) {
+void QoreIsolationForest::buildNodes(IsolationTree& tree, const MatrixXd& data,
+    const std::vector<int>& sample_indices, int max_d) {
+    //! a node that is not made yet
+    struct PendingNode {
+        std::vector<int> indices;   //!< its samples
+        int depth;
+        int parent;                 //!< the node that it is a child of; -1 for the root
+        bool left;                  //!< which child it is
+    };
+    // a list and no recursion: a tree can have as many levels as samples.  The lists of the pending nodes have no
+    // sample in common, so that together they are never longer than the list of all samples
+    std::vector<PendingNode> pending;
+    pending.push_back({sample_indices, 0, -1, false});
 
-    int node_idx = static_cast<int>(tree.nodes.size());
-    tree.nodes.emplace_back();
+    while (!pending.empty()) {
+        PendingNode work = std::move(pending.back());
+        pending.pop_back();
+        const std::vector<int>& indices = work.indices;
 
-    // Base case: external node (leaf)
-    if (depth >= max_d || indices.size() <= 1) {
-        tree.nodes[node_idx].feature = -1;
-        tree.nodes[node_idx].size = static_cast<int>(indices.size());
-        return node_idx;
-    }
-
-    // Choose a random feature
-    std::uniform_int_distribution<int> feat_dist(0, n_features - 1);
-    int feat = feat_dist(rng);
-
-    // Find min and max for this feature among the subsampled indices; a value that is not a number is not part of
-    // the range (it goes to the right of the split)
-    double min_val = std::numeric_limits<double>::infinity();
-    double max_val = -std::numeric_limits<double>::infinity();
-    for (int idx : indices) {
-        double v = data(idx, feat);
-        if (v < min_val) {
-            min_val = v;
+        int node_idx = static_cast<int>(tree.nodes.size());
+        tree.nodes.emplace_back();
+        if (work.parent >= 0) {
+            (work.left ? tree.nodes[work.parent].left : tree.nodes[work.parent].right) = node_idx;
         }
-        if (v > max_val) {
-            max_val = v;
+        ITreeNode& node = tree.nodes[node_idx];
+        // an external node (leaf), unless a split is found
+        node.feature = -1;
+        node.size = static_cast<int>(indices.size());
+        if (work.depth >= max_d || indices.size() <= 1) {
+            continue;
         }
-    }
 
-    // If all values are the same (or not numbers), make this an external node
-    if (!(min_val < max_val)) {
-        tree.nodes[node_idx].feature = -1;
-        tree.nodes[node_idx].size = static_cast<int>(indices.size());
-        return node_idx;
-    }
+        // Choose a random feature
+        std::uniform_int_distribution<int> feat_dist(0, n_features - 1);
+        int feat = feat_dist(rng);
 
-    // Choose a random split point between min and max
-    double split;
-    if (std::isfinite(max_val - min_val)) {
-        std::uniform_real_distribution<double> split_dist(min_val, max_val);
-        split = split_dist(rng);
-    } else {
-        // the range is not finite: draw from the finite part of the range, with halved bounds so that the width of
-        // the range is finite
-        double lo = std::isfinite(min_val) ? min_val : -std::numeric_limits<double>::max();
-        double hi = std::isfinite(max_val) ? max_val : std::numeric_limits<double>::max();
-        std::uniform_real_distribution<double> unit_dist(0.0, 1.0);
-        double u = unit_dist(rng);
-        split = (lo / 2.0 + u * (hi / 2.0 - lo / 2.0)) * 2.0;
-        split = std::min(std::max(split, lo), hi);
-        // the split must leave a value on each side: min_val < split <= max_val
-        if (!(min_val < split && split <= max_val)) {
-            tree.nodes[node_idx].feature = -1;
-            tree.nodes[node_idx].size = static_cast<int>(indices.size());
-            return node_idx;
+        // Find min and max for this feature among the subsampled indices; a value that is not a number is not part of
+        // the range (it goes to the right of the split)
+        double min_val = std::numeric_limits<double>::infinity();
+        double max_val = -std::numeric_limits<double>::infinity();
+        for (int idx : indices) {
+            double v = data(idx, feat);
+            if (v < min_val) {
+                min_val = v;
+            }
+            if (v > max_val) {
+                max_val = v;
+            }
         }
-    }
 
-    tree.nodes[node_idx].feature = feat;
-    tree.nodes[node_idx].split_value = split;
+        // If all values are the same (or not numbers), the node is an external node
+        if (!(min_val < max_val)) {
+            continue;
+        }
 
-    // Partition indices
-    std::vector<int> left_indices, right_indices;
-    left_indices.reserve(indices.size());
-    right_indices.reserve(indices.size());
-    for (int idx : indices) {
-        if (data(idx, feat) < split) {
-            left_indices.push_back(idx);
+        // Choose a random split point between min and max
+        double split;
+        if (std::isfinite(max_val - min_val)) {
+            std::uniform_real_distribution<double> split_dist(min_val, max_val);
+            split = split_dist(rng);
         } else {
-            right_indices.push_back(idx);
+            // the range is not finite: draw from the finite part of the range, with halved bounds so that the width of
+            // the range is finite
+            double lo = std::isfinite(min_val) ? min_val : -std::numeric_limits<double>::max();
+            double hi = std::isfinite(max_val) ? max_val : std::numeric_limits<double>::max();
+            std::uniform_real_distribution<double> unit_dist(0.0, 1.0);
+            double u = unit_dist(rng);
+            split = (lo / 2.0 + u * (hi / 2.0 - lo / 2.0)) * 2.0;
+            split = std::min(std::max(split, lo), hi);
+            // the split must leave a value on each side: min_val < split <= max_val
+            if (!(min_val < split && split <= max_val)) {
+                continue;
+            }
         }
+
+        // Partition indices
+        size_t n_left = 0;
+        for (int idx : indices) {
+            if (data(idx, feat) < split) {
+                ++n_left;
+            }
+        }
+        std::vector<int> left_indices, right_indices;
+        left_indices.reserve(n_left);
+        right_indices.reserve(indices.size() - n_left);
+        for (int idx : indices) {
+            if (data(idx, feat) < split) {
+                left_indices.push_back(idx);
+            } else {
+                right_indices.push_back(idx);
+            }
+        }
+
+        // an internal node
+        node.feature = feat;
+        node.split_value = split;
+        node.size = 0;
+        // the left child is made next, with all nodes below it, and then the right one
+        pending.push_back({std::move(right_indices), work.depth + 1, node_idx, false});
+        pending.push_back({std::move(left_indices), work.depth + 1, node_idx, true});
     }
-
-    // Build children - must use node_idx to access nodes after recursive calls
-    // because buildNode() may grow tree.nodes, invalidating any references
-    int left_child = buildNode(tree, data, left_indices, depth + 1, max_d);
-    tree.nodes[node_idx].left = left_child;
-    tree.nodes[node_idx].right = buildNode(tree, data, right_indices, depth + 1, max_d);
-
-    return node_idx;
 }
 
 double QoreIsolationForest::pathLength(const IsolationTree& tree, const RowVectorXd& point) const {
@@ -385,7 +408,9 @@ QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
             nh->setKeyValue("left", static_cast<int64>(node.left), xsink);
             nh->setKeyValue("right", static_cast<int64>(node.right), xsink);
             nh->setKeyValue("size", static_cast<int64>(node.size), xsink);
-            node_list->push(nh.release(), xsink);
+            if (*xsink || node_list->push(nh.release(), xsink)) {
+                return nullptr;
+            }
         }
         rv->push(node_list.release(), xsink);
     }

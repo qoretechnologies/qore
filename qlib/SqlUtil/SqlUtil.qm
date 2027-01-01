@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.45";
+    version = "3.46";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -892,6 +892,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_46 SqlUtil v3.46
+    - fixed @ref SqlUtil::AbstractTable::upsertFromSelectCommit() "AbstractTable::upsertFromSelectCommit()" with the
+      \c commit_block option when both tables have the same datasource: the source rows are read into memory before the
+      first commit, and each row is given once
 
     @section sqlutilv3_45 SqlUtil v3.45
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction" and

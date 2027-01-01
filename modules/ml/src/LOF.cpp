@@ -98,6 +98,11 @@ void QoreLOF::fitLocked(const StateLock& lk,
         return;
     }
 
+    // each sample has a list of its k nearest neighbors
+    if (mlCheckMemory(mlBytes(mlBytes(n, k), sizeof(int)), "LOF fit", xsink)) {
+        return;
+    }
+
     // the state is built aside and replaces the model's only when the fit succeeds; the memory that the fit needs
     // grows with the square of the number of rows, so running out of memory raises an exception (qore#7852)
     std::vector<std::vector<int>> knn_idx;

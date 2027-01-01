@@ -962,18 +962,41 @@ interrupt, as with `qore_check_cancel()`.  An exit block of trusted code has the
 
 Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
 100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
-source is.  A loop that copies the elements of a container one by one uses one table for all of them.  These copies have
-no exception sink and no check: their time is that of the size of the value.
+source is. A loop that copies the elements of a container one by one uses one table for all of them. These copies have
+no exception sink and no check: their time is that of the size of the value. The loops around them check before each
+list or hash that they copy: the conversion of a container to an element type (`"type conversion"`,
+`QorePlainElementCopies`), the conversion of the elements of an operand that holds an iterator
+(`QoreBindRetry::convertOperand()` and `qore_object_private::mergeConvertIterators()`), and the merge of a hash or an
+object with a hash without a type (`"hash merge"`, `qore_hash_private::swapMergedValue()`). `QoreHashNode::merge()`,
+for C++ callers, does not check.
+
+`+=` and `splice` with 100 or more elements are cancellation points, so an `on_exit` block that collects a long list
+while a limit or a cancellation is pending can end with a part of it.
 
 A match of a value with a type (the choice of a variant for a call, `instanceof` and `cast` with a soft list) has no
 exception sink either, and an answer at the limit would be a wrong answer.  `QoreElementMatches` remembers the result
-for each container and element type after 1000 containers, so a container that is in the value more than once is matched
+for each container and element type after 10000 entries, so a container that is in the value more than once is matched
 once with each type.
 
 The look for an iterator in a value that is stored (`QoreTypeInfo::storeReadsIterator()`) runs with the lock of the
-target held and has no exception sink.  It remembers each container with the type that it is stored with, likewise after
-1000 containers, for this one look.  The faster look before it (`storeMayReadIterator()`) gives up after 1000000
-entries inside the value and leaves the answer to it.
+target held and has no exception sink. `QoreStoreContainers` remembers each container with the type that it is stored
+with, likewise after 10000 entries. An operation that stores several values, such as `+=` or `splice` with a list, uses
+one such object for all of them until it finds an iterator. The faster look before it (`storeMayReadIterator()`) gives
+up after 1000000 entries inside the value and leaves the answer to it.
+
+A text or a binary value that is split at a separator (`split_intern()`, `split_with_quote()`, `"split"`) is checked
+after every 4096 fields, and in a quoted field after every 4096 quotes (`SplitLimit`). A caller without an exception
+sink gets all fields without a check.
+
+**The text of a value** (`getAsString()` of a list, hash or object, and the arguments of `sprintf()` and the like) can
+be much larger than the value, as the same long string can be in it many times.  `QoreTextWork` makes the check by the
+bytes that were added before each element.  The text is charged to the sandbox as it grows, so the check finds the
+memory limit as well as the time limit.  `make_cbor()` does the same: it writes into the binary value that it returns.
+A check that the bytes cause counts as 4096 parts, however large the element was, so host code that goes on past a limit
+is stopped after about 25 more such checks.  In a list, hash or object and in `make_cbor()`, no check follows the last
+element: the text can be over the limit by one string that exists already.  `sprintf()` makes a check after each
+argument, but the finished text of an argument such as `%y` is copied before it: the memory can be over the limit by one
+more copy of that text.
 
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of

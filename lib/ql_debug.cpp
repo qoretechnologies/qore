@@ -4706,6 +4706,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "type_tombstones", "generic_cache_registry", "type_owner_registry", "type_info_registry", "cache_stripes",
         "function_call_names", "ir_inline_sites", "native_call_names", "class_member_add",
         "fast_program_entries", "pending_classes", "class_data_registry", "openssl_thread_end",
+        "poll_output",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
@@ -36518,12 +36519,12 @@ static QoreValue f_dbg_negotiate_handover_in_step_batch(const QoreListNode* para
     a step that qore_socket_poll_op_continue() has admitted, before it calls the operation; at 1, the step of the
     asynchronous I/O controller, after it returned or was refused; at 2, an admitted step that has passed the check
     of its terminal state, before it calls the operation; at 3, a step that has ended, before it makes the abort that
-    waited for it (qore#8311)
+    waited for it (qore#8311); at 4, a step of a PollPipeline that has been made, before its methods give its state
 */
 static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
     int64 point = get_param_value(params, 1).getAsBigInt();
-    if (point < 0 || point > 3) {
+    if (point < 0 || point > 4) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
@@ -36544,7 +36545,7 @@ static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&
 //! Debug-only: waits until a step is held at the point; returns false if none is held within the timeout
 static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point < 0 || point > 3) {
+    if (point < 0 || point > 4) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
@@ -36555,7 +36556,7 @@ static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeCo
 //! Debug-only: releases the step held at the point, and disarms it
 static QoreValue f_dbg_poll_step_release(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point < 0 || point > 3) {
+    if (point < 0 || point > 4) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
@@ -70841,7 +70842,7 @@ static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const Qor
     return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
 }
 
-//! Debug-only: returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl)
+//! Debug-only: returns the process-wide count of buffer<string> storage builds
 static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
     return qore_dbg_get_buffer_string_storage_builds();
 }
@@ -70850,6 +70851,17 @@ static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, Runtime
 static QoreValue f_dbg_http_connection_limit_create(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     int64 max_connections = get_param_value(args, 0).getAsBigInt();
     return qore_create_http_connection_limit_object(max_connections, xsink);
+}
+
+//! Debug-only: returns the bytes of the storage of a buffer<string> (qore#10452)
+static QoreValue f_dbg_buffer_string_storage_info(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreValue v = get_param_value(args, 0);
+    if (v.getType() != NT_BUFFER
+            || v.get<const QoreBufferNode>()->getElementType() != QoreBufferElementType::String) {
+        xsink->raiseException("DBG-BUFFER-ERROR", "expected a buffer<string>; got type '%s'", v.getFullTypeName());
+        return QoreValue();
+    }
+    return qore_dbg_get_buffer_string_storage_info(v.get<const QoreBufferNode>());
 }
 #endif
 
@@ -73568,6 +73580,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_connection_limit_create",
         f_dbg_http_connection_limit_create, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         QC_HTTPCONNECTIONLIMIT->getTypeInfo(), 1, bigIntTypeInfo, QoreValue(0), "max_connections");
+    qns.addBuiltinVariant("dbg_buffer_string_storage_info",
+        f_dbg_buffer_string_storage_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, anyTypeInfo,
+        QORE_PARAM_NO_ARG, "buffer");
 #endif
 }
 

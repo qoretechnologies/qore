@@ -34942,6 +34942,8 @@ static int qore_cond_wait_cancellable_intern(void* cond, QoreCondBroadcastFn bro
         woken_hook();
     }
 #endif
+    // memory that another thread, such as an I/O thread, charged to this thread's call during the wait
+    qore_sb_recheck();
     // woken by a request, or a request made while waking up
     if (qore_check_cancel(xsink, operation)) {
         return QORE_COND_RESULT_INTERRUPTED;
@@ -36607,6 +36609,15 @@ void qore_reset_walk_past_limit() {
 // documented in qore_thread_intern.h
 bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts) {
     return qore_check_walk_limits_intern(thread_data.get(), xsink, operation, parts);
+}
+
+// documented in qore_thread_intern.h
+bool QoreWalkLimits::check(ExceptionSink* xsink, const char* operation, size_t parts) {
+    ThreadData* td = thread_data.get();
+    if (td && !bits) {
+        bits = thread_list.getCancelWord(td->tid);
+    }
+    return qore_check_walk_limits_intern(td, xsink, operation, parts);
 }
 
 // documented in qore_thread_intern.h

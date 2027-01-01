@@ -1748,6 +1748,18 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to an @ref Qore::SQL::SQLStatement "SQLStatement" are kept until
+    @ref Qore::SQL::SQLStatement::close() "SQLStatement::close()", another bind or
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"; after the end of a transaction they are bound
+    again.  An object among the values lives as long; see @ref sqlstatement_bound_values "How Long Values Stay Bound".
+
+    @par Reading a Result Does Not Execute a Statement Again
+    After a commit or a rollback, the methods of @ref Qore::SQL::SQLStatement "SQLStatement" that read a result raise
+    \c SQLSTATEMENT-ERROR if the statement was executed in the transaction that ended.  Call
+    @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" in each transaction, and read the result before its end;
+    see @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par A Statement Whose Bind Failed Is Not Executed
     After an error of a bind, an @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it
     is bound again.  An error is also raised by reading the output after a new bind or a failed execution, and by
@@ -1789,9 +1801,11 @@
     \c currentThreadInTransaction() return @ref True until then.
 
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
-    the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
-    argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
-    of its own, so check the key and not the error code.
+    the lost connection and goes on must call \c rollback() first and repeat the whole transaction.
+
+    The exception's argument is a hash with the key \c transaction_lost set to @ref True. The driver's own exception for
+    the loss can be without it: to decide if a transaction can be repeated, call \c get_restart_transaction_reason() in
+    the \c SqlUtil module.
     @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error
@@ -2068,6 +2082,11 @@
     inherited writer to a writer class such as \c CsvFileWriter, or call \c getFileName() on it; see
     @ref csvutil_v1_16 "CsvUtil 1.16", @ref fixedlengthutil_v1_8 "FixedLengthUtil 1.8" and @ref edifactutil_v1_2 "EdifactUtil 1.2" for alternatives
     (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
+
+    @par Buffered Writes After a Pipeline Error
+    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
+    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
+    transaction is rolled back.
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code

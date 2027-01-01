@@ -220,6 +220,9 @@ enum QoreForkLockRank : int {
     //! the table of the type accounts of the isolation domains: taken when the account of a sandbox with an isolation
     //! domain is needed for the first time; its holders take no other lock
     QFLR_TYPE_ACCOUNTS = 1095,
+    //! the locks of what poll operations give to other threads (see QorePollOutputLocker): taken with the lock of a
+    //! socket or of an operation held; their holders take no other lock
+    QFLR_POLL_OUTPUT = 1097,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,

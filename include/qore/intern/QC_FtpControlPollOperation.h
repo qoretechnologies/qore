@@ -36,6 +36,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
+#include "qore/intern/QorePollOutput.h"
 
 #include <cassert>
 #include <string>

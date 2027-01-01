@@ -50,6 +50,7 @@
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_url_authority.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <openssl/ssl.h>
 
@@ -3916,7 +3917,7 @@ nothing Http2ClientPollOperationBase::setPingInterval(int ping_interval_ms) [fla
 /** @return any output data from the inner operation
 */
 auto Http2ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed

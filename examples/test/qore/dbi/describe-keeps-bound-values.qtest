@@ -141,8 +141,8 @@ class DescribeKeepsBoundValuesTest inherits QUnit::Test {
             st.describe();
             assertEq("abc", st.fetchRows(-1)[0].s, db + ": describe() twice");
         }
-        # a statement closed with close() or a commit is prepared again without the values bound before, with and
-        # without describe()
+        # a statement is prepared again without the values bound before after close(), and with them after the end of
+        # a transaction, with and without describe()
         foreach bool desc in ((False, True)) {
             foreach string how in (("close", "commit", "datasource commit", "datasource rollback")) {
                 SQLStatement st(ds);
@@ -161,7 +161,8 @@ class DescribeKeepsBoundValuesTest inherits QUnit::Test {
                     case "datasource commit": ds.commit(); break;
                     case "datasource rollback": ds.rollback(); break;
                 }
-                assertEq(NULL, st.fetchRows(-1)[0].s, sprintf("%s: %s%s", db, how, desc ? " and describe()" : ""));
+                assertEq(how == "close" ? NULL : "abc", st.fetchRows(-1)[0].s,
+                    sprintf("%s: %s%s", db, how, desc ? " and describe()" : ""));
             }
         }
         # values given to exec() are bound as with bind()

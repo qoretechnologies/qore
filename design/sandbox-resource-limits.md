@@ -652,7 +652,68 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   thread borrows up to 256 KiB at a time). A call that starts while the limit is exceeded, and code of the caller that
   a trusted build enters, is not told either: it finds the limit when it takes bytes from the account.
 - Where the size of a large allocation is known in advance with an `ExceptionSink`, `qore_sb_check_alloc()` raises
-  `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`.
+  `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`, and every
+  operation of the library whose result has a size that comes from a number or a product and not from data that
+  exists:
+  - formatting: a width or a precision (`sprintf()` and the others), the indentation of `%N` / `%Y` with containers,
+    `format_number()` and number formats, a `number` with a large exponent as a string; the count is made with
+    arithmetic that saturates, so a size that cannot be represented is refused too
+  - `replace()` and `join()`, whose results are the product of a count and a length: the size is counted first.
+    Compiled code checks `join()` of a `list<int>` with a format with what it reserves, 32 bytes for each element; the
+    interpreter checks the size of the result. So close to the limit only compiled code can refuse it.
+  - lists: assignment to an index, `+=` and `push` when the storage grows, `a..b` as a value, a range of a list or of
+    a string with `%broken-list-range`
+  - `get_random_bytes()`, `pbkdf2()`, `<binary>::toHexArray()`
+  - sizes of buffers for reading: `File::readShortBinary()`, `File::startPollRead()`,
+    `PipeInputStream::read()`, `StreamPipe` and `BufferedStreamReader`, and the chunk sizes for sending streams with
+    `Socket`, `HTTPClient` and HTTP/3
+- The storage of a `buffer<T>` is charged. The record of the charge (`QoreSandboxChargeRecord`) is in a header of one
+  alignment unit in front of the elements, not in the class, whose layout binary modules have compiled in. So the
+  charge follows the storage: a copy that shares it charges nothing, copy-on-write charges the new storage, and it is
+  released where the storage is freed, on any thread and after the Program is gone. Storage that replaces other storage
+  of the same buffer takes over its charge, so a buffer stays charged to the call that made it, whoever changes it. The
+  header counts too. `checkSize()` in
+  `QoreBufferNodePrivate.h` is the one check before storage is made; it covers `sized()`, `filled()`, lists, parts,
+  operators, copy-on-write, and what `ColumnarResult` makes. Storage that a module lends to a buffer is the module's.
+- `InputStream::read()` and the other reads with a limit check it first, in the inline functions of the public header.
+- For memory that a library allocates itself, a module has `q_sb_check_alloc()`, which only checks.
+- The check acts on the charge of the current thread. The asynchronous I/O thread has none, so a size is checked in
+  the method that the caller calls, not where the I/O thread allocates. What poll operations allocate on the I/O
+  thread is charged when it is handed over:
+  - `qore_sb_adopted()` charges a string or a binary, or those in a hash or list one level down, to the call that takes
+    it. It is used where a result leaves the I/O thread's hands: at the end of `socket_exec_recv_poll()`, where
+    WebSocket frames are taken, in the `getOutput()` methods of poll operations, where `PollPipeline` makes its result,
+    where `FtpClient` and `Socket::recvAvailableBinary()` take the data, and where the methods of `QoreSocket` and
+    `QoreSocketObject` return, so binary modules have nothing to do for data that they receive with these. The data in a
+    `BinaryOutputStream` or `StringOutputStream`, also behind a transforming stream, is charged when the method that
+    received it gives the stream back, with an error or without (`qore_sb_adopt_stream()`), and at the latest when
+    `getData()` takes it. The nodes of a hash that the I/O thread made are not charged, and neither are strings more
+    than one level down, such as header fields, whose size the limits for headers bound.
+  - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, as these carry the host's
+    data as well. Examples are server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP
+    transfers to a queue (`FtpRelayOutputStream`), the data of HTTP/2 and HTTP/3 streams that have a queue
+    (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams that have one, and the
+    results of completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that
+    is where the charge of the call could be recorded.
+  - While a receiving call runs, its data is not charged; it counts at the end of the call. A call that receives without
+    a size, such as `Socket::recvToOutputStream()` up to the end of the connection, is bound by the limits of the
+    process until then, and by the maximum size options of the socket or the client. A chunked body that is written to a
+    stream counts with each chunk.
+  - An item that `PollPipeline::getQueueItem()` or `getQueueItemBlocking()` takes from a queue of the pipeline is
+    charged to the call that takes it, as a step puts received data there (`addPushQueue()`). This is also so for a
+    value from `pushQueueItem()` that has no charge.
+  - Values in the `extra` hash of a pipeline's result are two levels down and not charged; they are short fields of a
+    message, or values that the caller gave.
+  - Data that has a charge keeps it, so data that a call passes to its host and gets back counts once. Data that the
+    host took itself has no charge and gets none when it is passed to a call.
+  - A string is shared between threads while it is charged, so `sb_adopt_lock` serializes the callers.
+  - Storage that is charged to a call already can grow on the I/O thread (the text of a chunked body). Only the call's
+    own thread can be stopped, so it looks for a limit that was exceeded after each cancellable condition wait
+    (`qore_sb_recheck()`).
+  - `Socket::recv()` and `Socket::recvBinary()` with a size check the size before they wait.
+  - While a body or a message of unknown size arrives, only the options for its maximum size limit it.
+- A conversion that has no `ExceptionSink` cannot refuse: a `number` whose digits do not fit is given in scientific
+  notation there, which is the same value.
 - Decompression asks before each growth, as a small input can have a very large result:
   - The one-shot functions share `DecompressionOutput` (`lib/ql_compression.qpp`), so they, the bodies that the HTTP
     client and server decode as a whole and compressed WebSocket messages have the same check. The buffer is charged
@@ -715,6 +776,11 @@ Found on the way, not related to this work: `s += "x"` on a local string in a fu
 - `decompression-memory-limit.qtest`: every format to binary and to string, above and just within the limit, with the
   peak of the process measured in a child process; damaged data, claimed sizes, threads, streams, HTTP bodies and
   WebSocket messages. `modules/avro/AvroMemoryLimit.qtest`: container files.
+- `buffer-memory-limit.qtest`: buffers are refused above the limit, and their charge is released with the storage: after
+  copy-on-write, on exceptions, in another Program and in another thread. `sandbox-memory.qtest` has the functions for
+  modules.
+- `size-memory-limit.qtest`: every operation above, refused above the limit with the peak of the process measured in a
+  child process, with the same result as without a limit just within it, and usable again after the exception.
 
 ## Cleanup after a limit
 

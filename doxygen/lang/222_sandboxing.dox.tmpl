@@ -6447,15 +6447,28 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
 
     @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()" limits the memory held by the
     %Qore values that code governed by the sandbox created and that are still alive: the buffers of strings, lists
-    and binary data, the members of hashes and objects, and buffers that binary modules allocate for the code with
-    \c q_sb_malloc().  Unlike the other limits, it is not per call: it applies to the sandbox's data as a whole, across
-    all calls and threads, and
+    and binary data, the elements of @ref buffer "buffers", the members of hashes and objects, and memory that binary
+    modules allocate for the code with \c q_sb_malloc() or charge to it.  Unlike the other limits, it is not per
+    call: it applies to the sandbox's data as a whole, across all calls and threads, and
     @ref Qore::SandboxManager::getMemoryUsage() "SandboxManager::getMemoryUsage()" returns the memory charged to it.
 
     - <b>Data passed out stays charged.</b>  A value that sandboxed code returns or hands to other code is charged to
       the sandbox until it is freed, wherever it is freed, so the sandbox cannot get around its limit by handing data
       to the host.  If other code grows such a value, the growth is charged to the sandbox as well; data that other
       code created and passes to the sandbox is not charged unless the sandbox grows it.
+    - <b>Large results are refused in advance.</b>  Where the size of a result is known or can be estimated before it is
+      made, \c SANDBOX-MEMORY-LIMIT is raised before the memory is allocated.  For \c join() of a
+      <tt>list<int></tt> with a format, compiled code uses an estimate and interpreted code the real size, so only
+      compiled code can refuse a result that just fits.
+    - <b>Received data.</b>  Data read from a socket counts toward the sandbox's memory limit when the sandboxed code
+      takes it, and data written to a @ref Qore::BinaryOutputStream "BinaryOutputStream" or a
+      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive that is
+      larger than what is left of the limit is refused in advance; a call that receives without a size is not stopped
+      by the limit while it runs, so set a maximum size for the socket or the client as well.  Data that
+      arrives in the background is not counted where it is put in a @ref Qore::Thread::Queue "Queue", a
+      @ref Qore::Thread::Promise "Promise" or a @ref Qore::Thread::Channel "Channel" for the code, such as server-sent
+      events, event-stream messages, FTP transfers to a queue, the data of HTTP/2 and HTTP/3 streams that have a queue,
+      QUIC datagrams, and results of asynchronous operations.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
       @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
@@ -6476,7 +6489,9 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
     memory.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
-    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
+    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  The same is true of
+    widths and precisions in formats, of @ref Qore::replace() "replace()" and @ref Qore::join() "join()", of a list
+    that grows, and of the sizes of buffers that are given to functions and methods that read data.  Decompression, such
     as with @ref Qore::gunzip_to_binary() "gunzip_to_binary()", checks each growth of its result in the same way.
 
     @code{.py}

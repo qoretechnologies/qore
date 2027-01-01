@@ -105,15 +105,7 @@ list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
     if (*xsink) { return QoreValue(); }
     MatrixXd result = pf->transform(X, xsink);
     if (*xsink) { return QoreValue(); }
-    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
-    for (int64_t i = 0; i < result.rows(); ++i) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t j = 0; j < result.cols(); ++j) {
-            row->push(result(i, j), xsink);
-        }
-        rv->push(row.release(), xsink);
-    }
-    return rv.release();
+    return mlMatrixToList(result, "PolynomialFeatures result", xsink);
 }
 
 //! Fits and transforms in one step
@@ -131,15 +123,7 @@ list<auto> PolynomialFeatures::fitTransformMatrix(list<list<float>> matrix) {
     if (*xsink) { return QoreValue(); }
     MatrixXd result = pf->fitTransform(X, xsink);
     if (*xsink) { return QoreValue(); }
-    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
-    for (int64_t i = 0; i < result.rows(); ++i) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t j = 0; j < result.cols(); ++j) {
-            row->push(result(i, j), xsink);
-        }
-        rv->push(row.release(), xsink);
-    }
-    return rv.release();
+    return mlMatrixToList(result, "PolynomialFeatures result", xsink);
 }
 
 //! Returns whether the transformer has been fitted

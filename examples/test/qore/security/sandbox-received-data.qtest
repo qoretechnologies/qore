@@ -1,0 +1,858 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires FsUtil
+%include ../classes/FtpServer.qc
+
+%exec-class SandboxReceivedDataTest
+
+#! answers each message with a large one of the same type
+class LargeAnswerConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+    gotMessage(string msg) {
+        send(strmul("z", SandboxReceivedDataTest::Size));
+    }
+    gotMessage(binary msg) {
+        send(binary(strmul("z", SandboxReceivedDataTest::Size)));
+    }
+}
+
+class LargeAnswerHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new LargeAnswerConnection(self);
+    }
+}
+
+#! gives the connection of each request, whose body the test reads, and answers when it gets an entry
+class UnreadBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+        Queue finish();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        entered.push({
+            "sock": s,
+            "session_id": cx."header-info".session_id,
+            "stream_id": cx."header-info".stream_id,
+        });
+        finish.get(5m);
+        return makeResponse(200, "ok");
+    }
+}
+
+#! data read from a socket counts toward the memory limit of the sandbox (qore#10368)
+/** The data is received by the I/O thread, which serves every program; it is charged to the call that takes it.
+*/
+class SandboxReceivedDataTest inherits QUnit::Test {
+    public {
+        #! the size of the data
+        const Size = 6 * 1024 * 1024;
+    }
+
+    private {
+        #! code of a sandbox with a WebSocket client of its own
+        const ClientSource = "%modern
+%requires WebSocketClient
+our Queue q;
+our WebSocketClient c;
+hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
+    q = new Queue();
+    c = new WebSocketClient(sub (*data m) {
+        if (m) {
+            int used = sm.getMemoryUsage();
+            q.push({\"type\": m.type(), \"size\": m.size(), \"used\": used});
+        }
+    }, {\"url\": \"ws://127.0.0.1:\" + port, \"timeout\": 5m, \"connect_timeout\": 5m});
+    c.connect();
+    on_exit c.disconnect();
+    c.send(bin ? binary(\"a\") : \"a\");
+    return q.get(5m);
+}
+";
+        #! what is charged beside the data at most: a thread borrows memory in steps
+        const Spare = 512 * 1024;
+
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        Socket listener();
+        int port;
+    }
+
+    constructor() : QUnit::Test("SandboxReceivedDataTest", "1.0", \ARGV) {
+        sm.setNetworkDefaultPolicy(True);
+        # an FTP client in port mode listens
+        sm.setNetworkBindDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("auto sub call(code c) { return c(); }", "sandboxed");
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+
+        foreach string how in (keys getReads()) {
+            addTestCase(how + ": the data counts", \countedTest(), how);
+            addTestCase(how + ": more than the limit", \overLimitTest(), how);
+        }
+        foreach string how in (keys getOperations()) {
+            addTestCase(how + ": the output counts", \outputTest(), how);
+        }
+        foreach string how in (keys getStreamReads()) {
+            foreach string cls in (("BinaryOutputStream", "StringOutputStream", "EncodingConversionOutputStream")) {
+                addTestCase(how + " with a " + cls, \streamTest(), (how, cls));
+            }
+        }
+        addTestCase("data in a stream that the host has filled", \hostStreamTest());
+        addTestCase("PollPipeline: the result given to a promise", \pipelineActionTest());
+        addTestCase("HTTPClient: the body of a response, more than the limit", \clientTest());
+        addTestCase("HTTPClient: binary chunks that a receive callback keeps", \chunkTest());
+        addTestCase("messages that a WebSocket client of the sandbox receives", \webSocketTest());
+        addTestCase("a size to receive that is larger than the limit is refused first", \sizeTest());
+        addTestCase("the memory is given back after an error and after a read that times out", \errorTest());
+        addTestCase("the memory is given back after a read that is canceled", \canceledTest());
+        addTestCase("data that is given to the host counts once", \hostTest());
+        addTestCase("data that the host has received does not count", \hostDataTest());
+        addTestCase("small reads", \smallTest());
+        set_return_value(main());
+    }
+
+    #! each way to read data: what is sent, and what reads it
+    private static hash<string, hash<auto>> getReads() {
+        code raw = sub (Socket s) { s.send(strmul("z", Size)); };
+        code chunked = sub (Socket s) {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Transfer-Encoding": "chunked"}, "");
+            s.send(sprintf("%x\r\n", Size) + strmul("z", Size) + "\r\n0\r\n\r\n");
+        };
+        return {
+            "recv() with a size": {"send": raw, "read": auto sub (Socket s) { return s.recv(Size, 5m); }},
+            "recvBinary() with a size": {"send": raw, "read": auto sub (Socket s) { return s.recvBinary(Size, 5m); }},
+            "readHTTPChunkedBody()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunkedBody(5m);
+            }},
+            "readHTTPChunkedBodyBinary()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunkedBodyBinary(5m);
+            }},
+            "readHTTPChunk()": {"send": chunked, "read": auto sub (Socket s) {
+                s.readHTTPHeader(5m);
+                return s.readHTTPChunk(5m);
+            }},
+            "recvAvailableBinary() with no value": {"send": raw, "read": list<auto> sub (Socket s) {
+                return available(s, NOTHING);
+            }},
+            "recvAvailableBinary() with an empty value": {"send": raw, "read": list<auto> sub (Socket s) {
+                return available(s, binary());
+            }},
+        };
+    }
+
+    #! returns a client whose peer sends with the code
+    private Socket connected(code send) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 5m);
+        # accepted here: a thread could get the connection of the call before, whose client did not wait for the data
+        Socket peer = listener.accept(5m);
+        background sub () {
+            try {
+                send(peer);
+                peer.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        }();
+        return s;
+    }
+
+    #! reads all data, each part into a variable with \a start, and returns the parts
+    private static list<auto> available(Socket s, *binary start) {
+        list<auto> rv();
+        for (int size = 0; size < Size;) {
+            *binary part = start;
+            int received = s.recvAvailableBinary(\part, Size, 5m);
+            if (!received) {
+                throw "TEST-ERROR", sprintf("the connection was closed after %d bytes", size);
+            }
+            size += received;
+            rv += part;
+        }
+        return rv;
+    }
+
+    #! the bytes in a value, in the body of a hash, or in the values in a list
+    private static int bytes(auto v) {
+        if (v.typeCode() == NT_LIST) {
+            return foldl $1 + $2, (map $1.size(), v);
+        }
+        return v.typeCode() == NT_HASH ? v.body.size() : v.size();
+    }
+
+    countedTest(string how) {
+        hash<auto> h = getReads(){how};
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        int before = sm.getMemoryUsage();
+        hash<auto> r = {};
+        p.callFunction("call", sub () {
+            auto v = h.read(s);
+            r.size = bytes(v);
+            r.used = sm.getMemoryUsage() - before;
+            remove v;
+            r.after = sm.getMemoryUsage() - before;
+        });
+        assertEq(Size, r.size);
+        assertGe(Size, r.used, "the data counts");
+        # a buffer can grow in steps; the data counts once
+        assertLt(2 * Size, r.used, "it does not count twice");
+        assertLt(Spare, r.after, "the memory is given back with the value");
+    }
+
+    overLimitTest(string how) {
+        hash<auto> h = getReads(){how};
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(Size / 2);
+        assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+            p.callFunction("call", sub () {
+                auto v = h.read(s);
+                # the limit is checked at the next point where the call can be canceled
+                usleep(1);
+            });
+        });
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! each way to write received data to a stream: "make" returns the object that receives and what ends it
+    private hash<string, hash<auto>> getStreamReads() {
+        hash<string, hash<auto>> reads = getReads();
+        code ftp = list<auto> sub (string mode) { return startFtp(mode); };
+        return {
+            "recvToOutputStream() with a size": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."recv() with a size".send);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.recvToOutputStream(os, Size, 5m); },
+            },
+            "recvToOutputStream() to the end of the connection": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."recv() with a size".send);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.recvToOutputStream(os, -1, 5m); },
+            },
+            "readHTTPChunkedBodyToOutputStream()": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."readHTTPChunkedBody()".send);
+                    s.readHTTPHeader(5m);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.readHTTPChunkedBodyToOutputStream(os, 5m); },
+            },
+            "FtpClient::get() in passive mode": {
+                "make": list<auto> sub () { return ftp("EPSV"); },
+                "read": sub (FtpClient c, OutputStream os) { c.get("data", os); },
+            },
+            "FtpClient::get() in port mode": {
+                "make": list<auto> sub () { return ftp("PORT"); },
+                "read": sub (FtpClient c, OutputStream os) { c.get("data", os); },
+            },
+        };
+    }
+
+    #! returns the stream to write to and the one that has the data
+    private static list<auto> getStreams(string cls) {
+        switch (cls) {
+            case "BinaryOutputStream": {
+                BinaryOutputStream os();
+                return (os, os);
+            }
+            case "StringOutputStream": {
+                StringOutputStream os();
+                return (os, os);
+            }
+        }
+        StringOutputStream os();
+        return (new EncodingConversionOutputStream(os, "ISO-8859-1", "UTF-8"), os);
+    }
+
+    #! the data in a stream counts as soon as the receiving method returns, also if the code never takes it
+    streamTest(string how, string cls) {
+        hash<auto> h = getStreamReads(){how};
+        sm.setMemoryLimit(4 * Size);
+        {
+            (auto obj, code close) = h.make();
+            on_exit close();
+            int before = sm.getMemoryUsage();
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                (OutputStream os, OutputStream mem) = getStreams(cls);
+                h.read(obj, os);
+                r.used = sm.getMemoryUsage() - before;
+                auto v = call_object_method(mem, "getData");
+                r.size = v.size();
+                r.taken = sm.getMemoryUsage() - before;
+                remove v;
+                r.after = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size);
+            assertGe(Size, r.used, "the data in the stream counts");
+            assertGe(Size, r.taken, "the data that is taken counts");
+            assertLt(2 * Size, r.taken, "it does not count twice");
+            assertLt(Spare, r.after, "the memory is given back with the value");
+        }
+        {
+            (auto obj, code close) = h.make();
+            on_exit close();
+            sm.setMemoryLimit(Size / 2);
+            assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+                p.callFunction("call", sub () {
+                    (OutputStream os, OutputStream mem) = getStreams(cls);
+                    h.read(obj, os);
+                    usleep(1);
+                });
+            });
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! data that the host has received into a stream counts when the sandbox takes it
+    hostStreamTest() {
+        foreach string cls in (("BinaryOutputStream", "StringOutputStream")) {
+            (OutputStream os, OutputStream mem) = getStreams(cls);
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+            on_exit s.close();
+            sm.setMemoryLimit(4 * Size);
+            int before = sm.getMemoryUsage();
+            s.recvToOutputStream(os, Size, 5m);
+            assertLt(Spare, sm.getMemoryUsage() - before, cls + ": the host's stream does not count");
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                auto v = call_object_method(mem, "getData");
+                r.size = v.size();
+                r.used = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size, cls);
+            assertGe(Size, r.used, cls + ": the data counts");
+            assertLt(2 * Size, r.used, cls + ": it does not count twice");
+            assertLt(Spare, sm.getMemoryUsage() - before, cls + ": the memory is given back");
+        }
+    }
+
+    #! returns an FTP client with a server that has a file with the data, and what ends both
+    private static list<auto> startFtp(string mode) {
+        FtpServer server(0, 0, "127.0.0.1");
+        server.setFs();
+        File f();
+        f.open2(server.getLocalDir() + "/data", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(strmul("z", Size));
+        f.close();
+        FtpClient c("ftp://user:pass@127.0.0.1:" + server.getPort());
+        call_object_method(c, "setMode" + mode);
+        c.connect();
+        return (c, sub () { c.disconnect(); server.shutdown(); });
+    }
+
+    #! makes the steps of an operation for the host until it has reached its goal or \a stop returns True
+    private static drive(AbstractPollOperation op, *code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 300000000;
+        while (!op.goalReached() && !(stop && stop())) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", op.getState();
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !op.goalReached()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! sends a request with a body in another thread and returns the manager of its connection
+    private static HttpClientConnectionManager post(string protocol, string url) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 5m,
+            "connect_timeout": 5m,
+            "max_request_retries": 0,
+        });
+        background sub () {
+            try {
+                mgr.request(url, "POST", "/", {"Content-Type": "application/octet-stream"},
+                    binary(strmul("z", Size)));
+            } catch (hash<ExceptionInfo> ex) {
+                # the request gets no response: it ends with the connection
+            }
+        }();
+        return mgr;
+    }
+
+    #! each operation whose output is data that the I/O thread received
+    /** "make" returns the operation, which has reached its goal, and what ends it; "take" returns the data
+    */
+    private hash<string, hash<auto>> getOperations() {
+        code output = auto sub (AbstractPollOperation op) { return op.getOutput(); };
+        code ftp = list<auto> sub (string mode) { return startFtp(mode); };
+        code pushed = list<auto> sub () {
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+            PollPipeline op(s);
+            int q = op.addQueue();
+            op.addRecvExact(Size);
+            op.addPushQueue(q);
+            drive(op);
+            return (op, sub () { op.abort(); s.close(); });
+        };
+        return {
+            "Http2PollOperationBase": {
+                "make": list<auto> sub () {
+                    HttpClientConnectionManager mgr = post("h2", "http://127.0.0.1:" + port);
+                    Socket s = listener.accept(5m);
+                    Http2PollOperationBase op(s, s.startPollReadHttp2Request(), False);
+                    drive(op);
+                    return (op, sub () { op.abort(); mgr.closeAll(); s.close(); });
+                },
+                "take": output,
+            },
+            "Http3ServerPollOperation": {
+                "make": list<auto> sub () {
+                    Socket udp();
+                    udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                    udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                    udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                    HttpClientConnectionManager mgr = post("h3", "https://127.0.0.1:" + udp.getSocketInfo(False).port);
+                    Http3ServerPollOperation op(udp, 1s);
+                    drive(op);
+                    return (op, sub () { op.abort(); mgr.closeAll(); udp.close(); });
+                },
+                "take": output,
+            },
+            "HttpClientPingPollOperationBase": {
+                "make": list<auto> sub () {
+                    background sub () {
+                        try {
+                            Socket s = listener.accept(5m);
+                            s.readHTTPHeader(5m);
+                            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/octet-stream",
+                                "Connection": "close"}, binary(strmul("z", Size)));
+                            s.close();
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the client has closed the connection
+                        }
+                    }();
+                    HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+                    HttpClientPingPollOperationBase op(c.startPollSendRecv("GET", "/"), 200, 299, "PING-ERROR");
+                    drive(op);
+                    return (op, sub () { op.abort(); c.disconnect(); });
+                },
+                "take": output,
+            },
+            "PollPipeline::getResult()": {
+                "make": list<auto> sub () {
+                    Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+                    PollPipeline op(s);
+                    op.addRecvExact(Size);
+                    drive(op);
+                    return (op, sub () { op.abort(); s.close(); });
+                },
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getResult(); },
+            },
+            "PollPipeline::getResult() with a WebSocket message": {
+                "make": list<auto> sub () {
+                    Socket s = connected(sub (Socket peer) {
+                        # a text frame with a length of 64 bits
+                        peer.send(<817f>);
+                        peer.sendi8(Size);
+                        peer.send(strmul("z", Size));
+                    });
+                    PollPipeline op(s);
+                    assertEq(0, op.addRecvWsFrame());
+                    assertEq(1, op.addBranchOnHasFrame(3, 2));
+                    assertEq(2, op.addYield(0));
+                    assertEq(3, op.addWsDecodeFrame());
+                    # the step reads when the controller reports data
+                    hash<SocketPollResultInfo> info = AsyncIoController::exec(<SocketPollOperationInfo>{
+                        "sock": s,
+                        "spop": op,
+                        "owner": "sandbox-received-data",
+                        "to": 5m,
+                    });
+                    assertNothing(info.ex);
+                    return (op, sub () { op.abort(); s.close(); });
+                },
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getResult().output; },
+            },
+            "PollPipeline::getQueueItem()": {
+                "make": pushed,
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getQueueItem(0); },
+            },
+            "PollPipeline::getQueueItemBlocking()": {
+                "make": pushed,
+                "take": auto sub (AbstractPollOperation op) {
+                    return cast<PollPipeline>(op).getQueueItemBlocking(0, 5m);
+                },
+            },
+            "Socket::readQuicStreamDataBlock()": {
+                "make": list<auto> sub () {
+                    HttpServer server(<HttpServerOptionInfo>{});
+                    UnreadBodyHandler handler();
+                    server.setHandler("body", "/", NOTHING, handler);
+                    server.setDefaultHandler("body", handler);
+                    int h3port = server.addListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "service": 0,
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                        "enable_h3": True,
+                    }).port;
+                    HttpClientConnectionManager mgr = post("h3", "https://127.0.0.1:" + h3port);
+                    return (handler.entered.get(5m), sub () {
+                        handler.finish.push(True);
+                        mgr.closeAll();
+                        server.stop();
+                    });
+                },
+                "take": list<auto> sub (hash<auto> h) {
+                    list<auto> rv();
+                    for (int size = 0; size < Size;) {
+                        *binary part = h.sock.readQuicStreamDataBlock(h.session_id, h.stream_id, 5m);
+                        if (!part) {
+                            throw "TEST-ERROR", sprintf("the stream ended after %d bytes", size);
+                        }
+                        size += part.size();
+                        rv += part;
+                    }
+                    return rv;
+                },
+            },
+            "FtpClient::getAsBinary() in passive mode": {
+                "make": list<auto> sub () { return ftp("EPSV"); },
+                "take": auto sub (FtpClient c) { return c.getAsBinary("data"); },
+            },
+            "FtpClient::getAsBinary() in port mode": {
+                "make": list<auto> sub () { return ftp("PORT"); },
+                "take": auto sub (FtpClient c) { return c.getAsBinary("data"); },
+            },
+        };
+    }
+
+    #! the size of a string or a binary value, or of the largest one in a hash, or of all in a list
+    private static int largest(auto h) {
+        if (h.typeCode() == NT_LIST) {
+            return bytes(h);
+        }
+        if (h.typeCode() != NT_HASH) {
+            return h.size();
+        }
+        return max((map $1.size(), h.iterator(), $1.typeCode() == NT_BINARY || $1.typeCode() == NT_STRING));
+    }
+
+    #! the operation runs for the host; the sandbox takes its output
+    outputTest(string how) {
+        hash<auto> h = getOperations(){how};
+        sm.setMemoryLimit(4 * Size);
+        {
+            (auto op, code close) = h.make();
+            on_exit close();
+            int before = sm.getMemoryUsage();
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                auto v = h.take(op);
+                r.size = largest(v);
+                r.used = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size);
+            assertGe(Size, r.used, "the data counts");
+            assertLt(2 * Size, r.used, "it does not count twice");
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "the memory is given back");
+        {
+            (auto op, code close) = h.make();
+            on_exit close();
+            sm.setMemoryLimit(Size / 2);
+            assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+                p.callFunction("call", sub () {
+                    auto v = h.take(op);
+                    usleep(1);
+                });
+            });
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! the host receives the data; the last step, which gives the result to the promise, is made by the sandbox
+    pipelineActionTest() {
+        Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+        on_exit s.close();
+        Promise promise();
+        PollPipeline op(s);
+        op.setResultPromise(promise);
+        op.addRecvExact(Size);
+        assertEq(1, op.addYield(2));
+        op.addDeliverResult();
+        drive(op, bool sub () { return exists op.getOutput(); });
+        assertFalse(op.goalReached());
+        sm.setMemoryLimit(4 * Size);
+        int before = sm.getMemoryUsage();
+        int used;
+        p.callFunction("call", sub () {
+            op.continuePoll();
+            used = sm.getMemoryUsage() - before;
+        });
+        assertTrue(op.goalReached());
+        assertEq(Size, largest(promise.getFuture().get()));
+        assertGe(Size, used, "the data counts");
+        assertLt(2 * Size, used, "it does not count twice");
+    }
+
+    #! the client's I/O thread appends to a text that belongs to the call already
+    clientTest() {
+        foreach int limit in (4 * Size, Size / 2) {
+            background sub () {
+                try {
+                    Socket s = listener.accept(5m);
+                    s.readHTTPHeader(5m);
+                    s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "close"},
+                        strmul("z", Size));
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                }
+            }();
+            HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+            sm.setMemoryLimit(limit);
+            int size;
+            code get = sub () {
+                p.callFunction("call", sub () {
+                    string body = c.get("/");
+                    usleep(1);
+                    size = body.size();
+                });
+            };
+            if (limit > Size) {
+                get();
+                assertEq(Size, size);
+            } else {
+                assertThrows("SANDBOX-MEMORY-LIMIT", get);
+            }
+            delete c;
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    chunkTest() {
+        const int Chunk = 64 * 1024;
+        foreach int limit in (4 * Size, Size / 2) {
+            background sub () {
+                try {
+                    Socket s = listener.accept(5m);
+                    s.readHTTPHeader(5m);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    string chunk = sprintf("%x\r\n%s\r\n", Chunk, strmul("z", Chunk));
+                    for (int i = 0; i < Size / Chunk; ++i) {
+                        s.send(chunk);
+                    }
+                    s.send("0\r\n\r\n");
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client has closed the connection
+                }
+            }();
+            HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+            sm.setMemoryLimit(limit);
+            int size;
+            int used;
+            code get = sub () {
+                p.callFunction("call", sub () {
+                    list<binary> chunks();
+                    c.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (h.data) {
+                            chunks += h.data;
+                            size += h.data.size();
+                        }
+                    }, "", "GET", "/");
+                    used = sm.getMemoryUsage();
+                });
+            };
+            if (limit > Size) {
+                get();
+                assertEq(Size, size);
+                assertGe(Size, used);
+            } else {
+                assertThrows("SANDBOX-MEMORY-LIMIT", get);
+                assertLt(Size, size);
+            }
+            delete c;
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    webSocketTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("large", new LargeAnswerHandler());
+        int ws_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        SandboxManager wsm();
+        wsm.setNetworkDefaultPolicy(True);
+        wsm.setFilesystemDefaultPolicy(True);
+        wsm.setUncontrolledApiPolicy(True);
+        wsm.setMemoryLimit(8 * Size);
+        Program wp(PO_NO_CHILD_PO_RESTRICTIONS);
+        wp.setSandboxManager(wsm);
+        wp.parse(ClientSource, "client");
+        foreach bool bin in (False, True) {
+            hash<auto> r = wp.callFunction("ask", ws_port, wsm, bin);
+            assertEq({"type": bin ? "binary" : "string", "size": Size}, r{"type", "size"});
+            assertGe(Size, r.used, r.type + ": the message counts");
+            # the buffers of the client can hold the data once more
+            assertLt(3 * Size, r.used, r.type);
+        }
+        # what the client keeps for itself is small
+        assertLt(4 * Spare, wsm.getMemoryUsage(), "the memory is given back");
+    }
+
+    sizeTest() {
+        # the peer sends nothing: the call would wait for the data otherwise
+        Queue done();
+        Socket s = connected(sub (Socket peer) { done.get(); });
+        on_exit { done.push(True); s.close(); }
+        sm.setMemoryLimit(Size / 2);
+        foreach hash<auto> i in ({"Socket::recv()": auto sub () { return s.recv(Size, 5m); },
+                "Socket::recvBinary()": auto sub () { return s.recvBinary(Size, 5m); }}.pairIterator()) {
+            assertThrows("SANDBOX-MEMORY-LIMIT", i.key, sub () { p.callFunction("call", i.value); });
+        }
+        # the host has no limit
+        assertThrows("SOCKET-TIMEOUT", sub () { s.recv(Size, 1ms); });
+    }
+
+    errorTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        sm.setMemoryLimit(4 * Size);
+        {
+            Socket s = connected(h.send);
+            on_exit s.close();
+            assertThrows("PLANTED", sub () {
+                p.callFunction("call", sub () {
+                    auto v = h.read(s);
+                    throw "PLANTED", sprintf("%d", v.size());
+                });
+            });
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "after an error");
+        {
+            # half of the data arrives
+            Queue done();
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size / 2)); done.get(); });
+            on_exit { done.push(True); s.close(); }
+            assertThrows("SOCKET-TIMEOUT", sub () {
+                p.callFunction("call", sub () { s.recvBinary(Size, 500ms); });
+            });
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "after a read that ended early");
+    }
+
+    #! the call is canceled while its second read waits for data that never comes
+    canceledTest() {
+        foreach bool bin in (False, True) {
+            Queue done();
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size / 2)); done.get(); });
+            on_exit { done.push(True); s.close(); }
+            Counter reading(1);
+            Counter canceled(1);
+            background sub () {
+                on_exit canceled.dec();
+                reading.waitForZero();
+                sm.requestInterrupt();
+            }();
+            sm.setMemoryLimit(4 * Size);
+            int first;
+            {
+                # the interrupt is for this call only, also if an assertion fails
+                on_exit {
+                    canceled.waitForZero();
+                    sm.clearInterrupt();
+                }
+                assertThrows("PROGRAM-INTERRUPTED", sub () {
+                    p.callFunction("call", sub () {
+                        auto v = s.recvBinary(Size / 4, 5m);
+                        first = v.size();
+                        reading.dec();
+                        v = bin ? s.recvBinary(Size, 5m) : s.recv(Size, 5m);
+                    });
+                });
+            }
+            assertEq(Size / 4, first);
+            assertLt(Spare, sm.getMemoryUsage(), "after a canceled read");
+            # the sandbox goes on
+            assertEq(1, p.callFunction("call", int sub () { return 1; }));
+        }
+    }
+
+    hostTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        auto v = p.callFunction("call", auto sub () { return h.read(s); });
+        assertEq(Size, v.size());
+        int used = sm.getMemoryUsage();
+        assertGe(Size, used, "the sandbox has made it, and pays while it is alive");
+        assertLt(2 * Size, used);
+        # given to the sandbox again
+        int again;
+        p.callFunction("call", sub () { auto x = v; again = x.size() ? sm.getMemoryUsage() : 0; });
+        assertLt(used + Spare, again, "not charged twice");
+        remove v;
+        assertLt(Spare, sm.getMemoryUsage());
+    }
+
+    hostDataTest() {
+        hash<auto> h = getReads()."recvBinary() with a size";
+        Socket s = connected(h.send);
+        on_exit s.close();
+        sm.setMemoryLimit(4 * Size);
+        auto v = h.read(s);
+        int used;
+        p.callFunction("call", sub () { auto x = v; used = x.size() ? sm.getMemoryUsage() : 0; });
+        assertLt(Spare, used);
+        assertEq(Size, v.size());
+    }
+
+    smallTest() {
+        Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+        on_exit s.close();
+        # all of the data together does not fit, each piece does
+        sm.setMemoryLimit(Size / 2);
+        int total;
+        p.callFunction("call", sub () {
+            while (total < Size) {
+                total += s.recvBinary(65536, 5m).size();
+            }
+        });
+        assertEq(Size, total);
+        assertLt(Spare, sm.getMemoryUsage());
+    }
+}

@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/StreamPipe.h"
 
 //! This class is not intended to be instantiated directly, please see @ref StreamPipe
@@ -66,6 +67,9 @@ private PipeInputStream::constructor() {
         return 0;
     }
     SimpleRefHolder<BinaryNode> result(new BinaryNode);
+    if (qore_sb_check_alloc(static_cast<size_t>(limit), xsink, "PipeInputStream::read()")) {
+        return QoreValue();
+    }
     if (result->preallocate(limit, xsink)) {
         return QoreValue();
     }

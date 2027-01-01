@@ -99,7 +99,10 @@ int QoreRFE::computeFitIntern(const MatrixXd& X, const VectorXd& y, FitState& st
             X_reduced.col(c) = X.col(active_indices[c]);
         }
 
-        // Train a decision tree on the reduced features
+        // Train a decision tree on the reduced features, of at most five levels
+        if (mlCheckMemory(FlatTree::getFitBytes(X.rows(), 5, class_labels.size()), "RFE fit", xsink)) {
+            return -1;
+        }
         FlatTree tree;
         tree.n_features = n_active;
 
