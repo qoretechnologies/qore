@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class IteratorTraversalTest
+
+class TraversalRecord {
+    public {
+        int left = -1;
+        string right = "東京";
+    }
+}
+
+class IteratorTraversalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("IteratorTraversal", "1.0", \ARGV) {
+        addTestCase("list position and reset", \listPosition());
+        addTestCase("hash position and reset", \hashPosition());
+        addTestCase("reverse boundaries", \reverseBoundaries());
+        addTestCase("key and pair views", \views());
+        addTestCase("row and column layouts", \rows());
+        addTestCase("range and single value reset", \restart());
+        set_return_value(main());
+    }
+
+    # Run the bound method in a different thread while the owner holds its position.
+    checkOwner(code action) {
+        Queue<string> errors();
+        background sub () {
+            try {
+                action();
+                errors.push("unexpected success");
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err);
+            }
+        }();
+        assertEq("ITERATOR-THREAD-ERROR", errors.get());
+    }
+
+    listPosition() {
+        ListIterator<int> empty(());
+        assertTrue(empty.empty());
+        assertEq(0, empty.max());
+        assertFalse(empty.prev());
+        assertFalse(empty.valid());
+        assertEq(-1, empty.index());
+
+        ListIterator<int> one((-1,));
+        assertTrue(one.prev());
+        assertTrue(one.first());
+        assertTrue(one.last());
+        assertEq(1, one.max());
+
+        ListIterator<int> it((-3, 0, 7));
+        assertFalse(it.empty());
+        assertEq(3, it.max());
+        assertEq(-1, it.index());
+        assertTrue(it.prev());
+        assertTrue(it.valid());
+        assertTrue(it.last());
+        assertFalse(it.first());
+        assertEq(2, it.index());
+        assertEq(7, it.getValue());
+        checkOwner(\it.prev());
+        checkOwner(\it.reset());
+        assertEq(2, it.index());
+        assertTrue(it.prev());
+        assertEq(1, it.index());
+        assertFalse(it.last());
+        assertFalse(it.first());
+        assertTrue(it.prev());
+        assertTrue(it.first());
+        assertEq(-3, it.getValue());
+        assertFalse(it.prev());
+        assertFalse(it.valid());
+        assertEq(-1, it.index());
+        assertTrue(it.prev());
+        it.reset();
+        assertFalse(it.valid());
+        assertTrue(it.next());
+        assertEq(0, it.index());
+    }
+
+    hashPosition() {
+        HashIterator<int> empty({});
+        assertTrue(empty.empty());
+        assertFalse(empty.prev());
+        assertFalse(empty.valid());
+
+        HashIterator<int> one({"": -1});
+        assertTrue(one.prev());
+        assertTrue(one.first());
+        assertTrue(one.last());
+
+        HashIterator<int> it({"α": -1, "β": 0});
+        assertFalse(it.empty());
+        assertFalse(it.valid());
+        assertTrue(it.prev());
+        assertTrue(it.last());
+        assertFalse(it.first());
+        assertEq("β", it.getKey());
+        checkOwner(\it.prev());
+        checkOwner(\it.reset());
+        assertTrue(it.prev());
+        assertTrue(it.first());
+        assertFalse(it.last());
+        assertEq("α", it.getKey());
+        assertFalse(it.prev());
+        assertFalse(it.valid());
+        assertTrue(it.prev());
+        it.reset();
+        assertFalse(it.valid());
+        assertTrue(it.next());
+        assertTrue(it.first());
+    }
+
+    reverseBoundaries() {
+        ListReverseIterator<int> list_it((-1, 2));
+        HashReverseIterator<int> hash_it({"left": -1, "right": 2});
+        foreach auto it in ((list_it, hash_it)) {
+            assertTrue(it.prev());
+            assertTrue(it.last());
+            assertFalse(it.first());
+            assertEq(-1, it.getValue());
+            checkOwner(\it.prev());
+            assertTrue(it.prev());
+            assertTrue(it.first());
+            assertFalse(it.last());
+            assertFalse(it.prev());
+            assertTrue(it.next());
+            assertTrue(it.first());
+        }
+        ListReverseIterator<int> none(());
+        HashReverseIterator<int> no_keys({});
+        assertFalse(none.prev());
+        assertFalse(no_keys.prev());
+    }
+
+    views() {
+        string key = strmul("λ", 4096);
+        hash<string, int> values = {"": -1, key: 42};
+        HashKeyReverseIterator key_it(values);
+        HashPairIterator<int> pairs(values);
+        HashPairReverseIterator<int> reversed(values);
+        assertTrue(key_it.next());
+        assertEq(key, key_it.getValue());
+        checkOwner(\key_it.getValue());
+        assertTrue(key_it.next());
+        assertEq("", key_it.getValue());
+        assertTrue(pairs.next());
+        assertTrue(reversed.next());
+        assertEq(-1, pairs.getKeyValue());
+        assertEq(42, reversed.getKeyValue());
+        checkOwner(\pairs.getKeyValue());
+        checkOwner(\reversed.getKeyValue());
+
+        TraversalRecord record();
+        ObjectKeyIterator forward(record);
+        ObjectKeyReverseIterator backward(record);
+        ObjectPairReverseIterator items(record);
+        assertTrue(forward.next());
+        assertTrue(backward.next());
+        assertTrue(items.next());
+        assertEq("left", forward.getValue());
+        assertEq("right", backward.getValue());
+        hash<KeyValueInfo<auto>> item = items.getValue();
+        assertEq("right", item.key);
+        assertEq("東京", item.value);
+        checkOwner(\forward.getValue());
+        checkOwner(\backward.getValue());
+        checkOwner(\items.getValue());
+    }
+
+    rows() {
+        list<hash<auto>> records = ({"id": -1}, {"id": 2});
+        hash<auto> columns = {"id": (-1, 2)};
+        ListHashIterator by_row(records);
+        HashListIterator by_column(columns);
+        foreach auto it in ((by_row, by_column)) {
+            assertFalse(it.empty());
+            assertFalse(it.valid());
+            assertTrue(it.prev());
+            assertTrue(it.valid());
+            assertEq(2, it.getValue().id);
+            checkOwner(\it.prev());
+            checkOwner(\it.reset());
+            it.reset();
+            assertFalse(it.valid());
+            assertTrue(it.next());
+            assertEq(-1, it.getValue().id);
+            assertFalse(it.prev());
+        }
+        ListHashIterator no_rows(());
+        HashListIterator no_columns({});
+        assertTrue(no_rows.empty());
+        assertTrue(no_columns.empty());
+        ListHashReverseIterator reverse_rows(records);
+        HashListReverseIterator reverse_columns(columns);
+        foreach auto it in ((reverse_rows, reverse_columns)) {
+            assertTrue(it.prev());
+            assertEq(-1, it.getValue().id);
+            checkOwner(\it.prev());
+            assertTrue(it.prev());
+            assertEq(2, it.getValue().id);
+            assertFalse(it.prev());
+        }
+    }
+
+    restart() {
+        RangeIterator no_values(0);
+        no_values.reset();
+        assertFalse(no_values.next());
+        assertFalse(no_values.valid());
+
+        RangeIterator range_it(-3, 1, 2);
+        assertFalse(range_it.valid());
+        assertTrue(range_it.next());
+        assertTrue(range_it.valid());
+        assertEq(-3, range_it.getValue());
+        assertTrue(range_it.next());
+        assertEq(-1, range_it.getValue());
+        assertFalse(range_it.next());
+        assertFalse(range_it.valid());
+        checkOwner(\range_it.reset());
+        range_it.reset();
+        assertFalse(range_it.valid());
+        assertTrue(range_it.next());
+        assertEq(-3, range_it.getValue());
+
+        SingleValueIterator<int> single(-42);
+        assertTrue(single.next());
+        checkOwner(\single.reset());
+        single.reset();
+        assertTrue(single.next());
+        assertEq(-42, single.getValue());
+        assertFalse(single.next());
+        SingleValueIterator missing(NOTHING);
+        missing.reset();
+        assertFalse(missing.next());
+    }
+}

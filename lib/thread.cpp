@@ -2542,6 +2542,9 @@ public:
     // current runtime closure environment
     const QoreClosureBase* closure_rt_env = nullptr;
 
+    //! the newest frame of default values of a closure's parameters, if any
+    const ClosureDefaultFrameMark* closure_default_frame = nullptr;
+
     ArgvRefStack argv_refs;
 
 #ifdef QORE_MANAGE_STACK
@@ -14096,6 +14099,22 @@ bool ProgramThreadCountContextHelper::isFirstThreadLocalProgramData(const Thread
     return !ch;
 }
 
+ClosureDefaultFrameMark::ClosureDefaultFrameMark() noexcept {
+    ThreadData* td = thread_data.get();
+    prev = td->closure_default_frame;
+    tlpd = td->tlpd;
+    caller_loc = td->runtime_loc;
+    caller_entry = td->current_stack_location.load(std::memory_order_relaxed);
+    frame = td->tlpd->lvstack.getFrameCount();
+    td->closure_default_frame = this;
+}
+
+ClosureDefaultFrameMark::~ClosureDefaultFrameMark() {
+    ThreadData* td = thread_data.get();
+    assert(td->closure_default_frame == this);
+    td->closure_default_frame = prev;
+}
+
 //! Raises AOT-FRAME-ERROR if a frame from the current one to the given one is a call without a frame of its own
 /** A fast path can make a call of user code without a frame on the stack of local variables, as the callee keeps its
     local variables in its own storage: a direct call of native code (JIT or AOT-compiled; issue #5890), a fast call of
@@ -14105,12 +14124,21 @@ bool ProgramThreadCountContextHelper::isFirstThreadLocalProgramData(const Thread
     from that of the caller of get_local_vars() or set_local_var_value().
 
     The entries of calls of builtin functions and of calls of code of other languages have no frame and are skipped.
-    Frames without an entry are those of top-level code, of Program::evalExpression(), and of a default value of a
-    closure's parameter.  They are counted with the contexts of the thread: an entry gives the Program of the caller
-    (getProgram()), so where it changes, the match continues with the context that the thread was in then, whose first
-    frame has a known number.  In between, a frame without an entry makes the match look at entries of calls past the
-    requested frame, which can only raise the exception for a frame that could be found, and never miss a call without
-    a frame.
+    A frame of default values of a closure's parameters has no entry, as the closure is called after they are evaluated;
+    it has a mark (ClosureDefaultFrameMark), and is counted with it when the entries of the calls that the default
+    values make were looked at.  The code that calls the closure is the next frame.
+
+    The other frames without an entry are those of top-level code and of Program::evalExpression().  They are counted
+    with the contexts of the thread: where all frames of a context are counted, or an entry gives another Program of
+    the caller (getProgram()), the match continues with the context that the thread was in then, whose first frame has
+    a known number.  In between, a frame without an entry makes the match look at entries of calls past the requested
+    frame, which can only raise the exception for a frame that could be found, and never miss a call without a frame.
+
+    Leaving a context by the number of its frames misses none either: a frame is counted only with the entry of its call
+    (or with its mark), so each call from the current one to the last frame of the context was looked at.  An entry that
+    follows and still belongs to the context is that of a builtin function, which is skipped, or of a call without a
+    frame, which raises the exception: the number that it is looked at with is that of the next frame, in this context
+    or in the one before.
 
     The match ends at the start of the thread.  The check is made here only, so that calls cost nothing for it.
 
@@ -14145,14 +14173,95 @@ int ProgramThreadCountContextHelper::checkFramelessCalls(ThreadData* td, int fra
     // the context that the entries belong to, its Program, and the frames in it up to the one that it left
     const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx;
     const QoreProgram* pgm = td->current_pgm;
-    int frame_count = td->tlpd->lvstack.getFrameCount();
+    const ThreadLocalProgramData* tlpd = td->tlpd;
+    int frame_count = tlpd->lvstack.getFrameCount();
     // the number of the context's first frame, and of the frame of the next entry of a call of user code
     int ctx_frame = 0;
     int i = 0;
+    // leaves the newest context, for the one that the thread was in before
+    auto leave_context = [&]() {
+        ctx_frame += frame_count - ch->save_frameCount + (ch->init_tlpd ? 1 : 0);
+        frame_count = ch->old_frameCount;
+        tlpd = ch->old_tlpd;
+        pgm = ch->old_pgm;
+        ch = ch->old_ctx;
+    };
+    // returns true if the next frame is not one of the newest context, which has no more frames then, or never had one
+    auto context_counted = [&]() -> bool {
+        return ch && i >= ctx_frame + frame_count - ch->save_frameCount + (ch->init_tlpd ? 1 : 0);
+    };
+    // the newest context left by the number of frames since the last entry of a call of user code, if any, and its
+    // Program
+    const ProgramThreadCountContextHelper* counted_ctx = nullptr;
+    const QoreProgram* counted_pgm = nullptr;
+    // leaves each context whose frames are all counted; returns true if there was one
+    auto leave_counted_contexts = [&]() -> bool {
+        if (!context_counted()) {
+            return false;
+        }
+        if (!counted_ctx) {
+            counted_ctx = ch;
+            counted_pgm = pgm;
+        }
+        do {
+            if (ch->old_pgm != pgm) {
+                loc_known = false;
+            }
+            leave_context();
+        } while (context_counted());
+        return true;
+    };
+    // returns true if one of the contexts left by the number of frames is of the given Program
+    auto is_counted_program = [&](const QoreProgram* p) -> bool {
+        if (!counted_ctx) {
+            return false;
+        }
+        if (p == counted_pgm) {
+            return true;
+        }
+        for (const ProgramThreadCountContextHelper* c = counted_ctx; c != ch; c = c->old_ctx) {
+            if (c->old_pgm == p) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // counts the frames of default values of a closure's parameters from the current one; next is the entry to match
+    // next; returns true if the requested frame is one of them
+    auto count_default_frames = [&](const QoreStackLocation* next) -> bool {
+        // a context without a frame of its own shows a frame of an older context as its current one
+        while (i <= frame && !context_counted()) {
+            const ClosureDefaultFrameMark* mark = ClosureDefaultFrameMark::find(td->closure_default_frame, tlpd,
+                frame_count - (i - ctx_frame));
+            // the entries of the calls that the default values make come first: one can be a call without a frame
+            if (!mark || mark->getCallerEntry() != next) {
+                return false;
+            }
+            if (i == frame) {
+                return true;
+            }
+            ++i;
+            // the closure can belong to another Program than the code that calls it
+            leave_counted_contexts();
+            run_loc = mark->getCallerLocation();
+            for (const QoreStackLocation* bloc = next; bloc && bloc->getCallType() == CT_BUILTIN;
+                    bloc = bloc->getNext()) {
+                run_loc = &bloc->getLocation();
+            }
+            if (loc_known && i == frame) {
+                frame_loc = run_loc;
+            }
+        }
+        return false;
+    };
+    if (count_default_frames(loc)) {
+        return 0;
+    }
     for (; loc && i <= frame && loc->getCallType() != CT_NEWTHREAD; loc = loc->getNext()) {
         const QoreInternalStackLocation* entry = loc->getCallType() == CT_USER
             ? dynamic_cast<const QoreInternalStackLocation*>(loc) : nullptr;
         if (entry) {
+            counted_ctx = nullptr;
             if (!entry->hasLocalVarFrame()) {
                 if (i == frame) {
                     xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that was made without a "
@@ -14178,9 +14287,13 @@ int ProgramThreadCountContextHelper::checkFramelessCalls(ThreadData* td, int fra
         } else {
             loc_known = false;
         }
-        // the code that made the call runs in another Program: go to the context where the thread was in it
+        // the code that made the call runs in another Program: go to the context where the thread was in it; the
+        // number of frames tells it also for a call through a reference to a function, whose entry gives the Program
+        // that created the reference.  The entry of a builtin function that runs in a context left so gives the
+        // Program of that context, and says nothing about an older context of the same Program
         const QoreProgram* caller_pgm = loc->getProgram();
-        if (caller_pgm && caller_pgm != pgm) {
+        if (!(entry && leave_counted_contexts()) && caller_pgm && caller_pgm != pgm
+                && (entry || !is_counted_program(caller_pgm))) {
             loc_known = false;
             const ProgramThreadCountContextHelper* wch = ch;
             while (wch && wch->old_pgm != caller_pgm) {
@@ -14189,20 +14302,21 @@ int ProgramThreadCountContextHelper::checkFramelessCalls(ThreadData* td, int fra
             // an entry of a Program that the thread is in no context of says nothing about the contexts
             if (wch) {
                 while (true) {
-                    ctx_frame += frame_count - ch->save_frameCount + (ch->init_tlpd ? 1 : 0);
-                    frame_count = ch->old_frameCount;
                     const bool found = ch == wch;
-                    ch = ch->old_ctx;
+                    leave_context();
                     if (found) {
                         break;
                     }
                 }
-                pgm = caller_pgm;
+                assert(pgm == caller_pgm);
                 i = ctx_frame;
             }
         }
         if (loc_known && i == frame) {
             frame_loc = run_loc;
+        }
+        if (count_default_frames(loc->getNext())) {
+            return 0;
         }
     }
     return 0;
@@ -28428,8 +28542,8 @@ void qore_set_process_end_foreign_wait_ms(int64 ms) {
 
 namespace {
 //! The process-end callbacks (qore_register_process_end_callback(), qore#7191)
-/** The process has one (qore_process_end_callbacks()); the unit tests make their own, with their own process ID and
-    wait bound (qore_dbg_process_end_cbs_new())
+/** The process has one (qore_process_end_callbacks()); the unit tests make their own, with their own process
+    identity and wait bound (qore_dbg_process_end_cbs_new())
 */
 class QoreProcessEndCallbacks {
 public:
@@ -28437,13 +28551,13 @@ public:
     explicit QoreProcessEndCallbacks(int64 wait_ms) : wait_ms(wait_ms) {
     }
 
-    //! Registers a callback of the process \a pid; returns its ID, or -1 if the process has started to end
-    int64 add(qore_process_end_callback_t cb, void* arg, pid_t pid) {
+    //! Registers a callback of the process \a process; returns its ID, or -1 if the process has started to end
+    int64 add(qore_process_end_callback_t cb, void* arg, const QoreProcessIdentity& process) {
         std::lock_guard<std::mutex> l(m);
-        if (!isIdleLocked(pid)) {
+        if (!isIdleLocked(process)) {
             return -1;
         }
-        entries.push_back({++next_id, cb, arg, pid, false});
+        entries.push_back({++next_id, cb, arg, process, false});
         return next_id;
     }
 
@@ -28460,17 +28574,17 @@ public:
         return -1;
     }
 
-    //! Runs the callbacks of the process \a pid once, in the reverse order of their registration
+    //! Runs the callbacks of the process \a process once, in the reverse order of their registration
     /** A thread that calls it while another runs the callbacks waits for them at most the wait bound; the thread that
         runs them (a callback that calls exit()) does not wait.
 
         @return true if this call ran the callbacks
     */
-    bool run(qore_process_end_e reason, pid_t pid) {
+    bool run(qore_process_end_e reason, const QoreProcessIdentity& process) {
         std::vector<Entry> snapshot;
         {
             std::unique_lock<std::mutex> l(m);
-            if (!isIdleLocked(pid)) {
+            if (!isIdleLocked(process)) {
                 if (state == Running && !pthread_equal(runner, pthread_self())) {
 #ifdef DEBUG
                     ++waiters;
@@ -28481,10 +28595,10 @@ public:
                 return false;
             }
             state = Running;
-            state_pid = pid;
+            state_process = process;
             runner = pthread_self();
             for (const Entry& e : entries) {
-                if (e.pid == pid) {
+                if (e.process == process) {
                     snapshot.push_back(e);
                 }
             }
@@ -28548,7 +28662,7 @@ private:
         qore_process_end_callback_t cb;
         void* arg;
         //! the process that registered it: a child created with fork() does not run its parent's callbacks
-        pid_t pid;
+        QoreProcessIdentity process;
         //! true once it has run
         bool ran;
     };
@@ -28574,7 +28688,7 @@ private:
     int64 next_id = 0;
     State state = Idle;
     //! the process in which the state was set; a child created with fork() has an idle state of its own
-    pid_t state_pid = 0;
+    QoreProcessIdentity state_process;
     //! the thread that runs the callbacks
     pthread_t runner;
     //! the ID of the callback that runs, if any
@@ -28584,8 +28698,8 @@ private:
     int waiters = 0;
 #endif
 
-    bool isIdleLocked(pid_t pid) const {
-        return state == Idle || state_pid != pid;
+    bool isIdleLocked(const QoreProcessIdentity& process) const {
+        return state == Idle || state_process != process;
     }
 
     Entry* findLocked(int64 id) {
@@ -28625,7 +28739,7 @@ int64_t qore_register_process_end_callback(qore_process_end_callback_t callback,
     if (!callback) {
         return -1;
     }
-    return qore_process_end_callbacks()->add(callback, arg, getpid());
+    return qore_process_end_callbacks()->add(callback, arg, QoreProcessIdentity::current());
 }
 
 int qore_deregister_process_end_callback(int64_t id) {
@@ -28633,7 +28747,7 @@ int qore_deregister_process_end_callback(int64_t id) {
 }
 
 void qore_run_process_end_callbacks(qore_process_end_e reason) {
-    qore_process_end_callbacks()->run(reason, getpid());
+    qore_process_end_callbacks()->run(reason, QoreProcessIdentity::current());
 }
 
 #ifdef DEBUG
@@ -28657,16 +28771,17 @@ void qore_dbg_process_end_cbs_delete(void* cbs) {
     delete static_cast<QoreProcessEndCallbacks*>(cbs);
 }
 
-int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid) {
-    return static_cast<QoreProcessEndCallbacks*>(cbs)->add(cb, arg, pid);
+int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid,
+        unsigned generation) {
+    return static_cast<QoreProcessEndCallbacks*>(cbs)->add(cb, arg, {pid, generation});
 }
 
 int qore_dbg_process_end_cbs_remove(void* cbs, int64 id) {
     return static_cast<QoreProcessEndCallbacks*>(cbs)->remove(id);
 }
 
-bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid) {
-    return static_cast<QoreProcessEndCallbacks*>(cbs)->run(reason, pid);
+bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid, unsigned generation) {
+    return static_cast<QoreProcessEndCallbacks*>(cbs)->run(reason, {pid, generation});
 }
 
 bool qore_dbg_process_end_cbs_wait_started(void* cbs, int64 timeout_ms) {

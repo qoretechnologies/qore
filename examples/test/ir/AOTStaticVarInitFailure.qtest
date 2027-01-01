@@ -1,0 +1,302 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc code generation and the initialization of the static variables of compiled modules
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTStaticVarInitFailureTest
+
+#! Tests compiled static variables whose initializer fails, or gives a value that their type refuses
+/** The interpreter fails the load of the module or the script with the error.  A compiled module does the same, does
+    not run its init closure, and can be loaded again; a compiled script ends before its first statement.
+*/
+class AOTStaticVarInitFailureTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+
+        #! for each case the error of the initialization
+        const Failures = {
+            "string": "RUNTIME-TYPE-ERROR",
+            "nothing": "RUNTIME-TYPE-ERROR",
+            "throw": "SV-THROWN",
+        };
+
+        #! decides what the initializers give, and counts the runs of the init closure
+        const RegSource = "module SvReg {
+    version = \"1.0\";
+    desc = \"registry of the test\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace SvReg {
+    public class Reg {
+        public {
+            static string what = ENV.SV_CASE ?? \"good\";
+            static int init_runs = 0;
+        }
+
+        static auto get() {
+            switch (what) {
+                case \"string\": return \"text\";
+                case \"nothing\": return NOTHING;
+                case \"throw\": throw \"SV-THROWN\", \"thrown by the initializer\";
+            }
+            return 5;
+        }
+    }
+}
+";
+
+        const PublicSource = "%requires SvReg
+module SvPublic {
+    version = \"1.0\";
+    desc = \"static variable of a public class\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { ++Reg::init_runs; };
+}
+public namespace SvPublic {
+    public class Holder {
+        public {
+            static int value = Reg::get();
+        }
+    }
+    public int sub sv_value() {
+        return Holder::value;
+    }
+}
+";
+
+        #! the class is not public, so the variable only exists in the module's own Program
+        const PrivateSource = "%requires SvReg
+module SvPrivate {
+    version = \"1.0\";
+    desc = \"static variable of a class that is not public\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { ++Reg::init_runs; };
+}
+public namespace SvPrivate {
+    class Hidden {
+        public {
+            static int value = Reg::get();
+        }
+    }
+    public int sub sv_value() {
+        return Hidden::value;
+    }
+}
+";
+
+        const OtherSource = "module SvOther {
+    version = \"1.0\";
+    desc = \"module without a failure\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace SvOther {
+    public class Other {
+        public {
+            static int value = 7;
+            static *string unset;
+        }
+    }
+}
+";
+
+        #! loads the module named in the first argument
+        const LoadSource = "%requires SvReg
+sub step(string what, code c) {
+    try {
+        printf(\"%s: %y\\n\", what, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", what, ex.err);
+    }
+}
+string mod = ARGV[0];
+Program p(PO_NEW_STYLE);
+p.parse(\"sub load(string m) { load_module(m); }\", \"first\");
+auto sub load(string m) { p.callFunction(\"load\", m); return \"loaded\"; }
+auto sub value() {
+    Program r(PO_NEW_STYLE);
+    r.parse(sprintf(\"%%requires %s\\nauto sub get() { return sv_value(); }\", mod), \"reader\");
+    return r.callFunction(\"get\");
+}
+step(\"load\", auto sub () { return load(mod); });
+step(\"again\", auto sub () { return load(mod); });
+# this load sets up the variables that have no initializer
+step(\"new Program\", auto sub () { load_module(\"SvOther\"); return \"loaded\"; });
+step(\"after other\", auto sub () { return load(mod); });
+step(\"value\", \\value());
+step(\"init\", int sub () { return Reg::init_runs; });
+Reg::what = \"good\";
+step(\"repaired\", auto sub () { return load(mod); });
+step(\"repaired value\", \\value());
+step(\"repaired init\", int sub () { return Reg::init_runs; });
+";
+
+        const ScriptSource = "%new-style
+auto sub get() {
+    switch (ENV.SV_CASE ?? \"good\") {
+        case \"string\": return \"text\";
+        case \"nothing\": return NOTHING;
+        case \"throw\": throw \"SV-THROWN\", \"thrown by the initializer\";
+    }
+    return 5;
+}
+class Holder {
+    public {
+        static int value = get();
+        static *int unset;
+    }
+}
+printf(\"%y %y\\n\", Holder::value, Holder::unset);
+";
+    }
+
+    constructor() : QUnit::Test("AOTStaticVarInitFailureTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        if (libqore_dir !~ /^\//) {
+            libqore_dir = getcwd() + "/" + libqore_dir;
+        }
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        addTestCase("source module", \sourceModuleTest());
+        addTestCase("compiled module", \compiledModuleTest());
+        addTestCase("script", \scriptTest());
+        set_return_value(main());
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    private string baseEnv(string mod_dir, string sv_case) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s SV_CASE=%s",
+            libqore_dir, libqore_dir, libqore_dir, mod_dir, sv_case);
+    }
+
+    private static writeModules(string dir) {
+        write(dir + "/SvReg.qm", RegSource);
+        write(dir + "/SvPublic.qm", PublicSource);
+        write(dir + "/SvPrivate.qm", PrivateSource);
+        write(dir + "/SvOther.qm", OtherSource);
+        write(dir + "/load.qr", LoadSource);
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> load(string script, string mod_dir, string mod, string sv_case,
+            string mode) {
+        return ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
+            baseEnv(mod_dir, sv_case), qore_bin, mode, script, mod));
+    }
+
+    #! the output of load.qr
+    private static string expected(*string err) {
+        string first = err ?? "\"loaded\"";
+        return sprintf("load: %s\nagain: %s\nnew Program: \"loaded\"\nafter other: %s\nvalue: %s\ninit: %d\n"
+            "repaired: \"loaded\"\nrepaired value: 5\nrepaired init: 1\n", first, first, first, err ?? "5",
+            err ? 0 : 1);
+    }
+
+    #! the first error is the same with a source module, whose class is not registered when its load fails
+    private sourceModuleTest() {
+        TmpDir tmp("qore-sv-source-");
+        writeModules(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string mod in ("SvPublic", "SvPrivate") {
+                hash<ExecModeHarness::ModeRunResult> r = load(tmp.path + "/load.qr", tmp.path, mod, "good", mode);
+                assertEq(expected(), r.stdout, sprintf("%s %s: %s", mod, mode, r.stderr));
+                foreach hash<auto> i in (Failures.pairIterator()) {
+                    r = load(tmp.path + "/load.qr", tmp.path, mod, i.key, mode);
+                    assertRegex("^load: " + i.value + "\n", r.stdout, sprintf("%s %s %s: %s", mod, i.key, mode,
+                        r.stderr));
+                }
+            }
+        }
+    }
+
+    private compiledModuleTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-sv-compiled-");
+        string src_dir = tmp.path + "/src";
+        string aot_dir = tmp.path + "/aot";
+        mkdir(src_dir);
+        mkdir(aot_dir);
+        writeModules(src_dir);
+        foreach string mod in ("SvReg", "SvPublic", "SvPrivate", "SvOther") {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s %s --module -o %s/%s.qmod %s/%s.qm", baseEnv(aot_dir + ":" + src_dir, "good"), qcc_bin, aot_dir,
+                mod, src_dir, mod));
+            assertEq(0, r.rc, mod + " is compiled: " + r.out);
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string mod in ("SvPublic", "SvPrivate") {
+                hash<ExecModeHarness::ModeRunResult> r = load(src_dir + "/load.qr", aot_dir, mod, "good", mode);
+                assertEq(0, r.rc, sprintf("%s %s: %s", mod, mode, r.stderr));
+                assertEq(expected(), r.stdout, sprintf("%s %s", mod, mode));
+                foreach hash<auto> i in (Failures.pairIterator()) {
+                    r = load(src_dir + "/load.qr", aot_dir, mod, i.key, mode);
+                    assertEq(0, r.rc, sprintf("%s %s %s: %s", mod, i.key, mode, r.stderr));
+                    assertEq(expected(i.value), r.stdout, sprintf("%s %s %s", mod, i.key, mode));
+                }
+            }
+        }
+    }
+
+    private scriptTest() {
+        TmpDir tmp("qore-sv-script-");
+        string script = tmp.path + "/script.qr";
+        write(script, ScriptSource);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkScript(sprintf("%s -b --enable-debug --exec-mode=%s %s", qore_bin, mode, script), mode);
+        }
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/script";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s",
+            baseEnv(tmp.path, "good"), qcc_bin, bin, script));
+        assertEq(0, r.rc, "the script is compiled: " + r.out);
+        checkScript(bin + " -b", "compiled");
+
+        # linked from an object file, whose initializers run with those of the other objects; such a program needs a
+        # main() function
+        string qo_dir = tmp.path + "/qo";
+        mkdir(qo_dir);
+        string main_script = tmp.path + "/linked.qr";
+        write(main_script, replace(ScriptSource, "printf(", "sub main() {\n    printf(") + "}\n");
+        r = ExecModeHarness::run_command(sprintf("%s %s -c --output-dir=%s %s", baseEnv(tmp.path, "good"), qcc_bin,
+            qo_dir, main_script));
+        assertEq(0, r.rc, "the object file is compiled: " + r.out);
+        r = ExecModeHarness::run_command(sprintf("%s %s -o %s-linked %s/*.qo", baseEnv(tmp.path, "good"), qcc_bin,
+            bin, qo_dir));
+        assertEq(0, r.rc, "the object file is linked: " + r.out);
+        checkScript(bin + "-linked", "linked");
+    }
+
+    private checkScript(string command, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(baseEnv("", "good") + " " + command);
+        assertEq(0, r.rc, label + ": " + r.stderr);
+        assertEq("5 null\n", r.stdout, label);
+        foreach hash<auto> i in (Failures.pairIterator()) {
+            r = ExecModeHarness::run_command(baseEnv("", i.key) + " " + command);
+            assertNeq(0, r.rc, sprintf("%s %s: the program fails", label, i.key));
+            assertEq("", r.stdout, sprintf("%s %s: no statement runs", label, i.key));
+            assertRegex(i.value, r.stderr, sprintf("%s %s: the error is reported", label, i.key));
+        }
+    }
+}

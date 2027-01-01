@@ -60,7 +60,7 @@ public namespace QoreRagUtils {
 
     @par Example:
     @code{.py}
-%requires Pgsql
+%requires pgsql
 %requires QoreRagUtils
 
 Datasource ds("pgsql:user/pass@dbname%localhost");

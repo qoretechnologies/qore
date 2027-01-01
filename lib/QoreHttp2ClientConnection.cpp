@@ -957,6 +957,16 @@ void Http2ClientConnection::setAssumedEncodingHook(const QoreEncoding* enc) {
     poll_op_priv->setAssumedEncoding(enc);
 }
 
+bool Http2ClientConnection::requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+    MethodGuard g(this);
+    if (!g.acquired() || !poll_op_priv) {
+        return false;
+    }
+    poll_op_priv->requestReadPass(waiter);
+    wakeController();
+    return true;
+}
+
 void Http2ClientConnection::setIdleTimeoutHook(int64_t timeout_us) {
     MethodGuard g(this);
     if (!g.acquired() || !poll_op_priv) {

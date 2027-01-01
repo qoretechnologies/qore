@@ -70,8 +70,6 @@ module AftershipRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires AftershipRestClient
 %requires ConnectionProvider
 

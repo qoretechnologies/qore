@@ -34,14 +34,14 @@
 
 %allow-weak-references
 
-%requires Util >= 3.15
+%requires Util >= 3.19
 %requires Mime >= 1.7
 %requires DataProvider >= 3.67
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.7
 %requires(reexport) ConnectionProvider >= 3.41
-%requires HttpClientIo >= 1.52
+%requires HttpClientIo >= 1.57
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.60";
+    version = "2.61";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,19 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_61 RestClient v2.61
+    - @ref RestClient::SealedOAuth2Credentials::requestToken() "SealedOAuth2Credentials::requestToken()" accepts a
+      limit for the whole request
+    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
+      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
+      "the rules"), except in a connection for which the host permitted it
+      (see @ref util_env_subst_grants "the permission")
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission"); clients of a connection share
+      its login also if some of them get the CA certificates of such a location as a trust store
+    - @ref RestClient::RestClient::setSslVerifyMode() "RestClient::setSslVerifyMode()" also refuses an unknown mode at
+      once while the client is on an origin that a server gave it
 
     @section restclientv2_60 RestClient v2.60
     - a request refused with an authorization error within
@@ -1645,6 +1658,22 @@ thread_local *hash<auto> rest_setup_copy;
 # The digests of the arguments of the last errors that applications returned to the thread in response bodies, the newest
 # last (see RestDiagnostics::noteRemoteError()); no data of the errors is kept (qore#10146)
 thread_local *list<string> rest_remote_errors;
+
+#! The loaded schema that the constructor of a copy takes instead of reading its location again
+/** For a location with a reference to an environment variable, which the code that makes the copy may not be able to
+    read: \c option and \c location: the option and its text; \c validator: the schema of the original
+*/
+thread_local *hash<auto> rest_copy_schema;
+
+#! Returns the schema of the original to the constructor of a copy with the same schema location
+/** Code that may read environment variables gets nothing: its copy reads the location again and has a schema of its own
+*/
+*RestSchemaValidator::AbstractRestSchemaValidator sub take_rest_copy_schema(string option, string location) {
+    if (rest_copy_schema && rest_copy_schema.option == option && rest_copy_schema.location == location
+        && !env_vars_allowed()) {
+        return rest_copy_schema.validator;
+    }
+}
 
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
@@ -6092,6 +6121,59 @@ class SharedRenewalRequest {
     }
 }
 
+#! The identities of the CA certificates that a connection gave its clients for paths with references
+/** A connection keeps references to environment variables in the paths of its CA certificates.  A client for code that
+    gets the values has the paths with the values, and one for other code has a trust store that was made from them: for
+    both, this is the setting of the connection, which is compared by its text.  The pair is noted where the options of
+    a client are made from the text, so that no other certificates are taken for those of the connection.  Clients made
+    before and after a change of a variable have the same setting, as with a path without a reference whose file is
+    replaced.
+
+    A private copy that a connection makes of itself has the same object
+*/
+final class ReferenceCaIds {
+    private:internal {
+        #! the greatest number of identities that are noted: the certificates can be replaced any number of times
+        const MaxIds = 64;
+
+        Mutex lck();
+
+        #! the identity of the certificates of a client: that of the text of the paths
+        *hash<string, string> ids;
+    }
+
+    #! Notes the certificates in the options of a client
+    /** @param source the options of the connection that the options of the client were made from
+        @param created the options of the client
+    */
+    note(hash<auto> source, hash<auto> created) {
+        if (!((source.ssl_ca_file.val() && has_env_reference(source.ssl_ca_file))
+                || (source.ssl_ca_path.val() && has_env_reference(source.ssl_ca_path)))
+            # these take precedence over the paths, or are added to them
+            || source.ssl_trust_store.val() || source.ssl_ca_cert_data.val()) {
+            return;
+        }
+        *string id;
+        if (created.ssl_trust_store instanceof SSLTrustStore) {
+            id = created.ssl_trust_store.getId();
+        } else if (created.ssl_ca_file.val() || created.ssl_ca_path.val()) {
+            id = ConnectionProvider::AbstractConnection::getCaPathsId(created.ssl_ca_file, created.ssl_ca_path);
+        }
+        if (!id) {
+            return;
+        }
+        string text_id = ConnectionProvider::AbstractConnection::getCaPathsId(source.ssl_ca_file, source.ssl_ca_path);
+        AutoLock al(lck);
+        ids = (ids.size() < MaxIds ? ids : NOTHING) + {id: text_id};
+    }
+
+    #! Returns the identities; the paths are not returned
+    *hash<string, string> get() {
+        AutoLock al(lck);
+        return ids;
+    }
+}
+
 #! The login of a connection, which the clients that the connection makes share (qore#9811)
 /** A private copy that a connection makes of itself has the same object.  The login is founded with the first client
     that is made from the stored options of the connection, and again when these options have changed
@@ -6456,7 +6538,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Returns the options of a client that are compared as they were given
     /** @param opts the options
         @param read_ca the identities of the trust stores that a connection read from paths, with those of the paths:
-        such a store is the same setting as the paths, which another client reads itself
+        such a store is the same setting as the paths, which another client reads itself; the same for paths in which
+        references to environment variables were replaced (see ReferenceCaIds)
     */
     private:internal static hash<auto> getSharedLoginOptionsOf(hash<auto> opts, *hash<string, string> read_ca) {
         hash<auto> rv = {};
@@ -6466,8 +6549,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             string id = opts.ssl_trust_store.getId();
             rv.ssl_trust_store = read_ca{id} ?? id;
         } else if (opts.ssl_ca_file.val() || opts.ssl_ca_path.val()) {
-            rv.ssl_trust_store = ConnectionProvider::AbstractConnection::getCaPathsId(opts.ssl_ca_file,
-                opts.ssl_ca_path);
+            string id = ConnectionProvider::AbstractConnection::getCaPathsId(opts.ssl_ca_file, opts.ssl_ca_path);
+            rv.ssl_trust_store = read_ca{id} ?? id;
         }
         rv += map {$1: True}, ComparedLoginFlags, exists opts{$1} && rest_bool_option($1, opts{$1});
         return rv;
@@ -8077,10 +8160,16 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             try {
                 if (opts.ssl_ca_file.val()) {
                     # a location with a scheme is read by the HttpClientIo module
-                    rv.ssl_ca_file.ssl_trust_store = HttpClientIo::http_client_ca_trust_options(opts{"ssl_ca_file",},
-                        "OAUTH2-ERROR").ssl_trust_store ?? SSLTrustStore::fromFile(opts.ssl_ca_file);
+                    rv.ssl_ca_file.ssl_trust_store = HttpClientIo::http_client_ca_trust_options(
+                        opts{"ssl_ca_file",} + {"ssl_verify_cert": True}, "OAUTH2-ERROR").ssl_trust_store
+                        ?? EnvReferenceProof::readLocation(opts.ssl_ca_file, SSLTrustStore sub (string file) {
+                            return SSLTrustStore::fromFile(file);
+                        });
                 } else {
-                    rv.ssl_ca_path.ssl_trust_store = SSLTrustStore::fromDirectory(opts.ssl_ca_path);
+                    rv.ssl_ca_path.ssl_trust_store = EnvReferenceProof::readLocation(opts.ssl_ca_path,
+                        SSLTrustStore sub (string dir) {
+                            return SSLTrustStore::fromDirectory(dir);
+                        });
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # see the description
@@ -8091,7 +8180,11 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             string content = "ssl_" + name + "_data";
             if (opts{path}.val() && !exists opts{content}) {
                 try {
-                    rv{path} = {(content): ReadOnlyFile::readTextFile(opts{path})};
+                    rv{path} = {
+                        (content): EnvReferenceProof::readLocation(opts{path}, string sub (string l) {
+                            return ReadOnlyFile::readTextFile(l);
+                        }),
+                    };
                 } catch (hash<ExceptionInfo> ex) {
                     # see the description
                 }
@@ -8853,7 +8946,8 @@ public final class SealedOAuth2Credentials {
           information (see @ref Qore::SandboxManager::callerMayReadExternalInfo()
           "SandboxManager::callerMayReadExternalInfo()"), those that TLS connections trusted by default when
           such code first created an object without them are used; only one of them can be given
-        - \c timeout: the I/O timeout of a token request (default: 30 seconds)
+        - \c timeout: the I/O timeout of a token request (default: 30 seconds): the time without data; for a token
+          request that has a limit for the whole request (see requestToken()), also the longest limit
         - \c connect_timeout: the connect timeout of a token request (default: 30 seconds)
 
         @throw OAUTH2-SEALED-ERROR an option is missing or invalid, or no CA certificates are given by code that may
@@ -8918,9 +9012,13 @@ public final class SealedOAuth2Credentials {
                     "filesystem access";
             }
             trust_store = opts.ssl_ca_file
-                ? SSLTrustStore::fromFile(opts.ssl_ca_file)
+                ? EnvReferenceProof::readLocation(opts.ssl_ca_file, SSLTrustStore sub (string l) {
+                    return SSLTrustStore::fromFile(l);
+                })
                 : (opts.ssl_ca_path
-                    ? SSLTrustStore::fromDirectory(opts.ssl_ca_path)
+                    ? EnvReferenceProof::readLocation(opts.ssl_ca_path, SSLTrustStore sub (string l) {
+                        return SSLTrustStore::fromDirectory(l);
+                    })
                     : getDefaultTrustStore());
         }
         timeout_ms = opts.timeout ?? 30s;
@@ -9001,8 +9099,13 @@ public final class SealedOAuth2Credentials {
         (\c client_id, \c client_secret, client assertions) and the arguments of an alternate token endpoint are
         replaced or removed
         @param proxy the URL of a proxy, used only as an HTTPS \c CONNECT tunnel
+        @param limit if given, the whole response must be received within this time and within the \c timeout of the
+        credentials, whichever is shorter; 0 or less: only the \c timeout of the credentials limits the whole request.
+        If not given, there is no limit for the whole request: the \c timeout of the credentials limits the time
+        without data.  With a limit, the response must be JSON or form-encoded, and the error of a redirect response
+        does not give the HTTP status (since %RestClient 2.60)
 
-        @return the deserialized response body
+        @return the token fields of the response (@ref TokenResponseFields)
 
         @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
         the HTTP status (also as the \c status_code key of its argument, if the token endpoint answered) and the
@@ -9010,7 +9113,10 @@ public final class SealedOAuth2Credentials {
         password and the values of its sensitive query parameters masked (see
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
-    hash<auto> requestToken(hash<auto> form, *string proxy) {
+    hash<auto> requestToken(hash<auto> form, *string proxy, *timeout limit) {
+        if (exists limit) {
+            return requestTokenWithin(form, proxy, limit);
+        }
         hash<auto> info;
         hash<auto> hdr;
         RestClient rc = getClient(\form, \hdr, proxy);
@@ -9025,9 +9131,62 @@ public final class SealedOAuth2Credentials {
             if (ex.err == "OAUTH2-SEALED-ERROR") {
                 rethrow;
             }
-            throw "OAUTH2-SEALED-ERROR", errorText(info, ex),
+            throw "OAUTH2-SEALED-ERROR", errorText(info, ex.err),
                 info."response-code" ? {"status_code": info."response-code"} : NOTHING;
         }
+    }
+
+    #! Makes a token request that ends within the given limit and the timeout of the credentials; see requestToken()
+    /** The request runs on the asynchronous I/O controller, which has a deadline for the whole operation.  The
+        controller gets the operation of the client itself, whose steps need no callback worker of the controller: this
+        method can run in callbacks that use all of them
+    */
+    private:internal hash<auto> requestTokenWithin(hash<auto> form, *string proxy, int limit) {
+        int limit_ms = limit > 0 && timeout_ms > 0 ? min(limit, timeout_ms) : max(limit, timeout_ms);
+        # with no limit at all, there is no deadline
+        *int deadline = limit_ms > 0 ? clock_get_monotonic_us() + limit_ms * 1000 : NOTHING;
+        *hash<auto> resp;
+        try {
+            hash<auto> hdr;
+            RestClient rc = getClient(\form, \hdr, proxy);
+            AbstractPollOperation op = startPollIntern(rc, form, hdr);
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": info.socket,
+                    "spop": op,
+                    # rounded up, so that the request does not end before the deadline; a negative value means none
+                    "to": exists deadline
+                        ? milliseconds(max(deadline - clock_get_monotonic_us() + 999, 0) / 1000)
+                        : -1,
+                    "owner": "restclient-sealed-token:" + get_object_unique_hash(self),
+                });
+                if (result.ex) {
+                    throw result.ex.err == "SOCKET-TIMEOUT" ? "HTTPCLIENT-TIMEOUT" : result.ex.err, result.ex.desc;
+                }
+                if (result.canceled) {
+                    throw "HTTPCLIENT-CANCELLED", "the token request was canceled";
+                }
+            }
+            resp = (new SealedOAuth2PollOperation(rc, op, client_secret)).getOutput();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OAUTH2-SEALED-ERROR") {
+                rethrow;
+            }
+            throw "OAUTH2-SEALED-ERROR", errorText(NOTHING, ex.err);
+        }
+        # the output has only the token fields of the response, or only its error code
+        if (resp."code" / 100 != 2) {
+            throw "OAUTH2-SEALED-ERROR", errorText({
+                "response-code": resp."code",
+                "response-body": resp."response-body",
+            }, "REST-RESPONSE-ERROR"), {"status_code": resp."code"};
+        }
+        hash<auto> body = parse_json(resp."response-body");
+        if (!RestDiagnostics::isToken(body.access_token)) {
+            throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
+                getDiagnosticTokenUrl()), {"status_code": resp."code"};
+        }
+        return body;
     }
 
     #! Returns the token fields of a token response (@ref TokenResponseFields)
@@ -9049,9 +9208,17 @@ public final class SealedOAuth2Credentials {
     AbstractPollOperation startPollRequestToken(hash<auto> form, *string proxy) {
         hash<auto> hdr;
         RestClient rc = getClient(\form, \hdr, proxy);
-        hdr."Content-Type" = MimeTypeFormUrlEncoded;
-        return new SealedOAuth2PollOperation(rc, rc.startPollSendRecv("POST", "", mime_get_form_urlencoded_string(form),
-            hdr), client_secret);
+        return new SealedOAuth2PollOperation(rc, startPollIntern(rc, form, hdr), client_secret);
+    }
+
+    #! Starts a token request; its operation gives the whole response
+    /** @param rc the client that makes the request; see getClient()
+        @param form the form arguments of the request, as getClient() prepared them
+        @param hdr the headers of the request, as getClient() prepared them
+    */
+    private:internal static AbstractPollOperation startPollIntern(RestClient rc, hash<auto> form, hash<auto> hdr) {
+        return rc.startPollSendRecv("POST", "", mime_get_form_urlencoded_string(form),
+            hdr + {"Content-Type": MimeTypeFormUrlEncoded});
     }
 
     #! Returns a client for a token request and prepares its form arguments and headers
@@ -9095,7 +9262,10 @@ public final class SealedOAuth2Credentials {
     }
 
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
-    private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
+    /** @param info the \c "response-code" and \c "response-body" of the response, if there was one
+        @param err the error code of the request, given if the response has no OAuth2 error code
+    */
+    private:internal string errorText(*hash<auto> info, string err) {
         string rv = sprintf("the OAuth2 token request to %y failed", getDiagnosticTokenUrl());
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
@@ -9116,7 +9286,7 @@ public final class SealedOAuth2Credentials {
         if (error_code.val()) {
             rv += sprintf(" (OAuth2 error %y)", error_code);
         } else {
-            rv += sprintf(" (%s)", ex.err);
+            rv += sprintf(" (%s)", err);
         }
         return rv;
     }
@@ -9590,6 +9760,14 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             @since %RestClient 2.12
         */
         date oauth2_token_refresh_time;
+
+        #! The permission for the references to environment variables in the keytab and credential cache locations
+        transient *EnvReferenceProof negotiate_env_proof;
+
+        #! The schema loaded from a location with a reference to an environment variable, which a copy takes over
+        /** \c option, \c location, \c validator; see \c rest_copy_schema
+        */
+        transient *hash<auto> env_schema;
 
         #! TLS objects for same-origin siblings. Serializable omits transient members.
         transient *hash<RestConnectionTlsCredentials> connection_tls_credentials;
@@ -10093,7 +10271,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c swagger_base_path: in case a REST validator is used, the base path in the schema can be overridden
           with this option (applies to any REST validator; not just Swagger validators)
         - \c timeout: The timeout value in milliseconds (also can be a relative date-time value for clarity, ex:
-          \c 30s)
+          \c 30s): the longest time in which no data of a request is sent or received; see
+          @ref httpclient_timeouts "timeouts"
         - \c token: Any bearer token to use for the connection; will be passed as <tt>Authorization: Bearer ...</tt>
           in request headers unless \c headers supplies an explicit \c Authorization header; conflicts with username
           and password options or authentication credentials in the URL; if this option is set then any OAuth2 options
@@ -10126,7 +10305,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - %RestClient 1.4 the \a validator and \a swagger options were added
     */
     constructor(*hash<auto> opts, *softbool do_not_connect)
-            : HTTPClient(getRestClientHttpClientConstructorOptions(opts)
+            # HTTPClient replaces no reference to an environment variable in the names of the TLS credential files; the
+            # options that this object keeps have the references
+            : HTTPClient(getRestClientHttpClientConstructorOptions(opts.ssl_cert_path || opts.ssl_key_path
+                    ? HttpConnection::getTlsFileOptions(opts)
+                    : opts)
                 + ((opts.url || !opts.validator) ? NOTHING : {"url": opts.validator.getTargetUrl()})) {
         initRestClient(opts, do_not_connect);
     }
@@ -10279,13 +10462,21 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         } else {
             if (opts.openapi3) {
                 # this will use FileLocationHandler::getTextFileFileLocation() that reads a file if there is no scheme
-                validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING, loader_opts);
+                validator = take_rest_copy_schema("openapi3", opts.openapi3)
+                    ?? EnvReferenceProof::readGranted(opts.openapi3, auto sub (string loc) {
+                        return OpenApi3Loader::fromUrl(loc, NOTHING, loader_opts);
+                    });
+                keepEnvSchema("openapi3", opts.openapi3);
                 if (opts.swagger_base_path) {
                     validator_base_path = opts.swagger_base_path;
                 }
             } else if (opts.swagger) {
                 # this will use FileLocationHandler::getTextFileFileLocation() that reads a file if there is no scheme
-                validator = SwaggerLoader::fromUrl(opts.swagger, NOTHING, loader_opts);
+                validator = take_rest_copy_schema("swagger", opts.swagger)
+                    ?? EnvReferenceProof::readGranted(opts.swagger, auto sub (string loc) {
+                        return SwaggerLoader::fromUrl(loc, NOTHING, loader_opts);
+                    });
+                keepEnvSchema("swagger", opts.swagger);
                 if (opts.swagger_base_path) {
                     validator_base_path = opts.swagger_base_path;
                 }
@@ -12314,6 +12505,9 @@ hash<auto> ans = rest.del("/orders/1");
           @ref copyWithSettings(): with the default argument for a client that the sandbox of the calling code did not
           create, and otherwise in a way that accepts such an object, except from a class of a sandboxed %Program that
           does not return a new copy.
+        - The copy reads the location of its REST schema again.  If the location has a reference to an environment
+          variable, and the calling code may not read environment variables of the host, the copy has the same schema
+          object as this client (since %RestClient 2.59)
     */
     AbstractRestClient copyWithUrl(string new_url) {
         # the first call for copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass, makes the
@@ -12475,6 +12669,13 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Returns a new RestClient pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
     private:internal AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
+        # the copy keeps the permission for the locations of the Kerberos credentials of this client (see keepOwner())
+        *EnvReferenceGrant env_grant = negotiate_env_proof ? negotiate_env_proof.grant() : NOTHING;
+        # and takes over a schema whose location has a reference to an environment variable, if the code that makes the
+        # copy cannot read that location; the schema is not there for other code that runs during a copy of the host
+        *hash<auto> old_schema = rest_copy_schema;
+        rest_copy_schema = env_vars_allowed() ? NOTHING : env_schema;
+        on_exit rest_copy_schema = old_schema;
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
             *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -12596,6 +12797,11 @@ hash<auto> ans = rest.del("/orders/1");
             }
             rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
+            # a grant has no effect for a client that restricted code made: the copy gets the permission itself
+            if (negotiate_env_proof && !rc.negotiate_env_proof && rc.negotiate_keytab === negotiate_keytab
+                    && rc.negotiate_credential_cache === negotiate_credential_cache) {
+                rc.negotiate_env_proof = negotiate_env_proof;
+            }
             # the copy's validator is restricted as this client's is (see setValidator())
             # (the validator, its flag and its base path are read together, as setValidator() changes them together)
             RestSchemaValidator::AbstractRestSchemaValidator v;
@@ -12632,6 +12838,13 @@ hash<auto> ans = rest.del("/orders/1");
             }
         }
         return copy;
+    }
+
+    #! Keeps the schema for copies of this client if its location has a reference to an environment variable
+    private:internal nothing keepEnvSchema(string option, string location) {
+        if (has_env_reference(location)) {
+            env_schema = {"option": option, "location": location, "validator": validator};
+        }
     }
 
     #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
@@ -14860,6 +15073,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (opts.negotiate_credential_cache) {
             negotiate_credential_cache = opts.negotiate_credential_cache;
         }
+        negotiate_env_proof = EnvReferenceProof::takeForHolder((negotiate_keytab, negotiate_credential_cache));
         if (opts.negotiate_preemptive) {
             negotiate_preemptive = True;
         }
@@ -14937,9 +15151,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         load_module("Krb5Util");
         hash<auto> target = getNegotiateTargetInfo();
         try {
-            return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
-                (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
-                    negotiate_keytab, target.opts, log_masker ?? logger));
+            # the values of references to environment variables are used only for the call
+            return EnvReferenceProof::useWith(negotiate_env_proof, (negotiate_credential_cache, negotiate_keytab),
+                hash<auto> sub (list<auto> l) {
+                    return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
+                        (target.service, www_authenticate_header, gss_context, l[0].val() ? l[0] : NOTHING,
+                            l[1].val() ? l[1] : NOTHING, target.opts,
+                            log_masker ?? logger));
+                });
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -16959,8 +17178,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             origin_tls_lock.unlock();
         }
         if (exists configured_origin_tls) {
-            # the check of Socket::setSslVerifyMode()
-            if (mode < 0) {
+            # the check of Socket::setSslVerifyMode(), which is called only when the client returns to its origin; 8 is
+            # the post-handshake authentication
+            if (mode & ~(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT | SSL_VERIFY_CLIENT_ONCE | 8)) {
                 throw "SOCKET-SSL-ERROR", sprintf("%s::setSslVerifyMode(): invalid SSL verification mode %d; use "
                     "resetSslVerifyMode() to follow the process-wide TLS verification mode", self.className(), mode);
             }
@@ -18744,11 +18964,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
-    #! Starts an async REST request and returns a Future that will be resolved with the deserialized response
+    #! Starts an asynchronous REST request and returns its poll operation
     /** @par Example:
         @code{.py}
-Future f = rest.asyncGet("/api/resource");
-hash<auto> result = f.get();
+RestRequestPollOperation op = rest.startPollDoRequest("GET", "/api/resource", NOTHING);
         @endcode
 
         @param m the HTTP method to use
@@ -19031,6 +19250,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         #! the login that the clients of the connection share (qore#9811)
         transient ConnectionSharedLogin shared_login();
+
+        #! the CA certificates that clients got for paths with references to environment variables
+        transient ReferenceCaIds reference_ca_ids();
 
         #! the names of the values that only a token response gives; see @ref getOAuth2RedirectNames()
         const TokenResponseNames = (
@@ -19955,6 +20177,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
         # options (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         RestClient client;
         try {
             client = cast<RestClient>(cast<AbstractRestConnection>(getLentSyncTargetSource(new_opts))
@@ -20173,6 +20396,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # issue #7236: as for a synchronous ping, a connection whose configuration cannot work fails the ping with the
         # configuration's error (a monitor handles it as a ping that could not be started, which marks it down)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         checkConfiguration(getConnectionOptions());
 
         # issue #7236: the same decision as the synchronous ping (pingImpl()): without ping_method, or without a ping
@@ -20216,7 +20440,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         # the options of the ping's client: for restricted code that was lent the connection, its creator's file and
         # location options (qore#7327)
-        hash<auto> ping_opts = cast<AbstractRestConnection>(getLentTargetSource()).real_opts + {
+        hash<auto> ping_opts = bindEnvReferences(cast<AbstractRestConnection>(getLentTargetSource()).real_opts) + {
             "ping_path": ping_path,
             "ping_body": ping_body,
         };
@@ -20537,6 +20761,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger; the clients
         that the connection creates get both in any case (see getClientCreationOptions())
 
+        If the calling code gets no environment variables, CA certificates that are given with a reference to one are
+        read here. If they cannot be read and the URL has no TLS, the clients get a trust store without certificates,
+        with which they refuse each server with TLS, for example after a redirect; see
+        @ref HttpClientIo::http_client_ca_trust_options() "http_client_ca_trust_options()".
+
         @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
         @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
@@ -20545,7 +20774,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (userinfo_error) {
             throw userinfo_error.err, userinfo_error.desc;
         }
-        hash<auto> rv = real_opts;
+        checkEnvReferences();
+        # the certificates of the client are noted for the texts that they are made from
+        hash<auto> source_opts = real_opts;
+        hash<auto> rv = bindEnvReferences(source_opts);
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }
@@ -20560,7 +20792,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             rv.redacted_value_headers = cred_hdrs;
         }
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
-        rv = getCaTrustClientOptions(rv);
+        rv = getCaTrustClientOptions(rv, True);
+        reference_ca_ids.note(source_opts, rv);
         rv += {
             "update_options": update_options,
         };
@@ -20656,7 +20889,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /** @param rtopts the options given for one client
     */
     private:internal hash<auto> getTokenSignerOptions(*hash<auto> rtopts) {
-        hash<auto> all = {} + real_opts + rtopts;
+        hash<auto> all = {} + bindEnvReferences(real_opts) + rtopts;
         return (map {$1: all{$1}}, TokenSignerTransportOptions, exists all{$1}) ?? {};
     }
 
@@ -20666,7 +20899,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             "origin": alt_token_signer_origin,
             "url": alt_token_signer_url,
             # with the CA certificates in the form in which the clients get them
-            "opts": getCaTrustClientOptions(alt_token_signer_opts ?? {}),
+            "opts": getCaTrustClientOptions(alt_token_signer_opts ?? {}, True),
         };
     }
 
@@ -20810,7 +21043,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private:internal captureTlsEndpointOrigins() {
         # Snapshot the effective endpoints once, after validated options and real_opts are available
         # to service-specific accessors. Later option or environment changes cannot add an origin.
-        if (cert_reader || key_reader) {
+        # also for a location with a reference to an environment variable, which is read for each client
+        if (cert_reader || key_reader || (opts.ssl_cert_path.val() && has_env_reference(opts.ssl_cert_path))
+            || (opts.ssl_key_path.val() && has_env_reference(opts.ssl_key_path))) {
             *string token_url = opts{getOAuth2OptionName("oauth2_token_url")};
             *string alt_url = opts{getOAuth2OptionName("oauth2_alt_token_url")};
             foreach *string endpoint in (token_url, alt_url, token_url || alt_url ? getTokenUrl(True) : NOTHING,
@@ -21257,6 +21492,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
     private:internal hash<RestConnectionTlsCredentials> readBoundCredentials(hash<auto> opts, *hash<auto> rtopts) {
         hash<RestConnectionTlsCredentials> credentials();
+        if (opts.ssl_cert_path || opts.ssl_key_path) {
+            readReferencedCredentials(\credentials, opts, rtopts);
+        }
         if (cert_reader && opts.ssl_cert_path.val() && !exists opts.ssl_cert_data && !exists rtopts.ssl_cert_path) {
             *data cert = cert_reader(opts.ssl_cert_path, opts.url, opts.ssl_cert_der ?? False);
             if (exists cert) {
@@ -21277,6 +21515,34 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         credentials.additional_origins = tls_endpoint_origins;
         return credentials;
+    }
+
+    #! Reads the TLS credentials whose locations have references to environment variables
+    /** The client keeps such a location as it is and gets the credential
+    */
+    private:internal readReferencedCredentials(reference<hash<RestConnectionTlsCredentials>> credentials,
+            hash<auto> opts, *hash<auto> rtopts) {
+        hash<auto> read = {};
+        foreach string name in (("cert", "key")) {
+            string path = "ssl_" + name + "_path";
+            if (opts{path}.typeCode() == NT_STRING && has_env_reference(opts{path})
+                && !exists opts{"ssl_" + name + "_data"} && !exists rtopts{path}
+                && (!SandboxManager::isLentToRestricted(DOM_FILESYSTEM)
+                    # as a file without a reference that was bound when the connection was created
+                    || (opts.url == getTlsCredentialUrl() && EnvReferenceProof::takeGranted(opts{path})))) {
+                read += opts{path, "ssl_" + name + "_der"};
+            }
+        }
+        if (!read) {
+            return;
+        }
+        read = HttpConnection::getTlsFileOptions(read, True);
+        if (exists read.ssl_cert_data) {
+            credentials.cert = new SSLCertificate(read.ssl_cert_data);
+        }
+        if (exists read.ssl_key_data) {
+            credentials.key = new SSLPrivateKey(read.ssl_key_data, opts.ssl_key_password);
+        }
     }
 
     #! returns a @ref RestClient::RestClient "RestClient" object
@@ -21456,7 +21722,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private:internal shareLoginWith(object client, *hash<auto> rtopts) {
         if (client instanceof AbstractRestClient && !SandboxManager::isFromSandboxedProgram(self)) {
             cast<AbstractRestClient>(client).shareConnectionLogin(SharedLoginAccess::get(), shared_login, real_opts,
-                rtopts, update_options, getReadCaPaths(), getCreatorProgramId());
+                rtopts, update_options, getReadCaPaths() + reference_ca_ids.get(), getCreatorProgramId());
         }
     }
 
@@ -21494,6 +21760,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
             string base_url = getPingBaseUrl();
             hash<auto> ping_opts = getPingHttpOpts();
+            *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
             HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
                 ping_opts, logger);
             return;
@@ -21525,7 +21792,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private pingImpl() {
         # issue #7236: a connection whose configuration cannot work fails the ping with the configuration's error
-        checkConfiguration(getConnectionOptions());
+        {
+            *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
+            checkConfiguration(getConnectionOptions());
+        }
 
         # issue #7236: without a ping request, the ping only connects to the server, before any client that would log
         # in is created
@@ -21703,6 +21973,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 
@@ -22664,6 +22939,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if the operation needs more I/O,
         or @ref nothing if complete
 
+        @throw INVALID-STATE the request poll operation reached an unknown state
+        @throw REST-RESPONSE-ERROR a non-2xx response reached the default error handler
         @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS the request needs a new token after a 401 response while another
         thread's token request is in progress on the client (see the class description)
     */

@@ -136,6 +136,7 @@ A::B::MyOtherConst;
 namespace MyNamespace {
     # global variable declarations in a namespace declaration cannot be initialized at the point they are declared
     our bool my_bool;
+    our int my_int;
 
     const MyConst = 1;
     class MyClass {
@@ -143,10 +144,9 @@ namespace MyNamespace {
     namespace MySubNamespace;
 }
 
-# out of line initialization for MyNamespace::my_bool
+# Initialize the globals after the namespace declaration.
 MyNamespace::my_bool = False;
-# out of line declaration and initialization for MyNamespace::my_int
-our int MyNamespace::my_int = 200;
+MyNamespace::my_int = 200;
     @endcode
 
     @note No semicolon (\c ";") should follow the closing bracket in a namespace declaration (in fact using a semicolon in this case would raise a parse exception).

@@ -195,7 +195,7 @@ qclass ProgramControl [arg=QoreProgram* p; dom=DEBUGGER,EMBEDDED_LOGIC; delete_d
 
 //! Throws an exception to prevent objects of this class being created from script
 /**
-    @throw PROGRAM-CREATE-ERROR copying ProgramControl objects is currently unsupported
+    @throw PROGRAM-COPY-ERROR creating ProgramControl objects is currently unsupported
  */
 ProgramControl::constructor() {
    xsink->raiseException("PROGRAM-COPY-ERROR", "creating ProgramControl objects is currently unsupported");
@@ -203,7 +203,7 @@ ProgramControl::constructor() {
 
 //! Throws an exception to prevent objects of this class from being copied
 /**
-    @throw PROGRAM-COPY-ERROR copying Program objects is currently unsupported
+    @throw PROGRAM-COPY-ERROR copying ProgramControl objects is currently unsupported
  */
 ProgramControl::copy() {
    xsink->raiseException("PROGRAM-COPY-ERROR", "copying ProgramControl objects is currently unsupported");
@@ -551,6 +551,7 @@ static ProgramControl ProgramControl::resolveProgramId(int program_id) [flags=NA
 
 //! Get control for instance of current program
 /**
+    @throw PROGRAM-ERROR the current program is being deleted
  */
 static ProgramControl ProgramControl::getProgram() [flags=RET_VALUE_ONLY; dom=DEBUGGER] {
    QoreObject* o = qore_program_private::getProgramControl(getProgram());
@@ -786,6 +787,8 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
 
 //! Assign @ref Breakpoint instance to @ref Qore::Program "Program". If breakpoint has been assigned to an program then is unassigned in the first step.
 /** @param breakpoint the breakpoint to assign to this program
+
+   @throw BREAKPOINT-ERROR another thread repeatedly reassigned the breakpoint before this assignment completed
    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
    sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
    %Qore 3.0)
@@ -942,6 +945,7 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
 
    @return a hash of statement info
 
+   @throw PROGRAM-STATEMENT-ERROR the statement ID cannot be resolved
    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
    sandboxed code that does not hold the \c DEBUGGER domain, also without \a list_breakpoints, as the result has the
    source label (the file) of the statement (see @ref sandbox_lent_program_information; since %Qore 3.0)
@@ -1040,6 +1044,7 @@ list<int> ProgramControl::getStatementIds() {
    @see
       @ref Qore::ProgramControl::findFunctionStatementId "ProgramControl::findFunctionStatementId()"
 
+    @throw PROGRAM-STATEMENT-ERROR the program cannot pause at any statement on the given line
     @throw PROGRAM-STATEMENT-ERROR the source label contains a NUL character (since %Qore 3.0)
 */
 int ProgramControl::findStatementId(string file, int line) [flags=NAMED_ARGS] {
@@ -1161,6 +1166,7 @@ list<hash<StepInTargetInfo>> ProgramControl::getStepInTargets(int statement_id) 
       @ref Qore::ProgramControl::findStatementId "ProgramControl::findStatementId()"
 
 
+    @throw PROGRAM-STATEMENT-ERROR the function has no statement where the program can pause
     @throw PROGRAM-STATEMENT-ERROR the function name contains a NUL character (since %Qore 3.0)
 */
 int ProgramControl::findFunctionStatementId(string function_name, *list params) [flags=NAMED_ARGS] {
@@ -1188,11 +1194,12 @@ int ProgramControl::findFunctionStatementId(string function_name, *list params) 
 //! finds all variants of a function or class method and returns a list of the results
 /** @param function_name the function or class method name; may also be namespace-justified
 
-    @return a list of hashes or nothing if the name cannot be resolved; when matched, each hash element has the following keys:
+    @return a list of hashes, one per matching variant. Each hash contains the following fields.
     - \c desc: a string description of the call which includes the name and the full text call signature
     - \c params: a list object that gives the params in a format that can be used by @ref findFunctionStatementId
 
 
+    @throw PROGRAM-ERROR no function or method has the given name
     @throw PROGRAM-ERROR the function name contains a NUL character (since %Qore 3.0)
 */
 list<hash<auto>> ProgramControl::findFunctionVariants(string function_name) [flags=NAMED_ARGS] {

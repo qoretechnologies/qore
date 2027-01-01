@@ -44,7 +44,7 @@ public hashdecl DpqlParseResult {
 /** Contains the result of parsing a DPQL query string, including the parsed @ref DataProviderQuery,
     any diagnostic messages with source positions, and the token stream for syntax highlighting.
 
-    @since %DataProvider 3.78
+    @since %DataProvider 3.80
 */
 public hashdecl DpqlQueryParseResult {
     #! The parsed query, if parsing was successful
@@ -4282,7 +4282,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         @throw DPQL-PARSE-ERROR if the query has syntax or structural errors
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     hash<DataProviderQuery> parseQuery(string text) {
         hash<DpqlQueryParseResult> result = parseQueryWithInfo(text);
@@ -4306,7 +4306,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param text the DPQL query string to parse
         @return a @ref DpqlQueryParseResult containing the query, positioned diagnostics, and tokens
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     hash<DpqlQueryParseResult> parseQueryWithInfo(string text) {
         # Reset parser state
@@ -4398,7 +4398,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param server_expressions optional map of server-supported search expressions for \c where_cond validation
         @return a list of positioned diagnostics
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     list<hash<DpqlDiagnostic>> validateQuery(hash<DataProviderQuery> query,
             *hash<string, AbstractDataField> fields,

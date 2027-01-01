@@ -97,7 +97,7 @@ qclass ListHashReverseIterator [arg=QoreListHashReverseIterator* i; ns=Qore; vpa
 
     @par Example:
     @code{.py}
-ListHashIterator i(l);
+ListHashReverseIterator i(l);
     @endcode
 
     @note the constructor's argument is @ref softlist_type "softlist" so that it can also accept @ref nothing
@@ -201,7 +201,8 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position or the given hash key does not exist
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
+    @throw LISTHASHITERATOR-ERROR the current hash does not contain the given key
 
     @note equivalent to ListHashIterator::getKeyValue() when called explicitly
  */

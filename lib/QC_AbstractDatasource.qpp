@@ -125,7 +125,7 @@ abstract nothing AbstractDatasource::rollback();
 
     @par Example:
     @code{.py}
-int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", string, now(), binary, 100);
+int rows = db.exec("insert into example_table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", text_value, now(), blob_value, 100);
     @endcode
  */
 abstract auto AbstractDatasource::exec(string sql, ...);
@@ -140,7 +140,7 @@ abstract auto AbstractDatasource::exec(string sql, ...);
 
     @par Example:
     @code{.py}
-int rows = db.vexec("insert into example_table value (%v, %v, %v)", arg_list);
+int rows = db.vexec("insert into example_table values (%v, %v, %v)", arg_list);
     @endcode
  */
 abstract auto AbstractDatasource::vexec(string sql, *softlist<auto> arguments) [flags=NAMED_ARGS];
@@ -221,7 +221,7 @@ nothing AbstractDatasource::bulkLoadEnd(bool[doc] success) {
     @par Example:
     @code{.py}
 # bind a string and a date/time value by value in a query
-hash<auto> query = db.select("select * from table where varchar_column = %v and timestamp_column > %v", string, 2007-10-11T15:31:26.289);
+hash<auto> query = db.select("select * from example_table where varchar_column = %v and timestamp_column > %v", text_value, 2007-10-11T15:31:26.289);
 if (query.firstValue())
     printf("got results\n");
     @endcode
@@ -292,7 +292,7 @@ ColumnarResult AbstractDatasource::selectColumnar(string sql, ...) {
 
     @par Example:
     @code{.py}
-*list<auto> h = db.selectRow("select * from example_table where id = 1");
+*hash<auto> h = db.selectRow("select * from example_table where id = 1");
     @endcode
 
     @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
@@ -511,7 +511,7 @@ abstract *string AbstractDatasource::getPassword();
 
     @par Example:
     @code{.py}
-*string db = db.getDBName();
+*string database = db.getDBName();
     @endcode
 */
 abstract *string AbstractDatasource::getDBName();
@@ -830,7 +830,7 @@ auto AbstractDatasource::getOption(string[doc] option) [flags=RET_VALUE_ONLY,NAM
 
     @par Example:
     @code{.py}
-*string db = db.getDriverRealName();
+string driver = db.getDriverRealName();
     @endcode
 
     By default this base class method returns @ref getDriverName(); override in subclasses to modify this behavior
@@ -1034,6 +1034,7 @@ bool AbstractDatasource::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     @param info the declaration; see @ref Qore::SQL::SqlMutationInfo "SqlMutationInfo" for the
     structural rules enforced
 
+    @throw ABSTRACT-DATASOURCE-ERROR the subclass does not override this method
     @throw SQL-MUTATION-DECLARATION-ERROR the declaration is invalid; nothing was pushed
 
     @note this method must be re-implemented in subclasses of AbstractDatasource; it is implemented in
@@ -1047,7 +1048,9 @@ nothing AbstractDatasource::pushMutationDeclaration(hash<SqlMutationInfo>[doc] i
 }
 
 //! Removes the innermost mutation declaration for the current thread
-/** @throw SQL-MUTATION-DECLARATION-ERROR there is no active declaration in this thread to remove
+/**
+    @throw ABSTRACT-DATASOURCE-ERROR the subclass does not override this method
+    @throw SQL-MUTATION-DECLARATION-ERROR there is no active declaration in this thread to remove
 
     @note this method must be re-implemented in subclasses of AbstractDatasource; it is implemented in
     @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool"

@@ -2290,6 +2290,46 @@ hash<FileResourceResult> res = op.getOutput();
         };
     }
 
+    #! Refuses a reference to an environment variable in a local file path for code that gets no values
+    /** An object that keeps a location that its creator gives and reads it later calls this method when it is
+        created, so that code that a restricting sandbox governs gets the error at once and cannot have another caller
+        replace the reference (see @ref util_env_subst_callers "substitute_env_vars()"). The references are replaced
+        when the location is read, for the code that reads it.
+
+        @param location the location string; nothing is done for a location with another scheme than \c file, and
+        references in the options of the location (<tt>{...}</tt>) are checked when the location is read
+
+        @throw ENV-SUBSTITUTION-ERROR a restricting sandbox governs the calling code and the path has a reference to an
+        environment variable
+
+        @par Example:
+        @code{.py}
+FileLocationHandler::checkEnvironmentReferences(opts.path);
+        @endcode
+
+        @since %FileLocationHandler 3.30
+    */
+    static checkEnvironmentReferences(string location) {
+        if (location.find("$") < 0 || env_vars_allowed()) {
+            return;
+        }
+        *string scheme = (location =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*):\/\//)[0];
+        if (exists scheme && scheme != "file") {
+            return;
+        }
+        # the options are taken from the location as getOptions() does it
+        string opts = (location =~ x/((?:{).*(?:})\n?)\z/)[0] ?? "";
+        try {
+            substitute_env_vars(location.substr(0, location.length() - opts.length()));
+        } catch (hash<ExceptionInfo> ex) {
+            # a reference can be a part of a password in the location
+            if (get_masked_url(location) != location) {
+                rethrow ex.err, "<masked>";
+            }
+            rethrow;
+        }
+    }
+
     #! Returns a list of all handler names
     /** @return a list of all handler names
 

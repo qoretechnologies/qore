@@ -150,7 +150,7 @@ list<string> parts = base.splitWithRelease("A+B?+C+D", "+");
             @code{.py}
 EdifactBase base();
 hash<EdifactSegment> seg = base.parseSegment("BGM+220+PO12345+9");
-# Returns: {"tag": "BGM", "elements": (("220",), ("PO12345",), ("9",)), "raw": "BGM+220+PO12345+9"}
+# Returns: {"tag": "BGM", "data_elements": (("220",), ("PO12345",), ("9",)), "raw": "BGM+220+PO12345+9"}
             @endcode
         */
         hash<EdifactSegment> parseSegment(string segment_str) {
@@ -361,7 +361,7 @@ string seg = base.generateSegment("BGM", (("220",), ("PO12345",), ("9",)));
             @return a hash with interchange header information
         */
         static hash<auto> parseUnbSegment(list<auto> elems) {
-            hash<auto> result;
+            hash<auto> result = {};
 
             # Element 0: Syntax identifier (composite)
             if (elems.size() > 0 && elems[0].size() > 0) {
@@ -408,7 +408,7 @@ string seg = base.generateSegment("BGM", (("220",), ("PO12345",), ("9",)));
             @return a hash with message header information
         */
         static hash<auto> parseUnhSegment(list<auto> elems) {
-            hash<auto> result;
+            hash<auto> result = {};
 
             # Element 0: Message reference number
             if (elems.size() > 0 && elems[0].size() > 0) {

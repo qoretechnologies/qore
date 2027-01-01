@@ -50,6 +50,36 @@ module LineCoverage {
     API and debugger step callbacks; callers receive deterministic hashes and
     lists instead of depending on debugger internals.
 
+    @par Example:
+    @code{.py}
+%allow-debugger
+%requires LineCoverage
+
+Program pgm();
+pgm.parse("
+int sub double_it(int x) {
+    return x * 2;
+}
+", "sample.qr");
+
+ProgramControl pc = ProgramControl::resolveProgramId(pgm.getProgramId());
+LineCoverage::Recorder rec = LineCoverage::create_recorder();
+rec.start(pc);
+on_exit rec.stop(pc);
+
+int result = pgm.callFunction("double_it", 21);
+rec.stop(pc);
+
+hash<auto> report = rec.snapshot();
+printf("result: %d\n", result);
+printf("lines: %d/%d covered\n", report.covered_line_count, report.line_count);
+printf("statements: %d/%d covered\n",
+    report.covered_statement_count, report.statement_count);
+# result: 42
+# lines: 2/2 covered
+# statements: 2/2 covered
+    @endcode
+
     @subsection lc_v0_1 v0.1
     - initial @ref LineCoverage::Recorder "Recorder" API
     - initial @ref LineCoverage::create_recorder() "create_recorder()" API

@@ -106,10 +106,12 @@ class StatementTest inherits QUnit::Test {
             b++;
         assertEq(3, v, "foreach");
         assertEq(3, b, "foreach exec");
+%disable-warning unassigned-variable
 
         auto list1 = list x;
         assertEq(NOTHING, x, "unassigned typed variable");
         foreach string y in (\list1) y = "test";
+%enable-warning unassigned-variable
         assertEq(NOTHING, list1, "first foreach reference");
 
         list1 = (1, 2, 3);

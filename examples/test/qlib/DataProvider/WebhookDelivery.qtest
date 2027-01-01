@@ -421,6 +421,9 @@ class WebhookDeliveryTest inherits QUnit::Test {
         Trigger trigger(name);
         trigger.provider.observersReady();
         string first = trigger.getSecret();
+        # the name that the service shows for it in the user's account
+        assertRegex("^Qore [a-zA-Z._ -]+ webhook$", trigger.client.registered.last().label
+            ?? trigger.client.registered.last().name);
         assertRegex("^[0-9a-f]{64}$", first);
         assertEq((trigger.header.lwr(),), config.signature_headers);
         trigger.provider.stopEvents();

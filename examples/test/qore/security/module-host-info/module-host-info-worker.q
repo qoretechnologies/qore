@@ -393,6 +393,8 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             # sandboxed code may not receive the host's secrets: it gets no connection or datasource of the host's
             # provider modules, as code restricted from external information does (qore#6844)
             expected += may_not_read{HostSecretKeys};
+            # nor the values of the environment variables of the host in a text that it gives
+            expected.qls_expand = may_not_read.qls_expand;
             # it declares no subclass that reaches the protected methods of the modules' classes
             expected -= SubclassKeys;
             # the sandbox refuses uncontrolled APIs (the default): its code cannot change the working directory of the

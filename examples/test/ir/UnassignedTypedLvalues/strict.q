@@ -6,6 +6,7 @@
 # execution mode and as a qcc executable must be that of the AST interpreter
 
 %modern
+%disable-warning unassigned-variable
 
 int sub get() {
     int x;

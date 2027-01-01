@@ -15,6 +15,8 @@
     Encoding text and building the vocabulary returned by
     @ref Qore::Tokenizer::HFTokenizer::getVocab() "getVocab()" are cancellation points, so a long operation can be
     interrupted with @ref Qore::cancel_thread() or a @ref Qore::SandboxManager "SandboxManager" interrupt.
+    The regular expressions of a \c Split pre-tokenizer and of a \c Replace normalizer or decoder check for it while
+    they search a text.
 
     Supported tokenization models:
     - <b>BPE</b> (Byte-Pair Encoding) — used by GPT-2, RoBERTa, Llama, Mistral

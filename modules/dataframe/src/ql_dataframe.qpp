@@ -67,7 +67,7 @@ hashdecl Qore::DataFrame::ColumnStats {
 //! CSV read/write options
 /** @par Example:
     @code{.py}
-hash<DataFrame::CsvOptions> options = {
+hash<DataFrame::CsvOptions> options = <DataFrame::CsvOptions>{
     "separator": "\t",
     "header": True,
 };
@@ -106,7 +106,7 @@ hashdecl Qore::DataFrame::CsvOptions {
 //! Parquet read options
 /** @par Example:
     @code{.py}
-hash<DataFrame::ParquetReadOptions> options = {
+hash<DataFrame::ParquetReadOptions> options = <DataFrame::ParquetReadOptions>{
     "columns": ("order_id", "customer_name", "total"),
     "filters": ({
         "column": "status",
@@ -142,7 +142,7 @@ hashdecl Qore::DataFrame::ParquetReadOptions {
 //! Parquet write options
 /** @par Example:
     @code{.py}
-hash<DataFrame::ParquetWriteOptions> options = {
+hash<DataFrame::ParquetWriteOptions> options = <DataFrame::ParquetWriteOptions>{
     "compression": "zstd",
     "row_group_size": 100000,
     "use_dictionary": True,

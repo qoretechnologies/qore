@@ -193,7 +193,7 @@ nothing <nothing>::firstValue() [const;flags=CONSTANT] {
     @par Example:
     @code{.py}
 *hash h = hash_or_nothing();
-*string n = h.firstKey();
+*string n = h.lastKey();
     @endcode
 
     @see <hash>::firstKey()
@@ -210,7 +210,7 @@ nothing <nothing>::lastKey() [const;flags=CONSTANT] {
     @par Example:
     @code{.py}
 *hash h = hash_or_nothing();
-auto n = h.firstValue();
+auto n = h.lastValue();
     @endcode
 
     @see <hash>::lastValue()

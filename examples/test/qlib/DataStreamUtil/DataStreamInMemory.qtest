@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataStreamUtil
+%requires QUnit
+%requires yaml
+%exec-class DataStreamInMemory
+
+class DataStreamInMemory inherits QUnit::Test {
+    constructor() : Test("DataStream in-memory helpers", "1.0") {
+        addTestCase("Connect payload bytes", \payload());
+        addTestCase("server error status", \status());
+        addTestCase("client HTTP version", \options());
+        addTestCase("request header negotiation", \headers());
+        addTestCase("concatenated streams", \streams());
+        addTestCase("interactive replies", \interactive());
+        set_return_value(main());
+    }
+
+    # Independent gzip fixtures from Python gzip.compress(text.encode(), mtime=0).
+    payload() {
+        code decode = ds_get_content_decode("GZip");
+        binary data = connect_decode_payload(decode, <1f8b08000000000002ff3bbaefc3fc994d00e4a20c8c06000000>);
+        assertEq("binary", typename(data));
+        assertEq(<c5bef09f9982>, data, "UTF-8 bytes of ž🙂");
+        assertEq(0, connect_decode_payload(decode, <1f8b08000000000002ff03000000000000000000>).size());
+        assertThrows("ZLIB-ERROR", \connect_decode_payload(), (decode, <1f8b08>));
+    }
+
+    status() {
+        hash<auto> details = {"reason": "déjà vu"};
+        hash<auto> result = ds_http_error_arg(details, 422);
+        assertEq("hash", typename(result));
+        assertEq(422, result.status_code);
+        assertEq("déjà vu", result.reason);
+        assertFalse(details.hasKey("status_code"));
+        assertEq(503, ds_http_error_arg(NOTHING, 503).status_code);
+        assertEq(409, ds_http_error_arg("conflict", 409).status_code);
+        # A status in the server's data cannot override the HTTP response.
+        assertEq(502, ds_http_error_arg({"status_code": 200}, 502).status_code);
+    }
+
+    options() {
+        # The client defaults to automatic negotiation. Omitted options must not force HTTP/1.1.
+        hash<auto> defaults = DataStreamClient::ds_process_opts(NOTHING);
+        assertEq("hash", typename(defaults));
+        assertEq("auto", defaults.http_version ?? "auto");
+        hash<auto> requested = DataStreamClient::ds_process_opts({"http_version": "2.0"});
+        assertEq("2.0", requested.http_version);
+    }
+
+    headers() {
+        hash<auto> hdr = {"accept-encoding": "deflate,gzip", "accept": "application/octet-stream"};
+        ds_set_non_chunked_headers(\hdr, "gzip", True);
+        assertEq("application/octet-stream", hdr.accept);
+        assertFalse(hdr.hasKey("Accept"));
+        assertEq("deflate,gzip", hdr{"DataStream-Accept-Encoding"});
+        assertEq("text/x-yaml", hdr{"DataStream-Accept"});
+        assertEq("gzip", hdr{"Content-Encoding"});
+        hash<auto> response = {};
+        ds_set_non_chunked_headers(\response, NOTHING, False);
+        assertFalse(response.hasKey("DataStream-Accept"));
+    }
+
+    streams() {
+        # Independent zlib streams for A, an empty string and ñ.
+        binary first = <789c73040000420042>;
+        binary empty = <789c030000000001>;
+        binary last = <789c3bbc110002390175>;
+        code decode = ds_get_content_decode("deflate");
+        list<string> records = ds_decode_content_streams(decode, first + empty + last, "utf8");
+        assertEq(("A", "", "ñ"), records);
+        assertThrows("ZLIB-ERROR", \ds_decode_content_streams(), (decode, first + <789c3bbc>, "utf8"));
+    }
+
+    interactive() {
+        bool ended = False;
+        *string reply = "first";
+        code send = connect_get_send_interactive(auto sub () {
+            return remove reply;
+        }, NOTHING, bool sub () { return ended; });
+        hash<auto> frame = connect_unframe_message(send());
+        assertEq("first", parse_yaml(frame.data.toString("utf8")));
+        assertFalse(exists send());
+        reply = "second";
+        frame = connect_unframe_message(send());
+        assertEq(0, frame.flags);
+        assertEq("second", parse_yaml(frame.data.toString("utf8")));
+        ended = True;
+        frame = connect_unframe_message(send());
+        assertEq(CONNECT_FLAG_END_STREAM, frame.flags);
+        assertFalse(exists send());
+    }
+}

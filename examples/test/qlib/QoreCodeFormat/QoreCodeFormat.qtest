@@ -23,6 +23,8 @@ class CommentCheckFormatter inherits CodeFormatter {
 
 class QoreCodeFormatTest inherits QUnit::Test {
     constructor() : Test("QoreCodeFormatTest", "1.0", ARGV) {
+        addTestCase("emitter separators and comments", \emitterSpacingTest());
+        addTestCase("emitter indentation and directives", \emitterIndentTest());
         addTestCase("basic formatting", \testBasicFormatting());
         addTestCase("abstract parameters", \testAbstractParameters());
         addTestCase("parse directives", \testParseDirectives());
@@ -106,6 +108,55 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("a comment must be in the emitted text exactly once", \testCommentEmittedOnce());
 
         set_return_value(main());
+    }
+
+    private emitterSpacingTest() {
+        SourceEmitter e();
+        e.separate();
+        e.emit("");
+        assertTrue(e.isAtLineStart());
+        assertEq("", e.getOutput());
+        e.emitLine("class A {");
+        e.separate();
+        e.indent();
+        e.emitCommentLine("# α {");
+        e.separate();
+        e.separate();
+        e.emitIndentedLine("int x;");
+        e.appendToLastLine("# β");
+        e.blankLine();
+        e.blankLine();
+        e.emit("int y;");
+        assertFalse(e.isAtLineStart());
+        e.appendToLastLine("# γ");
+        e.newline();
+        assertTrue(e.isAtLineStart());
+        e.dedent();
+        e.emitLine("}");
+        assertEq("class A {\n    # α {\n\n    int x; # β\n\n    int y; # γ\n}\n", e.getOutput());
+    }
+
+    private emitterIndentTest() {
+        SourceEmitter e();
+        e.indent();
+        e.emit("first");
+        e.emitAtColumn0("%ifdef X");
+        assertFalse(e.isAtLineStart());
+        e.newline();
+        e.emitMultiLineLine("a\n      b\n    c");
+        e.emitLineAtColumn0("%else");
+        string tail = strmul("λ", 4096);
+        e.emitMultiLine("d\n  " + tail);
+        e.emitDirectiveLine("%endif");
+        assertEq(NT_STRING, e.getOutput().typeCode());
+        assertEq("    first\n%ifdef X\n    a\n      b\n    c\n%else\n    d\n    " + tail + "\n%endif\n",
+            e.getOutput());
+        assertEq(1, e.getIndentLevel());
+        e.reset();
+        e.dedent();
+        assertEq(0, e.getIndentLevel());
+        assertTrue(e.isAtLineStart());
+        assertEq("", e.getOutput());
     }
 
     testAbstractParameters() {

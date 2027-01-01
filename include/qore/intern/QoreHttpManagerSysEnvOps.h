@@ -190,11 +190,19 @@ public:
         request must not be repeated
         @param pinned if not nullptr, the only connection that the request can be sent on (see acquirePinned());
         \a retry must be nullptr then (qore#9677)
+        @param progress if true, \a timeout_ms limits the time in which no data of the request is sent or received,
+        which starts when the request has been submitted, and not the time of the whole response; see
+        q_future_get_http_response()
     */
-    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr);
-    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr) {
-        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry, pinned, submitted);
+    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr, bool progress = false);
+    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr, bool* submitted = nullptr, bool progress = false) {
+        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry, pinned, submitted, progress);
     }
+
+    //! HttpClientConnectionManagerBase::request(), with the meaning of \a timeout_ms selected by \a progress
+    DLLLOCAL QoreHashNode* request(const char* method, const char* scheme, const char* host, int port,
+        const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms,
+        ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted, bool progress);
 
     //! Makes one attempt of @ref requestStreaming
     /** @param reused if not nullptr, set to true if the request was submitted on a connection that had been used

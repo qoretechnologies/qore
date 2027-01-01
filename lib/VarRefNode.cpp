@@ -418,32 +418,60 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         }
     }
 
+    // Track reads and assignments of top-level local variables (without "our") inside user functions so that
+    // functions started directly in another thread (background, call_async, ThreadPool::submit) warn when they
+    // read an unshared top-level local before assigning it (qore#10491).
+    if (!err && type == VT_LOCAL && ref.id && ref.id->isTopLevel() && parse_context.pgm) {
+        if (auto* tr = qore_program_private::get(*parse_context.pgm)->active_top_level_tracker) {
+            if (is_assignment || (parse_context.pflag & (PF_LVALUE_NOT_READ | PF_EXISTENCE_CHECK))) {
+                tr->assigned.insert(ref.id);
+            } else if (!new_decl) {
+                if (tr->assigned.find(ref.id) == tr->assigned.end()
+                        && (qore_program_private::getParseWarningMask(*parse_context.pgm) & QP_WARN_UNASSIGNED_VARIABLE)) {
+                    tr->reads.push_back({ref.id, loc, parse_get_deferred_depth() > tr->entry_deferred_depth});
+                }
+            }
+        }
+    }
+
     // A declaration constrains a value but does not initialize it.  The flow-sensitive LocalVar
     // state is authoritative here: it is merged across branches by AssignedStateHelper, so this
     // diagnostic is raised only when the read is not definitely preceded by an assignment.  `exists`
     // is the intentional way to inspect that state and suppresses it through its parse flag.  A read that is proven
     // unassigned where its value is used as a value of a type that does not accept NOTHING is a parse error with
-    // %strict-parse-errors; see qore_parse_check_unassigned_read()
+    // %strict-parse-errors; see qore_parse_check_unassigned_read().
+    // A read of a local variable that was never assigned (not cleared by delete/remove) warns by default under
+    // QP_WARN_UNASSIGNED_VARIABLE (qore#10491); reads that may be unassigned on some path or follow delete/remove
+    // stay under the strict QP_WARN_LANGUAGE_TRAPS category.
     if (!err && !new_decl && !is_assignment && !(parse_context.pflag & (PF_EXISTENCE_CHECK | PF_LVALUE_NOT_READ))
-            && read_state != qore_local_read_state_e::Assigned) {
+            && read_state != qore_local_read_state_e::Assigned
+            && parse_context.pgm && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
         assert(ref.id);
-        const QoreTypeInfo* declared_type = ref.id->getTypeInfo();
-        if (QoreTypeInfo::hasType(declared_type)
-                && QoreTypeInfo::parseReturns(declared_type, NT_NOTHING) == QTI_NOT_EQUAL) {
-            QoreStringMaker hint("initialize '%s' before this read, or declare it with an optional type if "
-                "the absent value is intentional", ref.id->getName());
-            QoreDiagnosticMetadata metadata("UNINITIALIZED-LOCAL-READ", hint.c_str());
-            metadata.addFact("variable", ref.id->getName());
-            metadata.addFact("declaredType", QoreTypeInfo::getName(declared_type));
-            metadata.addFact("definitelyAssigned", "false");
-            metadata.addFact("assignmentState", read_state == qore_local_read_state_e::Unassigned
-                ? "unassigned" : "unknown");
-            metadata.addSuggestion(QoreStringMaker("initialize %s before this read", ref.id->getName()).c_str());
-            QoreStringNode* desc = new QoreStringNodeMaker("local variable '%s' with non-optional type '%s' "
-                "is read before it is definitely assigned; a declaration does not initialize the variable",
-                ref.id->getName(), QoreTypeInfo::getName(declared_type));
-            qore_program_private::makeParseWarning(parse_context.pgm, *loc, QP_WARN_LANGUAGE_TRAPS,
-                "LANGUAGE-TRAP", desc, metadata);
+        const bool proven_never_assigned = read_state == qore_local_read_state_e::Unassigned && !ref.id->everDeleted();
+        const int warn_flag = proven_never_assigned ? QP_WARN_UNASSIGNED_VARIABLE : QP_WARN_LANGUAGE_TRAPS;
+        if (qore_program_private::getParseWarningMask(*parse_context.pgm) & warn_flag) {
+            const QoreTypeInfo* declared_type = ref.id->getTypeInfo();
+            if (QoreTypeInfo::hasType(declared_type)
+                    && QoreTypeInfo::parseReturns(declared_type, NT_NOTHING) == QTI_NOT_EQUAL) {
+                QoreStringMaker hint("initialize '%s' before this read, or declare it with an optional type if "
+                    "the absent value is intentional", ref.id->getName());
+                QoreDiagnosticMetadata metadata("UNINITIALIZED-LOCAL-READ", hint.c_str());
+                metadata.addFact("variable", ref.id->getName());
+                metadata.addFact("declaredType", QoreTypeInfo::getName(declared_type));
+                metadata.addFact("definitelyAssigned", "false");
+                metadata.addFact("assignmentState", read_state == qore_local_read_state_e::Unassigned
+                    ? "unassigned" : "unknown");
+                metadata.addSuggestion(QoreStringMaker("initialize %s before this read", ref.id->getName()).c_str());
+                QoreStringNode* desc = proven_never_assigned
+                    ? new QoreStringNodeMaker("local variable '%s' with non-optional type '%s' "
+                        "is read before any assignment; a declaration does not initialize the variable",
+                        ref.id->getName(), QoreTypeInfo::getName(declared_type))
+                    : new QoreStringNodeMaker("local variable '%s' with non-optional type '%s' "
+                        "is read before it is definitely assigned; a declaration does not initialize the variable",
+                        ref.id->getName(), QoreTypeInfo::getName(declared_type));
+                qore_program_private::makeParseWarning(parse_context.pgm, *loc, warn_flag,
+                    proven_never_assigned ? "UNASSIGNED-VARIABLE" : "LANGUAGE-TRAP", desc, metadata);
+            }
         }
     }
 

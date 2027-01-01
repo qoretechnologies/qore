@@ -30,7 +30,7 @@
 
 %requires json
 %requires Mime
-%requires Util
+%requires Util >= 3.19
 %requires astparser
 %requires QoreCodeCompletion
 %requires QoreCodeFormat
@@ -353,6 +353,8 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
     @section qls_v1_1 v1.1
     - @ref QLS::QLSServer::main() "QLSServer::main()" stops unfinished background builtin indexing at
       shutdown or exit and caches only complete indexes
+    - environment variables in the paths of document links are replaced with empty strings also for code that a
+      restricting sandbox governs (see @ref util_env_subst_callers "the rules")
 
     @section qls_v1_0_6 v1.0.6
     - completed namespace-qualified class-graph resolution across @c textDocument/definition,

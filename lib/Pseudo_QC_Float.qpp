@@ -51,7 +51,7 @@ qclass <float> [arg=double f = v.getAsFloat();vparent=<value>];
     @par Example
     @code{.py}
 float amount = 123.45;
-string text = amount.toStringRoundTrip(); // "123.45"
+string text = amount.toStringRoundTrip(); # "123.45"
     @endcode
     @since Qore 3.0
 */
@@ -171,8 +171,8 @@ string <float>::format(string format) [const;flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-number n = -48392093894.2349n;
-string nstr = n.format(3, ".", ","); # returns "-48.392.093.894,235"
+float f = -48392093894.2349;
+string fstr = f.format(3, ",", "."); # returns "-48.392.093.894,235"
     @endcode
 
     @see
@@ -259,9 +259,9 @@ float <float>::abs() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-          (15.5).toBase(20));   // returns "F.A"
-         (-13.8).toBase(20));   // returns "-D.G"
-         (21.48).toBase(15));   // returns "16.73"
+          printf("%y\n", (15.5).toBase(20));  # "F.A"
+          printf("%y\n", (-13.75).toBase(20));  # "-D.F"
+          printf("%y\n", (21.48).toBase(15));  # "16.73"
     @endcode
 
     @throw INVALID-BASE the base is invalid; must be 2 - 36 inclusive

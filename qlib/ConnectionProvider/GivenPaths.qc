@@ -224,7 +224,10 @@ class GivenPaths {
     #! Returns @ref True if the text holds the path as a path of its own
     /** The same text as a part of a longer name, as the host of a URL or before a port number is no path.  A text that
         begins with an absolute path has the value of the variable also if more follows, such as the number of a line;
-        the file of another option or of no option with the same beginning is therefore taken for this one
+        the file of another option or of no option with the same beginning is therefore taken for this one.  A relative
+        path is also the path of a file beside it with a suffix, such as the public key of a private key
+        (\c "keys/id.pub"): a path with a directory with any suffix, and a single name, which can be the beginning of
+        the name of a host, with \c ".pub"
 
         @param text the text
         @param path the path
@@ -235,9 +238,11 @@ class GivenPaths {
             int pos = -1;
             while ((pos = text.find(path, pos + 1)) != -1) {
                 string before = pos > 1 ? text.substr(pos - 2, 2) : text.substr(0, pos);
-                string after = text.substr(pos + path.length(), 2);
+                string after = text.substr(pos + path.length(), 6);
                 if (before !~ /[\w.@-]$/ && (absolute_path(path) || before != "//")
-                    && (absolute_path(path) || path[path.length() - 1] == DirSep || after !~ /^([\w-]|:\d|\.\w)/)
+                    && (absolute_path(path) || path[path.length() - 1] == DirSep
+                        || (after !~ /^([\w-]|:\d)/
+                            && (path.find(DirSep) != -1 || after !~ /^\.(?!pub([^\w.-]|\.?(\s|$)))\w/)))
                     && (!exact || after !~ /^\/[^\s"']/)) {
                     return True;
                 }

@@ -315,8 +315,8 @@ hashdecl ParseDiagnosticInfo {
     @par Example:
     @code{.py}
 try {
-    int i;
-    int j = i;
+    hash<auto> values = {};
+    int count = values.count;
 } catch (hash<ExceptionInfo> ex) {
     if (ex.arg instanceof hash<RuntimeDiagnosticInfo>) {
         printf("%s: %s\n", ex.arg.id, ex.arg.hint);
@@ -1689,6 +1689,16 @@ const WARN_INVALID_CATCH = QP_WARN_INVALID_CATCH;
     @since %Qore 3.0
 */
 const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
+
+//! This warns when a local variable with a non-optional type is read before any assignment, or when a function started directly in another thread reads a top-level local variable declared without \c our before assigning it
+/** Included in @ref WARN_DEFAULT and @ref WARN_ALL, but excluded from @ref WARN_MODULES so that user modules with
+    such reads still load under \c %%requires and @ref Qore::load_module() "load_module()".
+
+    @see @ref unassigned-variable
+
+    @since %Qore 3.0
+*/
+const WARN_UNASSIGNED_VARIABLE = QP_WARN_UNASSIGNED_VARIABLE;
 ///@}
 
 //! Program objects allow %Qore programs to support subprograms with the option to restrict capabilities, for example, to support user-defined logic for application actions
@@ -2672,7 +2682,7 @@ auto Program::callFunctionArgs(string function_name, *softlist<auto> arguments) 
 //! Calls a static method of an object, passing the arguments to the function as arguments to the method
 /** @par Example:
     @code{.py}
-auto result = p.callStaticMethod("Namespace::Class::method", arg1, arg2);
+auto result = p.callStaticMethod("Namespace::Class", "method", arg1, arg2);
     @endcode
 
     @param class_name the with an optional namespace prefix
@@ -2731,7 +2741,7 @@ auto Program::callStaticMethod(string class_name, string method, ...) {
 //! Calls a static method of an object, passing the arguments to the function as arguments to the method
 /** @par Example:
     @code{.py}
-auto result = p.callStaticMethodArgs("Namespace::Class::method", (arg1, arg2));
+auto result = p.callStaticMethodArgs("Namespace::Class", "method", (arg1, arg2));
     @endcode
 
     @param class_name the with an optional namespace prefix
@@ -5685,9 +5695,9 @@ bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
 
     @par Example:
     @code{.py}
-Program pgm(PO_NEW_STYLE);
+Program pgm();
 Queue events();
-hash<ProgramThreadSubscription> sub = pgm.subscribeThreadEvents(events);
+hash<ProgramThreadSubscription> subscription = pgm.subscribeThreadEvents(events);
 pgm.parse("background sub () { throw \"ERR\", \"error\"; }();", "example");
 pgm.run();
 while (True) {
@@ -5697,7 +5707,7 @@ while (True) {
         break;
     }
 }
-pgm.unsubscribeThreadEvents(sub.id);
+pgm.unsubscribeThreadEvents(subscription.id);
     @endcode
 
     @par Thread Lifetime
@@ -5827,7 +5837,7 @@ nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL
 
     @par Example:
     @code{.py}
-pgm.unsubscribeThreadEvents(sub.id);
+pgm.unsubscribeThreadEvents(subscription.id);
     @endcode
 
     @throw PROGRAM-THREAD-EVENT-ERROR the calling code runs in this Program

@@ -38,8 +38,6 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreWaitGraph.h"
 
-#include <unistd.h>
-
 #include <openssl/evp.h>
 
 #include <chrono>
@@ -431,9 +429,62 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         return;
     }
     builder = b->refRefSelf();
+    process_shared = (build_cap != nullptr);
+    initialized = true;
+}
+
+void QoreLazySharedBase::attachScanHolder(QoreObject& self, qore_classid_t cid) {
+    AutoLocker al(&l);
+    assert(!scan_holder);
+    self.addPrivateDataScan(cid);
+    qore_object_private* obj = qore_object_private::get(self);
+    obj->tRef();
+    scan_holder = obj;
+    scan_cid = cid;
+    if (builder && AbstractScannablePrivateData::needsScan(QoreValue(builder))) {
+        self.privateDataValueStored(QoreValue(builder));
+    }
+    if (build_cap && AbstractScannablePrivateData::needsScan(QoreValue(build_cap))) {
+        self.privateDataValueStored(QoreValue(build_cap));
+    }
+}
+
+void QoreLazySharedBase::detachScanHolder() {
+    qore_object_private* old_holder = nullptr;
+    {
+        AutoLocker al(&l);
+        if (scan_holder) {
+            scan_holder->edgesRemoved();
+            scan_holder->removePrivateDataScan(scan_cid);
+            old_holder = scan_holder;
+            scan_holder = nullptr;
+            scan_cid = 0;
+        }
+    }
+    if (old_holder) {
+        old_holder->tDeref();
+    }
+}
+
+bool QoreLazySharedBase::scanValues(QorePrivateDataScanner& scanner) {
+    // try-lock only: never wait for a thread holding l (l is never held during a build, only briefly for state reads
+    // and writes); if contended while a value is being stored, mark contended so the collector rescans after l unlocks
+    if (l.trylock()) {
+        scanner.contended();
+        return false;
+    }
+    ON_BLOCK_EXIT_OBJ(l, &QoreThreadLock::unlock);
+    if (builder && scanner.scan(QoreValue(builder))) {
+        return true;
+    }
+    if (build_cap && scanner.scan(QoreValue(build_cap))) {
+        return true;
+    }
+    return scanValuesLocked(scanner);
 }
 
 void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
+    detachScanHolder();
     if (builder) {
         builder->deref(xsink);
         builder = nullptr;
@@ -608,9 +659,11 @@ bool QoreLazySharedBase::raiseKeptFailure(const std::string& key, ExceptionSink*
 
 // process-wide registry getter (qore#8245)
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
-        const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
+        const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv,
+        ResolvedCallReferenceNode*& released_builder, ResolvedCallReferenceNode*& released_build_cap,
+        ExceptionSink* xsink) {
     int tid = q_gettid();
-    int pid = getpid();
+    const QoreProcessIdentity process = QoreProcessIdentity::current();
     QoreWaitDeadline deadline(timeout_ms);
     while (true) {
         if (entry->built) {
@@ -618,19 +671,19 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
             return 1;
         }
         int builder_tid = entry->builder_tid.load(std::memory_order_relaxed);
-        // checked before the PID: a builder that forked during its build is refused its own value in the child (a
+        // checked before the process: a builder that forked during its build is refused its own value in the child (a
         // thread of the child whose TID is that of a builder of the parent is refused too; every other thread of the
-        // child builds the value again, as the PID differs)
+        // child builds the value again, as the process differs)
         if (builder_tid == tid) {
             xsink->raiseException("SHARED-INIT-ERROR", "%s is needed by its own builder", what);
             return -1;
         }
         // no build, or one of another process (a fork during a build): this thread builds the value
-        if (!builder_tid || entry->builder_pid != pid) {
+        if (!builder_tid || entry->builder_process != process) {
             // a build that failed is not started again at once for the code of a sandbox, which could otherwise have
             // library code build a value that cannot be built as often as it calls; the host always builds it
             // (qore#7002)
-            if (build_cap && !failures.empty() && qore_caller_is_sandboxed()
+            if (process_shared && !failures.empty() && qore_caller_is_sandboxed()
                 && raiseKeptFailure(entry->key, xsink)) {
                 // the entry that a map made for this call is removed as after a failed build, unless a thread waits
                 // for a build of the parent process, whose threads this process does not have
@@ -679,19 +732,31 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     }
 
     // this thread builds the value
-    entry->builder_pid = pid;
+    entry->builder_process = process;
     entry->builder_tid.store(tid, std::memory_order_release);
-    sl.unlock();
     // a process-shared value is built as trusted code: directly when the barrier of a trusted build would hide nothing
     // of the caller, otherwise behind it, so that what it creates never takes the sandbox or the restrictions of the
     // caller; a private value's builder runs as a call of the code that created the object, with its own provenance
-    // and restrictions, whoever calls get(), and its value crosses no trust boundary
-    ResolvedCallReferenceNode* call = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
+    // and restrictions, whoever calls get(), and its value crosses no trust boundary.
+    // Take our own reference under l so the running build stays valid even if the LazyShared object is destroyed
+    // during the build, and release it outside l before re-acquiring l.
+    ResolvedCallReferenceNode* call_raw = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
+    assert(call_raw);
+    if (!call_raw) {
+        entry->builder_tid.store(0, std::memory_order_release);
+        buildFailed(entry);
+        cond.broadcast();
+        xsink->raiseException("SHARED-INIT-ERROR", "cannot build %s: builder has already been released", what);
+        return -1;
+    }
+    call_raw->ref();
+    sl.unlock();
     ValueHolder value(xsink);
     // an error that the state of the calling code causes is not kept for others: if that state stops a walk of the
     // builder or of the checks below, the error is that of a value that is refused
     const unsigned check_stops = qore_value_check_stops();
     {
+        ReferenceHolder<ResolvedCallReferenceNode> call(call_raw, xsink);
         // the build of a value that code which a trusted (governed) sandbox governs created is detached from that
         // sandbox (qore#7745): the builder still runs governed by it (it runs its creator's code), but what it creates
         // does not record it
@@ -707,7 +772,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
             value = call->invoke(args, xsink);
         }
     }
-    if (!*xsink && build_cap) {
+    if (!*xsink && process_shared) {
         // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
         // registration of such code (qore#7745)
         lazy_shared_check_value(*value, what, deep_publish, created_by_sandboxed, xsink);
@@ -726,18 +791,61 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         unpublished.discard(xsink);
     }
     sl.lock();
-    entry->builder_tid.store(0, std::memory_order_release);
+    const bool is_owner = entry->builder_tid.load(std::memory_order_relaxed) == tid
+        && entry->builder_process == process;
+    if (is_owner) {
+        entry->builder_tid.store(0, std::memory_order_release);
+    }
+    if (entry->built) {
+        // Another thread (for example, a second builder started in a child after fork()) already completed and
+        // published this entry: keep the published value, never double-count or remove it, and release our redundant
+        // value outside l before taking rv (so an exception from discarding redundant never leaks rv).
+        QoreValue redundant = value.release();
+        cond.broadcast();
+        if (redundant) {
+            sl.unlock();
+            redundant.discard(xsink);
+            sl.lock();
+        }
+        if (*xsink) {
+            return -1;
+        }
+        rv = entry->value.refSelf();
+        return 1;
+    }
     if (*xsink) {
-        // nothing is published: the waiters build the value again, or fail on their own
-        if (build_cap && qore_value_check_stops() == check_stops) {
+        // nothing is published: only the active builder removes the entry (a superseded post-fork builder failing
+        // while a child thread is building the same entry must not erase the entry the child thread is building)
+        if (process_shared && qore_value_check_stops() == check_stops) {
             keepFailure(entry->key, xsink);
         }
-        buildFailed(entry);
+        if (is_owner) {
+            buildFailed(entry);
+        }
         cond.broadcast();
         return -1;
     }
+    if (!isEntryActiveLocked(entry)) {
+        // Another thread in a forked child failed and removed this entry from the map while we were still building:
+        // return our value to this caller without storing it in the detached entry (which cleanup() would never see)
+        cond.broadcast();
+        rv = value.release();
+        return 1;
+    }
     entry->value = value.release();
     entry->built = true;
+    if (scan_holder && AbstractScannablePrivateData::needsScan(entry->value)) {
+        scan_holder->obj->privateDataValueStored(entry->value);
+    }
+    if (shouldReleaseBuilderLocked() && (builder || build_cap)) {
+        if (scan_holder) {
+            scan_holder->edgesRemoved();
+        }
+        released_builder = builder;
+        builder = nullptr;
+        released_build_cap = build_cap;
+        build_cap = nullptr;
+    }
     removeFailure(entry->key);
     cond.broadcast();
     rv = entry->value.refSelf();
@@ -781,18 +889,33 @@ int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids
 }
 
 QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
-    SafeLocker sl(&l);
-    QoreValue rv;
-    while (true) {
-        int rc = getIntern(sl, entry, nullptr, timeout_ms, "a lazy shared value", rv, xsink);
-        if (rc < 0) {
-            return QoreValue();
-        }
-        if (rc > 0) {
-            built.store(true, std::memory_order_release);
-            return rv;
+    ResolvedCallReferenceNode* released_builder = nullptr;
+    ResolvedCallReferenceNode* released_build_cap = nullptr;
+    ValueHolder rv_holder(xsink);
+    {
+        SafeLocker sl(&l);
+        while (true) {
+            QoreValue rv;
+            int rc = getIntern(sl, entry, nullptr, timeout_ms, "a lazy shared value", rv,
+                released_builder, released_build_cap, xsink);
+            if (rc < 0) {
+                return QoreValue();
+            }
+            if (rc > 0) {
+                built.store(true, std::memory_order_release);
+                rv_holder = rv;
+                break;
+            }
         }
     }
+    // Release builder references outside l so any destructors run without l held
+    if (released_build_cap) {
+        released_build_cap->deref(xsink);
+    }
+    if (released_builder) {
+        released_builder->deref(xsink);
+    }
+    return *xsink ? QoreValue() : rv_holder.release();
 }
 
 void QoreLazySharedValue::cleanup(ExceptionSink* xsink) {
@@ -824,41 +947,60 @@ QoreValue QoreLazySharedMap::get(const QoreStringNode* key, int64 timeout_ms, Ex
     // the builder gets the key in UTF-8, as it is compared
     args->push(new QoreStringNode(k->c_str(), k->size(), QCS_UTF8), xsink);
 
-    SafeLocker sl(&l);
-    while (true) {
-        std::shared_ptr<QoreLazySharedEntry> entry;
-        auto i = entries.find(kstr);
-        if (i != entries.end()) {
-            entry = i->second;
-        } else {
-            if (max_size > 0 && static_cast<int64>(entries.size()) >= max_size) {
-                xsink->raiseException("SHARED-INIT-ERROR", "cannot build %s: the map already holds its maximum of "
-                    "%lld values", what.c_str(), max_size);
+    ResolvedCallReferenceNode* released_builder = nullptr;
+    ResolvedCallReferenceNode* released_build_cap = nullptr;
+    ValueHolder rv_holder(xsink);
+    {
+        SafeLocker sl(&l);
+        while (true) {
+            std::shared_ptr<QoreLazySharedEntry> entry;
+            auto i = entries.find(kstr);
+            if (i != entries.end()) {
+                entry = i->second;
+            } else {
+                if (max_size > 0 && static_cast<int64>(entries.size()) >= max_size) {
+                    xsink->raiseException("SHARED-INIT-ERROR", "cannot build %s: the map already holds its maximum of "
+                        "%lld values", what.c_str(), max_size);
+                    return QoreValue();
+                }
+                try {
+                    entry = std::make_shared<QoreLazySharedEntry>();
+                    entry->key = kstr;
+                    entries[kstr] = entry;
+                } catch (std::bad_alloc&) {
+                    xsink->outOfMemory();
+                    return QoreValue();
+                }
+            }
+            QoreValue rv;
+            int rc = getIntern(sl, entry, *args, timeout_ms, what.c_str(), rv,
+                released_builder, released_build_cap, xsink);
+            if (rc < 0) {
                 return QoreValue();
             }
-            try {
-                entry = std::make_shared<QoreLazySharedEntry>();
-                entry->key = kstr;
-                entries[kstr] = entry;
-            } catch (std::bad_alloc&) {
-                xsink->outOfMemory();
-                return QoreValue();
+            if (rc > 0) {
+                rv_holder = rv;
+                break;
             }
-        }
-        QoreValue rv;
-        int rc = getIntern(sl, entry, *args, timeout_ms, what.c_str(), rv, xsink);
-        if (rc < 0) {
-            return QoreValue();
-        }
-        if (rc > 0) {
-            return rv;
         }
     }
+    // Release builder references outside l if max_size was reached
+    if (released_build_cap) {
+        released_build_cap->deref(xsink);
+    }
+    if (released_builder) {
+        released_builder->deref(xsink);
+    }
+    return *xsink ? QoreValue() : rv_holder.release();
 }
 
 void QoreLazySharedMap::buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) {
     // a key whose build fails leaves no entry, so that keys that callers give cannot make the map grow; removed by key,
-    // and only if the entry is still the one of the key
+    // and only if the entry is still the one of the key and is neither built nor actively being built by another thread
+    // (e.g., after a fork or a kept-failure rejection while another thread builds)
+    if (entry->built || entry->builder_tid.load(std::memory_order_relaxed) != 0) {
+        return;
+    }
     auto i = entries.find(entry->key);
     if (i != entries.end() && i->second == entry) {
         entries.erase(i);

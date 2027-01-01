@@ -95,8 +95,6 @@ sub process(list<int> values) {
     The read-only property applies to the variable binding itself and is not transitive immutability. A read-only variable cannot be reassigned, removed, incremented, used as the target of compound assignment, written through an index/member lvalue, or captured by a mutable @ref lvalue_references "reference". Objects and containers referenced by the value still have their normal runtime behavior when accessed through other mutable references.
 
     @code{.py}
-%modern
-
 sub example(hash<auto> source) {
     const auto h = source;
     # h.name = "new";           # cannot modify read-only local variable 'h'
@@ -124,8 +122,6 @@ sub example(hash<auto> source) {
 #!/usr/bin/qore
 #
 # variable scoping example
-%new-style
-
 our int a = 1;                  # this is a global variable
 our (string b, auto c, hash d); # list of global variables
 

@@ -1,11 +1,15 @@
 #!/usr/bin/env qore
 
+# Compare inherited constructors and explicitly qualified calls to two base classes.
+# Run   qore examples/inherit2.qr
+# Only Qore is needed.
+
 class Base1 {
     constructor(string a) {
         printf("Base1::constructor(%s)\n", a);
     }
     hello(string from) {
-        printf("Base1 hello from %n\n", from);
+        printf("Base1 hello from %y\n", from);
     }
 }
 
@@ -14,7 +18,7 @@ class Base2 {
         printf("Base2::constructor(%s)\n", a);
     }
     hello(string from) {
-        printf("Base2 hello from %n\n", from);
+        printf("Base2 hello from %y\n", from);
     }
 }
 
@@ -30,11 +34,11 @@ class Mid inherits Base1, Base2
         # mid calls base class methods with the same name here
         Base1::hello(from + " & Mid");
         Base2::hello(from + " & Mid");
-        # the '%n' format specifier means "display the value", this will display
+        # the '%y' format specifier means "display the value", this will display
         # strings with quotes, integers, floats, dates, even hashes and lists on a single line
-        # '%N' does the same but formats complex data structures on multiple lines
+        # '%Y' does the same but formats complex data structures on multiple lines
         # otherwise the *printf() functions take mostly standard C-style printf arguments
-        printf("Mid hello from %n\n", from);
+        printf("Mid hello from %y\n", from);
     }
 }
 

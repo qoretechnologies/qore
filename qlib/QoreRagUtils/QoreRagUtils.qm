@@ -125,7 +125,6 @@ module QoreRagUtils {
     @par Example: end-to-end RAG flow
 
     @code{.py}
-%modern
 %requires QoreRagUtils
 %requires QoreTokenizerUtils
 
@@ -133,7 +132,7 @@ module QoreRagUtils {
 RagPipeline pipe(
     new LocalOnnxEmbedder(<EmbedderConfig>{"model_path": "/models/bge-m3"}),
     my_vector_store_obj,
-    new LocalOnnxReranker(<RerankerConfig>{"model_path": "/models/ms-marco"}),
+    new LocalOnnxReranker(<QoreRagUtils::RerankerConfig>{"model_path": "/models/ms-marco"}),
     new StructuredChunker(<ChunkerConfig>{"target_tokens": 512}),
 );
 

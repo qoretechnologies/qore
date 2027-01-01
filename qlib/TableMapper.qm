@@ -899,8 +899,8 @@ InboundTableMapper mapper(table, DbMapper);
             };
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2386,8 +2386,8 @@ InboundTableMapperIterator i(input, mapper);
                 throw "MAP-ERROR", sprintf("the select_block option is set to %d; this value must be >= 1", select_block);
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2685,8 +2685,8 @@ InboundTableMapperIterator i(input, mapper);
             setStatement(m_table.getStatement(m_sh));
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2811,8 +2811,8 @@ printf("%Y\n", m.getDataRows());
             return m_ds;
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;

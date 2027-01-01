@@ -146,7 +146,9 @@ class ApiDocumentLocationsTest inherits QUnit::Test {
                 assertRegex("/zz/\\$QDOC_NAME/x\\.json", s."nested name in an error", l);
             }
         }
-        assertRegex(files ? "^OK$" : "^[A-Z0-9-]+: ", r."location of the caller", label);
+        # code that a sandbox governs gets no environment variables of the host
+        assertRegex(caller == "host" ? "^OK$" : files ? "^ENV-SUBSTITUTION-ERROR: " : "^[A-Z0-9-]+: ",
+            r."location of the caller", label);
         foreach string key in (("resolved by the host", "resolved for a document of the host", "resolved in a copy",
             "resolved in a restored document")) {
             assertRegex("/zz/\\$QDOC_NAME/x\\.json", r{key}, label + key);

@@ -98,7 +98,7 @@ writer.startMapping();
 writer.writeKey("users");
 writer.startSequence();
 
-for (hash<auto> user in users) {
+foreach hash<auto> user in (users) {
     writer.write(user);  # Auto-detect structure
 }
 
@@ -113,9 +113,9 @@ string yaml = sos.getData();
     @par Example: Multiple documents
     @code{.py}
 FileOutputStream fos("/path/to/output.yaml");
-YamlStreamWriter writer(fos, {"flags": YAML::ExplicitStartDoc});
+YamlStreamWriter writer(fos, <YamlStreamWriterOptions>{"flags": YAML::ExplicitStartDoc});
 
-for (auto record in records) {
+foreach auto record in (records) {
     writer.startDocument();
     writer.write(record);
     writer.endDocument();
@@ -186,8 +186,8 @@ YamlStreamWriter::constructor(Qore::OutputStream[OutputStream] stream, *hash<Yam
         new QoreYamlStreamWriter(const_cast<QoreObject*>(obj_stream), flags, width, indent, xsink));
 }
 
-//! Copy constructor - not supported
-/** YamlStreamWriter objects cannot be copied
+//! YamlStreamWriter objects cannot be copied
+/** @throw COPY-ERROR every attempt to copy this object fails
 */
 YamlStreamWriter::copy() {
     xsink->raiseException("COPY-ERROR", "YamlStreamWriter objects cannot be copied");

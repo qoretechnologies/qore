@@ -105,7 +105,6 @@ module ServiceLifecycle {
 
     @par Example:
     @code{.py}
-%modern
 %requires HttpServer
 %requires ServiceLifecycle
 

@@ -31,7 +31,7 @@
 %requires RestClientIo >= 1.41
 %requires HttpClientIo >= 1.22
 %requires RestClient >= 2.56
-%requires ConnectionProvider >= 3.10
+%requires ConnectionProvider >= 3.42
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.22";
+    version = "1.23";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -160,6 +160,12 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_23 DataStreamClientIo v1.23
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection datastreamclientiov1_22 DataStreamClientIo v1.22
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -1034,6 +1040,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         request fails on the server as well: see @ref datastreamclientio_failed_source
 
         @return response headers + deserialized YAML body
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> sendRawStream(code<auto()> scb, string method, *string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -1169,6 +1177,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param hdr optional extra headers
 
         @return response headers
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> getRawStream(code<nothing(hash<auto>)> recv_callback, string method, *string path, auto body,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -2718,8 +2728,8 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
     private DataStreamClientIo getImpl(bool connect = True, *hash<auto> rtopts) {
         # the CA certificate data and a CA file location with a scheme, which the client reads only as a path, are
         # given as a trust store and checked with the one rule of the CA certificate options (qore#8969, qore#9124)
-        hash<auto> client_opts = HttpClientIo::http_client_ca_trust_options({"url": getHttpUrl()} + opts,
-            "CONNECTION-OPTION-ERROR");
+        hash<auto> client_opts = HttpClientIo::http_client_ca_trust_options({"url": getHttpUrl()}
+            + bindEnvReferences(opts), "CONNECTION-OPTION-ERROR");
         # the client redacts in its diagnostics the header options that the information of the connection redacts
         # (qore#8748), and scrubs echoed credential-derived header values (qore#9536)
         *list<string> redacted_hdrs = getRedactedHeaderNames();
@@ -2736,6 +2746,11 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 
     #! Returns the HTTP URL by mapping dsio/dsios schemes to http/https

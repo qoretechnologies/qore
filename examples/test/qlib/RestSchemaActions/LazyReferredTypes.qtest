@@ -1,0 +1,742 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires RestSchemaValidator
+%requires RestSchemaActions
+%requires StripeDataProvider
+%requires AzureOpenAiDataProvider
+%requires GitLabDataProvider
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%exec-class LazyReferredTypesTest
+
+class LazyReferredTypesTest inherits QUnit::Test {
+    constructor() : Test("LazyReferredTypes", "1.0") {
+        addTestCase("Rule 1: concurrent threads at opposite ends of mutual references", \concurrentMutualRefTest());
+        addTestCase("Rule 2: failed build from caller limit does not stick for next caller", \callerLimitRetryTest());
+        addTestCase("Rule 3: sandboxed first reader builds with schema rights", \sandboxFirstReaderTest());
+        addTestCase("Restricted caller builds lazy RestSchemaActionSet on lent shared schema",
+            \restrictedActionSetOnLentSharedSchemaTest());
+        addTestCase("Rule 4: every HashDataType method goes through the lazy hook", \everyHashDataTypeMethodTest());
+        addTestCase("Rule 5: deep and self-referring schemas keep shallow stack", \deepAndSelfRefTest());
+        addTestCase("M2: required reference circle, required chain, and replaceTypeForReference default",
+            \requiredRefsTest());
+        addTestCase("M3: serialized HashDataType omits transient optional_members", \serializeMembersUnchangedTest());
+        addTestCase("Rule 6: shipped large schemas walk getInfoGraph cleanly", \shippedSchemasInfoGraphTest());
+        addTestCase("Schema GC: document, schema object, and types freed after drop", \schemaWeakRefGcTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> makeMutualRefDoc() {
+        return {
+            "openapi": "3.0.3",
+            "info": {"title": "MutualRef", "version": "1.0.0"},
+            "paths": {
+                "/a": {
+                    "get": {
+                        "operationId": "getA",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": "#/components/schemas/NodeA"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/b": {
+                    "get": {
+                        "operationId": "getB",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": "#/components/schemas/NodeB"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            "components": {
+                "schemas": {
+                    "NodeA": {
+                        "type": "object",
+                        "required": ("id",),
+                        "properties": {
+                            "id": {"type": "string"},
+                            "b": {"$ref": "#/components/schemas/NodeB"},
+                        },
+                    },
+                    "NodeB": {
+                        "type": "object",
+                        "required": ("code",),
+                        "properties": {
+                            "code": {"type": "integer"},
+                            "a": {"$ref": "#/components/schemas/NodeA"},
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    # Rule 1: two threads start at opposite ends of two mutually-referring types (NodeA and NodeB)
+    private concurrentMutualRefTest() {
+        for (int iter = 0; iter < 15; ++iter) {
+            OpenApi3Schema schema("", makeMutualRefDoc());
+            schema.setLazyReferredFields(True);
+            AbstractDataProviderType tA = schema.getTypeForReference("NodeA");
+            AbstractDataProviderType tB = schema.getTypeForReference("NodeB");
+            assertTrue(cast<HashDataType>(tA).hasLazyFields());
+            assertTrue(cast<HashDataType>(tB).hasLazyFields());
+
+            Counter ready(2);
+            Counter go(1);
+            Counter done(2);
+            hash<auto> results = {};
+            hash<string, *hash<ExceptionInfo>> errs = {};
+
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                go.waitForZero();
+                try {
+                    *hash<string, AbstractDataField> fa = tA.getFields();
+                    *hash<string, AbstractDataField> fb = fa.b.getType().getFields();
+                    results."0" = (sort(keys fa), sort(keys fb));
+                } catch (hash<ExceptionInfo> ex) {
+                    errs."0" = ex;
+                }
+            }();
+
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                go.waitForZero();
+                try {
+                    *hash<string, AbstractDataField> fb = tB.getFields();
+                    *hash<string, AbstractDataField> fa = fb.a.getType().getFields();
+                    results."1" = (sort(keys fb), sort(keys fa));
+                } catch (hash<ExceptionInfo> ex) {
+                    errs."1" = ex;
+                }
+            }();
+
+            ready.waitForZero();
+            go.dec();
+            done.waitForZero();
+
+            assertNothing(errs."0", sprintf("iter %d thread A error: %y", iter, errs."0"));
+            assertNothing(errs."1", sprintf("iter %d thread B error: %y", iter, errs."1"));
+            assertEq((("b", "id"), ("a", "code")), results."0");
+            assertEq((("a", "code"), ("b", "id")), results."1");
+        }
+    }
+
+    # Rule 2: a failed build due to caller limit (cancellation/timeout/stack/memory) is not kept for the next caller
+    private callerLimitRetryTest() {
+        foreach string err_code in ("THREAD-CANCELLED", "SANDBOX-TIMEOUT", "STACK-LIMIT-EXCEEDED",
+                "SANDBOX-MEMORY-LIMIT") {
+            int calls = 0;
+            HashDataType t("RetryType");
+            LazySharedValue lv(HashDataType sub () {
+                ++calls;
+                if (calls == 1) {
+                    throw err_code, "simulated calling-thread limit";
+                }
+                HashDataType built("RetryType");
+                built.addField(new QoreDataField("x", "field x", IntType));
+                return built;
+            });
+            t.setLazyFields(lv);
+
+            assertThrows(err_code, sub () { t.getFields(); });
+            assertEq(1, calls);
+            # Second caller succeeds and caches the result
+            *hash<string, AbstractDataField> f = t.getFields();
+            assertEq(("x",), keys f);
+            assertEq(2, calls);
+            # Third caller hits cache without rebuilding
+            assertEq(("x",), keys t.getFields());
+            assertEq(2, calls);
+        }
+    }
+
+    # Rule 3: sandboxed first reader triggers build with schema's own rights; result is shared and readable by all
+    private sandboxFirstReaderTest() {
+        OpenApi3Schema schema("", makeMutualRefDoc());
+        schema.setLazyReferredFields(True);
+        SandboxManager::shareObject(schema);
+        AbstractDataProviderType tA = schema.getTypeForReference("NodeA");
+        tA.freezeForCaller();
+        assertTrue(cast<HashDataType>(tA).hasLazyFields());
+
+        # First reader runs in a sandboxed Program
+        Program p(PO_NO_PROCESS_CONTROL | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.loadModule("DataProvider");
+        p.parse("
+%modern
+%allow-weak-references
+list<string> sub read_nested(AbstractDataProviderType t) {
+    *hash<string, AbstractDataField> fa = t.getFields();
+    *hash<string, AbstractDataField> fb = fa.b.getType().getFields();
+    return sort(keys fb);
+}
+", "sandbox-first-reader");
+        list<string> keys_from_sandbox = p.callFunction("read_nested", tA);
+        assertEq(("a", "code"), keys_from_sandbox);
+
+        # Host reads the same shared type afterwards and gets the identical built fields
+        assertEq(("b", "id"), sort(keys tA.getFields()));
+        assertEq(("a", "code"), sort(keys tA.getField("b").getType().getFields()));
+    }
+
+    # Restricted caller building a RestSchemaActionSet with lazy options over a host-created shared
+    # (unregistered) schema skips setLazyReferredFields(True) instead of failing with SHARED-OBJECT-ERROR
+    private restrictedActionSetOnLentSharedSchemaTest() {
+        OpenApi3Schema lent("", makeMutualRefDoc());
+        assertTrue(SandboxManager::isSharedObject(lent));
+        assertFalse(SandboxManager::isRegisteredObject(lent));
+        assertFalse(lent.getLazyReferredFields());
+
+        Program p(PO_NO_PROCESS_CONTROL | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(False);
+        p.setSandboxManager(sm);
+        p.loadModule("DataProvider");
+        p.loadModule("RestSchemaValidator");
+        p.loadModule("RestSchemaActions");
+        p.parse("
+%modern
+hash<auto> sub build_lazy_set(AbstractRestSchemaValidator schema) {
+    RestSchemaActionSet aset(schema, (
+        <RestSchemaActionInfo>{
+            'action': 'get-a',
+            'display_name': 'Get A',
+            'short_desc': 'Get A',
+            'desc': 'Get A',
+            'method': 'GET',
+            'path': '/a',
+        },
+    ), NOTHING, NOTHING, NOTHING, <RestSchemaActionSetOptionInfo>{
+        'lazy_response_types': True,
+        'lazy_request_types': True,
+    });
+    RestSchemaActionOperation op = aset.getOperation('get-a');
+    AbstractDataProviderType rt = op.getResponseType();
+    return {
+        'lazy_fields': cast<HashDataType>(rt).hasLazyFields(),
+        'fields': sort(keys rt.getFields()),
+        'nested_fields': sort(keys rt.getField('b').getType().getFields()),
+    };
+}
+", "restricted-action-set");
+
+        hash<auto> res = p.callFunction("build_lazy_set", lent);
+        assertFalse(lent.getLazyReferredFields());
+        assertFalse(res.lazy_fields);
+        assertEq(("b", "id"), res.fields);
+        assertEq(("a", "code"), res.nested_fields);
+    }
+
+    # Rule 4: every HashDataType method that reads or mutates fields goes through the lazy hook
+    private everyHashDataTypeMethodTest() {
+        code make_lazy = HashDataType sub (bool allow_other = False) {
+            HashDataType t("LazyItem");
+            LazySharedValue lv(HashDataType sub () {
+                HashDataType b("LazyItem");
+                b.addField(new QoreDataField("id", "Identifier", IntType));
+                b.addField(new QoreDataField("name", "Name", StringOrNothingType));
+                if (allow_other) {
+                    b.setDefaultOtherFieldType(AbstractDataProviderTypeMap."string");
+                } else {
+                    b.setDefaultOtherFieldType();
+                }
+                return b;
+            });
+            t.setLazyFields(lv);
+            return t;
+        };
+
+        # getFields, getField, getFieldInfo
+        HashDataType t1 = make_lazy();
+        assertTrue(t1.hasLazyFields());
+        assertEq(("id", "name"), sort(keys t1.getFields()));
+        assertEq("id", t1.getField("id").getName());
+        assertEq(("id", "name"), sort(keys t1.getFieldInfo()));
+
+        # getDefaultOtherFieldType, hasDefaultOtherFieldType
+        HashDataType t2 = make_lazy(True);
+        assertTrue(t2.hasDefaultOtherFieldType());
+        assertEq("string", t2.getDefaultOtherFieldType().getName());
+        HashDataType t2b = make_lazy(False);
+        assertFalse(t2b.hasDefaultOtherFieldType());
+        assertNothing(t2b.getDefaultOtherFieldType());
+
+        # acceptsValue (valid, missing required, unsupported extra field)
+        HashDataType t3 = make_lazy(False);
+        assertEq({"id": 7, "name": "ok"}, t3.acceptsValue({"id": 7, "name": "ok"}));
+        assertThrows("MISSING-VALUE-ERROR", sub () { t3.acceptsValue({"name": "no-id"}); });
+        assertThrows("TYPE-VALUE-ERROR", sub () { t3.acceptsValue({"id": 7, "extra": 1}); });
+
+        # isAssignableFrom (both sides lazy and mixed)
+        HashDataType t4a = make_lazy(False);
+        HashDataType t4b = make_lazy(False);
+        assertTrue(t4a.isAssignableFrom(t4b));
+        HashDataType wrong("Wrong");
+        wrong.addField(new QoreDataField("id", "Identifier", StringType));
+        assertFalse(make_lazy(False).isAssignableFrom(wrong));
+
+        # Mutations after construction: addField, replaceField, addOrReplaceField, setDefaultOtherFieldType,
+        # setRequiredGroups, checkConvertOrNothing, addQoreFields, setFields, setFieldList
+        HashDataType m1 = make_lazy(False);
+        m1.addField(new QoreDataField("extra", "Extra", BoolOrNothingType));
+        assertEq(("extra", "id", "name"), sort(keys m1.getFields()));
+        assertFalse(m1.hasLazyFields());
+
+        HashDataType m2 = make_lazy(False);
+        m2.replaceField(new QoreDataField("name", "Updated", IntOrNothingType));
+        assertEq("*int", m2.getField("name").getType().getName());
+
+        HashDataType m3 = make_lazy(False);
+        m3.addOrReplaceField(new QoreDataField("tag", "Tag", StringOrNothingType));
+        assertEq(("id", "name", "tag"), sort(keys m3.getFields()));
+
+        HashDataType m4 = make_lazy(False);
+        m4.setRequiredGroups((("id", "name"),));
+        assertEq((("id", "name"),), m4.getRequiredGroups());
+
+        HashDataType m5 = make_lazy(False);
+        m5.addQoreFields({"flag": {"type": BoolOrNothingType}});
+        assertTrue(exists m5.getField("flag"));
+
+        HashDataType m6 = make_lazy(False);
+        m6.setFields({"only": new QoreDataField("only", "Only", IntType)});
+        assertEq(("only",), keys m6.getFields());
+
+        HashDataType m7 = make_lazy(False);
+        m7.setFieldList((new QoreDataField("one", "One", IntType),));
+        assertEq(("one",), keys m7.getFields());
+
+        # copy, copyWithFields, getSoftType, getOrNothingType, getMandatoryType, getDeepOrNothingType
+        HashDataType c1 = make_lazy(False).copy();
+        assertEq(("id", "name"), sort(keys c1.getFields()));
+        HashDataType c2 = make_lazy(False).copyWithFields({"z": new QoreDataField("z", "Z", IntType)});
+        assertEq(("z",), keys c2.getFields());
+        assertEq(("id", "name"), sort(keys make_lazy(False).getSoftType().getFields()));
+        assertTrue(make_lazy(False).getOrNothingType().isOrNothingType());
+        assertFalse(make_lazy(False).getMandatoryType().isOrNothingType());
+        AbstractDataProviderType deep_opt = make_lazy(False).getDeepOrNothingType();
+        assertTrue(deep_opt.getField("id").getType().isOrNothingType());
+
+        # getInfo, getConfigInfo, getInfoGraph (DataTypeGraph)
+        hash<DataTypeInfo> info = make_lazy(False).getInfo();
+        assertEq(("id", "name"), sort(keys info.fields));
+        hash<DataTypeInfo> cfg = make_lazy(False).getConfigInfo();
+        assertEq("LazyItem", cfg.name);
+        hash<auto> graph = make_lazy(False).getInfoGraph();
+        assertTrue(graph.types.size() >= 1);
+
+        # Serialization round-trip
+        HashDataType s1 = make_lazy(False);
+        AbstractDataProviderType restored = Serializable::deserialize(s1.serialize());
+        assertEq(("id", "name"), sort(keys restored.getFields()));
+        assertEq({"id": 1}, restored.acceptsValue({"id": 1}));
+    }
+
+    # Rule 5: deep chain (80 levels) and self-referring schema build with O(1) stack depth
+    private deepAndSelfRefTest() {
+        hash<string, auto> schemas = {};
+        int depth = 80;
+        for (int i = 0; i < depth; ++i) {
+            hash<auto> props = {"val": {"type": "integer"}};
+            if (i + 1 < depth) {
+                props.next = {"$ref": sprintf("#/components/schemas/N%d", i + 1)};
+            }
+            schemas{sprintf("N%d", i)} = {"type": "object", "properties": props};
+        }
+        schemas.SelfNode = {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "parent": {"$ref": "#/components/schemas/SelfNode"},
+            },
+        };
+        hash<auto> doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "Deep", "version": "1.0.0"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        };
+        OpenApi3Schema schema("", doc);
+        schema.setLazyReferredFields(True);
+
+        # Getting N0 and its top-level fields does not recurse into N1..N79
+        AbstractDataProviderType cur = schema.getTypeForReference("N0");
+        assertEq(("next", "val"), sort(keys cur.getFields()));
+        # Walk all 80 levels iteratively
+        for (int i = 0; i < depth - 1; ++i) {
+            cur = cur.getField("next").getType();
+        }
+        assertEq(("val",), keys cur.getFields());
+
+        # Self-referring schema
+        AbstractDataProviderType sn = schema.getTypeForReference("SelfNode");
+        assertEq(("id", "parent"), sort(keys sn.getFields()));
+        assertEq(("id", "parent"), sort(keys sn.getField("parent").getType().getFields()));
+    }
+
+    # M2: required reference circle, required chain (next-but-one stays unbuilt), and replaced type with default value
+    private requiredRefsTest() {
+        # 1. Mutual circle where BOTH references are required
+        hash<auto> circle_doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "ReqCircle", "version": "1.0.0"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "ReqA": {
+                        "type": "object",
+                        "required": ("id", "b"),
+                        "properties": {
+                            "id": {"type": "string"},
+                            "b": {"$ref": "#/components/schemas/ReqB"},
+                        },
+                    },
+                    "ReqB": {
+                        "type": "object",
+                        "required": ("code", "a"),
+                        "properties": {
+                            "code": {"type": "integer"},
+                            "a": {"$ref": "#/components/schemas/ReqA"},
+                        },
+                    },
+                },
+            },
+        };
+        OpenApi3Schema circle_schema("", circle_doc);
+        circle_schema.setLazyReferredFields(True);
+        HashDataType tA = cast<HashDataType>(circle_schema.getTypeForReference("ReqA"));
+        assertTrue(tA.hasLazyFields());
+        *hash<string, AbstractDataField> fa = tA.getFields();
+        assertEq(("b", "id"), sort(keys fa));
+        assertFalse(fa.b.getType().isOrNothingType());
+        HashDataType tB = cast<HashDataType>(fa.b.getType());
+        assertTrue(tB.hasLazyFields());
+        *hash<string, AbstractDataField> fb = tB.getFields();
+        assertEq(("a", "code"), sort(keys fb));
+        assertFalse(fb.a.getType().isOrNothingType());
+
+        # 2. Chain where EVERY "next" is required: reading N0 builds N0 only; N1 and N2 stay unbuilt
+        hash<string, auto> chain_schemas = {};
+        int depth = 30;
+        for (int i = 0; i < depth; ++i) {
+            hash<auto> props = {"val": {"type": "integer"}};
+            list<string> req = ("val",);
+            if (i + 1 < depth) {
+                props.next = {"$ref": sprintf("#/components/schemas/R%d", i + 1)};
+                req += "next";
+            }
+            chain_schemas{sprintf("R%d", i)} = {
+                "type": "object",
+                "required": req,
+                "properties": props,
+            };
+        }
+        OpenApi3Schema chain_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReqChain", "version": "1.0.0"},
+            "paths": {},
+            "components": {"schemas": chain_schemas},
+        });
+        chain_schema.setLazyReferredFields(True);
+        HashDataType r0 = cast<HashDataType>(chain_schema.getTypeForReference("R0"));
+        assertTrue(r0.hasUnbuiltLazyFields());
+        assertEq(("next", "val"), sort(keys r0.getFields()));
+        assertFalse(r0.hasUnbuiltLazyFields());
+        HashDataType r1 = cast<HashDataType>(r0.getField("next").getType());
+        assertTrue(r1.hasUnbuiltLazyFields());
+        # Reading R1 materializes R1, leaving R2 unbuilt
+        assertEq(("next", "val"), sort(keys r1.getFields()));
+        assertFalse(r1.hasUnbuiltLazyFields());
+        HashDataType r2 = cast<HashDataType>(r1.getField("next").getType());
+        assertTrue(r2.hasUnbuiltLazyFields());
+        assertNothing(r2.getDefaultValue());
+        # Still unbuilt after getDefaultValue()
+        assertTrue(r2.hasUnbuiltLazyFields());
+        # Walk to end
+        AbstractDataProviderType cur = r2;
+        for (int i = 2; i < depth - 1; ++i) {
+            cur = cur.getField("next").getType();
+        }
+        assertEq(("val",), keys cur.getFields());
+
+        # 3. replaceTypeForReference() turns lazy_referred_fields off so defaults propagate eagerly:
+        # P requires Outer, Outer requires replaced Inner; building P first accepts {}
+        OpenApi3Schema rep_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReplacedDefault", "version": "1.0.0"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "P": {
+                        "type": "object",
+                        "required": ("outer",),
+                        "properties": {
+                            "outer": {"$ref": "#/components/schemas/Outer"},
+                        },
+                    },
+                    "Outer": {
+                        "type": "object",
+                        "required": ("inner",),
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Inner"},
+                        },
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "tag": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        });
+        rep_schema.setLazyReferredFields(True);
+        assertTrue(rep_schema.getLazyReferredFields());
+        # Failed replaceTypeForReference must leave lazy_referred_fields enabled
+        HashDataType custom_inner("CustomInner");
+        custom_inner.addField(new QoreDataField("tag", "Tag", StringType, "default-tag"));
+        assertEq({"tag": "default-tag"}, custom_inner.getDefaultValue());
+        assertThrows("INVALID-REFERENCE-TYPE", \rep_schema.replaceTypeForReference(), ("NoSuchType", custom_inner));
+        assertTrue(rep_schema.getLazyReferredFields());
+        # Populate Inner's cache first (replaceTypeForReference replaces a cached reference type)
+        rep_schema.getTypeForReference("Inner");
+        rep_schema.replaceTypeForReference("Inner", custom_inner);
+        assertFalse(rep_schema.getLazyReferredFields());
+        assertEq({"tag": "default-tag"}, rep_schema.getTypeForReference("Inner").getDefaultValue());
+        # Build P before Outer has ever been read: P must accept {} and fill the default
+        HashDataType p_type = cast<HashDataType>(rep_schema.getTypeForReference("P"));
+        assertFalse(p_type.hasLazyFields());
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.acceptsValue({}));
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.getDefaultValue());
+
+        # 4. Reverse order: replaceTypeForReference() first, then construct RestSchemaActionSet with
+        # lazy_response_types: setLazyReferredFields(True) must leave deferral off so defaults still propagate
+        OpenApi3Schema rep_first_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReplacedBeforeActionSet", "version": "1.0.0"},
+            "paths": {
+                "/p": {
+                    "get": {
+                        "operationId": "getP",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": "#/components/schemas/P"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            "components": {
+                "schemas": {
+                    "P": {
+                        "type": "object",
+                        "required": ("outer",),
+                        "properties": {
+                            "outer": {"$ref": "#/components/schemas/Outer"},
+                        },
+                    },
+                    "Outer": {
+                        "type": "object",
+                        "required": ("inner",),
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Inner"},
+                        },
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "tag": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        });
+        rep_first_schema.getTypeForReference("Inner");
+        rep_first_schema.replaceTypeForReference("Inner", custom_inner);
+        assertFalse(rep_first_schema.getLazyReferredFields());
+        RestSchemaActions::RestSchemaActionSet rep_aset(rep_first_schema, (
+            <RestSchemaActions::RestSchemaActionInfo>{
+                "action": "get-p",
+                "display_name": "Get P",
+                "short_desc": "Get P",
+                "desc": "Get P",
+                "method": "GET",
+                "path": "/p",
+            },
+        ), NOTHING, NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+        assertFalse(rep_first_schema.getLazyReferredFields());
+        AbstractDataProviderType resp_p = rep_aset.getOperation("get-p").getResponseType();
+        assertFalse(cast<HashDataType>(resp_p).hasLazyFields());
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, resp_p.acceptsValue({}));
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, resp_p.getDefaultValue());
+    }
+
+    # M3: serialize() of a plain HashDataType and a restored hashdecl type has the exact base members (no optional_members)
+    private serializeMembersUnchangedTest() {
+        list<string> expected_keys = (
+            "default_other_field_type",
+            "default_value_needs_check",
+            "fields",
+            "has_default_other_field_type",
+            "manual_default_other_field_type",
+            "optional_by_defaults",
+            "required_fields",
+            "required_groups",
+        );
+
+        HashDataType plain("PlainSer");
+        plain.addField(new QoreDataField("a", "A", IntType));
+        plain.addField(new QoreDataField("b", "B", StringOrNothingType));
+        hash<auto> plain_data = Serializable::serializeToData(plain);
+        bool saw_plain = False;
+        foreach auto entry in (plain_data._index.iterator()) {
+            if (entry instanceof hash<ObjectSerializationInfo> && entry._class == "DataProvider::HashDataType"
+                    && entry._class_data."DataProvider::HashDataType") {
+                saw_plain = True;
+                assertEq(expected_keys, sort(keys entry._class_data."DataProvider::HashDataType"));
+            }
+        }
+        assertTrue(saw_plain);
+        AbstractDataProviderType plain_rt = Serializable::deserialize(plain.serialize());
+        assertEq(("a", "b"), sort(keys plain_rt.getFields()));
+
+        # Restored hashdecl type (a HashDataType reconstructed from HashDeclDataType::getInfo() with optional_members)
+        HashDeclDataType hd(TypedHash::forName("DataProvider::DataTypeInfo"));
+        AbstractDataProviderType restored_hd = AbstractDataProviderType::get(hd.getInfo());
+        hash<auto> hd_data = Serializable::serializeToData(restored_hd);
+        bool saw_hd = False;
+        foreach auto entry in (hd_data._index.iterator()) {
+            if (entry instanceof hash<ObjectSerializationInfo> && entry._class_data."DataProvider::HashDataType") {
+                saw_hd = True;
+                assertEq(expected_keys, sort(keys entry._class_data."DataProvider::HashDataType"));
+            }
+        }
+        assertTrue(saw_hd);
+    }
+
+    # Rule 6: walk getInfoGraph() on shipped large schemas so no deferred schema error hides
+    private shippedSchemasInfoGraphTest() {
+        foreach hash<auto> entry in ((
+            {"name": "Stripe", "set": StripeDataProvider::StripeSchema::getActionSet()},
+            {"name": "AzureOpenAi", "set": AzureOpenAiDataProvider::AzureOpenAiSchema::getActionSet()},
+            {"name": "GitLab", "set": GitLabDataProvider::GitLabSchema::getActionSet()},
+        )) {
+            RestSchemaActions::RestSchemaActionSet aset = entry.set;
+            int checked = 0;
+            foreach string act in (aset.getActionNames()) {
+                RestSchemaActions::RestSchemaActionOperation op = aset.getOperation(act);
+                if (*AbstractDataProviderType rt = op.getResponseType()) {
+                    hash<DataTypeGraphInfo> g = rt.getInfoGraph();
+                    assertTrue(exists g.type, sprintf("%s/%s response graph has type", entry.name, act));
+                    ++checked;
+                }
+            }
+            assertTrue(checked > 0, sprintf("%s checked %d response graphs", entry.name, checked));
+        }
+    }
+
+    private static bool isObjectAlive(*object o) {
+        if (!exists o) {
+            return False;
+        }
+        try {
+            o.uniqueHash();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    private schemaWeakRefGcTest() {
+        string yaml = "openapi: 3.0.0\ninfo:\n  title: GC Test\n  version: 1.0.0\npaths: {}\ncomponents:\n"
+            "  schemas:\n    NodeA:\n      type: object\n      properties:\n        name:\n          type: string\n"
+            "        b:\n          $ref: \"#/components/schemas/NodeB\"\n    NodeB:\n      type: object\n"
+            "      properties:\n        id:\n          type: integer\n        a:\n          $ref: \"#/components/schemas/NodeA\"\n";
+
+        code check_phase = sub (string label, *code step) {
+            *OpenApi3Schema wdoc;
+            *object wobj;
+            *object wtype;
+            {
+                OpenApi3Schema doc = OpenApi3Loader::fromString(yaml);
+                doc.setLazyReferredFields(True);
+                wdoc := doc;
+                assertTrue(isObjectAlive(wdoc), sprintf("%s: document alive before drop", label));
+                if (step) {
+                    hash<auto> r = step(doc);
+                    if (r.obj) {
+                        wobj := r.obj;
+                    }
+                    if (r.type) {
+                        wtype := r.type;
+                    }
+                    assertTrue(isObjectAlive(wobj), sprintf("%s: schema object alive before drop", label));
+                    assertTrue(isObjectAlive(wtype), sprintf("%s: type alive before drop", label));
+                }
+            }
+            assertFalse(isObjectAlive(wdoc), sprintf("%s: document freed", label));
+            assertFalse(isObjectAlive(wobj), sprintf("%s: schema object freed", label));
+            assertFalse(isObjectAlive(wtype), sprintf("%s: type freed", label));
+        };
+
+        check_phase("parse", NOTHING);
+        check_phase("getDataType", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            return {"obj": obj, "type": t};
+        });
+        check_phase("getFields", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            t.getFields();
+            return {"obj": obj, "type": t};
+        });
+        check_phase("forResponse_unbuilt", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            auto rt = OpenApi3HashDataType::forResponse(t);
+            return {"obj": obj, "type": rt};
+        });
+        check_phase("forResponse_built", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            auto rt = OpenApi3HashDataType::forResponse(t);
+            rt.getFields();
+            return {"obj": obj, "type": rt};
+        });
+    }
+}

@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.10";
+    version = "0.10.1";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -3320,18 +3320,7 @@ where
         }
 
         private Triggers getTriggersImpl() {
-            hash rv;
-            /*
-            # get trigger description
-            *hash qh = ds.select("");
-
-            foreach hash<auto> row in (qh.contextIterator()) {
-                string src = sprintf("%s %s on %s for each %s %s", row.action_timing.lwr(),
-                    row.event_manipulation.lwr(), name, row.action_orientation.lwr(), row.action_statement);
-                rv{row.trigger_name} = new XdbcFirebirdTrigger(row.trigger_name, src);
-            }
-            */
-            return new Triggers(rv);
+            return new Triggers();
         }
 
         string getCreateTableSqlImpl(*hash<auto> opt) {

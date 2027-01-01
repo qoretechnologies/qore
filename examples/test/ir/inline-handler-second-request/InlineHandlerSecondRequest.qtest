@@ -87,6 +87,8 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
         TmpDir dir("qore-inline-handler-second-request-");
         #! the executable for each optimization level, once compiled
         hash<string, string> exes = {};
+        #! AST output for the qcc comparisons, keyed by the complete fixture arguments
+        hash<string, string> ast_results = {};
     }
 
     constructor() : QUnit::Test("InlineHandlerSecondRequest", "1.0", \ARGV) {
@@ -132,6 +134,15 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
         }
     }
 
+    #! Both optimization levels use the same AST reference. Keep testModes() separate because it sets the
+    #! harness thresholds. Compute each reference on demand so either level can run alone.
+    private string getAstResult(string args) {
+        if (!exists ast_results{args}) {
+            ast_results{args} = run(sprintf("%s %s -b --exec-mode=ast %s %s", env, qore_bin, script, args));
+        }
+        return ast_results{args};
+    }
+
     testNoDebugger(int opt) {
         *string exe = getExe(opt);
         if (!exe) {
@@ -140,7 +151,7 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
         foreach string f in (keys (OutOfLine + CanReturn + HandOver)) {
             # the AST reference and the executable run in their default environment; a warning of the module loader
             # on stderr is not output (qore#7805)
-            string expected = run(sprintf("%s %s -b --exec-mode=ast %s %s", env, qore_bin, script, f));
+            string expected = getAstResult(f);
             assertEq(expected, run(sprintf("%s %s -b %s", env, exe, f)), sprintf("qcc -O%d: %s", opt, f));
         }
     }
@@ -160,7 +171,7 @@ class InlineHandlerSecondRequest inherits QUnit::Test {
                     continue;
                 }
                 string args = sprintf("%s %s %d %d %s %d %d", i.key, r[0], in_line, r[2], r[1], mid_line, r[2]);
-                string expected = run(sprintf("%s %s -b --exec-mode=ast %s %s", env, qore_bin, script, args));
+                string expected = getAstResult(args);
                 assertRegex("^RESULT:", expected, args + ": AST");
                 assertEq(expected, run(sprintf("%s %s -b %s", env, exe, args)), sprintf("qcc -O%d: %s", opt, args));
             }

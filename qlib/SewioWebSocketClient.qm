@@ -29,16 +29,16 @@
 
 # enable all warnings
 
-%requires(reexport) WebSocketClient >= 2.16
+%requires(reexport) WebSocketClient >= 2.32
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 %requires json
 
 module SewioWebSocketClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for providing client support for the WebSocket protocol for Sewio.net RTLS Studio servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -90,6 +90,10 @@ c.waitForZero();
     @endcode
 
     @section sewiowebsocketclient_relnotes SewioWebSocketClient Module Release History
+
+    @subsection swsc_v1_6 v1.6
+    - a reference to an environment variable in the location of a file that is written into the options of a connection
+      after it was created is refused with \c CONNECTION-ERROR
 
     @subsection swsc_v1_5 v1.5
     - messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns; a
@@ -330,7 +334,8 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
         # rename "dbglog" to "debuglog" for SewioWebSocketClient object
         if (rtopts.dbglog)
             rtopts.debuglog = remove rtopts.dbglog;
-        SewioWebSocketClient ws(rtopts.callback, {"url": url} + rtopts{"log", "errlog", "debuglog"} + opts);
+        SewioWebSocketClient ws(rtopts.callback, {"url": url} + rtopts{"log", "errlog", "debuglog"}
+            + bindEnvReferences(opts));
         if (connect)
             ws.connect();
         return ws;

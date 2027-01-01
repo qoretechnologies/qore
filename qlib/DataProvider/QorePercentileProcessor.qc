@@ -61,6 +61,8 @@ public class QorePercentileProcessor inherits AbstractAnalyticsProcessor {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR no valid percentiles were supplied or a percentile is outside the range 0 to 100
+    */
     constructor(hash<auto> options) {
         if (exists options.percentiles) {
             list<float> parsed;

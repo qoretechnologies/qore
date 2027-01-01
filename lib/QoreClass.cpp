@@ -22718,6 +22718,13 @@ void QoreVarInfo::setInitFailure(QoreException* e) {
     init_failure = e;
 }
 
+void QoreVarInfo::setAotInitError(const std::string& err, const std::string& desc) {
+    std::shared_ptr<const AotInitError> e = std::make_shared<const AotInitError>(AotInitError{err, desc});
+    QoreAutoVarRWWriteLocker al(rwl);
+    aot_init_error.swap(e);
+    aot_init_failed.store(true, std::memory_order_release);
+}
+
 int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pending) {
     printd(5, "QoreVarInfo::evalInit() %s committing %s var (exp: %s)\n", name, privpub(access), exp.getFullTypeName());
 
@@ -22844,11 +22851,21 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
             assignInitFiltered(name, val.takeReferencedValue(), &init_xsink, true);
         }
     } else {
-        // the variable starts as NOTHING (see init())
-        QoreAutoVarRWWriteLocker al(rwl);
-        if (!eval_init.load(std::memory_order_relaxed) && !finalized) {
-            val.set(getTypeInfo());
-            eval_init.store(true, std::memory_order_release);
+        // the variable starts as NOTHING (see init()), unless its compiled initializer failed (see setAotInitError())
+        std::shared_ptr<const AotInitError> aot_error;
+        {
+            QoreAutoVarRWWriteLocker al(rwl);
+            if (!eval_init.load(std::memory_order_relaxed) && !finalized) {
+                if (aot_init_error) {
+                    aot_error = aot_init_error;
+                } else {
+                    val.set(getTypeInfo());
+                    eval_init.store(true, std::memory_order_release);
+                }
+            }
+        }
+        if (aot_error) {
+            init_xsink.raiseException(aot_error->err.c_str(), "%s", aot_error->desc.c_str());
         }
     }
     if (!init_xsink) {

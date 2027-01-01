@@ -1,6 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Read two sample orders and write the supplier's EDIFACT replies.
+# Run   qore examples/edifact-orders.qr
+# Needs EdifactUtil. Optional input and output filenames replace the sample and stdout.
+
 # @file edifact-orders.qr answers EDIFACT purchase orders: ORDERS in, ORDRSP out
 
 /*  edifact-orders.qr Copyright 2026 Qore Technologies, s.r.o.

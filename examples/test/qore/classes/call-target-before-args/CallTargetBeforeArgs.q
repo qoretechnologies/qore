@@ -210,9 +210,11 @@ sub cases() {
     check("valid call reference", sub () { C o(); code r = \o.m(); r(new A()); });
     check("valid method call", sub () { C o(); o.m(new A()); });
     check("existing pseudo-method", sub () { string s = "abc"; printf("  %y\n", s.substr(arg_value())); });
+%disable-warning unassigned-variable
     # a value declared string can have no value: the "<nothing>" pseudo-class has no such method
     check("pseudo-method on an unassigned string", sub () { string s; s.substr(arg_value()); });
     check("pseudo-method on an unassigned member", sub () { StringMember o(); o.m.substr(arg_value()); });
+%enable-warning unassigned-variable
     check("pseudo-method on an unassigned hash member", sub () {
         hash<StringField> h();
         h.a.substr(arg_value());

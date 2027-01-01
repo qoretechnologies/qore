@@ -67,7 +67,10 @@ QoreObject* qore_new_hash_pair_iterator_object(QoreProgram* pgm, const QoreHashN
 //! Key/value pair returned by hash and object pair iterators
 /** @par Example:
     @code{.py}
-hash<KeyValueInfo<int>> pair = {"key": "id", "value": 1};
+HashPairIterator<int> it({"id": 1});
+if (it.next()) {
+    hash<KeyValueInfo<int>> pair = it.getValue();
+}
     @endcode
 
     @since %Qore 3.0
@@ -227,10 +230,10 @@ bool HashIterator::last() [flags=CONSTANT] {
    return i->last();
 }
 
-//! returns the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 /** The current hash key can be returned with @ref getKey().
 
-    @return the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+    @return the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -239,7 +242,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
  */
 V HashIterator::getValue() [flags=RET_VALUE_ONLY] {
@@ -248,8 +251,8 @@ V HashIterator::getValue() [flags=RET_VALUE_ONLY] {
    return i->getReferencedValue(xsink);
 }
 
-//! returns the current value of the current hash key being iterated or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current value of the current hash key being iterated or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current value of the current hash key being iterated or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current value of the current hash key being iterated or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -258,7 +261,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 0.8.6
@@ -269,8 +272,8 @@ V HashIterator::getKeyValue() [flags=RET_VALUE_ONLY] {
    return i->getReferencedKeyValue(xsink);
 }
 
-//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -279,7 +282,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @note @ref HashKeyIterator, @ref HashPairIterator and their reverse iterators inherit this method from
@@ -294,8 +297,8 @@ hash<KeyValueInfo<V>> HashIterator::getValuePair() [flags=RET_VALUE_ONLY] {
    return i->getReferencedInheritedValuePair(xsink);
 }
 
-//! returns the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -304,7 +307,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
  */
 string HashIterator::getKey() [flags=RET_VALUE_ONLY] {

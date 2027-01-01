@@ -106,7 +106,7 @@ while (i.next()) {
  */
 abstract bool AbstractLineIterator::next();
 
-//! Returns the current line in the data or throws an \c INVALID-ITERATOR exception if the iterator is invalid.
+//! Returns the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid.
 /** This method calls AbstractLineIterator::getLine() internally.
     @return the current line in the data
 
@@ -117,7 +117,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
 
     @see AbstractLineIterator::getLine()
  */
@@ -156,8 +156,11 @@ abstract string AbstractLineIterator::getValue();
 
     @par Example:
     @code{.py}
-list<string> list = "some,'text with spaces, and commas, here is another one! ,',here".split(",", "'");
-# returns ("some", ", and commas, here is another one! ,", "here")
+DataLineIterator it("one,'two, three',four");
+if (it.next()) {
+    list<string> fields = it.getSplitLine(",", "'");
+    # fields is ("one", "two, three", "four")
+}
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
@@ -202,7 +205,7 @@ list<string> AbstractLineIterator::getSplitLine(string separator, string quote, 
     return rv.release();
 }
 
-//! Returns the current line in the data or throws an \c INVALID-ITERATOR exception if the iterator is invalid.
+//! Returns the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid.
 /** @return the current line in the data
 
     @par Example:
@@ -212,7 +215,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
  */
 abstract string AbstractLineIterator::getLine();
 

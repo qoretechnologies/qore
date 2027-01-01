@@ -3344,10 +3344,9 @@ AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS
     @par Example:
     @code{.py}
     AbstractPollOperation<auto> op = sock.startPollSendHttpResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "Hello");
-    while (!op.goalReached()) {
-        int rc = sock.poll(op, 1s);
-        if (rc < 0) {
-            throw "POLL-ERROR", "poll failed";
+    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+        if (!Socket::poll((info,), 1s).size()) {
+            throw "POLL-ERROR", "poll timed out";
         }
     }
     @endcode
@@ -4145,7 +4144,8 @@ AbstractPollOperation<auto> Socket::startPollReadHttpBody(int content_length, bo
     // Use status_code=200 and is_head=false since this reads request bodies (not responses)
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(
-        new SocketReadHttpBodyPollOperation(xsink, s, 200, (int64_t)content_length, chunked, connection_close, false),
+        new QoreSocketReadHttpBodyPollOperation(xsink, s, 200, (int64_t)content_length, chunked, connection_close,
+            false),
         xsink);
     if (*xsink) {
         return QoreValue();

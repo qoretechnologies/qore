@@ -28,11 +28,11 @@
 %modern
 
 %requires(reexport) json
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.42
 %requires JsonRpcClientIo
 
 module JsonRpcConnection {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for providing JSON-RPC client connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -71,7 +71,27 @@ module JsonRpcConnection {
     Currently the module provides the following classes:
     - @ref JsonRpcConnection::JsonRpcConnection "JsonRpcConnection"
 
+    @par Example:
+    @code{.py}
+%requires JsonRpcConnection
+
+JsonRpcConnection::JsonRpcConnection conn(
+    "demo",
+    "Demo JSON-RPC connection",
+    "jsonrpc://localhost:8080/rpc"
+);
+Qore::Json::JsonRpcClient client = conn.get(False);
+printf("type: %s\n", conn.getType());
+printf("url: %s\n", client.getURL());
+# type: jsonrpc
+# url: http://localhost:8080/rpc
+    @endcode
+
     @section jsonrpcconnection_relnotes JsonRpcConnection Module Release History
+
+    @subsection jsonrpcconnection_v1_7 JsonRpcConnection v1.7
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission")
 
     @subsection jsonrpcconnection_v1_6 JsonRpcConnection v1.6
     - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
@@ -195,11 +215,13 @@ public class JsonRpcConnection inherits ConnectionProvider::HttpBasedConnection 
     */
     private Qore::Json::JsonRpcClient getImpl(bool connect = True, *hash<auto> rtopts) {
         if (!connect || !SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            return new Qore::Json::JsonRpcClient(getCaTrustClientOptions(real_opts), !connect);
+            return new Qore::Json::JsonRpcClient(
+                HttpConnection::getTlsFileOptions(getCaTrustClientOptions(bindEnvReferences(real_opts))), !connect);
         }
         # the builtin client cannot be used by code restricted from NETWORK, but it connects here for it: only to the
         # target of the connection's creator (qore#7262)
-        Qore::Json::JsonRpcClient client(getCaTrustClientOptions(real_opts), True);
+        Qore::Json::JsonRpcClient client(
+            HttpConnection::getTlsFileOptions(getCaTrustClientOptions(bindEnvReferences(real_opts))), True);
         # the target only (scheme, host and port) of the client and its proxy: their credentials and path, which the
         # calling code can set, are not given to the check (qore#7236)
         checkLentNetworkTarget(client.getURL(UC_TARGET), client.getProxyURL(UC_TARGET));
@@ -229,7 +251,7 @@ public class JsonRpcConnection inherits ConnectionProvider::HttpBasedConnection 
             http_url = regex_subst(http_url, "^jsonrpc:", "http:");
         }
 
-        return new JsonRpcClientIo::JsonRpcClientIo(http_url, real_opts - "url");
+        return new JsonRpcClientIo::JsonRpcClientIo(http_url, bindEnvReferences(real_opts) - "url");
     }
 
     private bool usesConnectOnlyPing() {
@@ -239,6 +261,11 @@ public class JsonRpcConnection inherits ConnectionProvider::HttpBasedConnection 
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

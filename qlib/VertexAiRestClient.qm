@@ -23,23 +23,25 @@
 */
 
 %requires qore >= 3.0
+%requires Util >= 3.19
 %modern
 %allow-weak-references
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.7
-%requires(reexport) RestClientIo >= 1.17
-%requires(reexport) ConnectionProvider >= 3.1
-%requires HttpClientIo >= 1.30
+%requires(reexport) RestClientIo >= 1.48
+%requires(reexport) ConnectionProvider >= 3.42
+%requires HttpClientIo >= 1.57
 %requires GcpAuth >= 1.5
 %requires GeminiBodyShape >= 1.5
 %requires QoreLlmTypes >= 1.5
+%requires FileLocationHandler >= 3.30
 %requires QoreRagTypes
 
 %requires json
 
 module VertexAiRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -215,6 +217,12 @@ provider.deleteCachedContent(cache.name);
     opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
+
+    @subsection vertexairestclient_v1_7 VertexAiRestClient v1.7
+    - a reference to an environment variable in the \c gcp_sa_json_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs
+      (see @ref util_env_subst_callers "the rules"), except for the data provider of a connection for which the host
+      permitted it (see @ref util_env_subst_grants "the permission")
 
     @subsection vertexairestclient_v1_6 VertexAiRestClient v1.6
     - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google has shut
@@ -604,14 +612,19 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
         # to avoid circular dependencies, this object loads the VertexAiDataProvider module and creates the data
         # provider object dynamically
         load_module("VertexAiDataProvider");
-        hash<auto> opts = src.getConnectionOptions(){"gcp_project_id", "gcp_region", "gcp_model_locations",
-            "gcp_quota_project_id", "gcp_sa_json", "gcp_sa_json_path"};
+        hash<auto> opts = bindEnvReferences(src.getConnectionOptions(){"gcp_project_id", "gcp_region",
+            "gcp_model_locations", "gcp_quota_project_id", "gcp_sa_json", "gcp_sa_json_path"});
         if (opts.gcp_sa_json.val() || opts.gcp_sa_json_path.val()) {
             # the credentials of the connection, also if the caller gives the other option
             constructor_options -= ("gcp_sa_json", "gcp_sa_json_path");
         }
+        RestClientIo::RestClientIo client = getAsync();
+        # for the location of the connection only, not for one that the caller gives
+        *EnvReferenceGrant env_grant = has_env_permission && opts.gcp_sa_json_path.val()
+            ? grantEnvReferences()
+            : NOTHING;
         return create_object("VertexAiDataProvider::VertexAiDataProvider", (constructor_options ?? {}) + opts
-            + {"restclient": getAsync()});
+            + {"restclient": client});
     }
 
     #! Checks the options and replaces a chat model that Google has ended
@@ -702,12 +715,16 @@ final class VertexCredential {
 
         #! @ref True if the metadata server gives the token when there is no credential location
         bool metadata = False;
+
+        #! The permission to replace the references in the credential location, if there is one
+        transient *EnvReferenceProof env_proof;
     }
 
-    constructor(*string key, *string location, list<string> scopes) {
+    constructor(*string key, *string location, list<string> scopes, *EnvReferenceProof env_proof) {
         self.key = key;
         self.location = location;
         self.scopes = scopes;
+        self.env_proof = env_proof;
         if (!key.val() && !location.val() && mayChooseEnvironment()) {
             default_location = GcpAuth::resolveCredentialLocation();
             metadata = !GcpAuth::adcDisabled();
@@ -721,6 +738,19 @@ final class VertexCredential {
         return SandboxManager::isProcessWideRegistrationAllowed();
     }
 
+    #! Refuses a caller that gets no values of environment variables, if the location has a reference to one
+    /** For the caller of an object that gets the token with the rights of its owner: the permission of the owner for the
+        references is needed here, too, as for all other clients
+
+        @throw ENV-SUBSTITUTION-ERROR a restricting sandbox governs the caller, the credential location has a reference
+        to an environment variable, and the object was made without the permission to replace it
+    */
+    checkCaller() {
+        if (!key.val() && location.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(location);
+        }
+    }
+
     #! Returns an access token and its expiry
     /** @param lent @ref True to use only what the owner chose when the object was created: the environment can have
         been changed by the caller since then
@@ -732,7 +762,11 @@ final class VertexCredential {
         if (key.val()) {
             info = GcpAuth::getAccessTokenInfoFromServiceAccountKey(key, scopes, NOTHING, trust);
         } else if (!lent || path.val()) {
-            info = GcpAuth::getAccessTokenInfo(path, scopes, NOTHING, trust);
+            info = env_proof && path == location
+                ? env_proof.readWith(path, hash<GcpAuth::GcpAccessTokenInfo> sub (string given) {
+                    return GcpAuth::getAccessTokenInfo(given, scopes, NOTHING, trust);
+                })
+                : GcpAuth::getAccessTokenInfo(path, scopes, NOTHING, trust);
         } else {
             if (!metadata) {
                 throw "GCP-AUTH-ERROR", "the owner of the object had no credentials when it created the object";
@@ -802,6 +836,14 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         project_id = p;
         region = config.provider_options.gcp_region ?? DefaultRegion;
         model_locations = checkLocationOptions(config.provider_options, region);
+        # the code that creates the object may hand on the permission to replace the references in the location
+        *EnvReferenceProof env_proof = EnvReferenceProof::takeGranted(config.provider_options.gcp_sa_json_path);
+        *string sa_json = getServiceAccountKey(config.provider_options);
+        # a reference to an environment variable is refused for the code that creates the object; the location is not
+        # used with a key
+        if (!sa_json.val() && config.provider_options.gcp_sa_json_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(config.provider_options.gcp_sa_json_path);
+        }
         sa_json_path = config.provider_options.gcp_sa_json_path;
         quota_project_id = config.provider_options.gcp_quota_project_id;
         list<auto> raw_scopes =
@@ -810,7 +852,7 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
-        credential = new VertexCredential(getServiceAccountKey(config.provider_options), sa_json_path, scopes);
+        credential = new VertexCredential(sa_json, sa_json_path, scopes, env_proof);
     }
 
     string getMode() {
@@ -1028,6 +1070,7 @@ hash<ChatResponse> r = provider.chat(
         get it with those of the code that created the object (see @ref HttpClientIo::AbstractOwnedObjects)
     */
     *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        credential.checkCaller();
         if (isVertexTransport(self)) {
             return vertexAuthHeaders(getForOwner("access_token"), quota_project_id);
         }
@@ -1197,6 +1240,14 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         project_id = p;
         region = config.options.gcp_region ?? DefaultRegion;
         checkModelLocation(checkLocationOptions(config.options, region), config.model, region);
+        # the code that creates the object may hand on the permission to replace the references in the location
+        *EnvReferenceProof env_proof = EnvReferenceProof::takeGranted(config.options.gcp_sa_json_path);
+        *string sa_json = getServiceAccountKey(config.options);
+        # a reference to an environment variable is refused for the code that creates the object; the location is not
+        # used with a key
+        if (!sa_json.val() && config.options.gcp_sa_json_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(config.options.gcp_sa_json_path);
+        }
         sa_json_path = config.options.gcp_sa_json_path;
         quota_project_id = config.options.gcp_quota_project_id;
         list<auto> raw_scopes = config.options.gcp_scopes ?? DefaultScopes;
@@ -1204,7 +1255,7 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
-        credential = new VertexCredential(getServiceAccountKey(config.options), sa_json_path, scopes);
+        credential = new VertexCredential(sa_json, sa_json_path, scopes, env_proof);
         if (exists config.options.dimension) {
             cached_dimension = config.options.dimension;
         }
@@ -1226,6 +1277,7 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
             push instances, {"content": t};
         }
         hash<auto> body = {"instances": instances};
+        credential.checkCaller();
         # got with the rights of the owner of this object (qore#10148)
         string token = getForOwner("access_token");
         string path = sprintf(

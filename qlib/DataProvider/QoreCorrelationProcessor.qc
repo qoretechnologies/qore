@@ -102,6 +102,8 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR correlation needs at least two fields and a window of at least two records
+    */
     constructor(hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         # a field given twice is one field

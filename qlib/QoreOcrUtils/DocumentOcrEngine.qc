@@ -62,7 +62,6 @@ public hashdecl DocumentOcrResult {
 
     @par Example: Process any document
     @code{.py}
-%modern
 %requires QoreOcrUtils
 
 DocumentOcrEngine engine(<DocumentOcrConfig>{"language": "eng"});

@@ -3520,6 +3520,7 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
     // the closure's frame, as for its code: a captured variable is found in the closure's environment, not in the
     // frame of the code that calls the closure, which can hold a variable of the same name (qore#6050)
     ThreadFrameBoundaryHelper closure_frame(true);
+    ClosureDefaultFrameMark closure_frame_mark;
     // the self variable of the closure, which its default values use as its code does: an assignment through it
     // (qore#5949) and a reference to it or to a member through it (qore#6417) need the variable itself, which the
     // closure's code binds only when it runs, after its default values
@@ -15454,6 +15455,10 @@ int UserFunctionVariant::parseInit(QoreFunction* f) {
     // noted (qore#5805)
     ParseFunctionBodyImplicitArgHelper pia(reads_implicit_args);
 
+    // Track reads of unshared top-level local variables inside user function bodies for direct thread starts (qore#10491)
+    qore_program_private::ActiveTopLevelReadTrackerScope ttl_tracker(getProgram(),
+        f->getClass() ? nullptr : this, parse_get_deferred_depth());
+
     // For AOT-compiled functions, statements is null (pre-compiled code)
     int err = statements ? statements->parseInit(this) : 0;
 
@@ -15514,6 +15519,9 @@ int UserClosureVariant::parseInit(QoreFunction* f) {
 
     // For AOT-compiled closures, statements is null (pre-compiled code)
     if (statements) {
+        // Closures capture and share top-level locals across threads; suspend any enclosing function's tracker (qore#10491)
+        qore_program_private::ActiveTopLevelReadTrackerScope suspend_ttl(getProgram(), nullptr, 0);
+
         if (statements->parseInitClosure(this, cf) && !err) {
             err = -1;
         }

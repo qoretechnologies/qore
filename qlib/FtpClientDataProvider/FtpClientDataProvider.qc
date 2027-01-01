@@ -147,11 +147,15 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
         @throw CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data gives no valid CA certificates; see
         @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
         @throw PERMISSION-DENIED the calling code may not read the location in \c ssl_ca_file
+        @throw ENV-SUBSTITUTION-ERROR \c ssl_ca_file has a reference to an environment variable, and the calling code
+        gets no environment variables
     */
     static FtpClient getFtpClientConnection(hash<auto> options) {
         if (options.ssl_ca_file.val()) {
             # the file is the caller's input
-            FileLocationHandler::checkCallerLocation(options.ssl_ca_file);
+            EnvReferenceProof::readLocation(options.ssl_ca_file, nothing sub (string location) {
+                FileLocationHandler::checkCallerLocation(location);
+            });
         }
         *SSLTrustStore store = http_client_ca_trust_store(options{CaOptions}, "CONSTRUCTOR-ERROR");
         FtpClient ftp(options.url);

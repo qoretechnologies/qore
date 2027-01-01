@@ -233,9 +233,11 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("location parsing", \locationParsingTest());
         addTestCase("option validation", \optionValidationTest());
         addTestCase("read", \readTest());
+        addTestCase("dollar signs in a path", \dollarSignTest());
         addTestCase("write", \writeTest());
         addTestCase("streams", \streamTest());
         addTestCase("path confinement", \pathConfinementTest());
+        addTestCase("references in a path", \pathReferenceTest());
         addTestCase("credential hygiene", \credentialHygieneTest());
         addTestCase("connection filter", \connectionFilterTest());
         addTestCase("redirect construction", \redirectConstructionTest());
@@ -405,17 +407,62 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertRegex("^LOCATION-ERROR: .*PO_NO_FILESYSTEM", rp.callFunction("read", p("restricted.txt")));
         assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p("restricted.txt")));
 
+        runChild("restricted caller");
+    }
+
+    #! Runs one test case in a child process with the test connection provider given by its name
+    private runChild(string test_case, string more_vars = "") {
         string qore_bin = TestInterpreter::qore_interpreter();
         list<string> opts = TestInterpreter::interpreter_options(get_script_path());
-        string vars = sprintf("%s=1 QORE_CONNECTION_PROVIDERS=FileLocationTestConnectionProvider QORE_MODULE_DIR=%s",
+        string vars = more_vars + sprintf(" %s=1 QORE_CONNECTION_PROVIDERS=FileLocationTestConnectionProvider QORE_MODULE_DIR=%s",
             ByNameVar, shellQuote((get_script_dir(), normalize_dir(get_script_dir() + "../../../../qlib"),
             ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
         string cmd = sprintf("%s %s %s %s --include=%s 2>&1; echo EXIT=$?", vars, shellQuote(qore_bin),
-            (map shellQuote($1), opts).join(" "), shellQuote(get_script_path()), shellQuote("restricted caller"));
+            (map shellQuote($1), opts).join(" "), shellQuote(get_script_path()), shellQuote(test_case));
         string out = backquote(cmd);
-        # only restrictedCallerTest() runs, and succeeds
+        # only this test case runs, and succeeds
         assertRegex("\nRan [0-9]+ test cases, 1 succeeded, [0-9]+ skipped \\(", out, out);
         assertRegex("EXIT=0\n$", out, out);
+    }
+
+    #! The path is checked with the values of its references, which only a process that starts with them has
+    pathReferenceTest() {
+        if (!ENV{ByNameVar}) {
+            runChild("references in a path", "FLH_UP=.. FLH_NAME=in FLH_DOLLAR='a$$5' FLH_NESTED='$FLH_NAME'");
+            return;
+        }
+        TmpFile outside("flh-outside-", ".txt");
+        outside.file.write("outside");
+        outside.file.close();
+        makeFile("in.txt");
+        makeFile("a$$5.txt");
+        # a dollar sign in a value is one of the name of the file; a reference in a value is replaced
+        foreach string path in ("${FLH_NAME}.txt", "$(FLH_NAME).txt", "${FLH_NESTED}.txt", "${FLH_DOLLAR}.txt",
+                "x/$FLH_UP/in.txt") {
+            assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p(path)), path);
+        }
+        assertEq(dirname(outside.path), dirname(tmp.path), "the file is beside the directory of the connection");
+        foreach string up in ("$FLH_UP", "x/$FLH_UP/${FLH_UP}") {
+            string path = up + "/" + basename(outside.path);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (p(path),));
+            assertEq("LOCATION-ERROR", ex.err, path);
+            assertGe(0, ex.desc.find(path), "the error gives the path as it was written");
+            assertThrows("LOCATION-ERROR", "outside the connection", \FileLocationHandler::writeFileToLocation(),
+                (p(path), "x"), path);
+        }
+        # the path has no reference, but the one that it is resolved to has
+        foreach string up in ("..${a/{/../b}", "..$(a/(/../b)", "x/{/../../..${a/{/../b}") {
+            string path = up + "/" + basename(outside.path);
+            assertFalse(has_env_reference(path), path);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (p(path),));
+            assertEq("LOCATION-ERROR", ex.err, path);
+            assertGe(0, ex.desc.find(path), "the error gives the path as it was written");
+            assertThrows("LOCATION-ERROR", \FileLocationHandler::writeFileToLocation(), (p(path), "x"), path);
+        }
+        assertEq("outside", ReadOnlyFile::readTextFile(outside.path));
+        # a dollar sign that begins no reference after that is one of the name of the file
+        makeFile("b$5.txt");
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p("x/../b$5.txt")));
     }
 
     #! quotes a value for the shell
@@ -587,6 +634,18 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
 
         # a leading slash does not escape to the filesystem root; it is relative to the connection base
         assertEq(FileContents, FileLocationHandler::getTextFileFromLocation("conn://files//read.txt"));
+    }
+
+    dollarSignTest() {
+        # a dollar sign that begins no reference is one of the name
+        foreach string path in ("a$5.txt", "a$$5.txt") {
+            makeFile(path);
+            assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p(path)), path);
+        }
+        FileLocationHandler::writeFileToLocation(p("w$$5.txt"), "x");
+        assertEq("x", ReadOnlyFile::readTextFile(tmp.path + DirSep + "w$$5.txt"));
+        # a line feed can follow the options
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(p("a$$5.txt{encoding=utf-8}\n")));
     }
 
     writeTest() {

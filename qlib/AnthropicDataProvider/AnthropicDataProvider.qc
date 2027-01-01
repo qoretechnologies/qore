@@ -98,7 +98,9 @@ public class AnthropicDataProvider inherits AnthropicDataProviderCommon {
     }
 
     #! Returns the given child provider or @ref nothing if the given child is unknown
-    /** @return the given child provider or @ref nothing if the given child is unknown
+    /** @param name the child provider name to look up
+
+        @return the given child provider or @ref nothing if the given child is unknown
 
         @see getChildProviderEx()
     */

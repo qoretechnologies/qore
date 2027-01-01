@@ -487,8 +487,6 @@ const Specs = (
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires FixedLengthUtil
 
 hash<auto> specs = {
@@ -524,8 +522,6 @@ while (i.next()) {
     <b>Example of writing:</b>
     @code{.py}
 #!/usr/bin/env qore
-
-%modern
 
 %requires FixedLengthUtil
 

@@ -319,6 +319,11 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         transient UrlParseMode creator_url_mode = get_url_parse_mode();
     }
 
+    private:internal {
+        #! the permission to replace the references in the location of the tokenizer, if there is one
+        transient *EnvReferenceProof env_proof;
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -366,6 +371,12 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         embedding_model = copts.embedding_model;
         embedding_api_key = copts.embedding_api_key;
         embedding_model_path = copts.embedding_model_path;
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(copts.tokenizer_config_path);
+        # a reference to an environment variable is refused for the code that creates the object
+        if (copts.tokenizer_config_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(copts.tokenizer_config_path);
+        }
         tokenizer_config_path = copts.tokenizer_config_path;
         if (exists copts.onnx_session_config) {
             onnx_session_config = cast<hash<ML::OnnxSessionConfig>>(copts.onnx_session_config);
@@ -736,12 +747,30 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
     #! Ensures that the object is initialized, reading its locations in at least the URL parse mode of its creator
     private ensureEmbeddingModel() {
         if (!emb_model) {
-            call_with_url_parse_mode_floor(creator_url_mode, \ensureEmbeddingModelIntern());
+            *string config_text = readPermittedConfig();
+            call_with_url_parse_mode_floor(creator_url_mode, sub () {
+                ensureEmbeddingModelIntern(config_text);
+            });
         }
     }
 
+    #! Returns the tokenizer configuration, if the host permitted the references in its location
+    /** The permission is used here, and not by a closure of the call that initializes the object: the closure would be
+        one of the code that uses the object
+    */
+    private:internal *string readPermittedConfig() {
+        if (!env_proof || embedding_mode != "onnx" || registry_model_name.val()) {
+            return;
+        }
+        return env_proof.readWith(tokenizer_config_path, string sub (string location) {
+            return call_with_url_parse_mode_floor(creator_url_mode, string sub () {
+                return FileLocationHandler::getTextFileFromLocation(location);
+            });
+        });
+    }
+
     #! Ensures the EmbeddingModel is initialized (lazy creation to avoid connecting in constructor)
-    private:internal ensureEmbeddingModelIntern() {
+    private:internal ensureEmbeddingModelIntern(*string config_text) {
         if (!emb_model) {
             hash<QoreTokenizerUtils::EmbeddingConfig> config(<QoreTokenizerUtils::EmbeddingConfig>{
                 "mode": embedding_mode,
@@ -789,8 +818,8 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                     config.tokenizer_config = tokenizer_package.tokenizer_json;
                     config.tokenizer_runtime_config = tokenizer_package.tokenizer_config;
                 } else {
-                    config.tokenizer_config =
-                        parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));
+                    config.tokenizer_config = parse_json(config_text
+                        ?? FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));
                 }
                 if (onnx_session_config) {
                     config.session_config = onnx_session_config;

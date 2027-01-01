@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
 
-# examples of qore statements
+# Follow loops, branches, exceptions and cleanup as they print their results.
+# Run   qore examples/stmt.qr
+# Only Qore is needed.
 
 #########################
 # the "foreach" statement 
@@ -8,15 +10,15 @@
 # "foreach" iterates through the elements in a list
 # syntax: foreach <lvalue> in ( <expr.> )
 
-list lst = ( 1, "two", 3.1 );
+list<auto> lst = ( 1, "two", 3.1 );
 foreach auto elem in (lst)
-    printf("foreach 1: elem = %n\n", elem);
+    printf("foreach 1: elem = %y\n", elem);
 
 # note that you can change the list by using a reference
 foreach auto elem in (\lst)
     elem = sprintf("%s-new", elem);
 
-printf("after foreach 2: new list is %n\n", lst);
+printf("after foreach 2: new list is %y\n", lst);
 
 #####################
 # the "for" statement
@@ -35,7 +37,7 @@ for (int i = 0; i < elements lst; ++i)
 
 int i = elements lst;
 while (i)
-    printf("while: i = %n\n", i--);
+    printf("while: i = %y\n", i--);
 
 ####################
 # the "if" statement
@@ -44,7 +46,7 @@ while (i)
 # syntax: if ( <conditional expr.> ) <statement or block> [else <statement or block>]
 
 if (i == 0)
-    printf("if: i = %n\n", i);
+    printf("if: i = %y\n", i);
 else
     printf("ERROR\n");
 
@@ -55,7 +57,7 @@ else
 # syntax: do  <statement or block> while ( <conditional expr.> );
 
 do
-    printf("do while: i = %n\n", i);
+    printf("do while: i = %y\n", i);
 while (i);
 
 #############################
@@ -70,19 +72,19 @@ switch (switch_value) {
     case 0:
     case "string":
     case 3.5:
-        printf("ERROR: i=%n\n", switch_value);
+        printf("ERROR: i=%y\n", switch_value);
         break;
 
     case "three":
-        printf("switch: i = %n\n", switch_value);
+        printf("switch: i = %y\n", switch_value);
         break;
 
     case NOTHING:
-        printf("ERROR: i=%n\n", switch_value);
+        printf("ERROR: i=%y\n", switch_value);
         break;
 
     default:
-        printf("ERROR: i = %n\n", i);
+        printf("ERROR: i = %y\n", i);
         break;
 }
 
@@ -102,7 +104,7 @@ switch (switch_num) {
         printf("ERROR\n");
         break;
     case <= 1:
-        printf("switch i <= 1\n", switch_num);
+        printf("switch i <= 1\n");
         break;
     case 0:
     default:
@@ -116,8 +118,8 @@ switch (switch_num) {
 # "context" iterates through lists of a hash
 # (such as those returned from the Datasource::select() method)
 
-hash q = ( "name" : ( "Arnie", "Sylvia", "Carol" ),
-           "dob"  : ( 1981-04-23, 1972-11-22, 1995-03-11 ) );
+hash<auto> q = { "name" : ( "Arnie", "Sylvia", "Carol" ),
+           "dob"  : ( 1981-04-23, 1972-11-22, 1995-03-11 ) };
 
 context (q)
     printf("context: %s's birthday is on %s\n", %name, format_date("Month DD, YYYY", %dob));
@@ -155,7 +157,7 @@ string sub test() {
     return "string";
 }
 
-printf("return: test() = %n\n", test());
+printf("return: test() = %y\n", test());
 
 ########################
 # the "throw" statement
@@ -168,7 +170,7 @@ try {
     throw "TEST", "this is a string";
 }
 catch (hash<ExceptionInfo> ex) {
-    printf("throw, try/catch: %s:%d: %n, %n\n", ex.file, ex.line, ex.err, ex.desc);
+    printf("throw, try/catch: %s:%d: %y, %y\n", ex.file, ex.line, ex.err, ex.desc);
 }
 
 ########################
@@ -178,7 +180,7 @@ catch (hash<ExceptionInfo> ex) {
 
 i = 1;
 delete i;
-printf("delete: i = %n\n", i);
+printf("delete: i = %y\n", i);
 
 ###############################
 # the "on_exit" statement

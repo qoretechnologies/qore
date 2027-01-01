@@ -495,7 +495,7 @@ int HttpFastRoutes::size() [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-printf("%N\n", routes.getInfo());
+printf("%Y\n", routes.getInfo());
     @endcode
  */
 hash<auto> HttpFastRoutes::getInfo() [flags=RET_VALUE_ONLY] {

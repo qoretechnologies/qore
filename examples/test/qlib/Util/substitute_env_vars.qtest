@@ -28,6 +28,7 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
         addTestCase("Basic substitution", \test_basic());
         addTestCase("Multiple variables", \test_multiple());
         addTestCase("Missing variables", \test_missing());
+        addTestCase("paths", \test_path());
         addTestCase("a string without an escape keeps its dollar signs", \test_no_escape());
         addTestCase("Literal dollars in the input", \test_literal_dollars());
         addTestCase("Edge cases", \test_edge_cases());
@@ -162,6 +163,36 @@ printf("%s\n", make_json(out));';
         assertEq({"ok": True, "val": "one/one"}, res[0]);
         assertEq({"ok": True, "val": "one two"}, res[1]);
         assertEq({"ok": True, "val": "two one"}, res[2]);
+    }
+
+    #! paths have the same references, replaced in one pass
+    test_path() {
+        list<hash<auto>> cases = (
+            {"path": "/a/$Q9667_A/${Q9667_A}/$(Q9667_A)/x", "want": "/a/one/one/one/x"},
+            # a name is replaced only as a whole, whatever comes first
+            {"path": "$Q9667_A/$Q9667_AB", "want": "one/two"},
+            {"path": "$Q9667_AB/$Q9667_A", "want": "two/one"},
+            {"path": "é/$Q9667_A/ü$Q9667_AB/é", "want": "é/one/ütwo/é"},
+            # references in a value are not replaced
+            {"path": "$Q9667_C/$Q9667_A", "want": "$Q9667_A/one"},
+            {"path": "/x$Q9667_NONE/${Q9667_NONE}y", "want": "/x/y"},
+        );
+        # a "$" that begins no reference
+        cases += map ("path": $1, "want": $1), ("$", "a$5", "$5/$_x", "$$", "/x$$/y$$.pem", "${", "$(", "é$/$1", "");
+        list<hash<auto>> res = runChild({
+            "Q9667_A": "one",
+            "Q9667_AB": "two",
+            "Q9667_C": "$Q9667_A",
+            "Q9667_NONE": NOTHING,
+        }, (map $1.path, cases), "substitute_path_env_vars");
+        foreach hash<auto> c in (cases) {
+            assertEq({"ok": True, "val": c.want}, res[$#], c.path);
+        }
+        # the path keeps its encoding
+        foreach string enc in (("UTF-8", "ISO-8859-1", "UTF-16LE")) {
+            string rv = substitute_path_env_vars(convert_encoding("é/$Q9667_UNSET/ü${Q9667_UNSET}/é", enc));
+            assertEq((enc, binary(convert_encoding("é//ü/é", enc))), (rv.encoding(), binary(rv)), enc);
+        }
     }
 
     test_missing() {

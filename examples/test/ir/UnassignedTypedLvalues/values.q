@@ -6,6 +6,7 @@
 # in every execution mode and as a qcc executable must be that of the AST interpreter
 
 %modern
+%disable-warning unassigned-variable
 
 auto sub id(auto x) { return x; }
 sub show(string label, code c) {

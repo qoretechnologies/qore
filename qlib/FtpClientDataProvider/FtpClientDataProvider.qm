@@ -32,12 +32,13 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires FileLocationHandler >= 3.10
-%requires HttpClientIo >= 1.6
+%requires HttpClientIo >= 1.57
+%requires Util >= 3.19
 
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -148,6 +149,10 @@ module FtpClientDataProvider {
     - @ref FtpClientDataProvider::FtpClientStatResponseDataType "FtpClientStatResponseDataType"
 
     @section ftpclientdataprovider_relnotes Release Notes
+
+    @subsection ftpclientdataprovider_v2_6 FtpClientDataProvider v2.6
+    - the \c ssl_ca_file constructor option can be a reference to an environment variable without any other text; code
+      that gets no environment variables is refused with an \c ENV-SUBSTITUTION-ERROR exception
 
     @subsection ftpclientdataprovider_v2_5 FtpClientDataProvider v2.5
     - fixed the registered \c output_type of the \c get-file action (\c /get-file-location) to

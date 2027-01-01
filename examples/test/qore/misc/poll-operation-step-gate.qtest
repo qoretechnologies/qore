@@ -1,0 +1,355 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class PollOperationStepGateTest
+
+#! A Qore-language operation that makes a step of another operation, and ends when that step was refused
+class CallingOperation inherits AbstractPollOperation {
+    public {
+        *string err;
+    }
+
+    private {
+        AbstractPollOperation other;
+        bool done = False;
+    }
+
+    constructor(AbstractPollOperation other) {
+        self.other = other;
+    }
+
+    string getGoal() {
+        return "test";
+    }
+
+    string getState() {
+        return done ? "done" : "waiting";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        try {
+            other.continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        done = True;
+        return NOTHING;
+    }
+
+    abort() {
+        done = True;
+    }
+}
+
+#! An operation that waits for data, with what it needs
+class Waiting {
+    public {
+        AbstractPollOperation op;
+        #! the state of the operation while it waits
+        string state;
+        #! the accept operation of an FTP PORT operation
+        *AbstractPollOperation inner;
+        #! what a step returns or raises after an abort: the abort of the read of a file closes the file
+        *string ended;
+        #! the file that is read, and the other end of the pipe
+        *File file;
+        *File writer;
+    }
+
+    private {
+        Socket listener();
+        Socket client();
+        *Socket server;
+        *TmpDir dir;
+    }
+
+    constructor(string kind) {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        switch (kind) {
+            case "body": {
+                client.connect("127.0.0.1:" + listener.getPort());
+                server = listener.accept(30s);
+                client.send("5\r\nab");
+                op = server.startPollReadHttpBody(-1, True, False);
+                break;
+            }
+            case "data": op = new FtpDataPollOperation("127.0.0.1", listener.getPort()); break;
+            case "control": op = new FtpControlPollOperation("127.0.0.1", listener.getPort()); break;
+            case "port": {
+                inner = listener.startPollAccept();
+                op = new FtpPortAcceptPollOperation(listener, inner);
+                break;
+            }
+            case "file": {
+                dir = new TmpDir();
+                string path = dir.path + "/pipe";
+                mkfifo(path, 0600);
+                # opened for both directions, so that it does not wait for a reader
+                writer = new File();
+                writer.open2(path, O_RDWR);
+                file = new File();
+                op = file.startPollRead(path);
+                ended = "FILE-OPERATION-ERROR";
+                break;
+            }
+        }
+        if (kind == "data" || kind == "control") {
+            hash<SocketPollInfo> info = op.continuePoll();
+            server = listener.accept(30s);
+            string wait_state = kind == "data" ? "data-receiving" : "recv-greeting";
+            while (op.getState() != wait_state) {
+                if (!Socket::poll((info,), 30s)) {
+                    throw "TEST-POLL-TIMEOUT", op.getState();
+                }
+                info = op.continuePoll();
+            }
+        } else if (op.continuePoll().type() != Type::Hash) {
+            throw "TEST-ERROR", "the operation does not wait";
+        }
+        state = op.getState();
+    }
+
+    destructor() {
+        client.close();
+        if (server) {
+            server.close();
+        }
+        listener.close();
+    }
+}
+
+#! Tests that the steps and aborts of operations that run other operations are made one at a time
+class PollOperationStepGateTest inherits QUnit::Test {
+    private {
+        const Kinds = ("body", "data", "control", "port", "file");
+        #! the points where a step can be held: before and after it is checked for an abort
+        const Points = (0, 2);
+        const Rounds = 200;
+    }
+
+    constructor() : QUnit::Test("PollOperationStepGateTest", "1.0", \ARGV) {
+        addTestCase("a second step", \secondStepTest());
+        addTestCase("an abort while a step runs", \abortTest());
+        addTestCase("an abort without a step", \plainAbortTest());
+        addTestCase("FTP commands while a step runs", \commandTest());
+        addTestCase("the accept operation of the caller", \callersAcceptTest());
+        addTestCase("a refusal in the code of an operation", \codeTest());
+        addTestCase("wrapped operations that are implemented in Qore", \workerTest());
+        addTestCase("steps and aborts at the same time", \togetherTest());
+        addTestCase("an abort of a file's read that is complete", \fileTest());
+        set_return_value(main());
+    }
+
+    #! Returns the name of the exception, or what the step returned
+    private static auto step(AbstractPollOperation op) {
+        try {
+            return op.continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Makes a step in another thread, which is held at the point; the result is in the queue when it has ended
+    private Queue holdStep(AbstractPollOperation op, int point) {
+        call_function("dbg_poll_step_hold", op, point);
+        Queue rv();
+        background sub () {
+            rv.push(PollOperationStepGateTest::step(op));
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", point, 30s), "the step is held");
+        return rv;
+    }
+
+    private needHolds() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a library built for debugging");
+        }
+    }
+
+    secondStepTest() {
+        needHolds();
+        foreach string kind in (Kinds) {
+            Waiting w(kind);
+            on_exit call_function("dbg_poll_step_release", 0);
+            Queue q = holdStep(w.op, 0);
+            assertEq("SOCKET-POLL-OPERATION-ERROR", step(w.op), kind);
+            call_function("dbg_poll_step_release", 0);
+            assertEq(Type::Hash, q.get(30s).type(), kind + ": the first step goes on");
+            assertEq(Type::Hash, step(w.op).type(), kind + ": steps can be made again");
+            assertEq(w.state, w.op.getState(), kind);
+        }
+    }
+
+    abortTest() {
+        needHolds();
+        foreach string kind in (Kinds) {
+            foreach int point in (Points) {
+                string name = sprintf("%s, point %d", kind, point);
+                Waiting w(kind);
+                on_exit call_function("dbg_poll_step_release", point);
+                Queue q = holdStep(w.op, point);
+                w.op.abort();
+                w.op.abort();
+                assertEq(w.state, w.op.getState(), name + ": the abort waits for the step");
+                assertEq("SOCKET-POLL-OPERATION-ENDED", step(w.op), name + ": no step follows");
+                assertTrue(q.empty(), name);
+                call_function("dbg_poll_step_release", point);
+                assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s), name + ": the step has no result");
+                assertNeq(w.state, w.op.getState(), name + ": the operation is aborted");
+                assertEq(w.ended, step(w.op), name + ": the operation has ended");
+            }
+        }
+    }
+
+    plainAbortTest() {
+        foreach string kind in (Kinds) {
+            Waiting w(kind);
+            w.op.abort();
+            assertNeq(w.state, w.op.getState(), kind);
+            assertEq(w.ended, step(w.op), kind);
+            w.op.abort();
+            assertEq(w.ended, step(w.op), kind + ": a second abort");
+        }
+    }
+
+    commandTest() {
+        needHolds();
+        Waiting w("control");
+        on_exit call_function("dbg_poll_step_release", 0);
+        FtpControlPollOperation op = cast<FtpControlPollOperation>(w.op);
+        assertThrows("FTP-COMMAND-ERROR", \op.submitCommand(), "NOOP");
+        Queue q = holdStep(op, 0);
+        assertThrows("SOCKET-POLL-OPERATION-ERROR", \op.submitCommand(), "NOOP");
+        assertThrows("SOCKET-POLL-OPERATION-ERROR", \op.submitRecvResponse());
+        op.abort();
+        assertThrows("SOCKET-POLL-OPERATION-ENDED", \op.submitCommand(), "NOOP");
+        call_function("dbg_poll_step_release", 0);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s));
+        assertThrows("FTP-COMMAND-ERROR", \op.submitCommand(), "NOOP");
+        assertTrue(op.isClosed());
+    }
+
+    callersAcceptTest() {
+        needHolds();
+        # a step of the accept operation by its owner does not end the FTP operation
+        Waiting w("port");
+        on_exit call_function("dbg_poll_step_release", 0);
+        AbstractPollOperation inner = w.inner;
+        Queue q = holdStep(inner, 0);
+        assertEq("SOCKET-POLL-OPERATION-ERROR", step(w.op));
+        assertEq(w.state, w.op.getState());
+        call_function("dbg_poll_step_release", 0);
+        assertEq(Type::Hash, q.get(30s).type());
+        assertEq(Type::Hash, step(w.op).type(), "the FTP operation goes on");
+        # an abort of it does
+        inner.abort();
+        assertEq("SOCKET-POLL-OPERATION-ENDED", step(w.op));
+        assertNothing(step(w.op));
+    }
+
+    codeTest() {
+        needHolds();
+        Waiting w("body");
+        on_exit call_function("dbg_poll_step_release", 0);
+        Queue q = holdStep(w.op, 0);
+        CallingOperation calling(w.op);
+        DelegatingPollOperation outer(new DelegatingPollOperation(calling));
+        assertNothing(outer.continuePoll());
+        assertEq("SOCKET-POLL-OPERATION-ERROR", calling.err, "the code is refused");
+        assertTrue(outer.goalReached(), "the operation that runs the code is not");
+        call_function("dbg_poll_step_release", 0);
+        assertEq(Type::Hash, q.get(30s).type());
+    }
+
+    workerTest() {
+        # code must not run in the I/O thread, also if the operation that it implements is wrapped more than once
+        Waiting w("body");
+        PollPipeline pipeline();
+        AbstractPollOperation op = new DelegatingPollOperation(new CallingOperation(w.op));
+        assertThrows("POLL-PIPELINE-ERROR", "worker dispatch", \pipeline.addDelegate(), op);
+        op = new DelegatingPollOperation(op);
+        assertThrows("POLL-PIPELINE-ERROR", "worker dispatch", \pipeline.addDelegate(), op);
+        assertEq(0, pipeline.addDelegate(new DelegatingPollOperation(new DelegatingPollOperation(w.op))));
+    }
+
+    togetherTest() {
+        list<string> allowed = ("SOCKET-POLL-OPERATION-ERROR", "SOCKET-POLL-OPERATION-ENDED");
+        foreach string kind in (Kinds) {
+            list<auto> wrong = ();
+            for (int i = 0; i < Rounds; ++i) {
+                Waiting w(kind);
+                Counter ready(3);
+                Counter go(1);
+                Queue results();
+                for (int j = 0; j < 3; ++j) {
+                    bool abort = j == 2;
+                    background sub () {
+                        ready.dec();
+                        go.waitForZero();
+                        if (abort) {
+                            w.op.abort();
+                            results.push(NOTHING);
+                        } else {
+                            results.push(PollOperationStepGateTest::step(w.op));
+                        }
+                    }();
+                }
+                ready.waitForZero(30s);
+                go.dec();
+                for (int j = 0; j < 3; ++j) {
+                    auto v = results.get(30s);
+                    if (v.typeCode() == NT_STRING && !inlist(v, allowed) && v !== w.ended) {
+                        push wrong, v;
+                    }
+                }
+                if (w.op.getState() == w.state || step(w.op) !== w.ended) {
+                    push wrong, w.op.getState();
+                }
+            }
+            assertEq((), wrong, kind);
+        }
+    }
+
+    fileTest() {
+        # the abort of a read that has its data leaves the file open
+        {
+            Waiting w("file");
+            w.writer.write("test");
+            w.writer.close();
+            while (!w.op.goalReached()) {
+                if (*hash<SocketPollInfo> info = w.op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+            }
+            w.op.abort();
+            assertEq("test", w.op.getOutput());
+            assertTrue(w.file.isOpen());
+            assertTrue(w.op.goalReached());
+        }
+
+        needHolds();
+        # also if it comes while the last step runs
+        Waiting w("file");
+        on_exit call_function("dbg_poll_step_release", 2);
+        w.writer.write("test");
+        w.writer.close();
+        Queue q = holdStep(w.op, 2);
+        w.op.abort();
+        call_function("dbg_poll_step_release", 2);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s));
+        assertEq("test", w.op.getOutput());
+        assertTrue(w.file.isOpen());
+        assertTrue(w.op.goalReached());
+    }
+}

@@ -25,7 +25,7 @@
 # minimum required Qore version
 %requires qore >= 2.0
 
-%requires Util >= 3.0
+%requires Util >= 3.19
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.79
@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.24";
+    version = "1.25";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -235,6 +235,11 @@ module CsvUtil {
 */
 /** @page csvutil_relnotes Release Notes
 
+
+    @section csvutil_v1_25 Version 1.25
+    - a reference to an environment variable in the \c path option of
+      @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" is replaced for code that a restricting sandbox governs
+      only if the host permitted it when the provider was created (see @ref util_env_subst_grants "the permission")
 
     @section csvutil_v1_24 Version 1.24
     - a search accepts an expression that an application registers as its whole condition; it was accepted only as an
@@ -606,8 +611,6 @@ module CsvUtil {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires CsvUtil
 
 FileInputStream input("example-file.csv");
@@ -617,7 +620,7 @@ CsvWriter writer(output, ("headers": ("cc", "serno", "desc", "received")));
 
 while (i.next()) {
     printf("%d: %y\n", i.index(), i.getValue());
-    writer.writeLine(i.getValue());
+    writer.writeLine(i.getRecordList());
 }
     @endcode
 
@@ -644,8 +647,6 @@ UK,1234567893,"Sony, Xperia S",31052012
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires CsvUtil
 
 FileInputStream input("example-file.csv");
@@ -654,12 +655,13 @@ while (i.next())
     printf("%d: %y\n", i.index(), i.getValue());
     @endcode
 
-    Now the hash keys in each record returned are those given in the @ref CsvUtil::CsvIterator::constructor() "constructor", and the fields \c "serno" and \c "received" are given other data types; this produces:
+    The constructor supplies the field names. The iterator converts \c "serno" to an integer and \c "received" to a date.
+    The following output uses UTC.
     @verbatim
-1: {cc: "UK", serno: 1234567890, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00 Thu +02:00 (CEST)}
-2: {cc: "UK", serno: 1234567891, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00 Thu +02:00 (CEST)}
-3: {cc: "UK", serno: 1234567892, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00 Thu +02:00 (CEST)}
-4: {cc: "UK", serno: 1234567893, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00 Thu +02:00 (CEST)}
+1: {cc: "UK", serno: 1234567890, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00.000000 +00:00}
+2: {cc: "UK", serno: 1234567891, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00.000000 +00:00}
+3: {cc: "UK", serno: 1234567892, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00.000000 +00:00}
+4: {cc: "UK", serno: 1234567893, desc: "Sony, Xperia S", received: 2012-05-31 00:00:00.000000 +00:00}
     @endverbatim
 
     Use the \c "header_lines" and \c "header_names" @ref abstractcsviterator_options "options" to automatically read the header names from the file if present.  Use the \c "fields" @ref abstractcsviterator_options "option" to describe the fields and perform transformations on the data read.  For more information, see the @ref CsvUtil::CsvFileIterator "CsvFileIterator" class.
@@ -763,8 +765,6 @@ CsvFileIterator i("legacy.csv", {"header_names": True, "quote_escape": "\\"});
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires CsvUtil
 
 const hash<auto> Spec = {
@@ -808,9 +808,9 @@ while (i.next()) {
     @endverbatim
 
     Each record is returned in the extended form with its resolved record type, and its values are converted to the
-    types given in the specification; the output is:
+    types given in the specification. With the time zone set to UTC, the result is
     @verbatim
-1: {type: "header", record: {type: 1, invoice_no: "2016-01", date: 2016-04-01 00:00:00.000000 Fri +02:00 (CEST)}}
+1: {type: "header", record: {type: 1, invoice_no: "2016-01", date: 2016-04-01 00:00:00.000000 +00:00}}
 2: {type: "item", record: {type: 2, item_no: "123", item: "Sony, Xperia S", pcs: 1, price: 100}}
 3: {type: "item", record: {type: 2, item_no: "124", item: "Nokia, Lumia", pcs: 2, price: 150}}
 4: {type: "footer", record: {type: 3, total: 250}}

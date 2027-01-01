@@ -172,7 +172,7 @@ hash<string, AbstractDataField> fields = {
 
 DpqlCompletionProvider provider();
 list<hash<DpqlCompletionItem>> items = provider.getCompletions('@na', 3, fields);
-# Returns: [{"label": "name", "kind": "field", "insert_text": "name", ...}]
+# Returns: [{"label": "name", "kind": "field", "insert_text": "@name", ...}]
     @endcode
 */
 public class DpqlCompletionProvider {
@@ -2634,7 +2634,7 @@ public class DpqlCompletionProvider {
         @param template_context optional context hash forwarded to template completion callbacks
         @return list of completion items sorted by priority
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     list<hash<DpqlCompletionItem>> getQueryCompletions(string text, int position,
             hash<string, AbstractDataField> fields, *hash<auto> template_context) {
@@ -2654,7 +2654,7 @@ public class DpqlCompletionProvider {
     /** @param ctx the completion context (text, cursor position, source fields, expressions, template context)
         @return list of completion items sorted by priority
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     list<hash<DpqlCompletionItem>> getQueryCompletionsWithContext(hash<DpqlCompletionContext> ctx) {
         string text = ctx.text;
@@ -2868,7 +2868,7 @@ public class DpqlCompletionProvider {
         @param position 0-based character offset of the cursor
         @return signature help information, or @ref nothing if the cursor is not inside a function or aggregate call
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     *hash<DpqlSignatureHelp> getQuerySignatureHelp(string text, int position) {
         if (text.encoding() != "UTF-8") {

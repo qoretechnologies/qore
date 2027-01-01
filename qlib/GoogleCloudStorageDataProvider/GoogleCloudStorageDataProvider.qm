@@ -25,6 +25,7 @@
 # minimum qore version
 %requires qore >= 2.0
 %requires Logger >= 1.14
+%requires Util >= 3.19
 
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
@@ -34,7 +35,7 @@
 %requires GoogleCloudStorageRestClient >= 1.5
 %requires GcpAuth >= 1.7
 %requires RestClientIo >= 1.45
-%requires FileLocationHandler
+%requires FileLocationHandler >= 3.30
 
 %requires json
 
@@ -42,7 +43,7 @@ module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code defers thread cancellation while an upload is cleaned up (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -491,6 +492,14 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_11 GoogleCloudStorageDataProvider v1.11
+    - a reference to an environment variable in the \c gcp_sa_json_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs,
+      unless the host permitted the replacement
+      (see @ref util_env_subst_callers "the rules")
+    - the REST client is a member for internal use only; derived classes get it with
+      \c getRestClient()
 
     @subsection googlecloudstoragedataproviderv1_10 GoogleCloudStorageDataProvider v1.10
     - added @ref GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler

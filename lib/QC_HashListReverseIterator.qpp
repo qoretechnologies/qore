@@ -81,9 +81,9 @@ public:
                it.index(), it.getValue(), it.getKeyValue('column1'));
     }
 
-    iter 0: getValue: {column1: 3, column2: "c", column3: "constant"}; getKeyValue('column1'): 3
+    iter 2: getValue: {column1: 3, column2: "c", column3: "constant"}; getKeyValue('column1'): 3
     iter 1: getValue: {column1: 2, column2: "b", column3: "constant"}; getKeyValue('column1'): 2
-    iter 2: getValue: {column1: 1, column2: "a", column3: "constant"}; getKeyValue('column1'): 1
+    iter 0: getValue: {column1: 1, column2: "a", column3: "constant"}; getKeyValue('column1'): 1
     @endcode
 
     @note
@@ -221,7 +221,7 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw HASHLISTITERATOR-ERROR the hash key given has a value that is a list with a size that does not match the expected list size
 
     @note equivalent to HashListIterator::getKeyValue() when called explicitly

@@ -37,6 +37,7 @@
 #include "qore/intern/qore_qf_private.h"
 #include "qore/QoreFile.h"
 #include "qore/intern/QorePollOutput.h"
+#include "qore/intern/QorePollStepGate.h"
 
 #include <memory>
 
@@ -45,7 +46,7 @@ constexpr int FPS_NONE = 0;
 constexpr int FPS_READING = 1;
 constexpr int FPS_READ_DONE = 2;
 
-class FileReadPollOperationBase : public SocketPollOperationBase {
+class FileReadPollOperationBase : public SocketPollOperationBase, public QorePollStepGate {
 public:
     DLLLOCAL FileReadPollOperationBase(File* file, bool to_string) : file(file), to_string(to_string) {
     }
@@ -81,9 +82,9 @@ public:
     }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) {
+        AutoLocker al(file->priv->m);
         if (set_non_block) {
             set_non_block = false;
-            AutoLocker al(file->priv->m);
             file->priv->clearNonBlock(xsink);
             file->priv->close_intern();
             state = FPS_NONE;

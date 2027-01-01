@@ -4060,6 +4060,72 @@ size_t qore_ir_fold_debug_statements(QoreIRFunction& func) {
     return count;
 }
 
+bool qore_ir_find_released_add_operands(const QoreIRFunction& func, std::unordered_set<uint32_t>& operands,
+        size_t* check_count) {
+    static const char* const operation = "IR += operand analysis";
+    operands.clear();
+    // the operand of a += that can take it over; an invalid value for any other instruction
+    auto addOperand = [](const QoreIRInstruction& inst) -> QoreIRValue {
+        switch (inst.opcode) {
+            case QoreIROpcode::AddAssignAny:
+                return inst.operands.size() == 2 ? inst.operands[1] : QoreIRValue();
+            case QoreIROpcode::Invoke:
+                return inst.operands.size() == 2 && static_cast<const QoreIRInvokeInstruction&>(inst).invoke_opcode
+                    == QoreIROpcode::AddAssignAny ? inst.operands[1] : QoreIRValue();
+            case QoreIROpcode::LValuePathCompound:
+                return !inst.operands.empty()
+                    && static_cast<const QoreIRLValuePathInstruction&>(inst).takesOperandOver()
+                    ? inst.operands[0] : QoreIRValue();
+            default:
+                return QoreIRValue();
+        }
+    };
+    // most functions have no such release
+    std::unordered_set<uint32_t> released;
+    for (const auto& block : func.blocks) {
+        if (check_count && qore_ir_analysis_cancelled(*check_count, operation)) {
+            return false;
+        }
+        for (const auto& inst : block->instructions) {
+            if (inst && qore_ir_is_plain_temp_release(*inst) && inst->operands.front().isValid()) {
+                released.insert(inst->operands.front().id);
+            }
+        }
+    }
+    if (released.empty()) {
+        return true;
+    }
+    std::unordered_set<uint32_t> others;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (!inst || qore_ir_is_plain_temp_release(*inst)) {
+                continue;
+            }
+            const QoreIRValue add_operand = addOperand(*inst);
+            bool add_use = false;
+            if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                if (!operand.isValid() || !released.count(operand.id)) {
+                    return;
+                }
+                // the first use of the value as the operand of this +=; any other use excludes it
+                if (add_operand.isValid() && operand.id == add_operand.id && !add_use) {
+                    add_use = true;
+                    if (operands.insert(operand.id).second) {
+                        return;
+                    }
+                }
+                others.insert(operand.id);
+            }, check_count, operation)) {
+                return false;
+            }
+        }
+    }
+    for (uint32_t id : others) {
+        operands.erase(id);
+    }
+    return true;
+}
+
 bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_set<uint32_t>& moves,
         size_t* check_count) {
     moves.clear();
@@ -4109,6 +4175,9 @@ bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_
         }
         qore_ir_visit_debug_flow_targets(*block, [&](size_t, QoreIRBasicBlock* target) { edge(target); });
         for (const auto& inst : block->instructions) {
+            if (qore_ir_is_plain_temp_release(*inst)) {
+                continue;
+            }
             if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
                 auto it = candidates.find(operand.id);
                 if (it == candidates.end()) {
@@ -4123,7 +4192,7 @@ bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_
                 const auto& store = static_cast<const QoreIRLValuePathInstruction&>(*inst);
                 if (store.path.size() == 1 && store.path.front().kind == LVPathStepKind::LocalVar
                         && (store.opcode == QoreIROpcode::LValuePathAssign ? store.mode == AssignmentMode::Normal
-                            : store.compound_op == LVCompoundOp::AddAssign)) {
+                            : store.takesOperandOver())) {
                     moves.insert(operand.id);
                 }
             }, check_count, "IR invoke store analysis")) {
@@ -15735,7 +15804,8 @@ static size_t qore_ir_load_read_only_constant_containers(QoreIRFunction& func, s
 
 //! true if a type can hold an object, whose release can run a destructor (qore#6072)
 static bool qore_ir_release_type_may_hold_object(const QoreTypeInfo* ti, int depth = 0) {
-    if (!QoreTypeInfo::needsScan(ti)) {
+    // a call reference needs no scan, but one to a pseudo-method holds its value, such as the list in \f().size()
+    if (!QoreTypeInfo::needsScan(ti) && QoreTypeInfo::parseReturns(ti, NT_FUNCREF) == QTI_NOT_EQUAL) {
         return false;
     }
     if (depth >= 8) {

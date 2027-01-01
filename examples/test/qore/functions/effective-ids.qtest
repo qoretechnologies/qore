@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the real and the effective user and group ID of the process
+# test-exec-mode: children - its check runs in a child process started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class EffectiveIdsTest
+
+#! getuid() and getgid() return the real IDs of the process, geteuid() and getegid() the effective ones
+/** The IDs must differ, which needs a process with the effective user ID 0: EffectiveIds.qr runs as it is if the test
+    has it, otherwise in a user namespace with more than one ID (unshare --map-auto, which needs newuidmap and
+    subordinate IDs of the user)
+*/
+class EffectiveIdsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EffectiveIdsTest", "1.0", \ARGV) {
+        addTestCase("different real and effective IDs", \differentIdsTest());
+        set_return_value(main());
+    }
+
+    private differentIdsTest() {
+        if (!Option::HAVE_UNIX_USERMGT || !Option::HAVE_SETEUID || !Option::HAVE_SETEGID) {
+            testSkip("no support for UNIX user management");
+        }
+        int rc;
+        string prefix;
+        if (getuid() || getgid()) {
+            prefix = "unshare --map-root-user --map-auto ";
+            if (trim(backquote(prefix + "id -u 2>/dev/null", \rc)) != "0" || rc) {
+                testSkip("not root, and this system gives the user no user namespace with several IDs");
+            }
+        }
+        string output = backquote(sprintf("%s%s %s 2>&1", prefix, quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "/EffectiveIds.qr")), \rc);
+        if (rc == 2) {
+            testSkip("this system does not let the process set its effective IDs");
+        }
+        assertEq((0, "0 0 0 0\n0 1 0 2\n0 0 0 0\n"), (rc, output));
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}

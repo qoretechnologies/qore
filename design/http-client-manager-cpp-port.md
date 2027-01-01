@@ -769,8 +769,10 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
 ### 7.9 Abandoning a request whose caller stopped waiting
 
 `HttpClientConnectionManagerBase::request()` is sync-over-async: it submits a
-request to the I/O controller and blocks in `q_future_get_blocking()`.  That
-wait can end without a response — the calling thread is cancelled
+request to the I/O controller and blocks in `q_future_get_blocking()`, or for
+`HTTPClient` in `q_future_get_http_response()`, whose limit starts again with
+all data of the request (section 4b of `sync-httpclient-as-async-wrapper.md`).
+That wait can end without a response — the calling thread is cancelled
 (`THREAD-CANCELLED`), the request timeout expires (`FUTURE-TIMEOUT`, renamed
 `SOCKET-TIMEOUT` at the `QoreHttpClientObject` boundary), or the wait is
 otherwise interrupted.

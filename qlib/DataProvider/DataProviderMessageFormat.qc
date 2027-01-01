@@ -120,6 +120,8 @@ public class DataProviderMessageFormat {
     }
 
     #! Returns a snapshot of the verified form from a registered action or the selected detailed indexed action
+    /** @throw MESSAGE-FORMAT-UNSUPPORTED the requested message form is unavailable
+    */
     static hash<auto> selectForm(hash<auto> action, string variant, string format) {
         string id = sprintf("%s/%s [%s]/%s", action.app, action.action, variant, format);
         auto form = action.message_formats{variant}{format};

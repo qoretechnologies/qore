@@ -45,7 +45,7 @@
 //! Encodes a WebSocket frame with optional masking (C++ implementation)
 /** @par Example:
     @code{.py}
-binary frame = ws_encode_frame("hello", WSOP_Text, True);
+binary frame = ws_encode_frame("hello", 1, True);
     @endcode
 
     @param message the message data (string or binary)

@@ -48,6 +48,12 @@ public class HashDataType inherits QoreDataType {
         #! Fields
         hash<string, AbstractDataField> fields;
 
+        #! Optional lazy field builder (returns a built HashDataType); see setLazyFields()
+        transient *LazySharedValue lazy_fields;
+
+        #! Optional runner calling lazy_fields.get() inside the schema's type-build lock
+        transient *code lazy_fields_run;
+
         #! True while a schema builder is populating this type's fields and default_other_field_type (qore#9671)
         transient bool building_fields = False;
 
@@ -192,9 +198,79 @@ public class HashDataType inherits QoreDataType {
     HashDataType copyWithFields(hash<string, AbstractDataField> fields) {
         HashDataType rv = copy();
         remove rv.building_source;
+        remove rv.lazy_fields;
+        remove rv.lazy_fields_run;
         rv.fields = fields;
         remove rv.optional_members;
         return rv;
+    }
+
+    #! Attaches a lazy field builder that populates fields on first read
+    setLazyFields(LazySharedValue builder, *code runner) {
+        checkChange("fields");
+        lazy_fields = builder;
+        lazy_fields_run = runner;
+    }
+
+    #! Returns @ref True if this type builds its fields lazily
+    bool hasLazyFields() {
+        return exists lazy_fields;
+    }
+
+    #! Returns @ref True if this type has deferred fields that have not been built yet (qore#10474)
+    bool hasUnbuiltLazyFields() {
+        return exists lazy_fields && !lazy_fields.isBuilt();
+    }
+
+    #! Returns the runner that executes a lazy field builder inside its schema's type-build lock, if any
+    *code getLazyFieldsRunner() {
+        return lazy_fields_run;
+    }
+
+    #! Returns the built HashDataType holding this type's fields (self if not lazy)
+    private HashDataType getFieldSource() {
+        if (!lazy_fields) {
+            return self;
+        }
+        return lazy_fields.isBuilt()
+            ? lazy_fields.get()
+            : (lazy_fields_run ? lazy_fields_run(lazy_fields) : lazy_fields.get());
+    }
+
+    #! Materializes lazy fields onto this mutable type before a mutating operation
+    private materializeLazyFields() {
+        if (!lazy_fields) {
+            return;
+        }
+        HashDataType src = getFieldSource();
+        fields = src.fields ?? {};
+        default_other_field_type = src.default_other_field_type;
+        has_default_other_field_type = boolean(src.has_default_other_field_type);
+        manual_default_other_field_type = boolean(src.manual_default_other_field_type);
+        optional_members = src.optional_members;
+        default_value = src.default_value;
+        default_value_needs_check = boolean(src.default_value_needs_check);
+        required_fields = boolean(src.required_fields);
+        if (src.optional_by_defaults && !or_nothing_type) {
+            setOptionalByDefaults(True);
+        }
+        remove lazy_fields;
+        remove lazy_fields_run;
+    }
+
+    #! Includes materialized lazy fields when serializing this type
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        HashDataType src = lazy_fields ? getFieldSource() : self;
+        return {
+            "fields": src.fields ?? {},
+            "default_other_field_type": src.default_other_field_type,
+            "has_default_other_field_type": boolean(src.has_default_other_field_type),
+            "manual_default_other_field_type": boolean(src.manual_default_other_field_type),
+            "optional_by_defaults": boolean(src.optional_by_defaults),
+            "default_value_needs_check": boolean(src.default_value_needs_check),
+            "required_fields": boolean(src.required_fields),
+            "required_groups": required_groups,
+        };
     }
 
     #! Marks this type as actively having its fields populated by a schema builder (qore#9671)
@@ -354,6 +430,9 @@ public class HashDataType inherits QoreDataType {
     #! Sets the default field type for unlisted fields
     setDefaultOtherFieldType(*AbstractDataProviderType default_other_field_type) {
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         # a type that a frozen type holds is shared as well (qore#7728); one that cannot be is refused before it is
         # set (qore#7740)
         if (default_other_field_type && (frozen || SandboxManager::isSharedObject(self))) {
@@ -374,12 +453,12 @@ public class HashDataType inherits QoreDataType {
 
     #! Returns True if the type has a default field type for undeclared fields
     bool hasDefaultOtherFieldType() {
-        return has_default_other_field_type;
+        return lazy_fields ? getFieldSource().has_default_other_field_type : has_default_other_field_type;
     }
 
     #! Returns the default field type for undeclared fields, if any
     *AbstractDataProviderType getDefaultOtherFieldType() {
-        return default_other_field_type;
+        return lazy_fields ? getFieldSource().default_other_field_type : default_other_field_type;
     }
 
     #! Sets required field groups where at least one field in each group must have a value
@@ -402,6 +481,9 @@ type.setRequiredGroups((("input_path", "data"), ("output_path", "return_data")))
     */
     HashDataType setRequiredGroups(list<list<string>> groups) {
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         # Validate all field names exist
         foreach list<string> group in (groups) {
             if (group.empty()) {
@@ -441,13 +523,17 @@ type.setRequiredGroups((("input_path", "data"), ("output_path", "return_data")))
         if (type.isOrNothingType()) {
             return;
         }
-        foreach AbstractDataField field in (fields.iterator()) {
+        hash<string, AbstractDataField> f = lazy_fields ? getFieldSource().fields : fields;
+        foreach AbstractDataField field in (f.iterator()) {
             if (!field.getType().isOrNothingType() && !exists field.getDefaultValue()) {
                 return;
             }
         }
         # the type is changed only here, so a call that changes nothing is not refused
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         # convert to *hash<auto>
         type = type.getOrNothingType();
     }
@@ -472,9 +558,16 @@ auto v = t.getDefaultValue();
         caller of the type: a default value that the type refuses, or whose own check reaches the limit, is removed.  A
         check that fails in the context of its caller (see the exceptions above) is not kept, and neither is a failed
         check by a caller that a sandbox governs, which gets no default value from that call, as its sandbox can deny
-        something to the code of the type (qore#7734)
+        something to the code of the type (qore#7734).  A type whose deferred fields have not been read yet returns
+        @ref nothing without building them.
     */
     *hash<auto> getDefaultValue() {
+        if (lazy_fields) {
+            if (!lazy_fields.isBuilt()) {
+                return;
+            }
+            return getFieldSource().getDefaultValue();
+        }
         if (default_value && default_value_needs_check) {
             bool ok;
             try {
@@ -570,7 +663,8 @@ auto v = t.getDefaultValue();
                 Priv::check_budget.stop();
             }
             try {
-                rv{i.key} = default_other_field_type.acceptsValue(i.value);
+                *AbstractDataProviderType other_type = getDefaultOtherFieldType();
+                rv{i.key} = other_type.acceptsValue(i.value);
             } catch (hash<ExceptionInfo> ex) {
                 rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
                     sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err, ex.desc);
@@ -588,10 +682,11 @@ auto v = t.getDefaultValue();
         @throw MISSING-VALUE-ERROR a required field is absent and has no default
     */
     auto acceptsValue(auto input_value) {
+        HashDataType src = lazy_fields ? getFieldSource() : self;
         # specific check to provide a better error message in case of a missing argument
-        on_error if (!exists input_value && fields && $1.err == "TYPE-VALUE-ERROR") {
+        on_error if (!exists input_value && src.fields && $1.err == "TYPE-VALUE-ERROR") {
             rethrow "MISSING-VALUE-ERROR", sprintf("No input value provided for hash type %y with defined fields: "
-                "%y: %s", getName(), keys fields, $1.desc);
+                "%y: %s", getName(), keys src.fields, $1.desc);
         }
         auto value;
         bool checked;
@@ -602,7 +697,7 @@ auto v = t.getDefaultValue();
             } else {
                 value = {} + input_value;
             }
-        } else if (or_nothing_type && !optional_by_defaults) {
+        } else if (or_nothing_type && !src.optional_by_defaults) {
             # a missing optional record is nothing; a record made optional by its fields' default values (see
             # setOptionalByDefaults()) is the record of the default values
             return;
@@ -618,7 +713,7 @@ auto v = t.getDefaultValue();
             }
         }
         # check fields if any are defined
-        foreach AbstractDataField field in (fields.iterator()) {
+        foreach AbstractDataField field in (src.fields.iterator()) {
             string key = field.getName();
             auto val = remove value_copy{key};
             if (!exists val) {
@@ -631,7 +726,7 @@ auto v = t.getDefaultValue();
                 }
                 if (!value.hasKey(key)) {
                     # only a hash can be without the member
-                    if (input_value.typeCode() == NT_HASH && optional_members{key}
+                    if (input_value.typeCode() == NT_HASH && src.optional_members{key}
                         && !field.getAttributes().required) {
                         continue;
                     }
@@ -654,8 +749,8 @@ auto v = t.getDefaultValue();
             }
         }
         if (value_copy) {
-            if (default_other_field_type) {
-                if (has_default_other_field_type) {
+            if (src.default_other_field_type) {
+                if (src.has_default_other_field_type) {
                     # the number of these fields depends on the value, so they have one budget
                     value += Priv::checked_value
                         ? acceptsOtherFields(value_copy, counting)
@@ -663,9 +758,9 @@ auto v = t.getDefaultValue();
                 } else {
                     value += value_copy;
                 }
-            } else if (fields) {
+            } else if (src.fields) {
                 throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %s; known "
-                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys fields);
+                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys src.fields);
             }
         }
         # Validate required field groups
@@ -729,9 +824,10 @@ auto v = t.getDefaultValue();
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
         Priv::accept_type_pair(pair);
+        HashDataType src = lazy_fields ? getFieldSource() : self;
         *hash<string, AbstractDataField> other_fields = t.getFields();
-        if (fields && other_fields) {
-            foreach AbstractDataField field in (fields.iterator()) {
+        if (src.fields && other_fields) {
+            foreach AbstractDataField field in (src.fields.iterator()) {
                 string key = field.getName();
                 *AbstractDataField other_field = remove other_fields{key};
                 if (!other_field) {
@@ -746,14 +842,14 @@ auto v = t.getDefaultValue();
                 }
             }
             if (other_fields) {
-                if (!default_other_field_type) {
+                if (!src.default_other_field_type) {
                     return False;
                 }
-                if (has_default_other_field_type) {
+                if (src.has_default_other_field_type) {
                     return accepted = True;
                 }
                 foreach AbstractDataField other_field in (other_fields.iterator()) {
-                    if (!default_other_field_type.isAssignableFrom(other_field.getType())) {
+                    if (!src.default_other_field_type.isAssignableFrom(other_field.getType())) {
                         return False;
                     }
                 }
@@ -769,6 +865,10 @@ auto v = t.getDefaultValue();
         @since DataProvider 3.0
     */
     HashDataType addQoreFields(hash<auto> new_fields) {
+        if (lazy_fields) {
+            checkChange("fields");
+            materializeLazyFields();
+        }
         checkChange("fields");
         if (!new_fields) {
             return self;
@@ -827,6 +927,9 @@ auto v = t.getDefaultValue();
 
     #! Returns the fields of the type and the default type of its undeclared fields; see AbstractDataProviderType::getHeld()
     private *list<object> getHeld() {
+        if (lazy_fields) {
+            return lazy_fields.isBuilt() ? getFieldSource().getHeld() : (lazy_fields,);
+        }
         list<object> rv = fields ? (map $1, fields.iterator()) : ();
         if (default_other_field_type) {
             push rv, default_other_field_type;
@@ -836,6 +939,12 @@ auto v = t.getDefaultValue();
 
     #! Marks the fields of the type and their types as shared; see AbstractDataProviderType::freeze()
     private freezeImpl() {
+        if (lazy_fields) {
+            if (lazy_fields.isBuilt()) {
+                getFieldSource().freeze();
+            }
+            return;
+        }
         map $1.freeze(), fields.iterator();
         if (default_other_field_type) {
             default_other_field_type.freeze();
@@ -860,6 +969,9 @@ invoice.addField(new QoreDataField("approved", "Approval status", BoolOrNothingT
     HashDataType addField(AbstractDataField field) {
         # refuses a change of a shared type and one of a type of another tenant (qore#8966)
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         # a field added to a frozen or shared type is shared as well (qore#7728)
         if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
@@ -911,6 +1023,8 @@ node.setFields(fields);
         }
         remove optional_members;
         remove building_source;
+        remove lazy_fields;
+        remove lazy_fields_run;
         return self;
     }
 
@@ -981,6 +1095,8 @@ response.setFieldList((id_field, name_field));
             applyFieldList(fields);
         }
         remove building_source;
+        remove lazy_fields;
+        remove lazy_fields_run;
         return self;
     }
 
@@ -999,13 +1115,21 @@ response.setFieldList((id_field, name_field));
     #! Adds a field to the type from a typed hash member
     HashDataType addField(Qore::Reflection::TypedHashMember mem) {
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         addFieldIntern(mem);
         return self;
     }
 
     #! Replaces an existing field with a new definition
+    /** @throw REPLACE-FIELD-ERROR the field to replace does not exist
+    */
     HashDataType replaceField(AbstractDataField field) {
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         if (!fields{field.getName()}) {
             throw "REPLACE-FIELD-ERROR", sprintf("Field %y cannot be replaced, as it does not exist",
                 field.getName());
@@ -1018,6 +1142,9 @@ response.setFieldList((id_field, name_field));
     HashDataType addOrReplaceField(AbstractDataField field) {
         # refuses a change of a shared type and one of a type of another tenant (qore#8966)
         checkChange("fields");
+        if (lazy_fields) {
+            materializeLazyFields();
+        }
         # a field added to a frozen or shared type is shared as well (qore#7728)
         if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
@@ -1033,8 +1160,9 @@ response.setFieldList((id_field, name_field));
         \c qore_optional_member; see @ref DataProvider::DataFieldInfo::attr "DataFieldInfo::attr"
     */
     *hash<string, hash<DataFieldInfo>> getFieldInfo() {
+        HashDataType src = lazy_fields ? getFieldSource() : self;
         *hash<string, hash<DataFieldInfo>> rv = QoreDataType::getFieldInfo();
-        foreach string name in (keys optional_members) {
+        foreach string name in (keys src.optional_members) {
             rv{name}.attr = Priv::get_optional_member_attributes(rv{name}.attr);
         }
         return rv;
@@ -1042,12 +1170,12 @@ response.setFieldList((id_field, name_field));
 
     #! Returns the given field, if present, or @ref nothing if not
     *AbstractDataField getField(string name) {
-        return fields{name};
+        return (lazy_fields ? getFieldSource().fields : fields){name};
     }
 
     #! Returns the fields of the data structure; if any
     *hash<string, AbstractDataField> getFields() {
-        return fields;
+        return lazy_fields ? getFieldSource().fields : fields;
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -1096,7 +1224,8 @@ response.setFieldList((id_field, name_field));
 
     #! Returns default_other_field_type for AbstractDataProviderType::getInfo() while this type is in rimap
     private *AbstractDataProviderType getDefaultFieldTypeForInfo() {
-        return !fields ? default_other_field_type : NOTHING;
+        HashDataType src = lazy_fields ? getFieldSource() : self;
+        return !src.fields ? src.default_other_field_type : NOTHING;
     }
 
     #! Returns the description of the type that a field's configuration carries
@@ -1123,7 +1252,8 @@ response.setFieldList((id_field, name_field));
             remove Priv::type_identities;
         }
         hash<DataTypeInfo> rv = QoreDataType::getConfigInfo();
-        if (!fields && default_other_field_type) {
+        HashDataType src = lazy_fields ? getFieldSource() : self;
+        if (!src.fields && src.default_other_field_type) {
             string uh = Priv::get_described_identity(self);
             bool added = !exists rimap{uh};
             if (added) {
@@ -1132,7 +1262,7 @@ response.setFieldList((id_field, name_field));
             on_exit if (added) {
                 remove rimap{uh};
             }
-            rv.default_field_type_info = default_other_field_type.getInfo();
+            rv.default_field_type_info = src.default_other_field_type.getInfo();
         }
         return rv;
     }
@@ -1144,7 +1274,7 @@ response.setFieldList((id_field, name_field));
         @return an "or nothing" type equivalent to the current type
     */
     AbstractDataProviderType getOrNothingType() {
-        if (!optional_by_defaults) {
+        if (lazy_fields || !optional_by_defaults) {
             return QoreDataType::getOrNothingType();
         }
         HashDataType rv = copy();
@@ -1165,7 +1295,7 @@ response.setFieldList((id_field, name_field));
         optional
     */
     AbstractDataProviderType getMandatoryType() {
-        return optional_by_defaults ? self : QoreDataType::getMandatoryType();
+        return (!lazy_fields && optional_by_defaults) ? self : QoreDataType::getMandatoryType();
     }
 
     #! Returns an "or nothing" type equivalent to the current type as well as all fields
@@ -1176,9 +1306,12 @@ response.setFieldList((id_field, name_field));
             return self;
         }
         # recursively return "or nothing" typed fields in any case
+        HashDataType src = lazy_fields ? getFieldSource() : self;
         HashDataType rv = QoreDataType::getOrNothingType();
         remove rv.building_source;
-        map rv.fields{$1.key} = $1.value.getOrNothingType(), fields.pairIterator();
+        remove rv.lazy_fields;
+        remove rv.lazy_fields_run;
+        map rv.fields{$1.key} = $1.value.getOrNothingType(), src.fields.pairIterator();
         # no field is mandatory
         remove rv.optional_members;
         return rv;

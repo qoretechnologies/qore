@@ -47,28 +47,57 @@ AbstractConnection sub connection(hash<auto> opts, int port = 1) {
     });
 }
 
-#! makes a request with a client that a connection creates, when the connection does not exist any more
+#! returns a connection of the host, which permits the environment variables in its options
+AbstractConnection sub lent_connection(hash<auto> opts, int port = 1) {
+    AbstractConnection conn = connection(opts, port);
+    conn.allowEnvReferences();
+    return conn;
+}
+
+#! holds the only reference to a connection
+class ConnectionHolder {
+    public {
+        *AbstractConnection conn;
+    }
+
+    constructor(AbstractConnection conn) {
+        self.conn = conn;
+    }
+}
+
+#! returns the connection for a client
 /** @param opts the options of the connection
     @param how how the client is created
 */
-string sub client_error(hash<auto> opts, string how) {
+ConnectionHolder sub client_connection(hash<auto> opts, string how) {
+    if (how != "platform client") {
+        return new ConnectionHolder(lent_connection(opts));
+    }
+    AbstractConnection conn = new UnstructuredRestConnection({
+        "name": "c",
+        "display_name": "c",
+        "short_desc": "c",
+        "desc": "c",
+        "url": "unstructuredhttp://127.0.0.1:1/",
+        "opts": opts + {
+            "apikey": "x",
+            "platform_url": "http://127.0.0.1:1",
+            "negotiate_auth": True,
+            "negotiate_preemptive": True,
+        },
+    });
+    conn.allowEnvReferences();
+    return new ConnectionHolder(conn);
+}
+
+#! makes a request with a client that a connection creates, when the connection does not exist any more
+/** @param holder has the connection
+    @param how how the client is created
+*/
+string sub client_error(ConnectionHolder holder, string how) {
     AbstractRestClient client;
     {
-        AbstractConnection conn = how == "platform client"
-            ? new UnstructuredRestConnection({
-                "name": "c",
-                "display_name": "c",
-                "short_desc": "c",
-                "desc": "c",
-                "url": "unstructuredhttp://127.0.0.1:1/",
-                "opts": opts + {
-                    "apikey": "x",
-                    "platform_url": "http://127.0.0.1:1",
-                    "negotiate_auth": True,
-                    "negotiate_preemptive": True,
-                },
-            })
-            : connection(opts);
+        AbstractConnection conn = remove holder.conn;
         switch (how) {
             case "client": client = conn.get(False); break;
             case "async client": client = conn.getAsync(False); break;
@@ -90,13 +119,11 @@ const ClientForms = ("client", "async client", "client for another URL", "async 
 /** The operation reads the file when the connection is ready, which can already be so when the operation is created:
     the error of the first of several operations that shows the value is returned
 
-    @param opts the options of the connection
-    @param port the port of a socket that listens; the connections wait in its queue
+    @param conns the connections, to the port of a socket that listens; the connections wait in its queue
 */
-string sub poll_error(hash<auto> opts, int port) {
+string sub poll_error(list<AbstractConnection> conns) {
     string rv;
-    for (int i = 0; i < 5; ++i) {
-        AbstractConnection conn = connection(opts, port);
+    foreach AbstractConnection conn in (conns) {
         date end = now_us() + 30s;
         try {
             AbstractPollOperation op = conn.startPollConnect();
@@ -134,21 +161,15 @@ sub report(string caller, string files, string name, code c) {
 
 foreach hash<auto> i in (Cases.pairIterator()) {
     hash<auto> opts = i.value;
-    code ping = string sub () {
-        AbstractConnection conn = connection(opts);
+    code ping = string sub (AbstractConnection conn) {
         hash<PingInfo> h = conn.ping();
         return h.info + " STATUS: " + conn.status;
-    };
-    code throwing_ping = string sub () {
-        connection(opts).ping(PF_THROW_EXCEPTION);
-        return "no error";
     };
     Socket server();
     server.bindINET("127.0.0.1", "0");
     server.listen();
     int port = server.getSocketInfo().port;
-    code poll = string sub () { return poll_error(opts, port); };
-    report("host", "-", i.key, ping);
+    report("host", "-", i.key, string sub () { return ping(connection(opts)); });
     foreach bool allowed in ((False, True)) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(allowed);
@@ -157,15 +178,26 @@ foreach hash<auto> i in (Cases.pairIterator()) {
         Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
         p.setSandboxManager(sm);
         string files = allowed ? "allowed" : "refused";
-        report("governed", files, i.key, string sub () { return SandboxManager::callGoverned(ping, p); });
-        report("governed", files, i.key + ", ping that throws",
-            string sub () { return SandboxManager::callGoverned(throwing_ping, p); });
-        report("governed", files, i.key + ", poll",
-            string sub () { return SandboxManager::callGoverned(poll, p); });
+        # the host creates the connections, and governed code uses them
+        AbstractConnection conn = lent_connection(opts);
+        report("governed", files, i.key, string sub () {
+            return SandboxManager::callGoverned(string sub () { return ping(conn); }, p);
+        });
+        report("governed", files, i.key + ", ping that throws", string sub () {
+            return SandboxManager::callGoverned(string sub () {
+                conn.ping(PF_THROW_EXCEPTION);
+                return "no error";
+            }, p);
+        });
+        list<AbstractConnection> conns = map lent_connection(opts, port), xrange(5);
+        report("governed", files, i.key + ", poll", string sub () {
+            return SandboxManager::callGoverned(string sub () { return poll_error(conns); }, p);
+        });
         foreach string form in (ClientForms) {
-            code request = string sub () { return client_error(opts, form); };
-            report("governed", files, i.key + ", " + form,
-                string sub () { return SandboxManager::callGoverned(request, p); });
+            ConnectionHolder holder = client_connection(opts, form);
+            report("governed", files, i.key + ", " + form, string sub () {
+                return SandboxManager::callGoverned(string sub () { return client_error(holder, form); }, p);
+            });
         }
     }
 }

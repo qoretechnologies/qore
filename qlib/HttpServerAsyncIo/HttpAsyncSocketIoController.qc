@@ -4952,6 +4952,7 @@ if (cx."log-context") {
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
 
+        @throw CONTROLLER-ADD-LISTENER-ERROR the controller has stopped
         @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
         (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
@@ -5140,6 +5141,7 @@ if (cx."log-context") {
         @note QUIC uses UDP and handles TLS 1.3 as part of the QUIC handshake.
         The socket must already be bound to a UDP port before calling this method.
 
+        @throw CONTROLLER-ADD-LISTENER-ERROR the controller has stopped
         @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
         (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */

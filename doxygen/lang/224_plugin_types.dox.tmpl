@@ -326,7 +326,7 @@ buffer<bool> selected = columns.combineMasks(
     "&&");
 DataFrame filtered = DataFrame::fromColumnarResult(columns.filter(selected));
 ColumnarResult incomplete = completed.filter(completed.nullMask("completed_at"));
-ColumnarResult first_page = columns.slice(offset: 0, count: 1000);
+ColumnarResult first_page = columns.slice(offset: 0, count: 2);
     @endcode
 
     DataProvider filter processors compile supported DPQL/DataProvider
@@ -546,7 +546,6 @@ if (!qore_plugin_get_value_bits_v1(node, &module_name, &local_type_id,
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
 %requires reflection
 
 PluginRegistry registry = PluginRegistry::getProcessRegistry();

@@ -48,6 +48,8 @@ OTHER = {
     "TreeMap": "TreeMapData::deref() releases the values",
     "SQLStatement": "QoreSQLStatement::deref() gives its data to the connection",
     "SandboxNetworkLease": "QoreSandboxNetworkLease::deref() revokes the lease",
+    "LazySharedValue": "QoreLazySharedBase::cleanup() detaches the object from the scans",
+    "LazySharedMap": "QoreLazySharedBase::cleanup() detaches the object from the scans",
     # open
     "Program": "an own change: the end of a Program without its destructor",
 }

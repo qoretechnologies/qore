@@ -222,6 +222,18 @@ class FeaturesTest inherits QUnit::Test {
         hash<string, string> targets = FeaturesTest::targetsByLine(QLS::DocumentLinks::getLinks(dir + "/s.q",
             "%include \"$QLS_LINK_TEST_DIR/x.ql\"\n"));
         assertEq(dir + "/x.ql", targets."0");
+
+        # code that a sandbox governs and code that is restricted from external information get no values
+        foreach int options in ((PO_NEW_STYLE, PO_NEW_STYLE | PO_NO_EXTERNAL_INFO)) {
+            Program governor(options);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            governor.setSandboxManager(sm);
+            assertEq("/x.ql|/x.ql|/other", SandboxManager::callGoverned(string sub () {
+                return QLS::DocumentLinks::expand("$QLS_LINK_TEST_DIR/x.ql|${QLS_LINK_TEST_DIR}/x.ql|${SCRIPT_DIR}",
+                    "/other");
+            }, governor), sprintf("options %d", options));
+        }
     }
 
     testDocumentLinkRequest() {

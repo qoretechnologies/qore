@@ -43,7 +43,7 @@
     @code{.py}
 our RWLock rwl();
 
-sub check_error(error) {
+string sub check_error(bool error) {
     # note that the read lock is acquired in the AutoReadLock constructor, and
     # the read lock will be released as soon as the block is exited below.
     # (with either the throw statement or the return statement)

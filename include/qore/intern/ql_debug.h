@@ -1334,9 +1334,11 @@ DLLLOCAL bool qore_dbg_process_end_wait_waiter(int64 timeout_ms);
 //! qore_register_process_end_callback()
 DLLLOCAL void* qore_dbg_process_end_cbs_new(int64 wait_ms);
 DLLLOCAL void qore_dbg_process_end_cbs_delete(void* cbs);
-DLLLOCAL int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid);
+DLLLOCAL int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid,
+    unsigned generation = 0);
 DLLLOCAL int qore_dbg_process_end_cbs_remove(void* cbs, int64 id);
-DLLLOCAL bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid);
+DLLLOCAL bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid,
+    unsigned generation = 0);
 DLLLOCAL bool qore_dbg_process_end_cbs_wait_started(void* cbs, int64 timeout_ms);
 DLLLOCAL bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms);
 

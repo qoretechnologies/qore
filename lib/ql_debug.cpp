@@ -14561,12 +14561,14 @@ public:
     }
 
 #ifdef __linux__
-    //! Makes a bound target silent: it listens with a backlog of 0, and its accept queue is filled
-    /** The descriptors of the connections that fill the queue are added to @p fds, which the caller closes
+    //! Makes a bound target silent: it listens with a backlog of 1, and its accept queue is filled
+    /** A Linux kernel without SYN cookies (CONFIG_SYN_COOKIES) drops every connection request to a listener with a
+        backlog of 0, so that no connection could be made to fill its queue.  The descriptors of the connections that
+        fill the queue are added to @p fds, which the caller closes
     */
     static bool silenceTarget(UnitTestCounters& c, int lfd, const struct sockaddr* sa, socklen_t salen,
             std::vector<int>& fds, const std::string& what, const std::string& when) {
-        bool listening = !::listen(lfd, 0);
+        bool listening = !::listen(lfd, 1);
         int err = errno;
         UT_ASSERT(c, listening, (what + " listens" + when
             + (listening ? std::string() : silentTargetError("listen", err))).c_str());
@@ -15810,7 +15812,7 @@ public:
         }
     }
 
-    //! Connects a blocking socket, also when a signal interrupts the connect() (qore#7732)
+    //! Connects a blocking socket within 10 s, also when a signal interrupts the connect() (qore#7732)
     /** The handshake of a connect() that a signal interrupts goes on in the background, and the call must not be made
         again (it would fail with EALREADY, or with EISCONN once the handshake is done): the socket is polled for
         writability, and the result of the connect is its SO_ERROR
@@ -15818,6 +15820,11 @@ public:
         @return 0 if the socket is connected, -1 with errno set otherwise
     */
     static int silentTargetConnect(int fd, const struct sockaddr* sa, socklen_t salen) {
+        // a connection request that the listener drops would be repeated for minutes
+        struct timeval limit = {10, 0};
+        if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit))) {
+            return -1;
+        }
         if (!::connect(fd, sa, salen)) {
             if (!silentTargetTakeEintr(silent_target_connect_eintr)) {
                 return 0;
@@ -15826,6 +15833,10 @@ public:
             errno = EINTR;
         }
         if (errno != EINTR) {
+            if (errno == EINPROGRESS) {
+                // the limit passed
+                errno = ETIMEDOUT;
+            }
             return -1;
         }
         silent_target_restarts.fetch_add(1, std::memory_order_relaxed);
@@ -15848,11 +15859,11 @@ public:
         return 0;
     }
 
-    //! Fills the accept queue of a listener whose backlog is 0, so that it drops the connection requests that follow
+    //! Fills the accept queue of a listener with a small backlog, so that it drops the connection requests that follow
     /** A connection is made with a blocking connect(), which returns once the handshake is done; the listener is
         readable once the connection is in its accept queue, and the queue is full when its length (tcpi_unacked
         of a listener) exceeds its backlog (tcpi_sacked), where Linux drops a connection request (no timing is
-        involved; the poll's limit only guards against a hang)
+        involved; the limits of the connect and the poll only guard against a hang)
     */
     static bool fillAcceptQueue(int lfd, const struct sockaddr* sa, socklen_t salen, std::vector<int>& fds,
             std::string* why = nullptr) {
@@ -32542,7 +32553,10 @@ class DLLLOCAL TlsDuplexPollTest {
         std::string body(3 * Window, 'x');
         strcase_str_map_t headers;
         headers[":authority"] = "127.0.0.1";
-        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        std::shared_ptr<HttpClientProgress> http_progress = std::make_shared<HttpClientProgress>();
+        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink, false,
+            false, http_progress);
+        check(!http_progress->get(), "the submission of a request sends nothing");
         server.gate.write_wait = SOCK_POLLOUT;
         // the last record of the window (16 KiB) is not sent any more
         client.gate.write_budget = Window - 8 * 1024;
@@ -32552,6 +32566,8 @@ class DLLLOCAL TlsDuplexPollTest {
         ok = ok && client.sendPartialRecord() && server.sendPartialRecord() && drive([&]() {
             return client.tls()->mustRetryRead() && server.tls()->mustRetryRead() && all_read();
         });
+        // the server answers only after the whole body
+        check(!ok || http_progress->get(), "the record that is submitted with a request has the time of its sent data");
         std::string state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
         // the state that the error of the failed request reported (qore#7826)
         ok = ok && state.find(", remote 0; connection window: ") != std::string::npos;
@@ -52806,7 +52822,12 @@ private:
         UT_ASSERT(c, qore_dbg_process_end_cbs_add(cbs, record, reinterpret_cast<void*>(2), 2000) > 0,
             "process end: a child process registers its own callbacks after its parent's ran");
         UT_ASSERT(c, qore_dbg_process_end_cbs_run(cbs, QPE_EXIT, 2000), "process end: the child's callbacks run");
-        std::vector<std::pair<int, int>> expected = {{1, QPE_EXIT}, {2, QPE_EXIT}};
+        // a child in a PID namespace of its own can have the process ID of its parent
+        UT_ASSERT(c, qore_dbg_process_end_cbs_add(cbs, record, reinterpret_cast<void*>(3), 2000, 1) > 0,
+            "process end: a child process with its parent's process ID registers its own callbacks");
+        UT_ASSERT(c, qore_dbg_process_end_cbs_run(cbs, QPE_EXIT, 2000, 1),
+            "process end: the callbacks of a child process with its parent's process ID run");
+        std::vector<std::pair<int, int>> expected = {{1, QPE_EXIT}, {2, QPE_EXIT}, {3, QPE_EXIT}};
         UT_ASSERT(c, calls == expected, "process end: a child process runs only its own callbacks");
         qore_dbg_process_end_cbs_delete(cbs);
     }

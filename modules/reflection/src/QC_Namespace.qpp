@@ -759,12 +759,13 @@ FunctionVariant v = n.getVariant(name, IntType, StringType);
     @endcode
 
     @param name the name of the function variant to find
-    @param ... type arguments for the variant; types must be compatible for the search to be successful
+    @param ... one @ref Qore::Reflection::Type "Type" object per argument supplied for variant matching
 
     @return given function variant or throws an exception if the function variant is not defined in this namespace
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the namespace has been destroyed
     @throw UNKNOWN-FUNCTION thrown if the function cannot be found, or the function name contains a NUL character (since %Qore 3.0)
+    @throw GETVARIANT-ERROR a type argument is not a Type object
     @throw VARIANT-MATCH-ERROR thrown if the function variant cannot be matched to the given arguments
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the @ref default_encoding "default character encoding" and an error occurs during encoding conversion
 

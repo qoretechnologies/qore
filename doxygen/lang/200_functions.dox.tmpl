@@ -31,8 +31,6 @@
     @subsubsection readonly_function_parameters Read-Only Function Parameters
     A parameter can be prefixed with \c const to make the parameter binding read-only inside the function, method, constructor, closure, or catch block where it is declared:
     @code{.py}
-%modern
-
 int sub clamp(const int value, const int min_value, const int max_value) {
     if (value < min_value) {
         return min_value;
@@ -266,9 +264,11 @@ string line = r.readLine(strip: False);
     Builtin functions and methods can support named arguments as well. For example:
 
     @code{.py}
+%requires WebSocketUtil
+
 string decoded = binary_to_string(value: body, encoding: "UTF-8");
 date ts = localtime(seconds: epoch_seconds, microseconds: 250000);
-binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: False, fin: True);
+binary frame = ws_encode_frame(message: payload, opcode: WebSocketUtil::WSOP_Text, masked: False, fin: True);
     @endcode
 
     Some builtin variants intentionally remain positional-only, for example runtime-dispatched, varargs-only, or
@@ -417,27 +417,21 @@ str = Label::format(label: l, count: n);
 
     Here is an example function declaration returning a value:
     @code{.py}
-#!/usr/bin/qore
-# function declaration example
-%new-style
-
-int sub print_string(string string) {
-    print("%s\n", string);
+int sub print_string(string text) {
+    printf("%s\n", text);
     return 1;
 }@endcode
 
-    Functions may also be recursive. Here is an example of a recursive %Qore function implementing the Fibonacci function:
+    Functions may also be recursive. Here is an example of a recursive %Qore function computing the Fibonacci number at a nonnegative index:
     @code{.py}
-#!/usr/bin/qore
-#
-# recursive function example
-%new-style
-
 int sub fibonacci(int num) {
-    if (num == 1)
-        return 1;
-    return num * fibonacci(num - 1);
-}@endcode
+    if (num < 2) {
+        return num;
+    }
+    return fibonacci(num - 1) + fibonacci(num - 2);
+}
+
+printf("%d\n", fibonacci(5));  # 5@endcode
 
     @note Function names are resolved during the second parse pass; therefore functions do not need to be declared before being referenced. This allows an easy definition of 2 or more self-referencing functions.
 

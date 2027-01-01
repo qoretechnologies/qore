@@ -242,6 +242,16 @@ void QoreAOT::setFilePrefixMaps(const std::vector<std::pair<std::string, std::st
     aot_file_prefix_maps_tls::get() = maps;
 }
 
+static std::atomic<int> aot_extra_warn_mask{0};
+
+void QoreAOT::setExtraWarningMask(int mask) {
+    aot_extra_warn_mask.store(mask, std::memory_order_relaxed);
+}
+
+static inline int qore_aot_extra_warn_mask() {
+    return aot_extra_warn_mask.load(std::memory_order_relaxed);
+}
+
 std::string qore_aot_map_source_path(const char* path) {
     if (!path) {
         return {};
@@ -31633,9 +31643,9 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
         // with the warning mask of a module load and the warnings raised as errors, in the parse and in the commit, so
         // that a module that qcc compiles also loads from source (qore#7314)
         qore_program_private::get(**qpgm)->parsePending(std::string_view(source_text, source_len), label, &xsink,
-            &xsink, QP_WARN_MODULES);
+            &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (!xsink.isException()) {
-            qpgm->parseCommit(&xsink, &xsink, QP_WARN_MODULES);
+            qpgm->parseCommit(&xsink, &xsink, qore_program_private::getModuleFileWarningMask(*qpgm));
         }
         // the module's parse options are checked as they are at the end of its source; the module header's
         // restrictions ended with the header, and closing the module context leaves the options as they are
@@ -32123,7 +32133,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(), &xsink, &xsink,
-            QP_WARN_MODULES);
+            QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -33302,7 +33312,7 @@ static bool parseStubFiles(QoreProgram* pgm,
         {
             ParseStubDeclarationModeHelper h(pgm);
             qore_program_private::get(*pgm)->parsePending(src, canon.c_str(),
-                &xsink, &wsink, QP_WARN_DEFAULT);
+                &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
         }
         if (xsink.isException()) {
             // the warnings of the parse, then its errors (issue #6555)
@@ -34285,7 +34295,7 @@ bool QoreAOT::compileScriptFilesBatch(
             AOTParseSourceGuard parse_source_guard(&batch_target_set);
             if (!applyAOTSourceModernDefault(**qpgm, e.canon, &xsink)) {
                 qore_program_private::get(**qpgm)->parsePending(e.source, e.canon.c_str(),
-                    &xsink, &wsink, QP_WARN_DEFAULT);
+                    &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
             }
             // each source's parse options are restored when the guard goes out of scope, so they are checked here
             file_po = qpgm->getParseOptions();
@@ -34339,7 +34349,7 @@ bool QoreAOT::compileScriptFilesBatch(
         AOTPreloadedSourceGuard preloaded_source_guard(
             &sibling_preload.source_labels);
         AOTParseSourceGuard parse_source_guard(&batch_target_set);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_preload.mdes);
@@ -35075,7 +35085,7 @@ static bool compileScriptAggregateImpl(
                 AOTBatchParseOptionGuard parse_option_guard(*qpgm);
                 if (!applyAOTSourceModernDefault(*qpgm, e.canon, &xsink)) {
                     qore_program_private::get(*qpgm)->parsePending(e.source, e.canon.c_str(),
-                        &xsink, &wsink, QP_WARN_DEFAULT);
+                        &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
                 }
                 file_po = qpgm->getParseOptions();
             }
@@ -35090,7 +35100,7 @@ static bool compileScriptAggregateImpl(
                 return false;
             }
         }
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             // the warnings of the parse, then its errors (issue #6555)
             qoreAotReportParseDiagnostics(wsink, true);
@@ -35698,7 +35708,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         // only the target source's %exec-class counts, not one of a stub file
         aotTakeExecClass(**qpgm);
         qore_program_private::get(**qpgm)->parsePending(source_text, target_canon.c_str(), &xsink,
-            &wsink, QP_WARN_DEFAULT);
+            &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     const std::string exec_class_name = aotTakeExecClass(**qpgm);
     if (xsink.isException()) {
@@ -35748,7 +35758,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTSourceSymbolGuard source_symbol_guard(source_symbols);
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_mdes);
@@ -36293,7 +36303,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(), &xsink, &xsink,
-            QP_WARN_MODULES);
+            QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -36888,7 +36898,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(),
-            &xsink, &xsink, QP_WARN_MODULES);
+            &xsink, &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -37481,7 +37491,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(),
-            &xsink, &xsink, QP_WARN_MODULES);
+            &xsink, &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)

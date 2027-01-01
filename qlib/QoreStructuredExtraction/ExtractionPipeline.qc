@@ -68,7 +68,6 @@ public hashdecl ExtractionPipelineOptions {
 
     @par Example: NER extraction from text
     @code{.py}
-%modern
 %requires QoreStructuredExtraction
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",

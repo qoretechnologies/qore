@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc code generation and the initialization of global variables of linked programs
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTLinkedGlobalInitFailureTest
+
+#! Tests global variables whose initializer fails, or gives a value that their type refuses
+/** The program ends with the error before its main() function runs: from source, as a compiled executable, and linked
+    from object files, where the initializers of the global variables are run when the program is loaded.
+*/
+class AOTLinkedGlobalInitFailureTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+
+        #! for each case the error of the initialization
+        const Failures = {
+            "string": "RUNTIME-TYPE-ERROR",
+            "nothing": "RUNTIME-TYPE-ERROR",
+            "throw": "GV-THROWN",
+            "constructor": "GV-CONSTRUCTOR",
+        };
+
+        #! the error of a constant's initializer after which no other initializer runs
+        /** A program compiled in one step sets its global variables in its own code, so they have their values, and the
+            constant raises the error when it is read.
+        */
+        const Stopped = {"stopped": "STACK-LIMIT-EXCEEDED"};
+
+        const ProgramSource = "%new-style
+auto sub get(string name) {
+    switch (ENV.GV_CASE ?? \"good\") {
+        case \"string\": return \"text\";
+        case \"nothing\": return NOTHING;
+        case \"throw\": throw \"GV-THROWN\", \"thrown by the initializer of \" + name;
+    }
+    return 5;
+}
+class Box {
+    public {
+        int value;
+    }
+    constructor(int value) {
+        if (ENV.GV_CASE === \"constructor\") {
+            throw \"GV-CONSTRUCTOR\", \"thrown by the constructor\";
+        }
+        self.value = value;
+    }
+}
+int sub get_limit() {
+    if (ENV.GV_CASE === \"stopped\") {
+        throw \"STACK-LIMIT-EXCEEDED\", \"thrown by the initializer of the constant\";
+    }
+    return 1;
+}
+const Limit = get_limit();
+our int first = get(\"first\");
+our int second = first + 1;
+our *int unset;
+our Box box(second);
+sub main() {
+    printf(\"%y %y %y %y\\n\", first, second, unset, box.value);
+}
+";
+    }
+
+    constructor() : QUnit::Test("AOTLinkedGlobalInitFailureTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        if (libqore_dir !~ /^\//) {
+            libqore_dir = getcwd() + "/" + libqore_dir;
+        }
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        addTestCase("source", \sourceTest());
+        addTestCase("executable", \executableTest());
+        addTestCase("linked from object files", \linkedTest());
+        set_return_value(main());
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    #! writes the program to a directory and returns the path of its file
+    /** @param dir the directory
+        @param linked if the program is linked from object files: its main() function is called by the startup code
+    */
+    private static string writeProgram(string dir, bool linked = False) {
+        write(dir + "/main.qr", ProgramSource + (linked ? "" : "main();\n"));
+        return dir + "/main.qr";
+    }
+
+    private string baseEnv(string gv_case) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s GV_CASE=%s", libqore_dir, libqore_dir,
+            libqore_dir, gv_case);
+    }
+
+    private compile(string args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s", baseEnv("good"),
+            qcc_bin, args));
+        assertEq(0, r.rc, "qcc: " + r.out);
+    }
+
+    private needQcc() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+    }
+
+    private sourceTest() {
+        TmpDir tmp("qore-gv-source-");
+        string script = writeProgram(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", qore_bin, mode, script), mode, Stopped);
+        }
+    }
+
+    private executableTest() {
+        needQcc();
+        TmpDir tmp("qore-gv-exe-");
+        string bin = tmp.path + "/prog";
+        compile(sprintf("-o %s %s", bin, writeProgram(tmp.path)));
+        check(bin + " -b", "executable");
+    }
+
+    private linkedTest() {
+        needQcc();
+        TmpDir tmp("qore-gv-linked-");
+        string script = writeProgram(tmp.path, True);
+        string qo_dir = tmp.path + "/qo";
+        mkdir(qo_dir);
+        string bin = tmp.path + "/prog";
+        compile(sprintf("-c --output-dir=%s %s", qo_dir, script));
+        compile(sprintf("-o %s %s/*.qo", bin, qo_dir));
+        check(bin, "linked", Stopped);
+    }
+
+    private check(string command, string label, hash<string, string> more = {}) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(baseEnv("good") + " " + command);
+        assertEq(0, r.rc, label + ": " + r.stderr);
+        assertEq("5 6 null 6\n", r.stdout, label);
+        foreach hash<auto> i in ((Failures + more).pairIterator()) {
+            r = ExecModeHarness::run_command(baseEnv(i.key) + " " + command);
+            assertNeq(0, r.rc, sprintf("%s %s: the program fails", label, i.key));
+            assertEq("", r.stdout, sprintf("%s %s: main() does not run", label, i.key));
+            assertRegex(i.value, r.stderr, sprintf("%s %s: the error is reported", label, i.key));
+        }
+    }
+}

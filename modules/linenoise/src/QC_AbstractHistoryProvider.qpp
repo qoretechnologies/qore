@@ -45,7 +45,6 @@
 
     @par Example
     @code{.py}
-%modern
 %requires linenoise
 
 class MyHistoryProvider inherits Linenoise::AbstractHistoryProvider {

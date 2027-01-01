@@ -64,7 +64,7 @@ while (exists (*hash<auto> doc = cursor.next())) {
 }
 
 # Get all results as a list
-MongoCursor<hash<auto>> cursor = coll.find();
+cursor = coll.find();
 list<hash<auto>> docs = cursor.toList();
     @endcode
 
@@ -98,7 +98,7 @@ while (exists (*hash<auto> doc = cursor.next())) {
     @code{.py}
 while (cursor.more()) {
     *hash<auto> doc = cursor.next();
-    // process doc
+    # process doc
 }
     @endcode
 

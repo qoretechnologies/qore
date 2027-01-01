@@ -226,6 +226,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
 
         @since FileLocationHandler 3.0
+
+        @throw FILE-OPEN2-ERROR opening the file failed with an operating system error number
     */
     private Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePollerImpl(string scheme,
             string location, *hash<auto> opts) {

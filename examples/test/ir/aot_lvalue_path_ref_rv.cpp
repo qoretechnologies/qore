@@ -4,8 +4,9 @@
 
 // An LValuePath instruction keeps whether its value is used (ref_rv) through the serialized IR of an AOT image
 // (qore#6328): the IR rebuilt from the image (debug IR, closure bodies without native code) makes an unused post
-// increment or decrement copy no old value, and an unused remove or delete release its value in the operation.  An
-// image predating the flag is rejected at load time.
+// increment or decrement copy no old value, and an unused remove or delete release its value in the operation.  The
+// byte of the flag also keeps whether the operand of a compound assignment is held until the end of the statement
+// (operand_held, qore#10035).  An image predating the flag is rejected at load time.
 
 #include <qore/Qore.h>
 #include <qore/QoreAOT.h>
@@ -22,8 +23,9 @@ using O = QoreIROpcode;
 //! the raw value of the LValuePath instruction group
 static constexpr uint8_t LValuePathGroup = static_cast<uint8_t>(QoreIRInstGroup::LValuePath);
 
-//! Reads the IR function of the TOPLEVEL section of an image and returns the ref_rv flag of its first instruction
-/** @return 1 or 0 for the flag, -1 if the image cannot be read
+//! Reads the IR function of the TOPLEVEL section of an image and returns the value use byte of its first instruction
+/** @return the byte with ref_rv and operand_held (QoreIRLValuePathInstruction::getValueUseByte()), -1 if the image
+    cannot be read
 */
 static int readFlag(QoreProgram* pgm, const char* label, std::vector<uint8_t>& data) {
     QoreAOTBinaryReader reader;
@@ -56,18 +58,20 @@ static int readFlag(QoreProgram* pgm, const char* label, std::vector<uint8_t>& d
         fprintf(stderr, "%s: the instruction read is not an LValuePath instruction\n", label);
         return -1;
     }
-    return pi->ref_rv ? 1 : 0;
+    return pi->getValueUseByte();
 }
 
 //! Writes an LValuePath instruction with the serializer of the current format and reads it back
-static bool roundTrip(QoreProgram* pgm, LVUnaryOp op, bool ref_rv) {
-    char label[64];
-    snprintf(label, sizeof(label), "round trip of unary op %u with ref_rv=%d", static_cast<unsigned>(op), ref_rv);
+static bool roundTrip(QoreProgram* pgm, LVUnaryOp op, bool ref_rv, bool operand_held) {
+    char label[96];
+    snprintf(label, sizeof(label), "round trip of unary op %u with ref_rv=%d operand_held=%d",
+        static_cast<unsigned>(op), ref_rv, operand_held);
     QoreIRFunction fn("payload", "payload");
     auto block = std::make_unique<QoreIRBasicBlock>("entry");
     auto inst = std::make_unique<QoreIRLValuePathInstruction>(O::LValuePathUnary);
     inst->unary_op = op;
     inst->ref_rv = ref_rv;
+    inst->operand_held = operand_held;
     inst->result = fn.createValue();
     block->instructions.push_back(std::move(inst));
     // the instruction is in a function that can run (qore#6468)
@@ -94,8 +98,8 @@ static bool roundTrip(QoreProgram* pgm, LVUnaryOp op, bool ref_rv) {
         return false;
     }
     int flag = readFlag(pgm, label, data);
-    if (flag != (ref_rv ? 1 : 0)) {
-        fprintf(stderr, "%s: ref_rv read back as %d\n", label, flag);
+    if (flag != ((ref_rv ? 1 : 0) | (operand_held ? 2 : 0))) {
+        fprintf(stderr, "%s: the flags were read back as %d\n", label, flag);
         return false;
     }
     return true;
@@ -176,8 +180,10 @@ int main() {
     bool ok = true;
     for (LVUnaryOp op : {LVUnaryOp::PostInc, LVUnaryOp::PostDec, LVUnaryOp::Remove, LVUnaryOp::Delete}) {
         for (bool ref_rv : {false, true}) {
-            ok = roundTrip(pgm, op, ref_rv) && ok;
-            ++count;
+            for (bool operand_held : {false, true}) {
+                ok = roundTrip(pgm, op, ref_rv, operand_held) && ok;
+                ++count;
+            }
         }
         ok = earlierFormat(op) && ok;
         ++count;

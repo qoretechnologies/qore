@@ -52,10 +52,22 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
 
     #! Do environment variable substitution on the value via @ref Util::substitute_env_vars()?
     /** When @ref True, @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache" expands \c $VAR,
-        \c ${VAR}, and <tt>\$(VAR)</tt> references in the option value; an undefined variable becomes an empty string,
-        and \c $ has no escape syntax
+        \c ${VAR}, and <tt>\$(VAR)</tt> references in the option value when the connection is created, unless
+        @ref keep_env_refs is set too; an undefined variable becomes an empty string, and \c $ has no
+        escape syntax
     */
     bool subst_env_vars = False;
+
+    #! With @ref subst_env_vars, does the connection class replace the references itself when it uses the option?
+    /** When @ref True, the connection keeps the text of the option with its references, and all methods of the
+        connection that return its options give this text; the connection class must then read the option with
+        @ref Util::EnvReferenceProof::readLocation() "EnvReferenceProof::readLocation()" or
+        @ref Util::EnvReferenceProof::useWith() "EnvReferenceProof::useWith()".  When @ref False, the option has the
+        values from the creation of the connection
+
+        @since %DataProvider 3.80
+    */
+    bool keep_env_refs = False;
 
     #! Modifier for the "file-as-string" type; can a freeform location option be returned?
     bool freeform = False;

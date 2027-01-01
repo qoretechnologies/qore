@@ -72,6 +72,14 @@ started: [10, 20, 30]
 31 call \"w\"
 DONE
 ";
+
+        #! the output of use-nested.q with the compiled module
+        const ExpectedNested = "nested: \"1\" started: True
+thread: 40
+41 nested {i: 40}
+other threads: 0
+DONE
+";
     }
 
     private {
@@ -96,6 +104,8 @@ DONE
         addTestCase("code of an Expression in a compiled program", \compiledTest());
         addTestCase("an exception of the thread", \exceptionTest());
         addTestCase("initializers of a module", \initializerTest());
+        addTestCase("an initializer that imports its module", \nestedImportTest());
+        addTestCase("repeated imports of a module", \repeatedImportTest());
         set_return_value(main());
     }
 
@@ -166,6 +176,67 @@ DONE
                 assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
                 assertEq(ExpectedInit, r.stdout, label);
             }
+        }
+    }
+
+    #! a thread of an initializer outlives the Program for which the initializer ran
+    /** Only a compiled module: a source module cannot be imported while it is parsed, and its initializers run then
+    */
+    nestedImportTest() {
+        TmpDir tmp("qore-background-code-owner-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string script = join_paths(tmp.path, "use-nested.q");
+        copy_file(dir + "use-nested.q", script);
+        foreach string opt in (OptLevels) {
+            string aot_dir = join_paths(tmp.path, "aot" + opt);
+            mkdir(aot_dir);
+            int rc;
+            string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %sBgNested.qm 2>&1", lib_env,
+                module_path, qcc_bin, opt, join_paths(aot_dir, "BgNested.qmod"), dir), \rc);
+            assertEq(0, rc, sprintf("qcc %s: %s", opt, out.substr(-2000)));
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s "
+                    "QORE_TEST_BACKGROUND_HOLD=1 %s %s -b --enable-debug --exec-mode=%s %s", lib_env,
+                    module_path ? aot_dir + ":" + module_path : aot_dir, CompileEnv, qore_bin, mode, script));
+                string label = sprintf("qmod %s, %s", opt, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+                assertEq(ExpectedNested, r.stdout, label);
+            }
+        }
+    }
+
+    #! only the first import runs initializers, whose local variables are kept for the life of the module
+    repeatedImportTest() {
+        TmpDir tmp("qore-background-code-owner-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string script = join_paths(tmp.path, "reimport.q");
+        copy_file(dir + "reimport.q", script);
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s --module -o %s %sBgNested.qm 2>&1", lib_env,
+            module_path, qcc_bin, join_paths(tmp.path, "BgNested.qmod"), dir), \rc);
+        assertEq(0, rc, "qcc: " + out.substr(-2000));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s "
+            "QORE_AOT_INIT_TRACE=1 %s -b --enable-debug %s", lib_env,
+            module_path ? tmp.path + ":" + module_path : tmp.path, qore_bin, script));
+        assertEq(0, r.rc, "exit status");
+        assertEq("DONE\n", r.stdout);
+        # the number of initializers that were left to run, by import
+        hash<string, list<int>> pending;
+        string import;
+        foreach string line in (r.stderr.split("\n")) {
+            if (line =~ /^import /) {
+                import = line;
+                pending{import} = ();
+            } else if (*list<*string> count = (line =~ x/ns_init module=BgNested pending descriptors=(\d+)\//)) {
+                pending{import} += count[0].toInt();
+            }
+        }
+        assertEq(5, pending.size(), "imports");
+        assertGt(0, (foldl $1 + $2, pending."import 1"), "the first import runs the initializers");
+        for (int i = 2; i <= 5; ++i) {
+            list<int> counts = pending{"import " + i};
+            assertGt(0, counts.size(), sprintf("import %d is traced", i));
+            assertEq(0, (foldl $1 + $2, counts), sprintf("import %d runs no initializer", i));
         }
     }
 }

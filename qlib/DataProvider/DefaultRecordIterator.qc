@@ -87,7 +87,10 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
     }
 
     #! returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** The wrapped iterator determines the error code.
+
+        @throw INVALID-ITERATOR there is no current record (for example, a generator iterator)
+        @throw ITERATOR-ERROR there is no current record in a list-backed iterator
     */
     RecT getValue() {
         if (exists subrecord && search_options.columns) {

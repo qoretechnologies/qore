@@ -322,6 +322,7 @@ AstTree tree = parser.parseString("int i = ;");
 bool ok = tree.getErrorRanges().empty();
     @endcode
 
+    @throw ASTPARSER-PARSE-ERROR the parser could not retrieve syntax errors from the tree
     @throw THREAD-CANCELLED the current thread was cancelled
     @throw PROGRAM-INTERRUPTED the current program was interrupted
 

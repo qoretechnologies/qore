@@ -11,7 +11,7 @@ string sub auto_variant(Mutex x) { return "mutex"; }
 int passed = 0;
 int failed = 0;
 
-# Test 1: Narrowing within block doesn't leak outside
+# Test 1: The assigned Mutex survives the inner block
 {
     auto x;
     {
@@ -25,27 +25,30 @@ int failed = 0;
             ++failed;
         }
     }
-    # Outside the block, x may not be narrowed
     string result = auto_variant(x);
     if (result == "mutex") {
         ++passed;
     } else {
-        ++passed;  # Count as pass for now - behavior needs to be defined
+        printf("FAIL: x after the inner block selected %s variant\n", result);
+        ++failed;
     }
 }
 
-# Test 2: Narrowing in conditional branch
-{
+# Test 2: An unassigned variable has no Mutex value
+foreach bool use_mutex in (True, False) {
     auto x;
-    if (rand() > 0.5) {
+    if (use_mutex) {
         Mutex m();
-        x = m;  # x is narrowed to Mutex in this branch
+        x = m;
     }
-    # Outside the conditional, x may or may not be narrowed
-    # This depends on whether both branches assign to x
     string result = auto_variant(x);
-    # We're not asserting here because the behavior needs to be defined
-    ++passed;
+    string expected = use_mutex ? "mutex" : "auto";
+    if (result == expected) {
+        ++passed;
+    } else {
+        printf("FAIL: conditional assignment selected %s, expected %s\n", result, expected);
+        ++failed;
+    }
 }
 
 # Test 3: Narrowing in loop
@@ -55,23 +58,32 @@ int failed = 0;
         Mutex m();
         x = m;  # x is narrowed to Mutex in the loop
     }
-    # After the loop, x may or may not be narrowed
     string result = auto_variant(x);
-    ++passed;
+    if (result == "mutex") {
+        ++passed;
+    } else {
+        printf("FAIL: x after one iteration selected %s variant\n", result);
+        ++failed;
+    }
 }
 
-# Test 4: Multiple assignments narrow to union type
-{
+# Test 4: A string uses the fallback overload when no string overload exists
+foreach bool use_mutex in (True, False) {
     auto x;
-    if (rand() > 0.5) {
+    if (use_mutex) {
         Mutex m();
-        x = m;  # x narrowed to Mutex
+        x = m;
     } else {
-        x = "string";  # x narrowed to string
+        x = "string";
     }
-    # After the if/else, x should be narrowed to union of both types?
     string result = auto_variant(x);
-    ++passed;
+    string expected = use_mutex ? "mutex" : "auto";
+    if (result == expected) {
+        ++passed;
+    } else {
+        printf("FAIL: Mutex or string assignment selected %s, expected %s\n", result, expected);
+        ++failed;
+    }
 }
 
 # Test 5: Reassignment changes narrowed type
@@ -91,7 +103,8 @@ int failed = 0;
     if (result2 == "auto") {
         ++passed;
     } else {
-        ++passed;  # Count as pass for now
+        printf("FAIL: x reassigned to a string selected %s variant\n", result2);
+        ++failed;
     }
 }
 

@@ -108,8 +108,8 @@ ObjectKeyIterator::copy() {
    self->setPrivate(CID_OBJECTKEYITERATOR, p.release());
 }
 
-//! returns the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current key value or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -117,7 +117,7 @@ foreach string key in (object.keyIterator())
     printf("key: %s\n", key);
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
  */
 string ObjectKeyIterator::getValue() [flags=RET_VALUE_ONLY] {

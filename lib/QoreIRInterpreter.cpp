@@ -5195,7 +5195,10 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
     };
     // the releases of a functional operator's exception cleanup are not uses that keep a value from being taken over
     // by a Phi or moved into a list (see qore_ir_is_exception_only_release()): counted, they cost a fold or a map
-    // over a list in a try block a reference and a release per element (qore#5830)
+    // over a list in a try block a reference and a release per element (qore#5830); nor is the release that follows
+    // a += a use that keeps the operand from being taken over (qore#10035)
+    std::unordered_set<uint32_t> released_add_operands;
+    qore_ir_find_released_add_operands(func, released_add_operands, nullptr);
     for (const auto& block : func.blocks) {
         for (size_t inst_pos = 0; inst_pos < block->instructions.size(); ++inst_pos) {
             const QoreIRInstruction* inst = block->instructions[inst_pos].get();
@@ -5212,7 +5215,9 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                     func.interpreter_dismiss_targets.emplace(end->dismiss_id, std::make_pair(block.get(), inst_pos));
                 }
             }
-            if (qore_ir_is_exception_only_release(*inst)) {
+            if (qore_ir_is_exception_only_release(*inst) || (!released_add_operands.empty()
+                    && qore_ir_is_plain_temp_release(*inst)
+                    && released_add_operands.count(inst->operands.front().id))) {
                 continue;
             }
             qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
@@ -25272,8 +25277,9 @@ load_local_done:
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
                 // list is not dereferenced once it is linked into the graph, as with the AST interpreter; other
                 // compound assignments (ex: *=) do not move their operand into the lvalue, so native code and the IR
-                // interpreter only consume for AddAssign (qore#10035)
-                bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                // interpreter only consume for AddAssign (qore#10035), and not for a variable of a type without
+                // references, whose operand is held until the end of the statement
+                bool consume = path_inst->takesOperandOver()
                     && consumeLValueOperand(path_inst->operands[0], rhs);
                 ValueHolder rhs_holder(consume ? rhs : rhs.refSelf(), xsink);
                 QoreValue res;

@@ -12590,26 +12590,17 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         // coupling unrelated module loads.
         assert(shadow_build_lock);
         AutoLocker shadow_build_al(*shadow_build_lock);
-        // Local-variable ownership follows what the pass can publish, because LocalVar storage is a
-        // per-Program arena that is freed wholesale at Program teardown.
+        // The module's own Program owns the local variables of the initializers in every pass, as their code can
+        // outlive the Program that imports the module: a closure in a constant of the module, which every later
+        // importer shares, and a thread that an initializer starts, which runs in the module's Program.  The storage
+        // of local variables is freed with the Program that owns it.
         //
-        // A per-Program pass only writes this Program's own constant, static-var and global entries, so
-        // its locals die with it and are owned by it -- that is the reclamation that keeps repeated
-        // short-lived imports of an AOT module bounded (#5381).
-        //
-        // The shadow-populating pass is different: it writes the module's own Program, whose entries are
-        // shared with every later importer and live for the process.  Anything it builds from these
-        // locals -- above all the UserClosureFunction of a closure inside a module constant, whose
-        // signature locals and lazy-IR context are reached again on the closure's first call -- outlives
-        // this Program.  Owning those in the importing Program left every such closure pointing into a
-        // freed arena as soon as that Program was destroyed: loading a module into a throwaway Program
-        // and then using it from another one read freed LocalVar storage and crashed.  The shadow pass
-        // runs at most once per module per process, so owning its locals in the module Program is a
-        // bounded one-time cost, not per-import growth.
+        // This does not grow with each import (#5381): the module's Program is initialized before the module is merged
+        // into another one (qore#9747), so an import copies the values and no initializer is left here.  Only an
+        // import made by an initializer of the module itself finds entries without a value.
         registerAOTFunctionsFromSlotMaps(*init_reader, init_root_priv,
             init_ctx_pgm, func_map, registered, &init_func_contexts, nullptr,
-            &registration_errors, debug_metadata, false, nullptr, nullptr, nullptr,
-            write_shadow ? nullptr : tpgm);
+            &registration_errors, debug_metadata, false);
     }
 
     if (aotInitTraceEnabled()) {
@@ -14785,6 +14776,11 @@ static void preInitStaticVarsInNamespace(qore_ns_private* ns, ExceptionSink* xsi
             if (!vi.second || !vi.second->isParseInitDone() || vi.second->eval_init) {
                 continue;
             }
+            if (vi.second->hasAotInitError()) {
+                // its initializer failed: it is not a variable without an initializer, and a later load runs the
+                // initializer again
+                continue;
+            }
             if (vi.second->exp) {
                 // Source-program static var initializers may still be parse-time
                 // ASTs while an AOT dependency is being loaded.  They must be
@@ -15632,6 +15628,28 @@ static int executeInitFunctions(
         return nullptr;
     };
 
+    //! finds the variable of a STATIC_VAR initializer in the target and in the shadow Program: a non-public class only
+    //! lives in the module's Program
+    auto find_static_vars = [&](const AOTInitFuncDescriptor& desc) -> std::pair<QoreVarInfo*, QoreVarInfo*> {
+        auto find = [&](qore_program_private* class_pp) -> QoreVarInfo* {
+            QoreClass* qc = find_class(class_pp, desc.ns_path);
+            return qc ? qore_class_private::get(*qc)->vars.find(desc.item_name.c_str()) : nullptr;
+        };
+        return {find(pp), find(shadow_pp)};
+    };
+    // a static variable whose initialization failed has no value: a read raises the error (see
+    // QoreVarInfo::setAotInitError()).  The module's own variable is only changed by the pass that initializes it
+    auto set_static_var_error = [&](const AOTInitFuncDescriptor& desc, const std::string& err,
+            const std::string& text) {
+        auto [target_vi, shadow_vi] = find_static_vars(desc);
+        if (target_vi && !target_vi->eval_init) {
+            target_vi->setAotInitError(err, text);
+        }
+        if (write_shadow && shadow_vi && shadow_vi != target_vi && !shadow_vi->eval_init) {
+            shadow_vi->setAotInitError(err, text);
+        }
+    };
+
     // A thread can have td->current_pgm without td->tlpd (a binary module's initialization, before any entry; a
     // switch of the current Program to one where the thread has no data yet, which does not create it: qore#6537).
     // Init functions that construct objects need td->tlpd for
@@ -15760,6 +15778,8 @@ static int executeInitFunctions(
         return true;
     };
     bool pass0_aborted = false;
+    //! the initializer whose error ended pass 0, so that those after it have not run
+    size_t aborted_di = descriptors.size();
     for (int pass = 0; pass < 2; ++pass) {
     const bool run_module_init = (pass == 1);
     // Do not run MODULE_INIT closures if pass 0 left any non-deferred constant/var initializer unresolved
@@ -16033,7 +16053,11 @@ static int executeInitFunctions(
                         || last_error[di] == "STACK-LIMIT-EXCEEDED"
                         || last_error[di] == QORE_PARSE_STACK_ERR) {
                     pass0_aborted = true;
+                    aborted_di = di;
                     break;
+                }
+                if (desc.target_type == AOTCompiledInitFunc::STATIC_VAR) {
+                    set_static_var_error(desc, last_error[di], last_desc[di]);
                 }
                 // Leave pass-0 init descriptors retryable until the fixpoint
                 // settles.  A lazy static-var read can turn a not-yet-ready
@@ -16100,30 +16124,10 @@ static int executeInitFunctions(
             }
 
             case AOTCompiledInitFunc::STATIC_VAR: {
-                // ns_path is the class path. Look up in both target and shadow: a
-                // non-public class only lives in the module program.
-                QoreVarInfo* target_vi = nullptr;
-                {
-                    const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
-                        *pp->RootNS, desc.ns_path.c_str(), found_ns);
-                    if (qc) {
-                        qore_class_private* qcp = qore_class_private::get(
-                            *const_cast<QoreClass*>(qc));
-                        target_vi = qcp->vars.find(desc.item_name.c_str());
-                    }
-                }
-                QoreVarInfo* shadow_vi = nullptr;
-                if (shadow_pp) {
-                    const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
-                        *shadow_pp->RootNS, desc.ns_path.c_str(), found_ns);
-                    if (qc) {
-                        qore_class_private* qcp = qore_class_private::get(
-                            *const_cast<QoreClass*>(qc));
-                        shadow_vi = qcp->vars.find(desc.item_name.c_str());
-                    }
-                }
+                // plain variables: a lambda below captures them
+                std::pair<QoreVarInfo*, QoreVarInfo*> static_vars = find_static_vars(desc);
+                QoreVarInfo* target_vi = static_vars.first;
+                QoreVarInfo* shadow_vi = static_vars.second;
                 if (!target_vi && !shadow_vi) {
                     printd(0, "AOT init: static var '%s::%s' not found in target or shadow\n",
                         desc.ns_path.c_str(), desc.item_name.c_str());
@@ -16175,17 +16179,14 @@ static int executeInitFunctions(
                 }
                 result.discard(&xsink);
                 if (store_rc) {
-                    // a value the declared type rejects fails initialization like an init function exception; the
-                    // error is recorded like the call path above, so that the sink does not report it again when
-                    // it is destroyed
-                    if (xsink.isException()) {
-                        record_store_error();
-                        if (failure_sink && !*failure_sink && run_module_init) {
-                            failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
-                        }
-                        xsink.clear();
-                    }
-                    ++failed;
+                    // not stored: it stays pending like a constant whose value is refused, as an initializer that
+                    // is not ready yet can have given NOTHING; if no round stores it, the load fails with the error
+                    assert(xsink);
+                    record_store_error();
+                    xsink.clear();
+                    set_static_var_error(desc, last_error[di], last_desc[di]);
+                    desc_done[di] = false;
+                    --this_round_executed;
                     break;
                 }
                 ++executed;
@@ -16236,6 +16237,17 @@ static int executeInitFunctions(
                         && (!target_var
                             || target_var->parseGetVar() != shadow_var->parseGetVar())) {
                     assign_global(shadow_var);
+                }
+                if (xsink) {
+                    // not stored: it stays pending like a constant or static variable whose value is refused, as an
+                    // initializer that is not ready yet can have given NOTHING; if no round stores it, the load fails
+                    // with the error
+                    record_store_error();
+                    xsink.clear();
+                    result.discard(&xsink);
+                    desc_done[di] = false;
+                    --this_round_executed;
+                    break;
                 }
                 result.discard(&xsink);
                 if (xsink) {
@@ -16363,14 +16375,29 @@ static int executeInitFunctions(
             if (test_deferred) {
                 // deferred on purpose by the test hook, not a failure
                 continue;
-            } else if (!last_error[di].empty()) {
+            }
+            if (descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR) {
+                // also when a cancellation ended the initializer, or the pass before it was run
+                if (last_error[di].empty()) {
+                    set_static_var_error(descriptors[di], "AOT-INIT-ERROR", "the initializer of static variable '"
+                        + descriptors[di].ns_path + "::" + descriptors[di].item_name + "' has not been run");
+                } else {
+                    set_static_var_error(descriptors[di], last_error[di], last_desc[di]);
+                }
+            }
+            if (!last_error[di].empty()) {
                 printd(0, "AOT init: '%s' remained unresolved after %d rounds; last exception: %s: %s%s\n",
                     descriptors[di].name.c_str(), 32, last_error[di].c_str(), last_desc[di].c_str(),
                     last_error_pending[di] ? " (pending)" : "");
                 // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
-                // fail the script at startup even if it never reads the constant (qore#10189).
-                if (script_load && failure_sink && !*failure_sink && !last_error_pending[di]
-                        && last_error[di] == "CONSTANT-INITIALIZER-ERROR") {
+                // fail the script at startup even if it never reads the constant (qore#10189).  The interpreter fails
+                // a script whose static or global variable cannot be initialized, and so does this load.  A global
+                // variable has no second chance, as a read of it does not run its initializer: any error counts
+                const bool global_var = descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR
+                    || descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR_CONSTRUCT;
+                if (script_load && failure_sink && !*failure_sink && (global_var || (!last_error_pending[di]
+                        && (last_error[di] == "CONSTANT-INITIALIZER-ERROR"
+                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)))) {
                     failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                 }
                 if (first_any_err_di == descriptors.size()) {
@@ -16382,6 +16409,20 @@ static int executeInitFunctions(
             } else {
                 printd(0, "AOT init: '%s' remained pending after %d rounds\n",
                     descriptors[di].name.c_str(), 32);
+                // the initializer of a static or global variable has not been run: the program does not start without
+                // its value, as from source.  The error is that of the initializer that ended the pass, if one did
+                if (script_load && failure_sink && !*failure_sink
+                        && (descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR
+                            || descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR_CONSTRUCT
+                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)) {
+                    if (aborted_di < descriptors.size()) {
+                        failure_sink->raiseException(last_error[aborted_di].c_str(), "%s",
+                            last_desc[aborted_di].c_str());
+                    } else {
+                        failure_sink->raiseException("AOT-INIT-ERROR", "the initializer of variable '%s::%s' has not "
+                            "been run", descriptors[di].ns_path.c_str(), descriptors[di].item_name.c_str());
+                    }
+                }
                 if (first_no_err_di == descriptors.size()) {
                     first_no_err_di = di;
                 }
@@ -16475,11 +16516,10 @@ static int executeInitFunctions(
             rec->fn_ptr = nullptr;
             rec->owns_ctx = true;
         }
-        // A retained context is bound to the Program that owns the locals its slots name, so that Program's
-        // teardown must neutralize the record rather than leave it able to run against freed state.  That is
-        // this Program for a script load, and equally for a module pass that is not populating the shared
-        // shadow: only the shadow-populating pass owns its locals in the module Program (which lives for the
-        // process); every later per-Program pass owns them here and loses them at teardown.
+        // A retained context of a script load is bound to this Program, which owns the locals that its slots name, so
+        // its teardown must neutralize the record rather than leave it able to run against freed state.  The record
+        // of a module pass that does not populate the shared shadow is given up with the importing Program too: its
+        // locals belong to the module's Program, but only this import needs it.
         if (retained_ctx && (!shadow_pgm || !write_shadow)) {
             aotAdoptScriptPendingConstantContext(pgm, rec);
         }
@@ -18498,6 +18538,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
                     fprintf(stderr, "qore_aot_script_end_batch(%s): "
                         "init-func descriptor read failed: %s\n",
                         d.label.c_str(), init_err.c_str());
+                    // no initializer of the file can run, so the program does not start
+                    return 5;
                 }
             }
         }
@@ -18507,6 +18549,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
             ProgramThreadCountContextHelper tch(&tch_xsink, tpgm, false);
             if (tch_xsink.isException()) {
                 tch_xsink.handleExceptions();
+                // no initializer can run, so the program does not start
+                return 6;
             } else {
                 uint64_t t1 = time_on ? now_us() : 0;
                 // the initializers are the script's own code: they run with its parse options, not with those of

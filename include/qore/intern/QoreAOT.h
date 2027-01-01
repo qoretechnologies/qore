@@ -1775,6 +1775,13 @@ public:
     */
     static void setFilePrefixMaps(const std::vector<std::pair<std::string, std::string>>& maps);
 
+    //! Set additional warning mask bits enabled for AOT module and source parses.
+    /** Bits set here are OR'd into the warning mask used by QoreAOT compilation entry points
+        (e.g. QP_WARN_MODULES | mask for module compilation).
+        @param mask bitmask of QP_WARN_* flags
+    */
+    static void setExtraWarningMask(int mask);
+
     //! True if the last compile on this thread failed loading or resolving the objects it preloaded
     /** A compile with library paths resolves what it does not compile from `.qo` objects, and a failure
         there concerns the preload set the caller chose rather than the sources compiled: a parse of the

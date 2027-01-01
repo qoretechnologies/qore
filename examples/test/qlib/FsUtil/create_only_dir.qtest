@@ -75,6 +75,15 @@ string sub create(string path, string data, int mode = 0666, bool exact = False)
 string sub create_desc(string path, string data) {
     return run_desc(sub () { create_file_no_replace(path, sub (File f) { f.write(data); }); });
 }
+# returns the argument of the error
+auto sub create_error_arg(string path) {
+    try {
+        create_file_no_replace(path, sub (File f) { f.write("x"); });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.arg;
+    }
+    return "ok";
+}
 string sub create_failing(string path) {
     return run(sub () { create_file_no_replace(path, sub (File f) { f.write("partial"); throw "WRITER-ERROR"; }); });
 }
@@ -83,6 +92,9 @@ string sub copy_file_nr(string src, string dst) {
 }
 string sub copy_path_nr(string src, string dst) {
     return run(sub () { copy_path(src, dst); });
+}
+string sub copy_path_over(string src, string dst) {
+    return run_desc(sub () { copy_path(src, dst, False, True); });
 }
 string sub fdp_create(string path, string data) {
     return run(sub () {
@@ -110,6 +122,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         addTestCase("a directory where the policy allows deleting but not reading", \noReadTest());
         addTestCase("unnamed files not supported", \unsupportedTest());
         addTestCase("the temporary file is used where deleting is allowed", \deleteAllowedTest());
+        addTestCase("a link replaces a file only where creating and deleting are allowed", \replaceWithLinkTest());
         addTestCase("code restricted from the file system cannot call the functions", \restrictedTest());
         set_return_value(main());
     }
@@ -283,6 +296,7 @@ string sub fdp_create_locked(string root, string name, string data) {
 
         # an existing target is never replaced, and nothing is left
         assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq(Err::EEXIST, sandbox.callFunction("create_error_arg", path));
         assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create", path, "other"));
         assertEq(data, readFile(path), "the existing file is kept");
         list<string> expected = ("exact", "fdp", "upload");
@@ -314,6 +328,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         assertEq(("out",), listNames(no_read), "no temporary file is left");
         # an existing target, which cannot be checked before the file is written, and a failure of the writer
         assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq(Err::EEXIST, sandbox.callFunction("create_error_arg", path));
         assertEq("WRITER-ERROR", sandbox.callFunction("create_failing", no_read + DirSep + "failed"));
         assertEq("data", readFile(path), "the existing file is kept");
         assertEq(("out",), listNames(no_read), "nothing is left");
@@ -432,6 +447,33 @@ string sub fdp_create_locked(string root, string name, string data) {
         assertEq("allowed", readFile(allowed + DirSep + "f"));
         create_file_no_replace(read_only + DirSep + "f", sub (File f) { f.write("no policy"); });
         assertEq("no policy", readFile(read_only + DirSep + "f"));
+    }
+
+    replaceWithLinkTest() {
+        string link = sources + DirSep + "link";
+        symlink("nowhere", link);
+        on_exit unlink(link);
+        foreach string target_dir in (create_only, allowed) {
+            string target = target_dir + DirSep + "replaced";
+            File f();
+            f.open2(target, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write("old");
+            f.close();
+            Dir d();
+            d.chdir(target_dir);
+            list<string> before = sort(d.list());
+            string rv = sandbox.callFunction("copy_path_over", link, target);
+            if (target_dir == allowed) {
+                assertEq("ok", rv);
+                assertEq("nowhere", readlink(target));
+            } else {
+                assertRegex("^FILESYSTEM-ACCESS-DENIED: .*replaced", rv);
+                assertEq("old", ReadOnlyFile::readTextFile(target));
+            }
+            # no temporary link is left
+            assertEq(before, sort(d.list()), target_dir);
+            unlink(target);
+        }
     }
 
     deleteAllowedTest() {

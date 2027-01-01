@@ -140,8 +140,7 @@ const QoreTypeInfo* StringRegexSplitIterator::getElementType() const {
     @par Example:
     @code{.py}
 # stop at the first line containing "FATAL"
-*string fatal = first(select log.splitLinesRegex("\r?\n|\r", 0, False),
-                      $1 =~ /FATAL/);
+*string fatal = first $1 =~ /FATAL/, log.splitLinesRegex("\r?\n|\r", 0, False);
     @endcode
 
     @since %Qore 3.0

@@ -84,7 +84,7 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
             string sub (string url) {
                 return webhooks.registerWebhook(name, scope + {
                     "url": url,
-                    "label": sprintf("Qorus %s webhook", name),
+                    "label": sprintf("Qore %s webhook", name),
                     "secret": secret,
                 });
             }, \webhooks.deleteWebhook(), getLogger(), self.className());

@@ -22,6 +22,7 @@ class TypedCodePhase2Test inherits QUnit::Test {
     }
 
     simpleTypedCodeTest() {
+%disable-warning unassigned-variable
         # Test basic typed code declarations
         code<int()> noParamFunc;
         assertEq(NOTHING, noParamFunc);
@@ -123,3 +124,4 @@ class TypedCodePhase2Test inherits QUnit::Test {
         assertEq(NOTHING, autoReturnMultiParams);
     }
 }
+%enable-warning unassigned-variable

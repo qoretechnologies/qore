@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by effective-ids.qtest with the real and the effective user ID 0.  Prints the real and the effective user ID and
+# the real and the effective group ID at the start, with other effective IDs, and with the first ones again; ends with
+# the exit code 2 if the system does not let it set the effective IDs.
+
+const OtherUser = 1;
+const OtherGroup = 2;
+
+sub report() {
+    printf("%d %d %d %d\n", getuid(), geteuid(), getgid(), getegid());
+}
+
+report();
+# the group first, as it needs the effective user ID 0
+if (setegid(OtherGroup) || seteuid(OtherUser)) {
+    exit(2);
+}
+report();
+if (seteuid(0) || setegid(0)) {
+    exit(3);
+}
+report();

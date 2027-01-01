@@ -102,7 +102,6 @@ public hashdecl PdfOcrResult {
 
     @par Example: Extract text from a PDF with mixed digital and scanned pages
     @code{.py}
-%modern
 %requires QoreOcrUtils
 
 PdfOcrEngine engine(<PdfOcrConfig>{

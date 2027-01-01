@@ -854,7 +854,7 @@ static DataFrame DataFrame::fromMatrix(list<auto> matrix, *list<string> column_n
          {"customer_id": 20, "name": "Bob"}));
 
     DataFrame joined = orders.join(customers, ("customer_id",));
-    # Result: order_id, customer_id, amount, name
+    # Result: customer_id, order_id, amount, name
     @endcode
 
     @throw DATAFRAME-JOIN-ERROR if join type is invalid or key columns not found, or a key column holds durations in
@@ -1293,6 +1293,8 @@ auto DataFrame::toColumnarResult() [flags=RET_VALUE_ONLY] {
     ColumnarResult result = ds.selectColumnar("select id, total from orders");
     DataFrame df = DataFrame::fromColumnarResult(result);
     @endcode
+
+    @throw DATAFRAME-ERROR the input is incompatible with ColumnarResult or its toColumnHash() result is not a hash
 */
 static DataFrame DataFrame::fromColumnarResult(auto result) [flags=RET_VALUE_ONLY] {
     if (result.getType() != NT_OBJECT) {
@@ -1460,7 +1462,7 @@ nothing DataFrame::renameColumn(string old_name, string new_name) {
     @par Example:
     @code{.py}
     DataFrame df = DataFrame::readCSV("/path/to/data.csv");
-    hash<CsvOptions> tsv_options = {"separator": "\t"};
+    hash<CsvOptions> tsv_options = <CsvOptions>{"separator": "\t"};
     DataFrame tsv = DataFrame::readCSV("data.tsv", tsv_options);
     @endcode
 
@@ -1519,7 +1521,7 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     @par Example:
     @code{.py}
     df.writeCSV("/path/to/output.csv");
-    hash<CsvOptions> options = {"separator": "\t"};
+    hash<CsvOptions> options = <CsvOptions>{"separator": "\t"};
     df.writeCSV("output.tsv", options);
     @endcode
 
@@ -1725,7 +1727,7 @@ static DataFrame DataFrame::fromQuery(object ds, string sql, *list<auto> bind_ar
 
     ColumnarResult columns = df.toColumnarResult();
     printf("loaded %d Arrow rows with %d columns\n",
-        df.numRows(), columns.numColumns());
+        df.numRows(), columns.numCols());
     @endcode
 
     @throw DATAFRAME-IO-ERROR if the data cannot be parsed as Arrow IPC data, or a struct field name or map key in
@@ -1834,7 +1836,7 @@ static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTE
     @code{.py}
     list<string> codecs = DataFrame::getParquetCompressionCodecs();
     if (inlist("zstd", codecs)) {
-        df.writeParquet("orders.parquet", {"compression": "zstd"});
+        df.writeParquet("orders.parquet", <ParquetWriteOptions>{"compression": "zstd"});
     }
     @endcode
 
@@ -1874,7 +1876,7 @@ static list<string> DataFrame::getParquetCompressionCodecs() [flags=RET_VALUE_ON
 
     @par Example:
     @code{.py}
-    hash<ParquetReadOptions> options = {
+    hash<ParquetReadOptions> options = <ParquetReadOptions>{
         "columns": ("order_id", "customer_name", "total"),
         "filters": ({
             "column": "status",
@@ -1932,7 +1934,7 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
 
     @par Example:
     @code{.py}
-    hash<ParquetWriteOptions> options = {
+    hash<ParquetWriteOptions> options = <ParquetWriteOptions>{
         "compression": "zstd",
         "row_group_size": 100000,
         "use_dictionary": True,

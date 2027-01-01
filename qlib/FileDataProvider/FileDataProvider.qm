@@ -31,13 +31,13 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.27
-%requires FsUtil
-%requires Util
+%requires FsUtil >= 1.6
+%requires Util >= 3.19
 
 module FileDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "User module providing a data provider API for the server filesystem";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -256,6 +256,32 @@ module FileDataProvider {
     - @ref FileDataProvider::FileStatResponseDataType "FileStatResponseDataType"
     - @ref FileDataProvider::FileTargetResponseDataType "FileTargetResponseDataType"
 
+    @par Example:
+    @code{.py}
+%requires FileDataProvider
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+FileDataProvider::FileDataProvider provider({"root": dir});
+provider.getChildProvider("create").doRequest({
+    "path": "hello.txt",
+    "data": "hello",
+});
+hash<auto> got = provider.getChildProvider("get").doRequest({
+    "path": "hello.txt",
+    "text": True,
+});
+list<hash<auto>> listed = provider.getChildProvider("list").doRequest({
+    "path": ".",
+});
+printf("data: %y\n", got.data);
+printf("files: %y\n", (map $1.name, listed));
+# data: "hello"
+# files: ["hello.txt"]
+    @endcode
+
     @section filedataprovider_no_replace Creating, Moving and Copying Without Replacing a File
 
     The actions that create a path can reserve it: with the options below, an existing file or directory is never
@@ -326,20 +352,52 @@ module FileDataProvider {
       (as the system resolves it, with a \c ".." after a symbolic link leading to the parent of its target) is the
       real path of the target relative to the link's directory, as a relative target names it, and the \c link of a
       relative target that leads above the root directory (followed on disk from the link's directory), or of an
-      absolute one that resolves outside of it, has no value; the host paths of the root directory (as given and by
-      its real path) in the errors of the actions, including their error codes and arguments (also the strings in a
-      hash or a list) and the exceptions chained to them, are given relative to it: by their bytes (in the text's
-      encoding and as they are), so also in text that is not valid in its encoding, and in UTF-8 for a text in an
-      encoding that is not compatible with ASCII (UTF-16, for example); a text that still holds a path of the root
-      directory after that (a text whose bytes are not in its encoding, the path of a directory next to the root
-      directory whose name starts with its name), or that cannot be rewritten, is given as
-      <tt>"&lt;path not shown&gt;"</tt>, and a binary value that holds a path of the root directory as the bytes of
-      that text.  An error with a chained exception that names the
-      root directory is raised again by the provider with the chained exceptions rewritten: only their error codes,
-      descriptions and arguments are kept, and their call stacks start in the provider.  A provider without \c lock
-      gives all code the paths as before
+      absolute one that resolves outside of it, has no value
+    - for the same code, the errors of the actions name the paths as the request gave them (the \c STAT-ERROR of \c stat
+      as the responses give them, and a \c delete refused because of a link in the directory names that link relative to
+      the root directory; an absolute path is given to code restricted from external information by its file name, see
+      above): a description that has a directory separator is made anew from these paths and the system's text of the
+      error, and an error code, a string or a binary value in the argument (also in a hash or a list) that has one is
+      given as <tt>"&lt;path not shown&gt;"</tt>; the exceptions chained to an error are treated in the same way. That
+      depends on the text alone, whatever it names, so that an error that repeats a text of the caller does not confirm
+      that it names the root directory. An error whose chained exceptions are changed is raised again by the provider:
+      only their error codes, descriptions and arguments are kept, and their call stacks start in the provider
+    - for the same code, the root directory of a locked provider cannot be the source of a \c copy or a \c move, as the
+      target would have its name
+    - a provider without \c lock gives all code the paths as they are, unless its root directory was given with a
+      reference to an environment variable: the rules above for responses and errors are then used for code that
+      gets no environment variables; a path that is not under the root directory is given as the request gave it,
+      and the \c link of a symbolic link only if it is a relative path that does not leave the directory of the link
+      by its text. Such code can find out whether a directory exists at a path that it names, as the paths of its
+      requests are not confined: do not lend it a provider without \c lock if the root directory was given with a
+      reference
+    - the length of the root directory's path is not hidden
+    - a host that gives such code the paths of files must give them relative to the root directory, as an absolute path
+      is refused also if it is in the root directory
+    - these rules need this module to be library code: a module found only through the application's own module path
+      (such as with \c %%prepend-module-path) that is first loaded by restricted code is restricted as well, and the
+      errors that it gets from the system are shortened to file names before it can change them, which can be the name
+      of the root directory
 
     @section filedataprovider_relnotes Release Notes
+
+    @subsection filedataprovider_v2_6 FileDataProvider v2.6
+    - a \c copy without \c follow_symlinks copies a symbolic link to a directory as a link, as one to a file; it copied
+      the directory before.  With a locked root directory, a link with a relative target that would lead out of the root
+      directory from the place of the copy is refused, and what was copied before it stays (unless a directory was to
+      be replaced: that stays as it was); \c follow_symlinks copies the directory
+    - a \c root option with a reference to an environment variable is kept as given; its value is not shown to code that
+      gets no environment variables, also not if it is only restricted from external information, for which it was
+      replaced with an empty string before: \c ENV-SUBSTITUTION-ERROR is raised (see
+      @ref util_env_subst_callers "the rules")
+    - code that the root directory is not shown to can use only relative paths that do not leave the root directory by
+      their text with a locked provider: any other path, also an absolute one in the root directory, is refused with
+      the same \c SANDBOX-ERROR whatever exists, as is one with a NUL character (a path that is not valid in its
+      encoding raises \c INVALID-ENCODING); without \c lock, the responses give such a path as the request gave it
+      (see @ref filedataprovider_root_lock)
+    - an error gives such code the paths of the request as given and the system's text of the error: no other text with
+      a directory separator is given, whatever it names (see @ref filedataprovider_root_lock)
+    - the root directory of a locked provider cannot be the source of a \c copy or a \c move by such code
 
     @subsection filedataprovider_v2_3 FileDataProvider v2.3
     - code that may not receive the values of the host gets the paths of an error relative to the root directory if the

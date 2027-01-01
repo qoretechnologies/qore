@@ -2463,6 +2463,15 @@ public:
         variable is destroyed
     */
     QoreException* init_failure = nullptr;
+    //! The error of a compiled initializer
+    struct AotInitError {
+        std::string err;
+        std::string desc;
+    };
+    //! the error of the compiled initializer of the variable that failed, guarded by \a rwl; see setAotInitError()
+    std::shared_ptr<const AotInitError> aot_init_error;
+    //! set with \a aot_init_error; it only counts while the variable is not initialized
+    std::atomic<bool> aot_init_failed{false};
     //! the class that holds the variable, whose Program runs its initializer (see evalInit()); set when the variable
     //! is added to the class or copied with it, and null for a builtin variable, which has no initializer
     const qore_class_private* decl_cls = nullptr;
@@ -2534,6 +2543,18 @@ public:
     //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
     DLLLOCAL void setInitFailure(QoreException* e);
 
+    //! Records that the compiled initializer of the variable failed, or that its value was refused
+    /** A variable of a compiled class has no initializer expression: its initializer is run when the module or the
+        script is loaded.  Without this record, its next read would take it for a variable declared without an
+        initializer and give it no value.  Until an initialization succeeds, each read raises the error instead.
+    */
+    DLLLOCAL void setAotInitError(const std::string& err, const std::string& desc);
+
+    //! Returns true if the compiled initializer of the variable failed and the variable is not initialized
+    DLLLOCAL bool hasAotInitError() const {
+        return aot_init_failed.load(std::memory_order_acquire) && !eval_init.load(std::memory_order_acquire);
+    }
+
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program
         @param module_name the name of the module, or nullptr if unknown
@@ -2591,6 +2612,8 @@ private:
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
             : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
             eval_init(old.eval_init.load(std::memory_order_relaxed)),
+            aot_init_error(old.aot_init_error),
+            aot_init_failed(old.aot_init_failed.load(std::memory_order_relaxed)),
             builtin_value(old.builtin_value),
             // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
             // not copied, since the module data belongs to the variable the module registered
@@ -2806,7 +2829,8 @@ public:
 
     //! Returns true if initForRead() would run the initializer
     DLLLOCAL bool isInitPending() const {
-        return exp && !get_cb && !eval_init.load(std::memory_order_acquire) && isParseInitDone()
+        return (exp || hasAotInitError()) && !get_cb && !eval_init.load(std::memory_order_acquire)
+            && isParseInitDone()
             && !isOwnerReleasedForCaller();
     }
 

@@ -1806,6 +1806,19 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
       }
    }
 
+   // allow enabling diagnostic modes via the environment (for tooling that cannot pass flags)
+   if (!diagnostic_format_given) {
+      QoreEnvironmentValue df_holder("QORE_DIAG_FORMAT");
+      parse_diag_format(df_holder.c_str());
+   }
+   const bool diag_json = diagnostic_format == DiagnosticFormat::Json;
+   if (!code_frames && SystemEnvironment::isSet("QORE_CODE_FRAMES")) {
+      code_frames = true;
+   }
+   std::string diag_module_name;
+   const bool diag_module_mode = (diag_json || code_frames) && !compile_module_mode && !eval_arg && !cl_pgm
+      && program_file_name && qore_detect_module_file_name(program_file_name, diag_module_name);
+
    ExceptionSink wsink, xsink;
    // the mode requested with --exec-mode applies to every Program of the process, also to one that has no parent and to
    // a module loaded without a requesting Program
@@ -1813,7 +1826,11 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
       qore_set_default_exec_mode(exec_mode);
    }
    {
-      QoreProgramHelper qpgm(parse_options, xsink);
+      QoreParseOptions pgm_po = diag_module_mode
+         ? (parse_options | QoreParseOptions(PO_NO_TOP_LEVEL_STATEMENTS | PO_REQUIRE_PROTOTYPES | PO_REQUIRE_OUR
+            | PO_IN_MODULE))
+         : parse_options;
+      QoreProgramHelper qpgm(pgm_po, xsink);
       bool mod_errs = false;
       if (cmd_modern) {
          // before the execution mode is set, as before: -M selects the default mode of %modern code only through it
@@ -1828,16 +1845,6 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
       }
       if (ir_fallback_report) {
           qpgm->setIRFallbackReport(true);
-      }
-
-      // allow enabling diagnostic modes via the environment (for tooling that cannot pass flags)
-      if (!diagnostic_format_given) {
-          QoreEnvironmentValue df_holder("QORE_DIAG_FORMAT");
-          parse_diag_format(df_holder.c_str());
-      }
-      const bool diag_json = diagnostic_format == DiagnosticFormat::Json;
-      if (!code_frames && SystemEnvironment::isSet("QORE_CODE_FRAMES")) {
-          code_frames = true;
       }
       if (diag_json || code_frames) {
           qore_program_private::get(**qpgm)->setParseDiagnosticsCollected(true);
@@ -1917,6 +1924,9 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
             // compileModule() creates its own QoreProgram with PO_IN_MODULE
          } else if (cl_pgm) {
             qpgm->parse(cl_pgm, "<command-line>", &xsink, &wsink, warnings);
+         } else if (diag_module_mode) {
+            qore_parse_module_file_for_diagnostics(**qpgm, program_file_name, diag_module_name.c_str(), &xsink,
+                &wsink, warnings);
          } else if (program_file_name) {
             qpgm->parseFile(program_file_name, &xsink, &wsink, warnings, only_first_except);
          } else if (interactive_mode || (!no_repl && isatty(STDIN_FILENO))) {

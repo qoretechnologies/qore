@@ -1,5 +1,8 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 
@@ -16,8 +19,10 @@ class RegexMatchIteratorTest inherits QUnit::Test {
         addTestCase("generic regex match iteration", \testGenericIteration());
         addTestCase("non-global, reset, and copy behavior", \testState());
         addTestCase("zero-width UTF-8 match advancement", \testZeroWidthUtf8());
+        addTestCase("capture list contents and lifetime", \testCaptureLists());
         addTestCase("invalid iterator access", \testInvalidAccess());
 
+        addTestCase("ordered captures and iterator ownership", \captureGroups());
         set_return_value(main());
     }
 
@@ -122,6 +127,34 @@ class RegexMatchIteratorTest inherits QUnit::Test {
         assertEq((0, 2), offsets, "zero-width matching advances by UTF-8 codepoint");
     }
 
+    testCaptureLists() {
+        string word = strmul("Ž", 4096);
+        Regex pattern("(Ž+)(?:=(\\d+))?()", RE_Global);
+        RegexMatchIterator matches = pattern.matchIterator(word + "=12 Ž");
+        assertThrows("INVALID-ITERATOR", \matches.getGroups());
+        assertTrue(matches.next());
+        assertEq((word, "12", ""), matches.getGroups());
+        Queue<string> errors();
+        background sub () {
+            try {
+                auto groups = matches.getGroups();
+                errors.push("unexpected success");
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err);
+            }
+        }();
+        assertEq("ITERATOR-THREAD-ERROR", errors.get());
+        assertTrue(matches.next());
+        assertEq(("Ž", NOTHING, ""), matches.getGroups());
+        assertFalse(matches.next());
+        assertThrows("INVALID-ITERATOR", \matches.getGroups());
+
+        Regex plain("^$");
+        RegexMatchIterator empty = plain.matchIterator("");
+        assertTrue(empty.next());
+        assertNothing(empty.getGroups());
+    }
+
     testInvalidAccess() {
         Regex pattern("x", RE_Global);
         RegexMatchIterator matches = pattern.matchIterator("x");
@@ -129,5 +162,30 @@ class RegexMatchIteratorTest inherits QUnit::Test {
         assertTrue(matches.next(), "match exists before end-state check");
         assertFalse(matches.next(), "iterator reaches end");
         assertThrows("INVALID-ITERATOR", \matches.getOffset());
+    }
+
+    private captureGroups() {
+        Regex pattern("(é)(x)?()(.+)");
+        string tail = strmul("字", 4096);
+        RegexMatchIterator matches(pattern, "é" + tail);
+        assertThrows("INVALID-ITERATOR", \matches.getGroups());
+        assertTrue(matches.next());
+        assertEq(("é", NOTHING, "", tail), matches.getGroups());
+        Future worker = call_async(string sub() {
+            try {
+                *list<*string> groups = matches.getGroups();
+                return "unexpected success";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        });
+        assertEq("ITERATOR-THREAD-ERROR", worker.get());
+        assertFalse(matches.next());
+        assertThrows("INVALID-ITERATOR", \matches.getGroups());
+
+        Regex empty("^$");
+        RegexMatchIterator plain(empty, "");
+        assertTrue(plain.next());
+        assertNothing(plain.getGroups());
     }
 }

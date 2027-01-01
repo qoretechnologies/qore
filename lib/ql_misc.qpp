@@ -1013,6 +1013,8 @@ const SignalToName = (
     @param signal The signal number to process, see @ref signal_constants for possible values
     @param handler The code to execute when the signal is caught; this should accept an integer argument giving the signal number
 
+    @throw SET-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set a signal handler,
     which is process-wide (see @ref sandbox_process_wide_registries)
 
@@ -1059,6 +1061,8 @@ nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAME
 
     @param signal The signal number to process, see @ref signal_constants for possible values
 
+    @throw REMOVE-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot remove a signal
     handler, which is process-wide (see @ref sandbox_process_wide_registries)
 
@@ -3031,6 +3035,9 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
       that @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()" can terminate the entire process group.
     - Without a SandboxManager, the child stays in the current process group, so terminal signals (for example, Ctrl-C)
       are delivered to both the parent and child as usual.
+    - On a system without \c posix_spawn() (no supported platform), the child always stays in the current process group,
+      and a running command is not ended when the thread is cancelled, when the sandbox is interrupted or when its time
+      limit ends.
 
     @par Output pipe:
     The output of the command is read from a pipe whose ends are close-on-exec: a process that another thread starts
@@ -3423,7 +3430,7 @@ Transform get_base64_encoder(softint max_line_length = -1) [flags=NAMED_ARGS] {
     @code{.py}
 Qore::FileInputStream inf("my-file.b64");
 Qore::TransformInputStream ts(inf, get_base64_decoder());
-binary data = ts.read(-1);
+*binary chunk = ts.read(4096);
     @endcode
 
     @return a @ref Transform object that decodes base64 data
@@ -3478,7 +3485,7 @@ Transform get_base64_url_encoder() {
     @code{.py}
 Qore::BinaryInputStream bis(binary(encoded));
 Qore::TransformInputStream ts(bis, get_base64_url_decoder());
-binary data = ts.read(-1);
+*binary chunk = ts.read(4096);
     @endcode
 
     @return a @ref Transform object that decodes base64url data
@@ -4533,7 +4540,7 @@ nothing parseHexString() [flags=RUNTIME_NOOP,DEPRECATED] {
 
     @par Example:
     @code{.py}
-binary bin = parseHexString(hex_string);
+binary bin = parse_hex_string(hex_string);
     @endcode
 
     @throw PARSE-HEX-ERROR A syntax error occurred parsing the hex string (odd number of digits, invalid hex character, etc)
@@ -5133,7 +5140,7 @@ string decode_uri_request(string uri) [flags=CONSTANT,NAMED_ARGS] {
 //! Encodes URI requests by substituting special characters in the path with percent-encoded equivalents and substituting spaces with \c "+" and \c "+" with the percent-encoded equivalent in the URI query component
 /** @par Example:
     @code{.py}
-string encoded_uri = encode_uri_request("path/to/something else?query=1+1 +2")'
+string encoded_uri = encode_uri_request("path/to/something else?query=1+1 +2");
 # results in: "path/to/something%20else?query=1%2b1+%2b2"
     @endcode
 

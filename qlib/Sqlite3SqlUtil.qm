@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.14";
+    version = "1.14.1";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2366,17 +2366,7 @@ string sql = pk.getTableConstraintSql();
         }
 
         private Triggers getTriggersImpl() {
-            hash rv;
-            /*
-            # get trigger description
-            *hash qh = ds.select("");
-
-            foreach hash<auto> row in (qh.contextIterator()) {
-                string src = sprintf("%s %s on %s for each %s %s", row.action_timing.lwr(), row.event_manipulation.lwr(), name, row.action_orientation.lwr(), row.action_statement);
-                rv{row.trigger_name} = new Sqlite3Trigger(row.trigger_name, src);
-            }
-            */
-            return new Triggers(rv);
+            return new Triggers();
         }
 
         string getCreateTableSqlImpl(*hash<auto> opt) {

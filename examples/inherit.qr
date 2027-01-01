@@ -1,56 +1,17 @@
 #!/usr/bin/env qore
 
-# 
-# this file gives examples of how class inheritance in qore works
-#
-# QORE INHERITANCE
-# when a class inherits another class, all of the methods of the base
-# class are available in the subclass (inherting class).  If the 
-# subclass defines methods with the same names as methods in base
-# classes, then the subclasses methods will override the base class
-# methods.
-#
-# MULTIPLE INHERITANCE
-# a class can inherit from more than one class (called multiple 
-# inheritance).  In this case, if there are base class methods with the
-# same names, the class listed first in the inheritance list will take
-# precedence over classes listed afterwards (breadth-first, left-to-
-# right resolution order)
-#
-# "SPECIAL" METHODS, ::constructor(), ::destructor(), and ::copy() base 
-# class methods will be automatically called when the equivalent 
-# subclass methods are executed.
-# In this case, a depth-first, left-to-right order is used for 
-# constructor and copy methods, which means that the lowest-level
-# base class constructors are called first, using a left-to-right
-# order (the declaration order) for classes at the same level.
-# destructors will be called in the reverse order.
-#
-# NOTE: base class special methods will only be called once, even if 
-# the class has been inherited multiple times in the hierarchy (for
-# example, if a subclass "Final" inherits classes "Base1" and "Mid", 
-# but "Base1" is already a subclass of class "Mid", the constructor 
-# for "Base1" will only be executed once when the Final::constructor()
-# method is executed
-#
-# NOTE: base class constructor arguments can be overridden by subclasses.
-# if a subclass specifies arguments for base class, and another inherited
-# class also specifies arguments for the base class, the lowest level 
-# class' base constructor argument specification will be used (and the
-# other class' base class arguments will not be evaluated in this case)
-#
-# NOTE: the other "special" methods ::methodGate() and ::memberGate() 
-# are not called for base classes, subclasses have to define their own
-# versions of these methods.  However, these special methods can be 
-# explicitly called from subclasses
+# Trace construction, method dispatch, copying and destruction in a class hierarchy.
+# Run   qore examples/inherit.qr
+# Only Qore is needed.
 
-# we require qore >= 0.8 because we use the cast<> operator below
 %requires qore >= 0.8
 
 # require global variables to be declared with "our" before use
 %require-our
 
-# Base1 will be a base class
+# Mid inherits Base1 and Base2. Final names both of those bases again.
+# Follow the trace to see which constructor arguments reach each base,
+# how often each copy method runs, and the order of destruction.
 class Base1 {
     # declare some private members
     private {
@@ -60,16 +21,16 @@ class Base1 {
     }
 
     constructor(string a) {
-        printf("Base1::constructor(%n)\n", a);
+        printf("Base1::constructor(%y)\n", a);
         self.a = a;
     }
 
     destructor() {
-        printf("Base1::destructor() (%n)\n", self.a);
+        printf("Base1::destructor() (%y)\n", self.a);
     }
 
     copy() {
-        printf("Base1::copy() (%n)\n", self.a);
+        printf("Base1::copy() (%y)\n", self.a);
         self.a = self.a + "-copy";
     }
 
@@ -82,13 +43,13 @@ class Base1 {
         # derived class
 
         # to avoid a warning about the unknown method, we use the cast<> operator        
-        printf("Base1 hello (%n, derived class %n)\n", self.a, cast<Mid::Mid>(self).subclass());
+        printf("Base1 hello (%y, derived class %y)\n", self.a, cast<Mid::Mid>(self).subclass());
     }
 
     # note that "Base1" here is just a regular method, the constructor
     # is always named "constructor"
     Base1(string a) {
-        printf("Base1::Base1() (%n) %n\n", self.a, a);
+        printf("Base1::Base1() (%y) %y\n", self.a, a);
     }
 
     # "static" functions are not associated with an object; they are
@@ -109,24 +70,24 @@ class Base2 {
     }
 
     constructor(string a) {
-        printf("Base2::constructor(%n)\n", a);
+        printf("Base2::constructor(%y)\n", a);
         self.b = a;
     }
     copy() {
-        printf("Base2::copy() (%n)\n", self.b);
+        printf("Base2::copy() (%y)\n", self.b);
         self.b = self.b + "-copy"; 
     }
     destructor() {
-        printf("Base2::destructor() (%n)\n", self.b);
+        printf("Base2::destructor() (%y)\n", self.b);
     }
     hello() {
-        printf("Base2 hello (%n)\n", self.b);
+        printf("Base2 hello (%y)\n", self.b);
     }
 
     # note that "Base2" here is just a regular method, the constructor
     # is always named "constructor"
     Base2(string a) {
-        printf("Base2::Base2() (%n) %n\n", self.b, a);
+        printf("Base2::Base2() (%y) %y\n", self.b, a);
     }
 }
 
@@ -142,20 +103,20 @@ namespace Mid {
         }
 
         constructor(string m) : Base1("Mid->Base1-" + m), Base2("Mid->Base2-" + m) {
-            printf("Mid::constructor(%n)\n", m);
+            printf("Mid::constructor(%y)\n", m);
             self.m = m;
         }
         copy() {
-            printf("Mid::copy() (%n)\n", self.m);
+            printf("Mid::copy() (%y)\n", self.m);
             self.m = self.m + "-copy";
         }
         destructor() {
-            printf("Mid::destructor() (%n)\n", self.m);
+            printf("Mid::destructor() (%y)\n", self.m);
         }
         hello() {
             Base1::hello();
             Base2::hello();
-            printf("Mid hello (%n)\n", self.m);
+            printf("Mid hello (%y)\n", self.m);
         }
         string subclass() {
             return "Mid";
@@ -165,7 +126,7 @@ namespace Mid {
         Mid(string a) {
             self.Base1("Mid");
             self.Base2("Mid");
-            printf("Mid::Mid() (%n) %n\n", self.m, a);
+            printf("Mid::Mid() (%y) %y\n", self.m, a);
         }
     }
 }
@@ -179,17 +140,17 @@ class Final inherits Mid::Mid, Base1, Base2 {
     }
 
     constructor(string a) : Mid("Final->Mid-" + a), Base1("Final->Base1-" + a) {
-        printf("Final::constructor(%n)\n", a);
+        printf("Final::constructor(%y)\n", a);
         self.f = a;
     }
 
     copy() {
-        printf("Final::copy() (%n)\n", self.f);
+        printf("Final::copy() (%y)\n", self.f);
         self.f = self.f + "-copy";
     }
 
     destructor() {
-        printf("Final::destructor() (%n)\n", self.f);
+        printf("Final::destructor() (%y)\n", self.f);
     }
 
     string subclass() {
@@ -199,7 +160,7 @@ class Final inherits Mid::Mid, Base1, Base2 {
     hello() {
         # here we make a copy of ourselves and print out the result
         auto x = self.copy();
-        printf("x=%N\n", x);
+        printf("x=%Y\n", x);
 
         Mid::hello();
         Base1::hello();

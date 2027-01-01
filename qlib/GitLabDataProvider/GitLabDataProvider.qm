@@ -447,7 +447,7 @@ class MergeRequestObserver inherits DataProvider::Observer {
 
 AbstractDataProvider event = gitlab.getChildProviderEx("events")
     .getChildProviderEx("new_merge_request");
-event.registerObserver(new MergeRequestObserver());
+cast<DataProvider::Observable>(event).registerObserver(new MergeRequestObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

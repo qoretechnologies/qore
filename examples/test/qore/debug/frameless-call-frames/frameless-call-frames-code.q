@@ -10,6 +10,13 @@ sub set_look(code look) {
     glook = look;
 }
 
+# a closure of the script's Program with a default value that looks up a frame
+our code gforeign;
+
+sub set_foreign(code foreign) {
+    gforeign = foreign;
+}
+
 sub keep(reference<string> r) {
 }
 
@@ -172,6 +179,110 @@ string sub closureDefault(code look) {
     return rv + " " + mark;
 }
 
+# The default values of a closure that captured a variable are evaluated in a frame of their own, for which the call stack
+# has no entry.  Each of these functions calls such a closure, and is called by a function without a frame.
+string sub callDefault(code look) {
+    string mark = "callDefault";
+    keep(\mark);
+    string base = "";
+    code f = string sub (int n, string s = base + glook()) {
+        return n ? s : "";
+    };
+    string rv = f(1);
+    return rv + " " + mark;
+}
+
+# a function without a frame that a default value calls
+string sub lookForDefault() {
+    int i = 1;
+    string rv = glook();
+    return i ? rv : "";
+}
+
+string sub callDefaultCall(code look) {
+    string mark = "callDefaultCall";
+    keep(\mark);
+    string base = "";
+    code f = string sub (int n, string s = base + lookForDefault()) {
+        return n ? s : "";
+    };
+    string rv = f(1);
+    return rv + " " + mark;
+}
+
+string sub callNestedDefault(code look) {
+    string mark = "callNestedDefault";
+    keep(\mark);
+    string base = "";
+    code g = string sub (int n, string s = base + glook()) {
+        return n ? s : "";
+    };
+    code f = string sub (int n, string s = g(1)) {
+        return n ? s : "";
+    };
+    string rv = f(1);
+    return rv + " " + mark;
+}
+
+string sub callForeignDefault(code look) {
+    string mark = "callForeignDefault";
+    keep(\mark);
+    string rv = gforeign(1);
+    return rv + " " + mark;
+}
+
+string sub viaDefault(code look) {
+    int i = 1;
+    string rv = callDefault(look);
+    return i ? rv : "";
+}
+
+string sub viaDefaultCall(code look) {
+    int i = 1;
+    string rv = callDefaultCall(look);
+    return i ? rv : "";
+}
+
+string sub viaNestedDefault(code look) {
+    int i = 1;
+    string rv = callNestedDefault(look);
+    return i ? rv : "";
+}
+
+string sub viaForeignDefault(code look) {
+    int i = 1;
+    string rv = callForeignDefault(look);
+    return i ? rv : "";
+}
+
+string sub closureDefaultFrame(code look) {
+    string mark = "closureDefaultFrame";
+    keep(\mark);
+    string rv = viaDefault(look);
+    return rv + " " + mark;
+}
+
+string sub closureDefaultCall(code look) {
+    string mark = "closureDefaultCall";
+    keep(\mark);
+    string rv = viaDefaultCall(look);
+    return rv + " " + mark;
+}
+
+string sub closureNestedDefault(code look) {
+    string mark = "closureNestedDefault";
+    keep(\mark);
+    string rv = viaNestedDefault(look);
+    return rv + " " + mark;
+}
+
+string sub closureForeignDefault(code look) {
+    string mark = "closureForeignDefault";
+    keep(\mark);
+    string rv = viaForeignDefault(look);
+    return rv + " " + mark;
+}
+
 string sub run_case(string name, code look) {
     set_look(look);
     switch (name) {
@@ -186,6 +297,10 @@ string sub run_case(string name, code look) {
         case "builtinCall": return builtinCall(look);
         case "defaultValue": return defaultValue(look);
         case "closureDefault": return closureDefault(look);
+        case "closureDefaultFrame": return closureDefaultFrame(look);
+        case "closureDefaultCall": return closureDefaultCall(look);
+        case "closureNestedDefault": return closureNestedDefault(look);
+        case "closureForeignDefault": return closureForeignDefault(look);
     }
     throw "UNKNOWN-CASE", name;
 }

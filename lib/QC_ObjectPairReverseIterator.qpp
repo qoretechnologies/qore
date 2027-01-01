@@ -46,7 +46,7 @@ extern QoreClass* QC_OBJECTREVERSEITERATOR;
        }
        constructor() {
           attr1 = 1;
-          attr2 = now();
+          attr2 = 2026-01-02Z;
        }
     }
     Class1 o();
@@ -56,7 +56,7 @@ extern QoreClass* QC_OBJECTREVERSEITERATOR;
         printf("iter: %n\n", it.getValue());
     }
 
-    iter: hash: (key : "attr2", value : 2013-04-17 16:38:31 Wed +02:00 (CEST))
+    iter: hash: (key : "attr2", value : 2026-01-02 00:00:00.000000 Fri +00:00 (UTC))
     iter: hash: (key : "attr1", value : 1)
     @endcode
 
@@ -113,8 +113,8 @@ ObjectPairReverseIterator::copy() {
    self->setPrivate(CID_OBJECTPAIRREVERSEITERATOR, p.release());
 }
 
-//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -122,7 +122,7 @@ foreach hash<auto> h in (new ObjectPairReverseIterator(obj))
     printf("%s: %y\n", h.key, h.value);
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 0.8.6.2

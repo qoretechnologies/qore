@@ -1,9 +1,8 @@
 #!/usr/bin/env qore
 
-#
-# simple test program to demonstrate the
-# creation of objects in qore
-#
+# Create objects from two classes with the same name in different namespaces.
+# Run   qore examples/obj2.qr
+# Only Qore is needed.
 
 # by Wolfgang Ritzinger <aargon@rat.at>
 

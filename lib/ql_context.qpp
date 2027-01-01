@@ -124,7 +124,7 @@ bool cx_last() [flags=RET_VALUE_ONLY] {
     @par Example:
     @code{.py}
 context (ds.select(sql)) {
-    printf("row %d/%d:\n", cx_pos(), cx_total());
+    printf("row %d/%d:\n", cx_pos() + 1, cx_total());
 }
     @endcode
 
@@ -147,7 +147,7 @@ int cx_pos() [flags=RET_VALUE_ONLY] {
     @par Example:
     @code{.py}
 context (ds.select(sql)) {
-    printf("row %d/%d:\n", cx_total(), cx_total());
+    printf("row %d/%d:\n", cx_pos() + 1, cx_total());
 }
     @endcode
 

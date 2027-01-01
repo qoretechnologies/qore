@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-platform: macos - schema action requests over loopback HTTP
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires DataProvider
+%requires RestSchemaActions
+%requires PineconeDataProvider
+%requires json
+%requires ../../TestConnectionCount.qm
+%exec-class PineconeBatchWire
+
+# The test index belongs to the local recorder. No discovery or remote connection is needed.
+class BatchIndexRouter inherits RestSchemaHostRouter {
+    public {
+        *string requested;
+    }
+
+    constructor(RestClient::AbstractRestClient client) : RestSchemaHostRouter(client) {
+    }
+
+    RestClient::AbstractRestClient getClient(hash<RestSchemaHostSourceInfo> src, string key, code<string()> resolve) {
+        requested = key;
+        return getParentClient();
+    }
+}
+
+# A successful reply, then the documented 500.
+class BatchHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+    private {
+        int status;
+        *string response;
+    }
+
+    constructor(int code, auto answer) {
+        status = code;
+        if (exists answer) {
+            response = make_json(answer);
+        }
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string content = hdr."content-type" ?? hdr."Content-Type" ?? "";
+        requests.push({"method": hdr.method, "path": cx.raw_path,
+            "version": hdr."x-pinecone-api-version" ?? hdr."X-Pinecone-Api-Version",
+            "body": body ? parse_json(body.toString()) : NOTHING, "content": content});
+        int code = status;
+        status = 500;
+        if (code == 500) {
+            if (cx.raw_path.startsWith("/bulk/")) {
+                return makeResponse(500, make_json({"code": 13, "message": "synthetic failure"}),
+                    {"Content-Type": "application/json"});
+            }
+            return makeResponse(500, make_json({"status": 500, "error": {"code": "INTERNAL",
+                "message": "synthetic failure"}}), {"Content-Type": "application/json"});
+        }
+        return response ? makeResponse(code, response, {"Content-Type": "application/json"})
+            : makeResponse(code, NOTHING);
+    }
+}
+
+class PineconeBatchWire inherits QUnit::Test {
+    constructor() : Test("Pinecone documents, imports and inference", "1.0", \ARGV) {
+        foreach hash<auto> row in (cases()) {
+            registerCase(row);
+        }
+        set_return_value(main());
+    }
+
+    # Each closure must retain its own row after registration.
+    private registerCase(hash<auto> row) {
+        addTestCase(row.name, sub () { check(row); });
+    }
+
+    private check(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        BatchHandler handler(row.status, row.answer);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d", port),
+            "http_version": "1.1", "headers": {"X-Pinecone-Api-Version": "2026-07"}});
+        BatchIndexRouter router(client);
+        RestSchemaActionSet actions = row.options.index ? PineconeSchema::getDataActionSet()
+            : PineconeSchema::getInferenceActionSet();
+        RestSchemaActionDataProvider provider(actions, actions.getOperationEx(row.name), client, router);
+        auto answer = provider.doRequest(row.options);
+        hash<auto> req = handler.requests.get(5s);
+        assertEq(row.options.index, router.requested);
+        assertEq(row.method, req.method);
+        assertEq(row.path, req.path);
+        assertEq("2026-07", req.version);
+        if (exists row.body) {
+            assertTrue(req.content.startsWith("application/json"));
+        }
+        assertEq(row.body, req.body);
+        assertEq(row.answer, answer);
+        auto action = DataProviderActionCatalog::getAppActionEx("Pinecone", row.name);
+        hash<auto> expected = row.answer;
+        switch (row.name) {
+            case "list-imports":
+                expected.data[0].createdAt = date(expected.data[0].createdAt);
+                expected.data[0].percentComplete = number(12.5);
+                break;
+            case "describe-import":
+                expected.createdAt = date(expected.createdAt);
+                expected.percentComplete = number(12.5);
+                break;
+            case "embed":
+                expected.data[0].values = (number(0.25), number(0.75));
+                break;
+            case "rerank":
+                expected.data[0].score = number(0.75);
+                break;
+        }
+        assertEq(expected, action.output_type.acceptsValue(answer));
+        assertThrows("REST-RESPONSE-ERROR", \provider.doRequest(), (row.options,));
+        assertEq(row.path, handler.requests.get(5s).path);
+        assertThrows("REST-SCHEMA-ACTION-ERROR", \provider.doRequest(),
+            (row.options + {"unknown_data_option": 1},));
+        assertEq(0, handler.requests.size());
+    }
+
+    private hash<auto> op(string name, string method, string path, hash<auto> params, auto answer,
+            int status = 200, *hash<auto> body) {
+        hash<auto> options = params + (body ?? {});
+        if (path.startsWith("/namespaces/") || path.startsWith("/bulk/")) {
+            options.index = "orchard";
+        }
+        return {"name": name, "method": method, "path": path, "options": options,
+            "body": body, "answer": answer, "status": status};
+    }
+
+    # https://github.com/pinecone-io/pinecone-api/tree/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07
+    # inference and db_data, API version 2026-07
+    private list<hash<auto>> cases() {
+        hash<auto> ns = {"namespace": "pear"};
+        string docs = "/namespaces/pear/documents/";
+        string uri = "s3://synthetic-bucket/orchard/";
+        hash<auto> batch = {"id": "101", "uri": uri, "status": "InProgress",
+            "createdAt": "2026-04-02T03:04:05Z", "percentComplete": 12.5, "recordsImported": 32};
+        string model = "multilingual-e5-large";
+        string ranker = "bge-reranker-v2-m3";
+        return (
+            op("update-documents", "POST", docs + "update", ns, {"matched_records": 2}, 202,
+                {"filter": {"fruit": {"$eq": "pear"}}, "set_fields": {"ripe": True}}),
+            op("delete-documents", "POST", docs + "delete", ns, {"matched_records": 1}, 202,
+                {"filter": {"ripe": {"$eq": True}}}),
+            op("list-documents", "POST", docs + "list", ns,
+                ns + {"documents": ({"_id": "d1"},), "usage": {"read_units": 1}}, 200,
+                {"prefix": "d", "limit": 4}),
+            op("list-imports", "GET", "/bulk/imports?limit=2", {"limit": 2}, {"data": (batch,)}),
+            op("start-import", "POST", "/bulk/imports", {}, {"id": "101"}, 200,
+                {"uri": uri, "errorMode": {"onError": "abort"}}),
+            op("describe-import", "GET", "/bulk/imports/101", {"id": "101"}, batch),
+            op("cancel-import", "DELETE", "/bulk/imports/101", {"id": "101"}, {}),
+            op("embed", "POST", "/embed", {},
+                {"model": model, "vector_type": "dense", "usage": {"total_tokens": 2},
+                    "data": ({"vector_type": "dense", "values": (0.25, 0.75)},)}, 200,
+                {"model": model, "inputs": ({"text": "pear orchard"},), "parameters": {"input_type": "passage"}}),
+            op("rerank", "POST", "/rerank", {},
+                {"model": ranker, "usage": {"rerank_units": 1}, "data": ({"index": 1, "score": 0.75},)}, 200,
+                {"model": ranker, "query": "fruit", "documents": ({"text": "oak"}, {"text": "pear"}),
+                    "top_n": 1, "return_documents": False}),
+            op("list-models", "GET", "/models?type=embed", {"type": "embed"},
+                {"models": ({"model": model, "type": "embed", "short_description": "Sample embedding model",
+                    "supported_parameters": ()},)}),
+        );
+    }
+}

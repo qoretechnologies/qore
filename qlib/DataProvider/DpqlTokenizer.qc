@@ -713,7 +713,7 @@ public class DpqlTokenizer {
     }
 
     #! Returns the next non-whitespace byte after the current peeked token, or -1 at end of input
-    /** @since %DataProvider 3.77
+    /** @since %DataProvider 3.80
     */
     int peekAheadNonWhitespaceByte() {
         int start = skipWhitespaceBytes(pos);
@@ -724,7 +724,7 @@ public class DpqlTokenizer {
     #! Returns True if the non-whitespace bytes after the current peeked token start with ASCII \a word followed by a non-word boundary
     /** @param word lowercase ASCII word to match
 
-        @since %DataProvider 3.77
+        @since %DataProvider 3.80
     */
     bool peekAheadIsWord(string word) {
         int start = skipWhitespaceBytes(pos);
@@ -754,7 +754,7 @@ public class DpqlTokenizer {
     }
 
     #! Returns True if the non-whitespace bytes after the current peeked token form an empty pair of parentheses \c ()
-    /** @since %DataProvider 3.77
+    /** @since %DataProvider 3.80
     */
     bool peekAheadIsEmptyParens() {
         int start = skipWhitespaceBytes(pos);
@@ -768,7 +768,7 @@ public class DpqlTokenizer {
     }
 
     #! Returns True if the non-whitespace bytes after the current peeked token start with an optional \c - and an ASCII digit
-    /** @since %DataProvider 3.77
+    /** @since %DataProvider 3.80
     */
     bool peekAheadIsSignedInt() {
         int start = skipWhitespaceBytes(pos);

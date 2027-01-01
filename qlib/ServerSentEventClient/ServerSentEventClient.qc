@@ -1622,7 +1622,7 @@ sse.setEventQueue();
             http_opts.headers = hdr;
         }
 
-        hc = new HTTPClient(http_opts);
+        hc = new HTTPClient(HttpConnection::getTlsFileOptions(http_opts));
         if (sensitive_headers) {
             hc.addSensitiveHeaders(keys sensitive_headers);
         }
@@ -1742,7 +1742,9 @@ sse.setEventQueue();
             asyncapi_channel = opts.asyncapi_channel;
         }
         if (!asyncapi_validator && asyncapi_url) {
-            asyncapi_validator = AsyncApi::AsyncApi3Loader::fromUrl(asyncapi_url);
+            asyncapi_validator = EnvReferenceProof::readGranted(asyncapi_url, auto sub (string location) {
+                return AsyncApi::AsyncApi3Loader::fromUrl(location);
+            });
         }
         if (asyncapi_validator && !asyncapi_channel) {
             raiseError("ServerSentEventClient::constructor() option 'asyncapi_channel' is required when 'asyncapi' "
@@ -1936,11 +1938,9 @@ sse.setEventQueue();
     }
 
     #! Background-thread entry point for the event loop (weak-ref path).
-    /** Receives the owning @ref ServerSentEventClient as a strong-ref
-        argument, then immediately converts it to a WEAK reference via
-        @c remove + <tt>:=</tt> and signals @c started.dec().  The background
-        thread thereafter holds only a weak ref, so the destructor can
-        fire as soon as all external strong refs drop.
+    /** Takes the client from @a start once and returns if the client was already taken or the start was
+        abandoned. After converting the strong reference to a weak reference, the thread calls
+        <tt>start.released()</tt> to signal that the caller can release its own reference.
 
         The loop calls @ref eventLoopOnce on the weak ref each
         iteration; each call briefly re-strengthens @c self for the
@@ -1950,18 +1950,9 @@ sse.setEventQueue();
         @c OBJECT-ALREADY-DELETED, which this wrapper catches and exits
         cleanly.
 
-        @param client0 strong-ref argument carrying the owning client;
-            converted to a weak ref on the first line of this method.
-            Passing as a parameter avoids a closure capture, which
-            would keep the client alive for the full lifetime of the
-            background thread.
-        @param started signaled (via @c dec) once the strong→weak
-            conversion is complete, so the caller's @c start method
-            knows it is safe to return — without this, the caller could
-            return and drop its own strong ref before the background
-            thread has performed the conversion, leaving the spawn
-            machinery's transient ref as the only one alive.
-
+        @param start supplies the client and signals completion of the handoff
+        @param thread_end records the end of the thread after its last client call
+        @param state the state of this run passed to @ref eventLoopOnce
         @param connected gates event delivery until the connected notification has been sent
         @param run the run of the producer close contract that the thread belongs to (qore#8815)
 

@@ -26,7 +26,7 @@
         readers do not lose data
     |\c int|number|canonical decimal
     |\c float|number|canonical decimal without exponent in \c "3.0"; in \c "4.4", shortest round-trip digits with no \
-        exponent for \c 0 and \c 1e-6 <= |n| < 1e21 (scientific notation outside that range); \c \@nan\@ / \c \@inf\@ \
+        exponent for \c 0 and \c 1e-6 <= \|n\| < 1e21 (scientific notation outside that range); \c \@nan\@ / \c \@inf\@ \
         are serialized as \c null
     |\c number|number|canonical decimal; non-ordinary values (\c \@nan\@, \c \@inf\@) are serialized as \c null
     |\c bool|boolean|direct conversion

@@ -34,6 +34,7 @@ class TempCodeBudgetTest inherits QUnit::Test {
     public {
         #! the default budget (QoreIRToLLVM::DefaultTempCodeBudget)
         const DefaultBudget = 256;
+        const NoBudget = "QORE_JIT_TEMP_CODE_BUDGET=0 ";
         #! the number of entries of the hash that big() returns, each of which holds about nine temporaries
         const BigEntries = 300;
         #! the budgets that put the fallback in the range of the functions of the fixture
@@ -46,6 +47,8 @@ class TempCodeBudgetTest inherits QUnit::Test {
         TmpDir dir("qore-temp-code-budget-");
         *string fixture;
         *string expected;
+        #! The default and unbounded statistics runs are shared by several cases of this fixture.
+        hash<string, hash<ExecModeHarness::ModeRunResult>> stats_runs = {};
         # every child process is ended after this time, so a hang fails the test instead of outliving it
         string timeout_prefix;
     }
@@ -96,8 +99,11 @@ class TempCodeBudgetTest inherits QUnit::Test {
     #! runs the fixture in JIT mode with the statistics; returns the result, checked as in runFixture() apart from
     #! stderr, which has the statistics
     private hash<ExecModeHarness::ModeRunResult> runStats(string prefix) {
-        hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=jit", getFixture()),
-            prefix + "QORE_IR_OPT_STATS=1 ");
+        hash<ExecModeHarness::ModeRunResult> r = stats_runs{prefix} ?? runResult(
+            (qore, "--exec-mode=jit", getFixture()), prefix + "QORE_IR_OPT_STATS=1 ");
+        if (prefix == "" || prefix == NoBudget) {
+            stats_runs{prefix} = r;
+        }
         assertEq(0, r.rc, r.out);
         assertEq(getExpected(), r.stdout, prefix + "output");
         return r;
@@ -279,9 +285,7 @@ for (int pass = 0; pass < 2; ++pass) {
 
         # with no budget, the release sequences release the first temporaries inline, and the flag gates calls, as
         # before qore#8411, in more code
-        r = runResult((qore, "--exec-mode=jit", getFixture()), "QORE_IR_OPT_STATS=1 QORE_JIT_TEMP_CODE_BUDGET=0 ");
-        assertEq(0, r.rc, r.out);
-        assertEq(getExpected(), r.stdout, "no budget output");
+        r = runStats(NoBudget);
         hash<auto> nb = getStats(r.stderr).big;
         assertGt(10 * DefaultBudget, nb.seq_inline, "big seq-inline without a budget");
         assertGt(0, nb.flagged, "big flagged without a budget");
@@ -289,7 +293,7 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     bounded() {
-        hash<string, hash<auto>> nbs = getStats(runStats("QORE_JIT_TEMP_CODE_BUDGET=0 ").stderr);
+        hash<string, hash<auto>> nbs = getStats(runStats(NoBudget).stderr);
         foreach int budget in (Budgets) {
             string prefix = sprintf("QORE_JIT_TEMP_CODE_BUDGET=%d ", budget);
             hash<ExecModeHarness::ModeRunResult> r = runStats(prefix);
@@ -349,7 +353,7 @@ for (int pass = 0; pass < 2; ++pass) {
 
     modes() {
         string ast = getExpected();
-        foreach string prefix in (("", "QORE_JIT_TEMP_CODE_BUDGET=8 ", "QORE_JIT_TEMP_CODE_BUDGET=0 ")) {
+        foreach string prefix in (("", "QORE_JIT_TEMP_CODE_BUDGET=8 ", NoBudget)) {
             foreach string mode in (("ir", "jit", "tiered")) {
                 if (prefix =~ /=0 /) {
                     # without a budget, big() is too large for native compilation and stays on the IR tier
