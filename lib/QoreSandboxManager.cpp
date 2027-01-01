@@ -15099,8 +15099,8 @@ const QoreSandboxCapture* QoreCallerRestrictionSnapshot::getSandboxCapture() con
 
 //! raises the exception of a check of a snapshot that could not be taken; returns false
 static bool qore_snapshot_failed(QoreAccessKind kind, ExceptionSink* xsink) {
-    qore_raise_access_refusal(xsink, kind, "the restrictions of the code that created the object could not be recorded (out of "
-        "memory): access denied");
+    qore_raise_access_refusal(xsink, kind, "the restrictions of the code that created the object could not be "
+        "recorded (out of memory): access denied");
     return false;
 }
 
@@ -15121,8 +15121,8 @@ static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private&
     try {
         pm = priv.capture.getPolicyManagerRef();
     } catch (std::bad_alloc&) {
-        qore_raise_access_refusal(xsink, kind, "the policy of the code that created the object could not be resolved (out of "
-            "memory): access denied");
+        qore_raise_access_refusal(xsink, kind, "the policy of the code that created the object could not be "
+            "resolved (out of memory): access denied");
         return false;
     }
     return true;

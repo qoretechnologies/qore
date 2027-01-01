@@ -6979,6 +6979,8 @@ if (after.filesystem > before.filesystem || after.network > before.network) {
       tried again and refused again is counted again
     - if no sandbox governs the operation, a step or a callback of it that is %Qore code counts at the thread that runs
       it, as other code of the host does
+    - the sandboxes of the code that submitted the operation also count a refusal of code of a trusted build that a step
+      calls
     - sandboxed code that the host calls runs in the thread of the host, and host code can submit an operation for
       sandboxed code: the host's thread submitted it then.  An operation that the code left behind can be refused later,
       when the same thread already runs other code: the number of the thread does not say whose access was refused, but

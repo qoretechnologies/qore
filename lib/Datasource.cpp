@@ -1658,8 +1658,8 @@ int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
     if (rc || check_xsink) {
         if (!check_xsink) {
             // a refusal is never silent
-            qore_raise_access_refusal(&check_xsink, QoreAccessKind::Datasource, "the reconnect of the %s connection was refused "
-                "by the sandbox", ds->getDriverName());
+            qore_raise_access_refusal(&check_xsink, QoreAccessKind::Datasource, "the reconnect of the %s connection "
+                "was refused by the sandbox", ds->getDriverName());
         }
         xsink->assimilate(check_xsink);
         return -1;

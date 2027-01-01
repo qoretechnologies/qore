@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-loopback: localhost - the name is resolved and its addresses are refused; nothing listens or connects
+# test-loopback: localhost - the name is resolved and its addresses are refused or only bound; nothing connects
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -52,6 +52,7 @@ sub read(string path) { ReadOnlyFile f(path); }
 sub write(string path) { File f(); f.open2(path, O_CREAT | O_WRONLY); }
 sub go_to(string path) { chdir(path); }
 sub net() { Socket s(); s.connect("127.0.0.1:1", 10s); }
+sub bind_name(string host) { Socket s(); on_exit s.close(); s.bindINET(host, 0, True); }
 sub http(string host) { HTTPClient c({"url": sprintf("http://%s:1", host)}); c.get("/"); }
 sub proc() { kill(getpid(), 0); }
 sub ds() { Datasource d("dbitest:x/x@x"); d.open(); }
@@ -169,6 +170,7 @@ hash<auto> sub inner(string path) {
         addTestCase("a connection in a nested sandbox", \enclosingNetworkTest());
         addTestCase("asynchronous operations", \asyncTest());
         addTestCase("steps on other threads", \stepsTest());
+        addTestCase("a bind to a name with two addresses", \bindTest());
         addTestCase("HTTPClient", \httpTest());
         addTestCase("host code only", \hostOnlyTest());
         addTestCase("host code without a sandbox", \unsandboxedTest());
@@ -575,6 +577,54 @@ hash<auto> sub inner(string path) {
             assertEq("FILESYSTEM-ACCESS-DENIED", ended.get());
         }, "a call of the host in a step");
         assertEq(<SandboxAccessRefusalInfo>{"filesystem": 1}, other.getAccessRefusals());
+    }
+
+    #! returns a sandbox whose code can bind only the addresses of the range
+    /** At this enforcement level, binds follow the rules of connections; a denied range would not apply to a loopback
+        address
+    */
+    private SandboxManager bindOnly(string range) {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange(range);
+        return sm;
+    }
+
+    #! a bind that uses an address that is allowed is complete; one that has none is refused once
+    bindTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("a hosts file of the test's own needs a debug build (dbg_cares_set_hosts_file())");
+        }
+        TmpDir tmp("access-refusals");
+        string path = tmp.path + DirSep + "hosts";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("127.0.0.1 localhost\n::1 localhost\n");
+        }
+        call_function("dbg_cares_set_hosts_file", path);
+        on_exit call_function("dbg_cares_set_hosts_file", "");
+        assertEq(("127.0.0.1", "::1"), sort(map $1.address, getaddrinfo("localhost", "0", AF_UNSPEC)),
+            "the name has both addresses");
+
+        # the refused address is the first or the last one of the name
+        foreach string allowed in (("127.0.0.0/8", "::1/128")) {
+            SandboxManager sm = bindOnly(allowed);
+            Program p = sandboxed(sm);
+            check({}, sm, sub () {
+                *hash<auto> ex = p.callFunction("attempt", "bind_name", "localhost");
+                # a host without the IPv6 loopback address cannot bind the only address that is allowed
+                assertNeq("NETWORK-ACCESS-DENIED", ex.err);
+            }, "one address is allowed: " + allowed);
+        }
+
+        SandboxManager none = bindOnly("10.0.0.0/8");
+        Program p = sandboxed(none);
+        check({"network": 1}, none, sub () {
+            *hash<auto> ex = p.callFunction("attempt", "bind_name", "localhost");
+            assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        }, "no address is allowed");
     }
 
     #! the exception passes from the async I/O thread to the caller

@@ -17086,6 +17086,8 @@ static bool qore_socket_bind_check_allowed(QoreSandboxManager* sandbox_manager, 
         return true;
     }
     ExceptionSink check_xsink;
+    // an address that is not allowed is left out, so nothing is refused (qore#10461)
+    QoreAccessProbe probe(check_xsink);
     bool allowed = sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&sin), sizeof(sin),
         qore_socket_sandbox_proto(AF_INET, socktype), &check_xsink);
     check_xsink.clear();
@@ -18047,6 +18049,8 @@ static int qore_socket_reserve_bind_port(const std::vector<SocketResolvedAddrInf
         }
         if (sandbox_manager) {
             ExceptionSink check_xsink;
+            // the name is bound already; an address that is not allowed needs no reservation (qore#10461)
+            QoreAccessProbe probe(check_xsink);
             if (!sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&addr), ai.addrlen,
                     qore_socket_sandbox_proto(ai.family, ai.socktype), &check_xsink)) {
                 check_xsink.clear();
@@ -18242,15 +18246,20 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     int en = 0;
     bool opened = false;
     ExceptionSink denied_xsink;
+    // true if the denial in denied_xsink is a refusal to count if it is raised (qore#10461)
+    bool denied_access = false;
     for (size_t i = 0, e = addrs.size(); i < e; ++i) {
         SocketResolvedAddrInfo& ai = addrs[i];
         bool dual_stack_candidate = dual_stack && !i;
         if (sandbox_manager) {
             ExceptionSink check_xsink;
+            // another address can be bound, so nothing is refused yet
+            QoreAccessProbe probe(check_xsink);
             if (!sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&ai.addr), ai.addrlen,
                     qore_socket_sandbox_proto(ai.family, ai.socktype), &check_xsink)) {
                 if (!denied_xsink) {
                     denied_xsink.assimilate(check_xsink);
+                    denied_access = probe.isRefused();
                 } else {
                     check_xsink.clear();
                 }
@@ -18302,7 +18311,11 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     }
 
     if (denied_xsink && !en) {
-        // every candidate was denied by the sandbox
+        // every candidate was denied by the sandbox: one refusal
+        if (denied_access) {
+            QoreAccessDeciderHelper decider(*sandbox_manager);
+            qore_count_access_refusal(QoreAccessKind::Network);
+        }
         xsink->assimilate(denied_xsink);
         qore_socket_set_sandbox_denied_error();
         return -1;

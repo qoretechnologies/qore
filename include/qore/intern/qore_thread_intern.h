@@ -6567,6 +6567,8 @@ private:
     std::shared_ptr<QoreAccessRefusalCounts> refusals;
     const std::shared_ptr<QoreAccessRefusalCounts>* old_refusals = nullptr;
     const QoreSandboxContext* old_ctx = nullptr;
+    //! true if the fields of the thread were set, and the old ones are restored
+    bool applied = false;
 };
 
 //! Returns true and sets \a mark if an exception in \a xsink was raised by code that is sandboxed or acts for

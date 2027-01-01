@@ -15567,25 +15567,28 @@ std::shared_ptr<QoreAccessRefusalCounts> qore_get_host_async_access_refusals() {
 QoreSubmitterScope::QoreSubmitterScope(const std::shared_ptr<const QoreSandboxContext>& ctx,
         const std::shared_ptr<QoreAccessRefusalCounts>& host_refusals)
         : origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0) {
-    ThreadData* td = nullptr;
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
     if (ctx && ctx->access_refusals) {
-        td = thread_data.get();
         this->ctx = ctx;
         refusals = ctx->access_refusals;
     } else if (host_refusals) {
-        td = thread_data.get();
         refusals = host_refusals;
+    } else if (!td->submitter_refusals && !td->submitter_context) {
+        return;
     }
-    if (td) {
-        old_refusals = td->submitter_refusals;
-        old_ctx = td->submitter_context;
-        td->submitter_refusals = &refusals;
-        td->submitter_context = this->ctx.get();
-    }
+    // without a counter of its own, the operation does not count for the one whose step ends or cancels it
+    old_refusals = td->submitter_refusals;
+    old_ctx = td->submitter_context;
+    td->submitter_refusals = refusals ? &refusals : nullptr;
+    td->submitter_context = this->ctx.get();
+    applied = true;
 }
 
 QoreSubmitterScope::~QoreSubmitterScope() {
-    if (refusals) {
+    if (applied) {
         if (ThreadData* td = thread_data.get()) {
             td->submitter_refusals = old_refusals;
             td->submitter_context = old_ctx;
