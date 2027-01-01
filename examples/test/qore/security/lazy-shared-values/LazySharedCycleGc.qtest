@@ -430,9 +430,10 @@ public class LazySharedCycleGcTest inherits QUnit::Test {
         # mode 0: child thread T2 completes k1, then original builder T returns
         # mode 1: child thread T2 completes k1, then original builder T throws
         # mode 2: original builder T throws WHILE child thread T2 is held inside the builder, then T2 completes k1
+        # mode 3: child thread T2 fails FIRST (removing k1 from map), then original builder T succeeds without leaking
         string qore_bin = qore_interpreter();
         string child_opts = quoted_child_interpreter_options();
-        for (int fmode = 0; fmode <= 2; ++fmode) {
+        for (int fmode = 0; fmode <= 3; ++fmode) {
             string code_str = sprintf("
 %%modern
 int fmode = %d;
@@ -466,6 +467,13 @@ lm = new LazySharedMap(auto sub (string k) {
                 throw 'ORIG-FAIL-WHILE-T2', 'original builder fails while child thread is building';
             }
             t2_done.waitForZero();
+            if (fmode == 3) {
+                if (!child_t2_ex || child_t2_ex.err != 'T2-FAIL') {
+                    pipe.write.write('ERR:fmode3_t2');
+                    Qore::exit(0);
+                }
+                return 'v:k1:orig_detached';
+            }
             if (child_t2_ex || child_t2_val != 'v:k1:2') {
                 pipe.write.write('ERR:child_t2');
                 Qore::exit(0);
@@ -485,6 +493,9 @@ lm = new LazySharedMap(auto sub (string k) {
         }
         return 'v:k1:parent';
     }
+    if (forked_child && fmode == 3 && k == 'k1' && calls == 2) {
+        throw 'T2-FAIL', 'child thread fails first and removes entry';
+    }
     if (forked_child && fmode == 2 && k == 'k1' && calls == 2) {
         t2_in_build.dec();
         t_failed.waitForZero();
@@ -494,7 +505,12 @@ lm = new LazySharedMap(auto sub (string k) {
 try {
     auto v1 = lm.get('k1');
     if (forked_child) {
-        if (v1 != 'v:k1:2') {
+        if (fmode == 3) {
+            if (v1 != 'v:k1:orig_detached') {
+                pipe.write.write('ERR:fmode3_v1=' + string(v1));
+                Qore::exit(0);
+            }
+        } else if (v1 != 'v:k1:2') {
             pipe.write.write('ERR:v1=' + string(v1));
             Qore::exit(0);
         }
@@ -518,6 +534,19 @@ try {
     }
 }
 if (forked_child) {
+    if (fmode == 3) {
+        # Entry was removed when T2 failed, so k1 is NOT built yet; next get('k1') builds cleanly and k2 still builds
+        if (lm.isBuilt('k1') || lm.get('k1') != 'v:k1:3') {
+            pipe.write.write('ERR:fmode3_k1');
+            Qore::exit(0);
+        }
+        if (lm.get('k2') != 'v:k2:4') {
+            pipe.write.write('ERR:fmode3_k2');
+            Qore::exit(0);
+        }
+        pipe.write.write('OK');
+        Qore::exit(0);
+    }
     # k1 must still be built with child thread's value, and k2 must still build (builder NOT prematurely released)
     if (!lm.isBuilt('k1') || lm.get('k1') != 'v:k1:2') {
         pipe.write.write('ERR:k1_after');

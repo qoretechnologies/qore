@@ -822,6 +822,13 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         cond.broadcast();
         return -1;
     }
+    if (!isEntryActiveLocked(entry)) {
+        // Another thread in a forked child failed and removed this entry from the map while we were still building:
+        // return our value to this caller without storing it in the detached entry (which cleanup() would never see)
+        cond.broadcast();
+        rv = value.release();
+        return 1;
+    }
     entry->value = value.release();
     entry->built = true;
     if (scan_holder && AbstractScannablePrivateData::needsScan(entry->value)) {

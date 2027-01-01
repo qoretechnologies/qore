@@ -209,6 +209,9 @@ protected:
     //! Reports the published values to the garbage collector; called with the lock held
     DLLLOCAL virtual bool scanValuesLocked(QorePrivateDataScanner& scanner) const = 0;
 
+    //! Called with the lock held when a build succeeds; returns true if \a entry is still active in the container
+    DLLLOCAL virtual bool isEntryActiveLocked(const std::shared_ptr<QoreLazySharedEntry>& entry) const = 0;
+
     //! Called with the lock held when a build succeeds; returns true if builder and build_cap can now be released
     DLLLOCAL virtual bool shouldReleaseBuilderLocked() = 0;
 
@@ -315,6 +318,10 @@ protected:
         return entry && entry->built && scanner.scan(entry->value);
     }
 
+    DLLLOCAL bool isEntryActiveLocked(const std::shared_ptr<QoreLazySharedEntry>&) const override {
+        return true;
+    }
+
     DLLLOCAL bool shouldReleaseBuilderLocked() override {
         return true;
     }
@@ -366,8 +373,13 @@ protected:
         return false;
     }
 
+    DLLLOCAL bool isEntryActiveLocked(const std::shared_ptr<QoreLazySharedEntry>& entry) const override {
+        auto i = entries.find(entry->key);
+        return i != entries.end() && i->second == entry;
+    }
+
     DLLLOCAL bool shouldReleaseBuilderLocked() override {
-        if (max_size <= 0) {
+        if (max_size <= 0 || static_cast<int64>(entries.size()) < max_size) {
             return false;
         }
         int64 built_in_map = 0;
