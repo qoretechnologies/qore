@@ -68,6 +68,14 @@ class NestedNotTest inherits QUnit::Test {
         addTestCase("levels", \levelTest());
         addTestCase("other errors", \errorTest());
         addTestCase("property without a value", \noValueTest());
+        addTestCase("not type", \typeTest());
+        addTestCase("not date", \dateTest());
+        addTestCase("not byte", \byteTest());
+        addTestCase("not value", \valueTest());
+        addTestCase("not decision", \decisionTest());
+        addTestCase("not reference", \referenceTest());
+        addTestCase("schema mode", \modeTest());
+        addTestCase("schema fields", \fieldsTest());
         set_return_value(main());
     }
 
@@ -114,5 +122,116 @@ class NestedNotTest inherits QUnit::Test {
                 assertEq(err, check(schema), sprintf("%d levels", level));
             }
         }
+    }
+
+    private typeTest() {
+        auto amount = -5;
+        assertTrue(AbstractSchemaBaseValidator::checkValueType(\amount, "number"));
+        auto bad = "no";
+        assertFalse(AbstractSchemaBaseValidator::checkValueType(\bad, "integer"));
+        auto text = "false";
+        assertTrue(AbstractSchemaBaseValidator::checkValueType(\text, "boolean"));
+        assertEq(NT_BOOLEAN, text.typeCode());
+        assertFalse(text);
+        TestSchema item();
+        item.type = "integer";
+        assertEq((1, -2, 0), AbstractParameterObject::convertQueryArg("array", NOTHING, item,
+            "/", "GET", "ids", "1,-2,0"));
+        assertThrows(Invalid, \AbstractParameterObject::convertQueryArg(),
+            ("array", NOTHING, item, "/", "GET", "ids", ("1", "x")));
+    }
+
+    private dateTest() {
+        date instant = date("2024-03-01T01:15:00+02:00");
+        assertEq("2024-03-01", NotSchemaCheck::formatDate("date", instant));
+        assertEq("2024-02-29", NotSchemaCheck::getSchemaText("date", instant));
+        assertEq("2024-02-29", NotSchemaCheck::getReceivedValue("date", instant));
+        assertTrue(NotSchemaCheck::isSentDate("2024-02-29T23:15:00Z", instant));
+        assertFalse(NotSchemaCheck::isSentDate("2024-03-01T01:15:00Z", instant));
+        assertEq("2024-03-01", NotSchemaCheck::getDateText("date", "2024-03-01T01:15:00+02:00"));
+        assertThrows("INVALID-DATE", \NotSchemaCheck::getDateText(), ("date", "no date"));
+    }
+
+    private byteTest() {
+        # RFC 4648 section 10
+        auto encoded = NotSchemaCheck::getSentValue("string", "byte", <666f>, True);
+        assertEq("Zm8=", encoded);
+        assertTrue(NotSchemaCheck::isEncoded(encoded, <666f>));
+        assertFalse(NotSchemaCheck::isEncoded("Zm8=", "Zm8="));
+        assertTrue(NotSchemaCheck::isSameValue({"a": 1, "b": False}, {"b": False, "a": 1}));
+        assertFalse(NotSchemaCheck::isSameValue(0, False));
+    }
+
+    private valueTest() {
+        TestSchema schema();
+        NotSchemaValue root(schema, True, False, {"ids": ("007", "12")}, {"value": {"ids": (7, 12)}});
+        NotSchemaValue leaf = root.getPart("ids").getPart(0);
+        assertTrue(leaf.isSent());
+        assertFalse(leaf.isRequest());
+        assertEq("007", leaf.getValueBefore());
+        assertEq(7, leaf.getValue());
+        NotSchemaValue other = leaf.getOther("seven");
+        assertEq("007", other.getValueBefore());
+        assertEq("seven", other.getValue());
+        assertNothing(NotSchemaCheck::getPartBefore({"a": 1}, "missing"));
+        assertEq("a", NotSchemaCheck::getPartBefore(("a", "b"), 0));
+        NotSchemaValue::give(schema, leaf, root);
+        hash<auto> handed = NotSchemaValue::take(schema);
+        assertEq("007", handed.not_value.getValueBefore());
+        assertEq({}, NotSchemaValue::take(schema));
+    }
+
+    private decisionTest() {
+        TestSchema schema();
+        NotSchemaValue root(schema, False, True, ("a",));
+        NotSchemaAlternatives options(root);
+        assertNothing(root.getPart(0).setUndecided("items"));
+        assertFalse(options.isClear());
+        assertTrue(options.isUndecided("row", True));
+        assertThrows(Invalid, sub () {root.checkDecided("row");});
+        assertEq("items", root.setUndecided());
+        root.checkDecided("row");
+        NotSchemaAlternatives outer();
+        try {
+            NotSchemaCheck::refuseUndecided("row", "oneOf");
+            fail("undecided not must refuse the value");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Invalid, ex.err);
+            assertEq("oneOf", NotSchemaCheck::getUndecided(ex));
+            outer.addError(ex);
+        }
+        assertFalse(outer.isUndecided("row", False));
+        assertThrows(Invalid, sub () {outer.isUndecided("row", True);});
+    }
+
+    private referenceTest() {
+        hash<auto> sources = {"#/a": {"$ref": "#/b"}, "#/b": {"$ref": "#/a"}};
+        hash<auto> found = {};
+        NotSchemaCheck::addSchemas({"allOf": ({"$ref": "#/a"}, {"$ref": "#/missing"})},
+            auto sub (string ref) { return sources{ref}; }, \found);
+        assertEq(2, found.size());
+        assertEq("#/a", found{"#/b"}."$ref");
+        assertFalse(found.hasKey("#/missing"));
+        assertEq("", NotSchemaCheck::getUnknownText({"type": "string", "x-note": 3}, True, True));
+        assertTrue(NotSchemaCheck::getUnknownText({"unrecognized": 3}, True, True) =~ /unrecognized/);
+    }
+
+    private modeTest() {
+        *bool previous = NotSchemaCheck::setUnsent(True);
+        on_exit NotSchemaCheck::setUnsent(previous);
+        assertTrue(NotSchemaCheck::isUnsent());
+        assertTrue(NotSchemaCheck::setUnsent(False));
+        assertFalse(NotSchemaCheck::isUnsent());
+    }
+
+    private fieldsTest() {
+        hash<string, AbstractDataField> fields = {};
+        foreach string name in ("first", "middle", "last") {
+            fields{name} = new QoreDataField(name, name, AbstractDataProviderTypeMap."string");
+        }
+        QoreDataField day("day", "Date", AbstractDataProviderTypeMap."string");
+        list<AbstractDataField> output = AbstractRestSchemaObject::getResponseFieldList(fields,
+            ({"field": day, "after": "middle"},), {"middle": True});
+        assertEq(("first", "day", "last"), map $1.getName(), output);
     }
 }

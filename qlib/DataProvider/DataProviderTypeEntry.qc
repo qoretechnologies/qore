@@ -505,7 +505,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         @param id optional epheremal type ID
         @param info optional additional free-form information related to the type
 
-        @return True if a new type was added, False if not
+        @return the previous type or @ref NOTHING if the entry had no type
 
         @throw TYPE-LOCK-ERROR type entry cannot be replaced, because it is locked
         @throw TYPE-ARG-ERROR the entry is an entry of a type cache, and the type is registered at another path

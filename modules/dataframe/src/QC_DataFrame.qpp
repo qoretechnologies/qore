@@ -1293,6 +1293,8 @@ auto DataFrame::toColumnarResult() [flags=RET_VALUE_ONLY] {
     ColumnarResult result = ds.selectColumnar("select id, total from orders");
     DataFrame df = DataFrame::fromColumnarResult(result);
     @endcode
+
+    @throw DATAFRAME-ERROR the input is incompatible with ColumnarResult or its toColumnHash() result is not a hash
 */
 static DataFrame DataFrame::fromColumnarResult(auto result) [flags=RET_VALUE_ONLY] {
     if (result.getType() != NT_OBJECT) {

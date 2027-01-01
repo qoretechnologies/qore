@@ -77,6 +77,18 @@ module OllamaRestClient {
     - \c url (optional): defaults to \c http://localhost:11434
     - \c apikey (optional): Bearer token for hosted / Ollama-Cloud deployments
 
+    @par Example:
+    @code{.py}
+%requires OllamaRestClient
+
+# Parse-only example: local-first Ollama client (no credentials required)
+OllamaRestClient::OllamaRestClient client({
+    "url": OllamaRestClient::OllamaRestClientBase::DefaultUrl,
+}, True);
+hash<auto> tags = client.get("/api/tags");
+printf("models: %y\n", tags.body.models);
+    @endcode
+
     @section ollamarestclient_tls_verification TLS Verification
 
     The clients of this module verify the TLS certificate chain and the host name of their server by default (see

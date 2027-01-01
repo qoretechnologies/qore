@@ -951,6 +951,7 @@ Linenoise::edit_stop(sid);
 
     @since linenoise 1.2.0
 
+    @throw LINENOISE-EDIT-ERROR the line editor could not create an editing session
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
     which is process-wide (see @ref linenoise_sandbox)
  */

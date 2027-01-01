@@ -256,6 +256,32 @@ module FileDataProvider {
     - @ref FileDataProvider::FileStatResponseDataType "FileStatResponseDataType"
     - @ref FileDataProvider::FileTargetResponseDataType "FileTargetResponseDataType"
 
+    @par Example:
+    @code{.py}
+%requires FileDataProvider
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+FileDataProvider::FileDataProvider provider({"root": dir});
+provider.getChildProvider("create").doRequest({
+    "path": "hello.txt",
+    "data": "hello",
+});
+hash<auto> got = provider.getChildProvider("get").doRequest({
+    "path": "hello.txt",
+    "text": True,
+});
+list<hash<auto>> listed = provider.getChildProvider("list").doRequest({
+    "path": ".",
+});
+printf("data: %y\n", got.data);
+printf("files: %y\n", (map $1.name, listed));
+# data: "hello"
+# files: ["hello.txt"]
+    @endcode
+
     @section filedataprovider_no_replace Creating, Moving and Copying Without Replacing a File
 
     The actions that create a path can reserve it: with the options below, an existing file or directory is never

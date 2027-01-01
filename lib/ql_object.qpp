@@ -250,7 +250,7 @@ list<string> get_method_list(object object_value) [flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-auto result = callObjectMethod(obj, "method", arg1, arg2);
+auto result = call_object_method(obj, "method", arg1, arg2);
     @endcode
 
     @throw METHOD-DOES-NOT-EXIST The named method does not exist in this class, or the method name contains a NUL character (since %Qore 3.0)

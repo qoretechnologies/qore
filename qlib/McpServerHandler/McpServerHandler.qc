@@ -5707,7 +5707,9 @@ hash<auto> sub myTool(*hash<auto> args) {
     }
 
     #! Tracks a request in a session as in progress for cancellation, if it has a session and an ID
-    /** @return the request ID to give endActiveRequest(), or NOTHING when the request is not tracked
+    /** @param cx the request context containing the session and JSON-RPC ID
+
+        @return the request ID to give endActiveRequest(), or NOTHING when the request is not tracked
     */
     private:internal *string beginActiveRequest(hash<auto> cx) {
         *string rid = getRequestIdString(cx.jsonid);

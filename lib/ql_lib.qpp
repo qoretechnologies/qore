@@ -1310,6 +1310,7 @@ if (pid = fork()) {
       standard output and error are written.  A thread of an embedding application or of a module's library that
       runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end
       by itself.  The code of the threads can end the child with @ref exit() "exit()", also with another status
+    @throw ILLEGAL-FORK the function was called from a signal handler
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
@@ -1780,7 +1781,7 @@ int setsid() [dom=PROCESS] {
     @par Example:
     @code{.py}
 *string addr = gethostbyname(host);
-if (!exists host)
+if (!exists addr)
     printf("address lookup on %y failed; hostname unknown\n", host);
     @endcode
 
@@ -1817,7 +1818,7 @@ nothing gethostbyname() [flags=RUNTIME_NOOP] {
     @code{.py}
 *string hostname = gethostbyaddr("192.168.0.33");
 if (!exists hostname)
-    printf("address lookup on 192.168.0.33 failed\n", host);
+    print("address lookup on 192.168.0.33 failed\n");
     @endcode
 
     @throw GETHOSTBYADDR-ERROR invalid address for the given family or invalid address family, or the address contains
@@ -1890,7 +1891,7 @@ nothing gethostbyname_long() [flags=RUNTIME_NOOP] {
     @code{.py}
 *hash<auto> ah = gethostbyaddr_long("192.168.0.33");
 if (!ah)
-    printf("address lookup on 192.168.0.33 failed\n", host);
+    print("address lookup on 192.168.0.33 failed\n");
     @endcode
 
     @throw GETHOSTBYADDR-ERROR invalid address for the given family or invalid address family, or the address contains
@@ -2096,7 +2097,10 @@ nothing close_all_fd(*softbool standard_fds) [flags=NAMED_ARGS;dom=PROCESS] {
     @code{.py}
 list<hash<NetIfInfo>> l = get_netif_list();
 
-results for example into:
+    @endcode
+
+    Example output
+    @verbatim
 list: (8 elements)
   [0]=hash: (5 members)
     interface : "lo"
@@ -2134,7 +2138,7 @@ list: (8 elements)
     address_desc : "ipv6[fe80::213:3bff:fe0f:d5e1]"
     family : 10
     familystr : "ipv6"
-    @endcode
+    @endverbatim
 
     @return returns a list of network interfaces available on the local machine
 */

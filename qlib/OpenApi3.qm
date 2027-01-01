@@ -1139,7 +1139,6 @@ public class OpenApi3Loader {
         - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
           @ref openapi3_sensitive_schemas
 
-        @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with JSON module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
         schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
@@ -1184,7 +1183,6 @@ public class OpenApi3Loader {
           @ref openapi3_sensitive_schemas
 
         @throws EMPTY-SCHEMA-FILE %OpenApi3 file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %OpenApi3 specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -1228,7 +1226,6 @@ public class OpenApi3Loader {
           @ref openapi3_sensitive_schemas
 
         @throws EMPTY-SCHEMA-FILE %OpenApi3 file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %OpenApi3 specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -1260,7 +1257,6 @@ public class OpenApi3Loader {
         @param str the file content to parse
 
         @throws EMPTY-SCHEMA-FILE schema file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML schema specification with the xml module unavailable
     */
     static hash<auto> parseSchemaContent(string filepath, string str) {
@@ -5586,9 +5582,6 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @param headers a reference to a hash of HTTP headers
 
         @throw DESERIALIZATION-ERROR invalid content-type
-        @throws INVALID-PARAMETER-NAME invalid parameter name
-        @throws INVALID-PARAMETER-LOCATION invalid parameter location
-        @throws MISSING-PARAMETER missing parameter and parameter has no default value
     */
     parseRequest(PathItemObject pio, reference<hash<UriQueryInfo>> h, reference<auto> body, reference<hash> headers) {
         # validate message
@@ -6898,6 +6891,8 @@ public class ParameterObject inherits ParameterBase {
     }
 
     #! Try a parameter's text in declaration order, leaving format conversion to the final validation
+    /** @throw SCHEMA-VALIDATION-ERROR the parameter value matches none of the listed types
+    */
     static auto convertListed(SchemaObject obj, string path, string method, string name, auto value) {
         if (value.typeCode() != NT_STRING) {
             return value;

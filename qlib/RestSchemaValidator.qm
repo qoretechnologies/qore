@@ -9095,7 +9095,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @return the loaded schema object
 
-            @throws JSON-MODULE-MISSING trying to parse a JSON schema with JSON module unavailable
             @throws UNKNOWN-SCHEMA-TYPE unable to detect schema type from parsed content
         */
         static AbstractRestSchemaValidator fromString(string schemaSource, *bool json, *hash<auto> opts) {
@@ -9118,7 +9117,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return the loaded schema object
 
             @throws EMPTY-SCHEMA-FILE schema file is empty
-            @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
             @throws XML-MODULE-MISSING trying to parse an XML schema with the xml module unavailable
             @throws UNKNOWN-SCHEMA-TYPE unable to detect schema type from parsed content
 
@@ -9147,7 +9145,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return the loaded schema object
 
             @throws EMPTY-SCHEMA-FILE schema file is empty
-            @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
             @throws XML-MODULE-MISSING trying to parse an XML schema with the xml module unavailable
             @throws UNKNOWN-SCHEMA-TYPE unable to detect schema type from parsed content
         */
@@ -9222,8 +9219,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @return the parsed schema as a hash
 
-            @throws JSON-MODULE-MISSING trying to parse a JSON schema with json module unavailable
             @throws XML-MODULE-MISSING trying to parse an XML schema with xml module unavailable
+            @throws INVALID-SCHEMA the top level of the parsed schema is not a hash
         */
         static hash<auto> parseSchemaSource(string str, string ser) {
             auto rv;
@@ -9260,8 +9257,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return the parsed schema as a hash
 
             @throws EMPTY-SCHEMA-FILE schema file is empty
-            @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
             @throws XML-MODULE-MISSING trying to parse an XML schema with the xml module unavailable
+            @throws INVALID-SCHEMA the top level of the parsed XML schema is not a hash
         */
         static hash<auto> parseSchemaContent(string filepath, string str) {
             if (!str) {

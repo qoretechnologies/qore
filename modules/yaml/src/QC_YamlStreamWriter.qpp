@@ -186,8 +186,8 @@ YamlStreamWriter::constructor(Qore::OutputStream[OutputStream] stream, *hash<Yam
         new QoreYamlStreamWriter(const_cast<QoreObject*>(obj_stream), flags, width, indent, xsink));
 }
 
-//! Copy constructor - not supported
-/** YamlStreamWriter objects cannot be copied
+//! YamlStreamWriter objects cannot be copied
+/** @throw COPY-ERROR every attempt to copy this object fails
 */
 YamlStreamWriter::copy() {
     xsink->raiseException("COPY-ERROR", "YamlStreamWriter objects cannot be copied");

@@ -795,6 +795,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         @return The headers received from the HTTP server with all key names converted to lower-case. The message body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response, or of one that the server marks as a list (see @ref datastreamprotocolresponsetype), the \c "body" key will be assigned a list where each list element is the data value of the respective DataStream chunk
 
+        @throw SEND-ABORTED the receiver responded before the chunked upload finished
         @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed
         @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
         @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded

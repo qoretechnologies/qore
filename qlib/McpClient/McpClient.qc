@@ -3011,7 +3011,9 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
     }
 
     #! Internal: routes a response that arrived on the event stream to the thread awaiting it
-    /** @return @ref True if the message was claimed by a waiter
+    /** @param msg the JSON-RPC response to route by ID
+
+        @return @ref True if the message was claimed by a waiter
     */
     private bool deliverSseResponse(hash<auto> msg) {
         string id = msg.id.toString();

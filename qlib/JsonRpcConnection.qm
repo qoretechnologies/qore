@@ -71,6 +71,22 @@ module JsonRpcConnection {
     Currently the module provides the following classes:
     - @ref JsonRpcConnection::JsonRpcConnection "JsonRpcConnection"
 
+    @par Example:
+    @code{.py}
+%requires JsonRpcConnection
+
+JsonRpcConnection::JsonRpcConnection conn(
+    "demo",
+    "Demo JSON-RPC connection",
+    "jsonrpc://localhost:8080/rpc"
+);
+Qore::Json::JsonRpcClient client = conn.get(False);
+printf("type: %s\n", conn.getType());
+printf("url: %s\n", client.getURL());
+# type: jsonrpc
+# url: http://localhost:8080/rpc
+    @endcode
+
     @section jsonrpcconnection_relnotes JsonRpcConnection Module Release History
 
     @subsection jsonrpcconnection_v1_7 JsonRpcConnection v1.7

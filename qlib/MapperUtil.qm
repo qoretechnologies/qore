@@ -51,6 +51,18 @@ module MapperUtil {
     Declarations provided by this module:
     - @ref Mapper::MapperRuntimeKeyInfo "MapperRuntimeKeyInfo": runtime key definition
 
+    @par Example:
+    @code{.py}
+%requires MapperUtil
+
+hash<Mapper::MapperRuntimeKeyInfo> info = Mapper::MapperKeyInfo."default";
+printf("keys: %y\n", sort(keys Mapper::MapperKeyInfo)[0..2]);
+printf("default value_type: %s, requires_field_type: %y\n",
+    info.value_type, info.requires_field_type);
+# keys: ["code", "constant", "default"]
+# default value_type: any, requires_field_type: True
+    @endcode
+
     @section mapperutilrelnotes Release Notes
 
     @subsection mapperutil_v1_0_1 MapperUtil v1.0.1

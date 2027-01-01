@@ -19,8 +19,8 @@
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
-    - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
-      error code and description on later unrestricted loads
+    - after a user module fails to initialize, later unrestricted calls to @ref Qore::load_module() "load_module()"
+      raise \c LOAD-MODULE-ERROR with the original error code and message in the exception description
       (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
     - @ref include "%include" in a @ref try-module "%try-module" block no longer ends the block, which refused the
       block's own @ref endtry "%endtry" when the module was not available
@@ -251,10 +251,10 @@
       a class with only the same name and declarations as another class had the other class's private and
       \c private:internal access to its objects (see @ref private_access_class_identity;
       <a href="https://github.com/qoretechnologies/qore/issues/7036">issue 7036</a>)
-    - the \c reflection module enumerates the methods of a class (@ref Qore::Reflection::Class::getNormalMethods()
-      "Class::getNormalMethods()", @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()",
-      @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()") in declaration order, also in a
-      program compiled with \c qcc (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
+    - @ref Qore::Reflection::Class::getNormalMethods() "Class::getNormalMethods()" and
+      @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()" use declaration order even with
+      \c qcc, and @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()" lists normal
+      methods before static methods in that order (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
     - the \c reflection module enumerates the namespaces, functions and enums of a namespace
       (@ref Qore::Reflection::Namespace::getNamespaces() "Namespace::getNamespaces()", \c getFunctions(),
       @ref Qore::Reflection::Namespace::getEnums() "getEnums()") in declaration order, also in a program compiled with
@@ -312,10 +312,10 @@
       object of a subclass declared there has one value of a member inherited through
       @ref private_inheritance "private:internal" in every class context, and such classes combine as in one Program
       (issues #6671, #6668)
-    - code that the AST interpreter runs (in any execution mode) returns the value of a return in an
-      @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" handler when a handler of the
-      same block that runs after it completes normally, as compiled code does, instead of going on with the function
-      (see @ref on_exit_return "Return Statements in Handlers"; issue #6677)
+    - the AST interpreter now keeps the return value of an @ref on_exit "on_exit" or @ref on_success "on_success"
+      handler when a later handler of the same block completes normally, as compiled code does, while a return in
+      an @ref on_error "on_error" handler still lets the exception propagate
+      (see @ref on_exit_return "Return Statements in Handlers", issue #6677)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)
@@ -362,10 +362,10 @@
     - the parse error of a statement that assigns a list without parentheses (<tt>l = 1, 2, 3;</tt>) says that only
       the first element is assigned and that the list needs parentheses, instead of only "statement has no effect
       (list)" (see @ref list_assignment_parentheses "lists"; issue #1946)
-    - \c chomp, \c trim and \c splice with white space before the opening parenthesis and an argument that cannot
-      be an lvalue (<tt>trim ("x ")</tt>) call the function, as without the white space, instead of raising
-      "expecting lvalue"; with an argument that can be an lvalue, they are the operator, which changes it, as before
-      (see @ref keyword_operator_or_function "the operator or the function"; issue #1867)
+    - with white space before the opening parenthesis, \c chomp, \c trim and \c splice modify an lvalue in place
+      but call the function for a non-lvalue as in <tt>trim ("x ")</tt>. A following operator matters too.
+      <tt>splice ("abcd", 1) + "x"</tt> raises \c PARSE-EXCEPTION. Write <tt>splice("abcd", 1) + "x"</tt> for <tt>"ax"</tt>
+      (see @ref keyword_operator_or_function "the operator or the function", issue #1867)
     - parsing or loading a long chain of classes, each inheriting the previous one (see @ref inheritance), took time
       that grew with the fourth power of its length, as each class walked the whole hierarchy again for each of its
       ancestors; it now grows about with the square of the length (issue #6106)
@@ -642,9 +642,9 @@
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
       assertion of a debug build (<a href="https://github.com/qoretechnologies/qore/issues/7622">issue 7622</a>)
-    - an access to a member or an element of a reference held in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads
-      the referenced value, as does a typed assignment of it (<tt>int i = l[0]</tt>); they gave no value or raised a
-      \c RUNTIME-TYPE-ERROR exception (see @ref reference_elements,
+    - a member or element access through a reference in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads the
+      referenced value, as does <tt>int i = l[0]</tt> when \c l has type <tt>list<reference<int>></tt>, while the
+      assignment from an untyped list still raises \c RUNTIME-TYPE-ERROR (see @ref reference_elements,
       <a href="https://github.com/qoretechnologies/qore/issues/6662">issue 6662</a>)
     - an operation on a container that raises an exception after changing it, such as a hash merge that stores a
       key before it refuses another one, keeps the object counts of the containers above it and is seen by the
@@ -1615,7 +1615,8 @@
       thread or read the call stacks of all threads
     - fixed @ref background "background" expressions: @ref implicit_arguments "implicit arguments" and the arguments
       of calls in @ref map "map", @ref select "select", @ref foldl "foldl" and @ref foldr "foldr" expressions had no
-      value in the new thread, and modifying a member of the object is a parse error
+      value in the new thread. Direct assignment to a member of the object that starts the thread, such as
+      <tt>background (x = 1)</tt> in a method of a class with member \c x, is a parse error.
     - fixed crashes, leaks and unhandled destructor exceptions of @ref background "background" when preparing its
       expression failed, its thread could not be created, or it released the last reference to an object
     - fixed @ref background "background" expressions that use a local variable in the arguments of a @ref new "new"
@@ -1626,9 +1627,9 @@
       AST interpreter and modified a copy in the other execution modes; it is now a parse error, as elsewhere in the
       expression
     - modifying an element or member of a local variable or member in a @ref background "background" expression crashed
-      the AST interpreter, and \c /=, \c -- of the AST interpreter's background copies were \c *= and \c ++; a value
-      that the thread copies is now refused at parse time, a member of an object is modified in the object in every
-      execution mode, and a value of unknown type is refused
+      the AST interpreter, and the AST interpreter used \c *= and \c ++ for \c /= and \c -- on background copies. The parser
+      refuses changes to a copied container or through a value of unknown type. With a local variable <tt>C o</tt>,
+      <tt>background (o.x = 1)</tt> changes the shared object's member in every execution mode.
     - fixed data races when a Program parsed classes that other threads used, such as the classes of a binary module
       loaded with @ref Qore::load_module() "load_module()" or of a module that other threads ran
     - deeply nested values and code no longer exhaust the stack: they raise \c STACK-LIMIT-EXCEEDED, and parsing them
@@ -2569,8 +2570,10 @@
       the end of a line, so that such a line is no longer refused; a line with a separator too many, or without the last
       separator of its header line, is refused now (see @ref csvutil_v1_18 "CsvUtil 1.18";
       <a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
-    - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
-      the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
+    - an empty @ref csvutilintro "CsvUtil" field of type \c int, \c float or \c number raises
+      \c FIELD-VALUE-ERROR instead of \c RUNTIME-OVERLOAD-ERROR. The error names the field and the line.
+      For \c *int, \c *float or \c *number, the reader returns \c NOTHING for the empty field
+      (see @ref csvutil_v1_13 "CsvUtil 1.13")
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
     - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
       message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process

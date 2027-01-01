@@ -168,7 +168,7 @@ public class Http2SseStream inherits AbstractSseConnection {
         any thread; never waits for the client, and wakes the I/O controller
         after every submission.
 
-        @param data the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
+        @param str the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
         @ref SseEventFormat::toUtf8())
 
         @throw SSE-EVENT-ERROR the frame cannot be converted to UTF-8; nothing is sent, and the stream stays open
@@ -349,6 +349,8 @@ public class Http2SseStream inherits AbstractSseConnection {
 
         @param extra_headers additional response headers to include alongside
             \c Content-Type: text/event-stream
+
+        @throw SSE-HEADERS-SENT the response headers have already been sent
     */
     sendHeaders(*hash<auto> extra_headers) {
         if (headers_sent) {

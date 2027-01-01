@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaValidator
+%exec-class SchemaInputs
+
+class PathParameter inherits AbstractParameterObject {
+    constructor() {
+        name = "id";
+        inLoc = "path";
+        required = True;
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference value) {
+        throw "TEST-ERROR", "finding a parameter does not validate it";
+    }
+
+    *AbstractSchemaObject getSchema() {
+    }
+}
+
+class SchemaInputs inherits QUnit::Test {
+    constructor() : Test("REST schema inputs", "1.0", \ARGV) {
+        addTestCase("source detection", \sourceTest());
+        addTestCase("schema dialect", \dialectTest());
+        addTestCase("query conversion", \queryTest());
+        addTestCase("wire booleans", \booleanTest());
+        addTestCase("JSON Pointer tokens", \pointerTest());
+        addTestCase("path segments", \segmentTest());
+        addTestCase("path substitution", \pathTest());
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        assertTrue(RestSchemaLoader::isSchemaText("  ---\nopenapi: 3.1.0"));
+        assertTrue(RestSchemaLoader::isSchemaText("&root {openapi: 3.0.0}"));
+        assertFalse(RestSchemaLoader::isSchemaText("./{x}.json"));
+        assertFalse(RestSchemaLoader::isSchemaText("résumé.yaml"));
+        assertEq("json", RestSchemaLoader::detectSourceEncoding(" \n{ \"openapi\": \"3.1.0\" }"));
+        assertEq("yaml", RestSchemaLoader::detectSourceEncoding("{openapi: 3.1.0}"));
+        assertEq("xml", RestSchemaLoader::detectSourceEncoding("\t<schema/>"));
+    }
+
+    dialectTest() {
+        assertEq("swagger", RestSchemaLoader::detectSchemaType({"swagger": "2.0"}));
+        assertEq("openapi3", RestSchemaLoader::detectSchemaType({"openapi": "3.1.0"}));
+        foreach hash<auto> spec in (({}, {"swagger": 2}, {"openapi": "2.0"}, {"swagger": "1.2"})) {
+            assertThrows("UNKNOWN-SCHEMA-TYPE", \RestSchemaLoader::detectSchemaType(), (spec,));
+        }
+    }
+
+    queryTest() {
+        auto n = AbstractParameterObject::convertQueryArg("integer", NOTHING, NOTHING, "/", "GET", "n", "-17");
+        assertEq(NT_INT, n.typeCode());
+        assertEq(-17, n);
+        auto decimal = AbstractParameterObject::convertQueryArg("number", NOTHING, NOTHING, "/", "GET", "n",
+            "1.25e2");
+        assertEq(NT_NUMBER, decimal.typeCode());
+        assertEq(125n, decimal);
+        auto fractional = AbstractParameterObject::convertQueryArg("number", NOTHING, NOTHING, "/", "GET", "n",
+            "1.259e2");
+        assertEq(NT_NUMBER, fractional.typeCode());
+        assertEq(125.9n, fractional);
+        assertFalse(AbstractParameterObject::convertQueryArg("boolean", NOTHING, NOTHING, "/", "GET", "b", "", True));
+        foreach list<string> bad in ((("integer", "2.1"), ("number", "1e"), ("boolean", "sometimes"),
+                ("integer", ""), ("integer", "9223372036854775808"))) {
+            assertThrows("SCHEMA-VALIDATION-ERROR", \AbstractParameterObject::convertQueryArg(),
+                (bad[0], NOTHING, NOTHING, "/", "GET", "p", bad[1]));
+        }
+    }
+
+    booleanTest() {
+        assertEq("false", AbstractParameterObject::wireBooleans(False, NOTHING));
+        list<auto> values = AbstractParameterObject::wireBooleans((True, 0, "sí", False), NOTHING);
+        assertEq(("true", 0, "sí", "false"), values);
+        assertEq(NT_INT, values[1].typeCode());
+        assertEq("false|true", AbstractParameterObject::wireBooleans((False, True), "|"));
+    }
+
+    pointerTest() {
+        # RFC 6901 section 3. A literal ~1 must not be read as a slash.
+        assertEq("a~1b~0c~01", AbstractRestSchemaObject::schemaIdentityToken("a/b~c~1"));
+        assertEq("#/é~1~0", AbstractRestSchemaObject::childSchemaIdentity("#", "é/~"));
+        assertEq("#/", AbstractRestSchemaObject::childSchemaIdentity("#", ""));
+        assertNothing(AbstractRestSchemaObject::childSchemaIdentity(NOTHING, "foo"));
+    }
+
+    segmentTest() {
+        assertEq(("", "a", "", "é", ""), RestSchemaPathParams::splitPath("/a//é/"));
+        assertEq("a%2Fb%20c", RestSchemaPathParams::encodePathScalar("a/b c", NOTHING));
+        assertEq("a%2Eb", RestSchemaPathParams::encodePathScalar("a.b", NOTHING, False, True));
+        assertEq("a%2Fb,c", RestSchemaPathParams::encodePathSegment("id", ("a/b", "c"), NOTHING, NOTHING));
+        assertThrows("INVALID-REQUEST", \RestSchemaPathParams::encodePathSegment(), ("id", (), NOTHING, NOTHING));
+        hash<auto> raw = RestSchemaPathParams::extractRawParamStrings({
+            "path": {"id": "007"}, "query": {"day": "2026-01-02"}, "body": {"name": "x"},
+        });
+        assertEq({"path": {"id": "007"}, "query": {"day": "2026-01-02"}}, raw);
+        assertEq(("007", "08"), RestSchemaPathParams::preserveRawParamValue((7, 8), ("007", "08")));
+        assertNothing(RestSchemaPathParams::extractRawParamStrings(NOTHING));
+    }
+
+    pathTest() {
+        string path = "/orders/*";
+        hash<string, AbstractParameterObject> params = {"id": new PathParameter()};
+        hash<string, bool> open = RestSchemaPathParams::findOpenPathParams("/orders/{id}", \path, params, NOTHING);
+        assertEq("/orders/{id}", path);
+        assertTrue(open.id);
+        code encode = string sub (string name, auto value, auto raw, bool option) {
+            return RestSchemaPathParams::encodePathScalar(value, NOTHING);
+        };
+        assertEq("/orders/a%2Fb", RestSchemaPathParams::applyPathParams(path, path, "GET", open,
+            {"id": "a/b"}, NOTHING, NOTHING, encode));
+        assertThrows("INVALID-REQUEST", \RestSchemaPathParams::applyPathParams(),
+            (path, path, "GET", open, {}, NOTHING, NOTHING, encode));
+        assertThrows("INVALID-REQUEST", \RestSchemaPathParams::checkPathDotSegments(),
+            ("/orders/%2E%2E", "GET", path));
+    }
+}

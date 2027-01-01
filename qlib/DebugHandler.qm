@@ -61,6 +61,19 @@ module DebugHandler {
     @see
     - @ref DebugProgramControl::DebugProgramControl "DebugProgramControl"
 
+    @par Example:
+    @code{.py}
+%allow-debugger
+%requires DebugHandler
+
+DebugHandler::WebSocketDebugProgramControl dpc("demo");
+DebugHandler::WebSocketDebugHandler handler(dpc);
+printf("content type: %s\n", handler.getContentType());
+printf("connections: %y\n", dpc.getConnectionIds());
+# content type: application/x-yaml
+# connections: []
+    @endcode
+
     @subsection debughandler_v0_4_1 DebugHandler v0.4.1
     - a command whose result or exception holds a value that YAML cannot represent, such as an object, is answered with
       an error response, and the debugger client stays connected; for a command of a stopped thread, version 0.3.2 of

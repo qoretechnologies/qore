@@ -84,7 +84,7 @@ extern QoreClass* QC_PIPEOUTPUTSTREAM;
         PipeInputStream is = pipe.getInputStream();
         background sub() {
             try {
-                binary *b;
+                *binary b;
                 while (b = is.read(4096)) {
                     # process the data
                 }

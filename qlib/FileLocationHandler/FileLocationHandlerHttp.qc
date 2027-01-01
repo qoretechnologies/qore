@@ -1466,6 +1466,7 @@ class HttpIoSupport {
 
         @return the output of the poll operation
 
+        @throw HTTP-IO-ERROR the request ended without a response
         @throw SOCKET-TIMEOUT no I/O event occurred within \a timeout_ms
     */
     static auto runSync(Qore::AbstractPollOperation op, int timeout_ms) {

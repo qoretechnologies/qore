@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. MIT license (see COPYING.MIT).
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Swagger
+%requires RestSchemaValidator
+%requires reflection
+%requires DataProvider
+%exec-class SwaggerSchemaContracts
+
+class SwaggerSchemaContracts inherits QUnit::Test {
+    constructor() : Test("Swagger schema contracts", "1.0", \ARGV) {
+        addTestCase("source and URI syntax", \syntaxTest());
+        addTestCase("parameter conversion", \conversionTest());
+        addTestCase("local references", \referenceTest());
+        addTestCase("composition and XML", \compositionTest());
+        addTestCase("path and operation fields", \fieldsTest());
+        addTestCase("response representations", \responseTest());
+        addTestCase("generated integer examples", \examplesTest());
+        set_return_value(main());
+    }
+
+    private SwaggerSchema document() {
+        return new SwaggerSchema("", {
+            "swagger": "2.0",
+            "info": {"title": "Orders", "version": "1"},
+            "definitions": {
+                "Count": {"type": "integer"},
+                "Line": {"type": "object", "required": ("qty",),
+                    "properties": {"qty": {"type": "integer"}}},
+                "Order": {"allOf": ({"$ref": "#/definitions/Line"},
+                    {"type": "object", "properties": {"note": {"type": "string"}}})},
+            },
+            "parameters": {"page": {"name": "page", "in": "query", "type": "integer"}},
+            "responses": {"failure": {"description": "Failure", "schema": {"type": "string"}}},
+            "paths": {"/orders/{id}": {
+                "parameters": ({"name": "id", "in": "path", "required": True, "type": "integer"},),
+                "get": {
+                    "parameters": ({"$ref": "#/parameters/page"},),
+                    "responses": {"204": {"description": "Empty"}, "default": {"$ref": "#/responses/failure"}},
+                },
+            }},
+        });
+    }
+
+    examplesTest() {
+        SwaggerSchema doc = document();
+        BodyParameter body({"in": "body", "name": "count",
+            "schema": {"type": "integer", "example": -31}}, doc);
+        hash<RestQoreExampleCodeInfo> info();
+        assertEq("-31", body.schema.getQoreExample(\info, "amount", False));
+        assertTrue(regex(body.getQoreExample(\info), "^int +rest_body *= *-31;"));
+    }
+
+    syntaxTest() {
+        assertEq("yaml", SwaggerLoader::detectSourceEncoding("\n---\nswagger: '2.0'\n"));
+        assertEq("json", SwaggerLoader::detectSourceEncoding("  {\"swagger\":\"2.0\"}"));
+        assertEq(("", "é", "", "x", ""), PathComponent::splitPath("/é//x/"));
+        string yaml = "swagger: '2.0'\ninfo: {title: Orders, version: '1'}\npaths: {}\n";
+        string json = '{"swagger":"2.0","info":{"title":"Orders","version":"1"},"paths":{}}';
+        foreach string source in ((yaml, json)) {
+            SwaggerSchema parsed = SwaggerLoader::fromString(source);
+            assertEq("Orders", parsed.info.title);
+        }
+        string pattern = PathComponent::getTemplatePattern("/a.b/{id}.txt");
+        assertTrue(regex("/a.b/雪.txt", pattern));
+        assertFalse(regex("/axb/1.txt", pattern));
+        assertFalse(regex("/a.b/1/2.txt", pattern));
+        assertThrows("INVALID-PATH-COMPONENT", \PathComponent::getTemplatePattern(), ("/a/{id",));
+    }
+
+    conversionTest() {
+        SwaggerSchema doc = document();
+        hash<auto> array = {"type": "array", "name": "v", "items": {"type": "string"}};
+        OtherParameter path("v", array + {"in": "path", "required": True}, doc);
+        assertEq(("a,b", "雪"), path.convertPathArg("/", "GET", "a%2Cb,%E9%9B%AA"));
+        OtherParameter header("v", array + {"in": "header"}, doc);
+        assertEq(("a%2Cb", "é", "x"), header.convertHeaderArg("/", "GET", ("a%2Cb, é", " x ")));
+        assertEq(("", "x"), path.convertPathArg("/", "GET", ",x"));
+        string longText = strmul("é", 2048);
+        assertEq((longText, "x"), header.convertHeaderArg("/", "GET", longText + ",x"));
+        OtherParameter query("v", array + {"in": "query", "collectionFormat": "multi"}, doc);
+        assertEq("&order%20id=", query.getCollectionSeparator("order%20id"));
+        assertEq(",", header.getCollectionSeparator("v"));
+        OtherParameter count("n", {"name": "n", "in": "header", "type": "integer"}, doc);
+        assertTrue(count.convertHeaderArg("/", "GET", "-17") === -17);
+        assertThrows("SCHEMA-VALIDATION-ERROR", \count.convertHeaderArg(), ("/", "GET", "bad"));
+        TypedParameter id = doc.paths.match("/orders/1").getParameters().id;
+        assertTrue(id.convertPathArg("/", "GET", "%34%32") === 42);
+        assertThrows("SCHEMA-VALIDATION-ERROR", \id.convertPathArg(), ("/", "GET", "3x"));
+    }
+
+    referenceTest() {
+        SwaggerSchema doc = document();
+        string param = "#/parameters/page";
+        string response = "#/responses/failure";
+        string item = "#/definitions/Count";
+        TypedParameter page = doc.resolveParameter("page", param, {"$ref": param});
+        assertEq("integer", page.type);
+        assertEq("string", doc.resolveResponse("default", response, {"$ref": response}).schema.type);
+        assertEq("integer", doc.resolveParameterItemsSchemaObject("v", item, {"$ref": item}, "query").type);
+        assertThrows("INVALID-REFERENCE", \doc.resolveParameter(), ("page", item, {"$ref": item}));
+        assertThrows("INVALID-REFERENCE", \doc.resolveParameterItemsSchemaObject(),
+            ("v", param, {"$ref": param}, NOTHING));
+        assertThrows("INVALID-RESPONSE", \doc.resolveResponse(), ("default", param, {"$ref": param}));
+    }
+
+    compositionTest() {
+        SwaggerSchema doc = document();
+        hash<string, AbstractDataProviderType> cache;
+        assertNothing(SwaggerSchema::getCacheType(\cache, "Y"));
+        cache.Y = doc.definitions.Line.getDataType();
+        assertFalse(SwaggerSchema::getCacheType(\cache, "N").isMandatory());
+        assertTrue(cache.Y.isMandatory());
+        HashDataType record = doc.definitions.Line.createHashDataType(AutoHashType, "InvoiceLine");
+        assertEq("InvoiceLine", record.getName());
+        SchemaObject order = doc.definitions.Order;
+        # After loading, reading another object cannot defer composition.
+        doc.beginSchemaObject();
+        assertFalse(doc.addPendingComposition(order));
+        doc.endSchemaObject();
+        order.completeComposition();
+        SchemaObject renamed = order.copyWithXml(doc, new XmlObject({"name": "purchase"}));
+        assertEq("purchase", renamed.xml.name);
+        assertNothing(order.xml);
+        hash<string, AbstractDataField> fields = renamed.getDataType().getFields();
+        assertEq(("note", "qty"), sort(keys fields));
+        auto missing = {"note": "é"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", \renamed.check(),
+            (False, True, "/", "POST", "body", \missing));
+        assertFalse(fields.note.isMandatory());
+    }
+
+    fieldsTest() {
+        SwaggerSchema doc = document();
+        PathItemObject path = doc.paths.match("/orders/1");
+        OperationObject op = path.getOperation("get", "/orders/1");
+        assertTrue(path.getParameters().id.required);
+        assertEq("query", op.getParameters().page.inLoc);
+        HashDataType record();
+        bool required = False;
+        doc.addFieldsFromParameters(record, path.parameters, \required, {"id": True});
+        assertFalse(record.getFields().path.isMandatory());
+        assertTrue(record.getFields().path.getType().getFields().id.isMandatory());
+        AbstractDataField field = doc.getFieldFromParameter("/page", "page", "integer", NOTHING,
+            NOTHING, "A &amp; B", True);
+        assertEq("A & B", field.getDescription());
+        assertTrue(field.isMandatory());
+        AbstractDataField headers = doc.getFieldForHeaders("headers", {"Count": {"type": "integer"}});
+        assertFalse(headers.getType().getFields().Count.isMandatory());
+    }
+
+    responseTest() {
+        SwaggerSchema doc = document();
+        PathItemObject path = doc.paths.match("/orders/1");
+        OperationObject op = path.getOperation("get", "/orders/1");
+        ResponseObject fallback = op.responses.getDefaultResponse();
+        assertEq("string", fallback.schema.type);
+        assertEq("text/plain", OperationObject::getRawContentType("é", ("text/*", "text/plain")));
+        assertNothing(OperationObject::getRawContentType(42, ("text/plain",)));
+        ResponseObject empty = ResponseObject::newResponse("204", {"description": "Empty"}, doc);
+        assertNothing(empty.getSchema());
+        assertThrows("REQUIRED-FIELD-MISSING", \ResponseObject::newResponse(), ("200", {}, doc));
+        assertThrows("INVALID-FIELD-TYPE", \ResponseObject::newResponse(), ("200", {"schema": 1,
+            "description": "Bad"}, doc));
+        ResponsesObject noDefault("/", "GET", {"204": {"description": "Empty"}}, doc);
+        assertNothing(noDefault.getDefaultResponse());
+        assertEq("image/png", OperationObject::getRawContentType(<00>, ("image/*", "image/png")));
+        auto body = "unexpected";
+        hash<string, bool> types;
+        assertThrows("SCHEMA-VALIDATION-ERROR", \op.validateResponse(), ("GET", "/orders/1", path, 204,
+            \body, \types));
+    }
+}

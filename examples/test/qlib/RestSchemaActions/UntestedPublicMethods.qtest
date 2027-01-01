@@ -1,0 +1,540 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/** UntestedPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires RestSchemaActions
+%exec-class RestSchemaActionsUntestedPublicMethodsTest
+
+const TestOpenApiSchema = '{
+    "openapi": "3.0.3",
+    "info": {"title": "Widgets API", "version": "1.0.0"},
+    "paths": {
+        "/widgets": {
+            "get": {
+                "operationId": "listWidgets",
+                "parameters": [
+                    {"name": "tenant", "in": "query", "schema": {"type": "string"}},
+                    {"name": "status", "in": "query", "schema": {"type": "string"}},
+                    {"name": "filter", "in": "query", "schema": {"type": "string"}}
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "id": {"type": "string"},
+                                                    "name": {"type": "string"}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "createWidget",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "nullable_opt": {"type": "string", "nullable": true},
+                                    "strict_opt": {"type": "string"},
+                                    "lines": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "note": {"type": "string", "nullable": true},
+                                                "code": {"type": "string"}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/widgets/{id}": {
+            "get": {
+                "operationId": "getWidget",
+                "parameters": [
+                    {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "name": {"type": "string"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/orders": {
+            "get": {
+                "operationId": "listOrders",
+                "parameters": [
+                    {"name": "tenant", "in": "query", "schema": {"type": "string"}},
+                    {"name": "region", "in": "query", "schema": {"type": "string"}}
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "order_id": {"type": "string"}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}';
+
+const WidgetTable = <RestSchemaRecordTableInfo>{
+    "name": "widgets",
+    "display_name": "Widgets",
+    "short_desc": "Widget records",
+    "list_action": "list_widgets",
+    "get_action": "get_widget",
+    "records_path": ("items",),
+    "id_field": "id",
+    "id_option": "id",
+    "paging": <RestSchemaRecordPagingInfo>{
+        "mode": RSRP_NONE,
+    },
+    "scope_options": ("tenant", "status"),
+    "filters": (
+        <RestSchemaRecordFilterInfo>{
+            "field": "status",
+            "operator": DP_SEARCH_OP_EQ,
+            "option": "status",
+        },
+    ),
+};
+
+const OrderTable = <RestSchemaRecordTableInfo>{
+    "name": "orders",
+    "display_name": "Orders",
+    "short_desc": "Order records",
+    "list_action": "list_orders",
+    "records_path": ("items",),
+    "id_field": "order_id",
+    "paging": <RestSchemaRecordPagingInfo>{
+        "mode": RSRP_NONE,
+    },
+    "scope_options": ("tenant", "region"),
+};
+
+class RestSchemaActionsUntestedPublicMethodsTest inherits QUnit::Test {
+    private {
+        OpenApi3Schema schema;
+        RestSchemaActionSet peer_set;
+        RestSchemaActionSet main_set;
+    }
+
+    constructor() : Test("RestSchemaActionsUntestedPublicMethodsTest", "1.0") {
+        schema = OpenApi3Loader::fromString(TestOpenApiSchema);
+
+        list<hash<RestSchemaActionInfo>> peer_manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list_orders",
+                "display_name": "List Orders",
+                "short_desc": "List orders",
+                "method": "GET",
+                "path": "/orders",
+            },
+        );
+        hash<string, hash<RestSchemaReferenceDataInfo>> peer_refdata = {
+            "shared_ref": <RestSchemaReferenceDataInfo>{
+                "name": "shared_ref",
+                "action": "list_orders",
+                "records_path": ("items",),
+                "value_field": "order_id",
+                "display_field": "order_id",
+            },
+            "peer_only": <RestSchemaReferenceDataInfo>{
+                "name": "peer_only",
+                "action": "list_orders",
+                "records_path": ("items",),
+                "value_field": "order_id",
+                "display_field": "order_id",
+            },
+        };
+        peer_set = new RestSchemaActionSet(schema, peer_manifest, peer_refdata);
+
+        list<hash<RestSchemaActionInfo>> main_manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list_widgets",
+                "display_name": "List Widgets",
+                "short_desc": "List widgets",
+                "method": "GET",
+                "path": "/widgets",
+            },
+            <RestSchemaActionInfo>{
+                "action": "get_widget",
+                "display_name": "Get Widget",
+                "short_desc": "Get widget",
+                "method": "GET",
+                "path": "/widgets/{id}",
+            },
+            <RestSchemaActionInfo>{
+                "action": "create_widget",
+                "display_name": "Create Widget",
+                "short_desc": "Create widget",
+                "method": "POST",
+                "path": "/widgets",
+                "fields": {
+                    "nullable_opt": <RestSchemaFieldOverlayInfo>{
+                        "ref_data": "shared_ref",
+                    },
+                    "lines": <RestSchemaFieldOverlayInfo>{
+                        "element_ref_data": "peer_only",
+                    },
+                },
+            },
+        );
+        hash<string, hash<RestSchemaReferenceDataInfo>> main_refdata = {
+            "shared_ref": <RestSchemaReferenceDataInfo>{
+                "name": "shared_ref",
+                "action": "list_widgets",
+                "records_path": ("items",),
+                "value_field": "id",
+                "display_field": "name",
+            },
+        };
+        main_set = new RestSchemaActionSet(schema, main_manifest, main_refdata, (peer_set,));
+
+        addTestCase("RestSchemaRecordFilter untested methods", \testRecordFilter());
+        addTestCase("RestSchemaTableDataProvider untested methods", \testTableDataProvider());
+        addTestCase("RestSchemaActionSet refdata methods", \testActionSet());
+        addTestCase("RestSchemaActionOperation untested methods", \testActionOperation());
+        addTestCase("RestSchemaTablesDataProvider untested methods", \testTablesDataProvider());
+        addTestCase("RestSchemaActionDataProvider untested methods", \testActionDataProvider());
+        addTestCase("RestSchemaPruner methodsOf", \testPruner());
+        addTestCase("RestSchemaRecordPageIterator followPath", \testPageIterator());
+        set_return_value(main());
+    }
+
+    private testRecordFilter() {
+        # ruleKey()
+        assertEq("status ==", RestSchemaRecordFilter::ruleKey("status", "=="));
+        assertEq(" ", RestSchemaRecordFilter::ruleKey("", ""));
+
+        # getFieldName(): field_path is the full path when present (overrides field)
+        assertEq("id", RestSchemaRecordFilter::getFieldName(
+            <DataProviderFieldReference>{"field": "id"}));
+        assertEq("owner.uuid", RestSchemaRecordFilter::getFieldName(
+            <DataProviderFieldReference>{"field": "owner.uuid"}));
+        assertEq("owner.name", RestSchemaRecordFilter::getFieldName(
+            <DataProviderFieldReference>{"field": "ignored", "field_path": ("owner", "name")}));
+
+        # getInValues()
+        hash<DataProviderExpression> in_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (
+                <DataProviderFieldReference>{"field": "status"},
+                ("open", "pending"),
+                "closed",
+            ),
+        };
+        assertEq(("open", "pending", "closed"), RestSchemaRecordFilter::getInValues(in_exp));
+
+        # getHashExpression()
+        hash<DataProviderExpression> single_exp = RestSchemaRecordFilter::getHashExpression({"id": "w1"});
+        assertEq(DP_SEARCH_OP_EQ, single_exp.exp);
+        assertEq(2, single_exp.args.size());
+        hash<DataProviderExpression> multi_exp = RestSchemaRecordFilter::getHashExpression(
+            {"id": "w1", "status": "open"});
+        assertEq(DP_OP_AND, multi_exp.exp);
+        assertEq(2, multi_exp.args.size());
+
+        # getConjuncts() & canRender() without query syntax
+        RestSchemaRecordFilter rule_filter(WidgetTable);
+        hash<DataProviderExpression> eq_a = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+        };
+        hash<DataProviderExpression> eq_b = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "b"}, 2),
+        };
+        hash<DataProviderExpression> nested_and = <DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (eq_a, <DataProviderExpression>{"exp": DP_OP_AND, "args": (eq_b,)}),
+        };
+        assertEq((eq_a,), rule_filter.getConjuncts(eq_a));
+        assertEq((eq_a, eq_b), rule_filter.getConjuncts(nested_and));
+        assertFalse(rule_filter.canRender(eq_a));
+
+        # getExpressionInfo()
+        hash<string, hash<DataProviderExpressionInfo>> info = rule_filter.getExpressionInfo();
+        assertTrue(info{DP_SEARCH_OP_EQ}.supports_pushdown);
+        assertFalse(info{DP_SEARCH_OP_LT}.supports_pushdown);
+
+        # canRender() & rendersExactly() with native query syntax
+        hash<RestSchemaRecordTableInfo> query_table = cast<hash<RestSchemaRecordTableInfo>>(WidgetTable + {
+            "query": <RestSchemaRecordQueryInfo>{
+                "option": "filter",
+                "syntax": <RestSchemaQuerySyntaxInfo>{
+                    "name": "test-q",
+                    "binary_ops": {
+                        DP_SEARCH_OP_EQ: "==",
+                        DP_SEARCH_OP_LT: "<",
+                    },
+                    "and_op": "&&",
+                    "or_op": NOTHING,
+                },
+                "inexact_ops": {
+                    DP_SEARCH_OP_LT: True,
+                },
+            },
+        });
+        RestSchemaRecordFilter query_filter(query_table);
+        assertTrue(query_filter.canRender(eq_a));
+        assertFalse(query_filter.canRender(<DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": (eq_a, eq_b),
+        }));
+        hash<RestSchemaRecordTableInfo> or_query_table = cast<hash<RestSchemaRecordTableInfo>>(WidgetTable + {
+            "query": <RestSchemaRecordQueryInfo>{
+                "option": "filter",
+                "syntax": <RestSchemaQuerySyntaxInfo>{
+                    "name": "test-or-q",
+                    "binary_ops": {
+                        DP_SEARCH_OP_EQ: "==",
+                    },
+                    "and_op": "&&",
+                    "or_op": "||",
+                },
+            },
+        });
+        RestSchemaRecordFilter or_query_filter(or_query_table);
+        assertTrue(or_query_filter.canRender(<DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": (eq_a, eq_b),
+        }));
+        assertTrue(query_filter.rendersExactly(eq_a));
+        assertFalse(query_filter.rendersExactly(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_LT,
+            "args": (<DataProviderFieldReference>{"field": "a"}, 10),
+        }));
+    }
+
+    private testTableDataProvider() {
+        RestSchemaTableDataProvider dp(main_set, WidgetTable);
+        hash<RestSchemaRecordTableInfo> info = dp.getTableInfo();
+        assertEq("widgets", info.name);
+        assertEq("list_widgets", info.list_action);
+
+        # getIdParts(): fallback uses id_option ?? id_field
+        assertEq({"id": "id"}, RestSchemaTableDataProvider::getIdParts(WidgetTable));
+        hash<RestSchemaRecordTableInfo> explicit_table = cast<hash<RestSchemaRecordTableInfo>>(WidgetTable + {
+            "id_parts": {"org": "org_id", "item": "item_id"},
+        });
+        assertEq({"org": "org_id", "item": "item_id"},
+            RestSchemaTableDataProvider::getIdParts(explicit_table));
+
+        # fieldToOption()
+        RestSchemaActionOperation op = main_set.getOperationEx("list_widgets");
+        *hash<string, AbstractDataField> fields = op.getRequestFields();
+        assertTrue(exists fields.tenant);
+        hash<DataProviderOptionInfo> opt = RestSchemaTableDataProvider::fieldToOption(fields.tenant, True);
+        assertTrue(opt.required);
+        hash<DataProviderOptionInfo> opt_not_req = RestSchemaTableDataProvider::fieldToOption(fields.tenant, False);
+        assertFalse(opt_not_req.required ?? False);
+    }
+
+    private testActionSet() {
+        # getReferenceDataDecls(): own declarations only
+        hash<string, hash<RestSchemaReferenceDataInfo>> own = main_set.getReferenceDataDecls();
+        assertEq(("shared_ref",), keys own);
+        assertEq("list_widgets", own.shared_ref.action);
+
+        # getAllReferenceDataDecls(): peer + own, own wins on collision
+        hash<string, hash<RestSchemaReferenceDataInfo>> all_ref = main_set.getAllReferenceDataDecls();
+        assertEq(("peer_only", "shared_ref"), sort(keys all_ref));
+        assertEq("list_widgets", all_ref.shared_ref.action);
+        assertEq("list_orders", all_ref.peer_only.action);
+
+        # getReferenceDataSet()
+        assertEq(main_set, main_set.getReferenceDataSet("shared_ref"));
+        assertEq(peer_set, main_set.getReferenceDataSet("peer_only"));
+        assertNothing(main_set.getReferenceDataSet("nonexistent"));
+    }
+
+    private testActionOperation() {
+        RestSchemaActionOperation eager_op = main_set.getOperationEx("create_widget");
+        assertFalse(eager_op.isResponseTypeDeferred());
+
+        # optionAllowsNull() & listOptionPropertyAllowsNull()
+        assertTrue(eager_op.optionAllowsNull("nullable_opt"));
+        assertFalse(eager_op.optionAllowsNull("strict_opt"));
+        assertFalse(eager_op.optionAllowsNull("no_such_opt"));
+        assertTrue(eager_op.listOptionPropertyAllowsNull("lines", "note"));
+        assertFalse(eager_op.listOptionPropertyAllowsNull("lines", "code"));
+        assertFalse(eager_op.listOptionPropertyAllowsNull("strict_opt", "note"));
+
+        # parseRecordSequence()
+        assertEq((), RestSchemaActionOperation::parseRecordSequence(NOTHING, "list_widgets"));
+        assertEq(({"id": 1},), RestSchemaActionOperation::parseRecordSequence(({"id": 1},), "list_widgets"));
+        assertEq(({"id": 1}, {"id": 2}),
+            RestSchemaActionOperation::parseRecordSequence("{\"id\":1}\n{\"id\":2}\n", "list_widgets"));
+        assertThrows("REST-SCHEMA-ACTION-ERROR", sub () {
+            RestSchemaActionOperation::parseRecordSequence("{not json}\n", "list_widgets");
+        });
+
+        # convertValue()
+        assertNothing(RestSchemaActionOperation::convertValue(NOTHING, {"codec": RestSchemaActionCodecs::BooleanString}, True));
+        assertEq("true", RestSchemaActionOperation::convertValue(
+            True, {"codec": RestSchemaActionCodecs::BooleanString}, True));
+        assertEq(True, RestSchemaActionOperation::convertValue(
+            "true", {"codec": RestSchemaActionCodecs::BooleanString}, False));
+        assertThrows("REST-SCHEMA-CODEC-ERROR", sub () {
+            RestSchemaActionOperation::convertValue("x", {"codec": "no-such-codec"}, True);
+        });
+    }
+
+    private testTablesDataProvider() {
+        list<RestSchemaActionSet> sets = (main_set, peer_set);
+        list<hash<RestSchemaRecordTableInfo>> table_list = (WidgetTable, OrderTable);
+        RestSchemaTablesDataProvider tdp("tables", sets, table_list);
+
+        # getTables()
+        hash<string, hash<RestSchemaRecordTableInfo>> tbls = tdp.getTables();
+        assertEq(("orders", "widgets"), sort(keys tbls));
+        assertEq("list_orders", tbls.orders.list_action);
+
+        # getTableSet()
+        assertEq(main_set, RestSchemaTablesDataProvider::getTableSet(sets, WidgetTable));
+        assertEq(peer_set, RestSchemaTablesDataProvider::getTableSet(sets, OrderTable));
+        assertThrows("REST-SCHEMA-RECORD-ERROR", sub () {
+            RestSchemaTablesDataProvider::getTableSet((main_set,), OrderTable);
+        });
+
+        # getCommonScopeOptions()
+        assertEq({}, RestSchemaTablesDataProvider::getCommonScopeOptions(sets, ()));
+        hash<string, hash<DataProviderOptionInfo>> common =
+            RestSchemaTablesDataProvider::getCommonScopeOptions(sets, table_list);
+        assertEq(("tenant",), keys common);
+    }
+
+    private testActionDataProvider() {
+        RestSchemaActionOperation create_op = main_set.getOperationEx("create_widget");
+        RestSchemaActionDataProvider adp(main_set, create_op);
+        assertEq(create_op, adp.getActionOperation());
+        assertEq({"peer_only": True}, adp.getSupportedElementReferenceData());
+
+        RestSchemaActionOperation get_op = main_set.getOperationEx("get_widget");
+        RestSchemaActionDataProvider adp_none(main_set, get_op);
+        assertNothing(adp_none.getSupportedElementReferenceData());
+    }
+
+    private testPruner() {
+        hash<auto> path_item = {
+            "parameters": (),
+            "summary": "s",
+            "description": "d",
+            "servers": (),
+            "$ref": "#/components/pathItems/x",
+            "x-vendor": True,
+            "get": {"responses": {}},
+            "post": {"responses": {}},
+            "query": {"responses": {}},
+        };
+        assertEq(("get", "post", "query"), sort(RestSchemaPruner::methodsOf(path_item)));
+        assertEq((), RestSchemaPruner::methodsOf({}));
+    }
+
+    private testPageIterator() {
+        hash<auto> doc = {
+            "a": {"b": {"c": 42}},
+            "empty": {},
+        };
+        assertEq(doc, RestSchemaRecordPageIterator::followPath(doc, NOTHING));
+        assertEq(doc, RestSchemaRecordPageIterator::followPath(doc, ()));
+        assertEq(42, RestSchemaRecordPageIterator::followPath(doc, ("a", "b", "c")));
+        assertNothing(RestSchemaRecordPageIterator::followPath(doc, ("a", "missing", "c")));
+        assertNothing(RestSchemaRecordPageIterator::followPath(doc, ("a", "b", "c", "deeper")));
+        assertNothing(RestSchemaRecordPageIterator::followPath(NOTHING, ("a",)));
+    }
+}

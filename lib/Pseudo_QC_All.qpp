@@ -366,7 +366,7 @@ bool <value>::toBool() [const;flags=CONSTANT] {
 }
 
 //! Returns the arbitrary-precision numeric representation of the value; the default is 0
-/** @return the integer representation of the value; the default is 0
+/** @return the arbitrary-precision numeric representation of the value, defaulting to 0
 
     @note if <value>::intp() returns @ref True, then the value can also be converted to an arbitrary-precision numeric value
 

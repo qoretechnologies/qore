@@ -1532,6 +1532,7 @@ set_thread_name(name);
     @note on Linux the name of a process's initial thread is the process name that \c ps, \c top and \c pidof
     use, so naming that thread renames the process
 
+    @throw MISSING-FEATURE-ERROR this build does not support thread names
     @since %Qore 0.9.0
 */
 nothing set_thread_name(string name) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {

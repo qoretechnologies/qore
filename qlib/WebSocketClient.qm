@@ -5460,6 +5460,10 @@ ws.setEventQueue();
     /** @throw WEBSOCKET-CLOSING-ERROR a data message is sent after the close handshake of the connection started
 
         @since WebSocketClient 2.4
+
+        @throw WEBSOCKET-ERROR no socket is available for the send
+
+        @throw WEBSOCKET-NOT-CONNECTED-ERROR no active or closing connection can send the data frame
     */
     private WebSocketSendPollOperation startPollSendIntern(data msg, int op, bool fin) {
         # no data frame may follow a close frame (RFC 6455 section 5.5.1)
@@ -6435,6 +6439,7 @@ ws.setEventQueue();
 
         @param to the longest time to wait for an action in progress to end
 
+        @throw WEBSOCKET-ERROR the client is being destroyed
         @throw WEBSOCKET-ACTION-TIMEOUT the action in progress did not end within \a to
 
         @since WebSocketClient 2.5
@@ -11669,6 +11674,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         deleted; the trusted code disconnects it.  The same applies to a provider that other trusted code created when
         sandboxed code called it.
 
+        @throw UPDATE-CONNECTION-ERROR the provider requires a WebSocketClientWithSerialization object
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed

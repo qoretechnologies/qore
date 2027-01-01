@@ -137,6 +137,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
 
         @return the stream ID
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-NOT-READY the connection is not ready for the streaming request
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use, or
             if both \c body_streaming = \c True and a non-empty @a body
             were supplied
@@ -261,6 +263,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
 
     #! Starts an SSE streaming request with I/O-thread event parsing
     /** @see HttpClientStreamHandle::startSseStreaming() for full documentation
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -406,6 +410,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         @return data chunk (binary), end-of-stream sentinel hash, or NOTHING on timeout (never for a stream that has
         ended)
 
+        @throw HTTPCLIENT-STATE-ERROR the stream is not in streaming mode or has no data channel
         @throw HTTPCLIENT-STREAM-CLOSED if the stream has been closed, including a read made after the end of the
         stream was returned while the end is still arriving (qore#8145)
     */

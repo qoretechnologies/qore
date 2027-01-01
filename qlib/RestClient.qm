@@ -22939,6 +22939,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if the operation needs more I/O,
         or @ref nothing if complete
 
+        @throw INVALID-STATE the request poll operation reached an unknown state
+        @throw REST-RESPONSE-ERROR a non-2xx response reached the default error handler
         @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS the request needs a new token after a 401 response while another
         thread's token request is in progress on the client (see the class description)
     */

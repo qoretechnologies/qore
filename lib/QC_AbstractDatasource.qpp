@@ -1034,6 +1034,7 @@ bool AbstractDatasource::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     @param info the declaration; see @ref Qore::SQL::SqlMutationInfo "SqlMutationInfo" for the
     structural rules enforced
 
+    @throw ABSTRACT-DATASOURCE-ERROR the subclass does not override this method
     @throw SQL-MUTATION-DECLARATION-ERROR the declaration is invalid; nothing was pushed
 
     @note this method must be re-implemented in subclasses of AbstractDatasource; it is implemented in
@@ -1047,7 +1048,9 @@ nothing AbstractDatasource::pushMutationDeclaration(hash<SqlMutationInfo>[doc] i
 }
 
 //! Removes the innermost mutation declaration for the current thread
-/** @throw SQL-MUTATION-DECLARATION-ERROR there is no active declaration in this thread to remove
+/**
+    @throw ABSTRACT-DATASOURCE-ERROR the subclass does not override this method
+    @throw SQL-MUTATION-DECLARATION-ERROR there is no active declaration in this thread to remove
 
     @note this method must be re-implemented in subclasses of AbstractDatasource; it is implemented in
     @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool"

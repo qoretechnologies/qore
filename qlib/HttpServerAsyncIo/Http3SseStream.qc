@@ -142,7 +142,7 @@ public class Http3SseStream inherits AbstractSseConnection {
     #! Pushes a pre-formatted SSE text frame onto the HTTP/3 stream
     /** Safe to call from any thread; never waits for the client.
 
-        @param data the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
+        @param str the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
         @ref SseEventFormat::toUtf8())
 
         @throw SSE-EVENT-ERROR the frame cannot be converted to UTF-8; nothing is sent, and the stream stays open
@@ -324,6 +324,8 @@ public class Http3SseStream inherits AbstractSseConnection {
     #! Sends response headers to start the SSE stream
     /** This must be called before sending any events.
         Sends a 200 response with Content-Type: text/event-stream via deferred body
+
+        @throw SSE-HEADERS-SENT the response headers have already been sent
     */
     sendHeaders(*hash<auto> extra_headers) {
         if (headers_sent) {

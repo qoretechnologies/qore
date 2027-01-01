@@ -8107,6 +8107,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param handed_over set to @ref True if the race went on in the background, which then owns \a claim
         @return the winning connection (H3, H2 or H1)
 
+        @throw HTTPCLIENT-SHUTDOWN the connection manager is shutting down
         @throw HTTPCLIENT-TIMEOUT \a deadline passed before a candidate connected
     */
     private HttpClientConnection createConnectionHappyEyeballs(hash<auto> url_info, string key, *int deadline,
