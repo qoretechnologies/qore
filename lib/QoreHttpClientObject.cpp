@@ -2955,7 +2955,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     */
     DLLLOCAL bool shouldRetryOnRetiredMgr(ExceptionSink* xsink, const HttpConnectionPin* pin,
             const std::shared_ptr<HttpClientConnectionManagerBase>& mgr_holder, bool mgr_is_own,
-            uint64_t disconnect_gen, int64 request_deadline_us, int* request_timeout_ms,
+            uint64_t disconnect_gen, int64 request_deadline_us,
             bool& retried_same_gen, bool& force_own_mgr, bool xo_lookup = false,
             const std::shared_ptr<HttpClientConnectionManagerBase>& active_mgr = nullptr) {
         if (!*xsink || pin || mgr_is_own || userDisconnectedSince(disconnect_gen)
@@ -2978,14 +2978,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             qore_check_cancel(xsink, "HTTPClient acquire");
             return false;
         }
-        if (request_deadline_us > 0) {
-            int64 left_ms = (request_deadline_us - q_get_monotonic_us()) / 1000;
-            if (left_ms <= 0) {
-                return false;
-            }
-            if (request_timeout_ms) {
-                *request_timeout_ms = (int)left_ms;
-            }
+        if (request_deadline_us > 0 && request_deadline_us - q_get_monotonic_us() < 1000) {
+            return false;
         }
         if (retried_same_gen) {
             force_own_mgr = true;
@@ -4145,7 +4139,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 conn.host.c_str(), conn.port, false, event_sink, xsink);
             if (!hconn || *xsink) {
                 if (!client_locked && shouldRetryOnRetiredMgr(xsink, nullptr, mgr_holder, mgr_is_own,
-                        disconnect_gen, conn_deadline_us, nullptr, retried_same_gen, force_own_mgr)) {
+                        disconnect_gen, conn_deadline_us, retried_same_gen, force_own_mgr)) {
                     continue;
                 }
                 return -1;
@@ -7441,7 +7435,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
                 this_connection, true, xsink);
             if (!conn || *xsink) {
                 if (http_priv->shouldRetryOnRetiredMgr(xsink, client_snapshot.pin.get(), mgr_holder, mgr_is_own,
-                        disconnect_gen, conn_deadline_us, nullptr, retried_same_gen, force_own_mgr)) {
+                        disconnect_gen, conn_deadline_us, retried_same_gen, force_own_mgr)) {
                     continue;
                 }
                 return nullptr;
@@ -7726,7 +7720,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
                 this_connection, true, xsink);
             if (!conn || *xsink) {
                 if (http_priv->shouldRetryOnRetiredMgr(xsink, client_snapshot.pin.get(), mgr_holder, mgr_is_own,
-                        disconnect_gen, conn_deadline_us, nullptr, retried_same_gen, force_own_mgr)) {
+                        disconnect_gen, conn_deadline_us, retried_same_gen, force_own_mgr)) {
                     continue;
                 }
                 restore_forced_h3();
@@ -9279,9 +9273,13 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // progress state for repeating a request whose manager was retired before it got a connection (qore#7741, #9674)
     bool retried_same_gen = false;
     bool force_own_mgr = false;
-    int64 request_deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + (int64)timeout_ms * 1000 : 0;
-    // the timeout of the request itself, which a repetition reduces to what remains of it
-    int request_timeout_ms = timeout_ms;
+    // the end of the time in which a request that has no connection yet is repeated.  It does not reduce the timeout of
+    // a request that has been submitted: that one limits the time in which no data of the request is sent or received,
+    // so it starts with each request that is submitted.  It is set for each request of the chain, so a redirect and the
+    // answer to an authentication challenge have the whole time, but not for a repetition that it limits
+    int64 request_deadline_us = 0;
+    // true if the next request is a repetition that request_deadline_us limits
+    bool repeat_on_new_mgr = false;
     // the connection of a persistent client: the only one that this request, its redirects and its authentication
     // retries can be sent on; none of the repetitions on a new connection below is made (qore#9677)
     HttpConnectionPin* pin = client_snapshot.pin.get();
@@ -9291,9 +9289,6 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     if (pin && (stream_body || pin->get()->getProtocol() == HttpClientProtocol::H1)) {
         if (pin_turn.take(*pin, timeout_ms, xsink)) {
             return nullptr;
-        }
-        if (request_deadline_us) {
-            request_timeout_ms = (int)std::max((request_deadline_us - q_get_monotonic_us()) / 1000, (int64)1);
         }
     }
     // Closes the channel of a redirect or an authentication challenge whose content is not used; true if the response
@@ -9352,6 +9347,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
+        if (repeat_on_new_mgr) {
+            repeat_on_new_mgr = false;
+        } else if (timeout_ms > 0) {
+            request_deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+        }
         // checked before anything of the request is reported; decided when the connection is acquired
         if (pin) {
             if (pin->isDead()) {
@@ -9456,8 +9456,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // (qore#7741, qore#9674).  Checks isShutdown() on the manager actually used (xo_mgr_holder when set, else
         // mgr_holder) while comparing getConnMgrIfPresent() against mgr_holder.
         auto repeat_on_retired_mgr = [&]() -> bool {
-            return shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
-                request_deadline_us, &request_timeout_ms, retried_same_gen, force_own_mgr, false, xo_mgr_holder);
+            repeat_on_new_mgr = shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
+                request_deadline_us, retried_same_gen, force_own_mgr, false, xo_mgr_holder);
+            return repeat_on_new_mgr;
         };
         // each request of the chain whose origin is not the client's (a target that sendUrl() selects, or a redirect
         // target) is sent without the TLS settings bound to the client's origin, on connections of their own, and a
@@ -9485,7 +9486,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 xo_mgr_holder = getCrossOriginConnMgr(mgr_holder, xsink, client_origin);
                 if (*xsink || !xo_mgr_holder) {
                     if (shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
-                            request_deadline_us, &request_timeout_ms, retried_same_gen, force_own_mgr, true)) {
+                            request_deadline_us, retried_same_gen, force_own_mgr, true)) {
+                        repeat_on_new_mgr = true;
                         continue;
                     }
                     return nullptr;
@@ -9809,7 +9811,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 while (true) {
                     bool timed_out = false;
                     bool has_value = false;
-                    ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value), xsink);
+                    HttpClientProgressWait pw(timeout_ms, channel->getHttpProgress(), conn);
+                    ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value, &pw), xsink);
                     if (*xsink) {
                         channel->close();
                         return nullptr;
@@ -9820,7 +9823,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 channel->getPhaseState());
                         }
                         channel->close();
-                        xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                        xsink->raiseException("SOCKET-TIMEOUT",
                             "timed out after %dms waiting for streaming response", timeout_ms);
                         raise_send_end_error();
                         return nullptr;
@@ -10081,11 +10084,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 std::shared_ptr<HttpClientRequestPhaseState> req_phase = event_sink
                     ? event_sink->takeRequestPhaseState(future_obj) : nullptr;
 
-                // the request's own timeout, which a repetition reduces to what remains of it (qore#7741)
-                int effective_timeout = request_timeout_ms > 0 ? request_timeout_ms : client_snapshot.timeout;
                 int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
-                QoreValue result = q_future_get_blocking(future_obj,
-                    effective_timeout, xsink);
+                QoreValue result = q_future_get_http_response(future_obj, timeout_ms, ss_guard.conn, xsink);
                 future_obj->deref(xsink);
 
                 if (*xsink) {
@@ -10248,7 +10248,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
-                ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value), xsink);
+                HttpClientProgressWait pw(timeout_ms, channel->getHttpProgress(), *stream_conn);
+                ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value, &pw), xsink);
                 if (*xsink) {
                     channel->close();
                     return nullptr;
@@ -10259,7 +10260,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             channel->getPhaseState());
                     }
                     channel->close();
-                    xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    xsink->raiseException("SOCKET-TIMEOUT",
                         "timed out after %dms waiting for streaming response", timeout_ms);
                     return nullptr;
                 }
@@ -10711,7 +10712,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
-                ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value), xsink);
+                HttpClientProgressWait pw(timeout_ms, channel->getHttpProgress(), *stream_conn);
+                ValueHolder rv(channel->recv(timeout_ms, xsink, timed_out, has_value, &pw), xsink);
                 if (*xsink) {
                     channel->close();
                     return nullptr;
@@ -10722,7 +10724,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             channel->getPhaseState());
                     }
                     channel->close();
-                    xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                    xsink->raiseException("SOCKET-TIMEOUT",
                         "timed out after %dms waiting for streaming response headers",
                         timeout_ms);
                     return nullptr;
@@ -10854,10 +10856,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             ReferenceHolder<QoreHashNode> raw_resp(
                 pin
                     ? qore_http_manager_ops(mgr).requestOnce(meth, scheme, this_connection.host.c_str(),
-                        this_connection.port, msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink,
-                        nullptr, pin->get(), &request_submitted)
-                    : mgr.request(meth, scheme, this_connection.host.c_str(), this_connection.port,
-                        msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink, &request_submitted),
+                        this_connection.port, msgpath, *nh, body_ptr, body_len, timeout_ms, xsink, event_sink,
+                        nullptr, pin->get(), &request_submitted, true)
+                    : qore_http_manager_ops(mgr).request(meth, scheme, this_connection.host.c_str(),
+                        this_connection.port, msgpath, *nh, body_ptr, body_len, timeout_ms, xsink, event_sink,
+                        &request_submitted, true),
                 xsink);
             // HttpClientConnectionManagerBase::request() documents FUTURE-TIMEOUT for its own callers, but
             // this class documents SOCKET-TIMEOUT for a request that exceeds its "timeout" option; translate
@@ -11545,7 +11548,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
                         channel->getPhaseState());
                 }
                 channel->close();
-                xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+                xsink->raiseException("SOCKET-TIMEOUT",
                     "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
                 return nullptr;
             }
@@ -11564,7 +11567,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
                     channel->getPhaseState());
             }
             channel->close();
-            xsink->raiseException("HTTP-CLIENT-TIMEOUT",
+            xsink->raiseException("SOCKET-TIMEOUT",
                 "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
             return nullptr;
         }
@@ -14285,7 +14288,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
                 &acquire_xsink);
             if (!conn || acquire_xsink) {
                 if (shouldRetryOnRetiredMgr(&acquire_xsink, client_snapshot.pin.get(), mgr_holder, mgr_is_own,
-                        disconnect_gen, poll_deadline_us, nullptr, retried_same_gen, force_own_mgr)) {
+                        disconnect_gen, poll_deadline_us, retried_same_gen, force_own_mgr)) {
                     continue;
                 }
                 return deferredAcquireErrorPollOp(acquire_xsink, "received", disconnect_gen, self, xsink);
@@ -14802,7 +14805,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
                 &connect_xsink);
             if (!conn || connect_xsink) {
                 if (shouldRetryOnRetiredMgr(&connect_xsink, client_snapshot.pin.get(), mgr_holder, mgr_is_own,
-                        disconnect_gen, poll_deadline_us, nullptr, retried_same_gen, force_own_mgr)) {
+                        disconnect_gen, poll_deadline_us, retried_same_gen, force_own_mgr)) {
                     continue;
                 }
                 return deferredAcquireErrorPollOp(connect_xsink, "connect", disconnect_gen, self, xsink);
@@ -15085,7 +15088,10 @@ QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, in
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     bool timed_out = false;
     bool has_value = false;
-    ValueHolder rv(ch->recv(timeout_ms <= 0 ? 0 : timeout_ms, xsink, timed_out, has_value), xsink);
+    // the connection of the response is not kept with its channel, so no read pass can be requested; data that comes
+    // after the limit stays in the channel for the next read
+    HttpClientProgressWait pw(timeout_ms, ch->getHttpProgress(), nullptr);
+    ValueHolder rv(ch->recv(0, xsink, timed_out, has_value, &pw), xsink);
     if (*xsink) {
         SafeLocker sl(msock->m);
         clearStreamingChannel(*ch);

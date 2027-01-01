@@ -32553,7 +32553,10 @@ class DLLLOCAL TlsDuplexPollTest {
         std::string body(3 * Window, 'x');
         strcase_str_map_t headers;
         headers[":authority"] = "127.0.0.1";
-        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink);
+        std::shared_ptr<HttpClientProgress> http_progress = std::make_shared<HttpClientProgress>();
+        int32_t stream_id = ch2->submitRequest("POST", "/upload", headers, body.data(), body.size(), &xsink, false,
+            false, http_progress);
+        check(!http_progress->get(), "the submission of a request sends nothing");
         server.gate.write_wait = SOCK_POLLOUT;
         // the last record of the window (16 KiB) is not sent any more
         client.gate.write_budget = Window - 8 * 1024;
@@ -32563,6 +32566,8 @@ class DLLLOCAL TlsDuplexPollTest {
         ok = ok && client.sendPartialRecord() && server.sendPartialRecord() && drive([&]() {
             return client.tls()->mustRetryRead() && server.tls()->mustRetryRead() && all_read();
         });
+        // the server answers only after the whole body
+        check(!ok || http_progress->get(), "the record that is submitted with a request has the time of its sent data");
         std::string state = qore_socket_object_private(client.sock).describeHttp2Stream(stream_id);
         // the state that the error of the failed request reported (qore#7826)
         ok = ok && state.find(", remote 0; connection window: ") != std::string::npos;

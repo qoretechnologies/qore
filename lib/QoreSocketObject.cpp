@@ -1926,9 +1926,9 @@ public:
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, const QoreHashNode* headers,
             const void* body_ptr, size_t body_len, bool streaming, bool whole_response, bool wake_controller,
-            ExceptionSink* xsink)
+            std::shared_ptr<HttpClientProgress> http_progress, ExceptionSink* xsink)
             : sock(sock), action(Action::Request), streaming(streaming), whole_response(whole_response),
-            wake_controller(wake_controller) {
+            http_progress(std::move(http_progress)), wake_controller(wake_controller) {
         qore_get_http2_request_headers(headers, method, path, request_headers, xsink);
         if (body_ptr && body_len) {
             SimpleRefHolder<BinaryNode> b(new BinaryNode);
@@ -2043,7 +2043,7 @@ public:
                 const void* ptr = body ? body->getPtr() : nullptr;
                 size_t len = body ? body->size() : 0;
                 output = h2->submitRequest(method.c_str(), path.c_str(), request_headers, ptr, len, xsink,
-                    streaming, whole_response);
+                    streaming, whole_response, std::move(http_progress));
                 break;
             }
 
@@ -2197,6 +2197,8 @@ private:
     bool streaming = false;
     //! true if the response to a request with a streamed body is returned whole (qore#9779)
     bool whole_response = false;
+    //! the record of the data of a request, if any
+    std::shared_ptr<HttpClientProgress> http_progress;
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
@@ -6444,7 +6446,7 @@ int QoreSocketObject::submitHttp2ConnectResponse(int32_t stream_id, int status_c
 
 static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, const QoreHashNode* headers,
         const void* body, size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response,
-        bool wake_controller) {
+        bool wake_controller, std::shared_ptr<HttpClientProgress> http_progress = nullptr) {
     // Fast path: if the caller is already running on the async I/O
     // controller's I/O thread or in a controller-owned continuePoll worker,
     // dispatching through the synchronous controller-backed Socket API would
@@ -6465,7 +6467,7 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
             return -1;
         }
         int32_t stream_id = h2->submitRequest(method.c_str(), path.c_str(), request_headers,
-            body, body_len, xsink, streaming, whole_response);
+            body, body_len, xsink, streaming, whole_response, std::move(http_progress));
         if (*xsink || stream_id < 0) {
             return stream_id;
         }
@@ -6480,7 +6482,7 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
 
     QoreSocketObjectHttp2EnqueuePollOperation* poller =
         new QoreSocketObjectHttp2EnqueuePollOperation(s, headers, body, body_len, streaming, whole_response,
-            wake_controller, xsink);
+            wake_controller, std::move(http_progress), xsink);
     if (*xsink) {
         poller->deref(xsink);
         return -1;
@@ -6495,9 +6497,10 @@ int32_t QoreSocketObject::submitHttp2Request(const QoreHashNode* headers, const 
 }
 
 int32_t qore_socket_object_private::submitHttp2RequestNoWake(const QoreHashNode* headers, const void* body,
-        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response) {
+        size_t body_len, ExceptionSink* xsink, bool streaming, bool whole_response,
+        std::shared_ptr<HttpClientProgress> http_progress) {
     return qore_socket_object_submit_http2_request(so, headers, body, body_len, xsink, streaming, whole_response,
-        false);
+        false, std::move(http_progress));
 }
 
 void QoreSocketObject::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
@@ -8275,6 +8278,14 @@ void qore_socket_object_private::setQuicClientStreamStreamingDirect(int64_t stre
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3MarkStreaming);
 #endif
         session->setStreamStreaming(stream_id);
+    }
+}
+
+void qore_socket_object_private::setQuicClientStreamHttpProgress(int64_t stream_id,
+        std::shared_ptr<HttpClientProgress> progress) {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(so);
+    if (session) {
+        session->setStreamHttpProgress(stream_id, std::move(progress));
     }
 }
 

@@ -39,6 +39,7 @@
 #include "qore/intern/ql_debug.h"
 #endif
 #include "qore/intern/QoreEventNotifier.h"
+#include "qore/intern/QoreFuture.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SseEventFramer.h"
@@ -205,6 +206,11 @@ public:
     //! Returns the per-stream send/recv phase state owned by the underlying channel
     DLLLOCAL HttpClientRequestPhaseState* getPhaseState() const {
         return channel ? channel->getPhaseState() : nullptr;
+    }
+
+    //! Returns the record of the data of the request, which the underlying channel has
+    DLLLOCAL std::shared_ptr<HttpClientProgress> getHttpProgress() const {
+        return channel ? channel->getHttpProgress() : nullptr;
     }
 
     //! Returns the per-stream exact-once recv-warning flag owned by the underlying channel
@@ -1391,8 +1397,15 @@ public:
             const void* future_key = nullptr)
         : PromiseAction(promise, promise_obj),
           phase_state(std::make_shared<HttpClientRequestPhaseState>()),
+          http_progress(std::make_shared<HttpClientProgress>()),
           future_key(future_key) {
         phase_state->markSendStart(q_get_monotonic_us());
+        // the thread that waits for the future looks at the same record
+        qore_future_private::getFromPromise(promise)->setHttpProgress(http_progress);
+    }
+
+    DLLLOCAL const std::shared_ptr<HttpClientProgress>& getHttpProgress() const {
+        return http_progress;
     }
 
     DLLLOCAL const std::shared_ptr<HttpClientRequestPhaseState>& getPhaseStateShared() const {
@@ -1423,6 +1436,7 @@ public:
 
 private:
     std::shared_ptr<HttpClientRequestPhaseState> phase_state;
+    std::shared_ptr<HttpClientProgress> http_progress;
     const void* future_key = nullptr;
 };
 
@@ -1470,6 +1484,17 @@ DLLLOCAL inline HttpClientRequestPhaseState* qore_async_action_phase_state(const
     }
     if (const auto* ca = dynamic_cast<const ChannelAction*>(action)) {
         return ca->getPhaseState();
+    }
+    return nullptr;
+}
+
+//! Returns the record of the data of the request of an HTTP client completion action, if any
+DLLLOCAL inline std::shared_ptr<HttpClientProgress> qore_async_action_http_progress(const AbstractAsyncAction* action) {
+    if (const auto* pa = dynamic_cast<const HttpClientPromiseAction*>(action)) {
+        return pa->getHttpProgress();
+    }
+    if (const auto* ca = dynamic_cast<const ChannelAction*>(action)) {
+        return ca->getHttpProgress();
     }
     return nullptr;
 }

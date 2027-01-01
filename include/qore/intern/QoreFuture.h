@@ -37,7 +37,11 @@
 #include <qore/QoreFuture.h>
 #include "qore/intern/QoreSandboxMemory.h"
 
+#include <memory>
 #include <string>
+
+class HttpClientProgressWait;
+struct HttpClientProgress;
 
 //! The code and the description of the error that rejects a future (qore#9945)
 /** Text is given as C strings; if either is not a string, both are given as values, which are stored and raised as they
@@ -240,6 +244,28 @@ public:
     */
     DLLLOCAL QoreValue get(int64 timeout_ms, ExceptionSink* xsink);
 
+    //! Gets the response of an HTTP request with a limit on the time in which none of its data is sent or received
+    /** @param pw the wait with the limit
+        @param limit_ms the limit in milliseconds for the description of the \c FUTURE-TIMEOUT exception
+        @param xsink exception sink
+        @return the result value
+    */
+    DLLLOCAL QoreValue get(HttpClientProgressWait& pw, int64 limit_ms, ExceptionSink* xsink);
+
+    //! Sets the record of the data of the HTTP request that this state is the response of
+    /** Called before the request is submitted, and so before another thread has the state */
+    DLLLOCAL void setHttpProgress(std::shared_ptr<HttpClientProgress> p) {
+        http_progress = std::move(p);
+    }
+
+    //! Returns the record set with setHttpProgress(), if any
+    DLLLOCAL const std::shared_ptr<HttpClientProgress>& getHttpProgress() const {
+        return http_progress;
+    }
+
+    //! Returns the result or raises the error of a state that is no longer pending; called with the lock held
+    DLLLOCAL QoreValue getResultLocked(ExceptionSink* xsink);
+
     //! Non-blocking check if the future is done (resolved or rejected)
     DLLLOCAL bool isDone() const {
         AutoLocker al(&lock);
@@ -359,6 +385,8 @@ private:
     QoreValue err_arg;
     State state;
     int waiting;
+    //! the record of the data of the HTTP request that this state is the response of, if it is one
+    std::shared_ptr<HttpClientProgress> http_progress;
     bool future_retrieved;
     //! the Future object was deleted; see futureDestroyed()
     bool future_destroyed;

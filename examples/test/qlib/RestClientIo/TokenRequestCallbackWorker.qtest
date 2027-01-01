@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A token request of RestClientIo that is made in a callback of the asynchronous I/O controller gets its answer while
+    the callback uses the only callback worker: no step of the request needs a worker.  The number of workers is set
+    before the first callback, as it is used when the workers are created.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class TokenRequestCallbackWorkerTest
+
+#! The timeout of the clients and the bound of the server's waits
+const Limit = 30s;
+
+#! The bound of the wait for the callback: longer than the limit, so that a request that ends with it gives its error
+const Guard = 60s;
+
+#! Answers one token request on 127.0.0.1
+class TokenServer {
+    public {
+        string url;
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+        bool tls;
+    }
+
+    constructor(bool tls) {
+        self.tls = tls;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        url = sprintf("%s://127.0.0.1:%d/token", tls ? "https" : "http", listener.getSocketInfo().port);
+        on_error running.dec();
+        background serve();
+    }
+
+    #! Waits for the end of the server's thread
+    waitDone() {
+        running.waitForZero(Guard);
+    }
+
+    private:internal serve() {
+        on_exit running.dec();
+        try {
+            *Socket s = listener.accept(Guard);
+            if (!s) {
+                return;
+            }
+            if (tls) {
+                s.setCertificate(TestCertificates::CertPem);
+                s.setPrivateKey(TestCertificates::KeyPem);
+                s.upgradeServerToSSL(Limit);
+            }
+            hash<auto> hdr = s.readHTTPHeader(Limit);
+            s.recv(hdr."content-length".toInt(), Limit);
+            string body = make_json({"access_token": "token-1", "token_type": "bearer"});
+            s.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                "Content-Length: %d\r\n\r\n%s", body.size(), body));
+        } catch (hash<ExceptionInfo> ex) {
+            # the client has closed the connection; the test shows the missing token
+        }
+    }
+}
+
+class TokenRequestCallbackWorkerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TokenRequestCallbackWorker", "1.0", \ARGV) {
+        AsyncIoController::setMaxCallbackWorkers(1);
+        addTestCase("sealed credentials", \sealedTest());
+        addTestCase("a token signer", \signedTest());
+        set_return_value(main());
+    }
+
+    #! Makes a token request with the client in a callback; returns the token or the error
+    private hash<auto> getTokenInCallback(RestClientIo client) {
+        Queue result();
+        AsyncIoController::addTimer(now_us(), sub () {
+            try {
+                bool on_worker = AsyncIoController::onCallbackWorker();
+                client.getNewToken();
+                result.push({"token": client.getToken(), "on_worker": on_worker});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err, "desc": ex.desc});
+            }
+        });
+        return result.get(Guard);
+    }
+
+    sealedTest() {
+        TokenServer server(True);
+        on_exit server.waitDone();
+        assertEq({"token": "token-1", "on_worker": True}, getTokenInCallback(new RestClientIo({
+            "url": "http://127.0.0.1:1",
+            "timeout": Limit,
+            # only the token request of the test is made, and none by the constructor
+            "skip_login": True,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_sealed_credentials": new SealedOAuth2Credentials({
+                "client_id": "id",
+                "client_secret": "invented-secret",
+                "token_url": server.url,
+                "grant_types": "client_credentials",
+                "ssl_trust_store": new SSLTrustStore((new SSLCertificate(TestCertificates::CertPem),)),
+            }),
+        })));
+    }
+
+    signedTest() {
+        TokenServer server(False);
+        on_exit server.waitDone();
+        RestClientIo client({
+            "url": "http://127.0.0.1:1",
+            "timeout": Limit,
+            # only the token request of the test is made, and none by the constructor
+            "skip_login": True,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "invented-secret",
+            "oauth2_token_url": "/token",
+            "oauth2_alt_token_url": server.url,
+        });
+        client.setAltTokenSigner(*string sub (hash<auto> req) { return "invented-signature"; }, "X-Signature");
+        assertEq({"token": "token-1", "on_worker": True}, getTokenInCallback(client));
+    }
+}

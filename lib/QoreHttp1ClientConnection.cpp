@@ -1171,6 +1171,25 @@ void Http1ClientConnection::setIdleTimeoutHook(int64_t timeout_us) {
     poll_op_priv->setIdleTimeout(timeout_us);
 }
 
+bool Http1ClientConnection::requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+    MethodGuard g(this);
+    if (!g.acquired() || !poll_op_priv || !sock_obj) {
+        return false;
+    }
+    poll_op_priv->requestReadPass(waiter);
+    ExceptionSink wake_xsink;
+    ReferenceHolder<QoreObject> ctl_obj_holder(qore_get_async_io_controller_obj(&wake_xsink), &wake_xsink);
+    if (ctl_obj_holder) {
+        ReferenceHolder<AsyncIoControllerPriv> ctl_priv_holder(static_cast<AsyncIoControllerPriv*>(
+            ctl_obj_holder->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &wake_xsink)), &wake_xsink);
+        if (ctl_priv_holder) {
+            ctl_priv_holder->wakeSocketByObject(sock_obj, &wake_xsink);
+        }
+    }
+    wake_xsink.clear();
+    return true;
+}
+
 bool Http1ClientConnection::isWaitingCloseDelimitedBody() {
     MethodGuard g(this);
     return g.acquired() && poll_op_priv && poll_op_priv->isWaitingCloseDelimitedBody();

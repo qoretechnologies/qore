@@ -2751,8 +2751,10 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     int64_t submit_start_us = q_get_monotonic_us();
     int64_t submit_header_bytes = HttpClientEventSink::estimateHttpHeaderBytes(*req_headers);
     bool is_connect = (qore_ascii_strcasecmp(method, "CONNECT") == 0);
+    // the record of the request's data is set with the submission: submission_lock keeps out the passes of this
+    // operation, but not the sending of another stream's data, which serializes the frames of all streams
     int32_t stream_id = qore_socket_object_private(sock_obj).submitHttp2RequestNoWake(*req_headers, body, body_len, xsink,
-        streaming, !action->isStreaming());
+        streaming, !action->isStreaming(), qore_async_action_http_progress(action));
     if (*xsink || stream_id < 0) {
         if (HttpClientEventSink* sink = action->getEventSink()) {
             int64_t now_us = q_get_monotonic_us();

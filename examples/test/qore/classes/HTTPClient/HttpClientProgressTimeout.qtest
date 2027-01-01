@@ -1,0 +1,1294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the time limits of HTTP/1.1, HTTP/2 and HTTP/3 transfers on the socket buffers of the kernel
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The timeout of HTTPClient and RestClient limits the time in which no data of the request is sent or received, with
+    every HTTP version, and not the time of the whole response.
+
+    A transfer that has to succeed takes longer than the timeout of its client as a whole, while its longest pause is
+    much shorter than that: a thread that waits for a CPU for up to two seconds does not end it (see Limit and Pause).
+    A request that has to fail gets no more data until the test ends, so load can only make it fail later.  It fails
+    after the limit, and at most one second later, with the limits here, if the I/O thread is late; the tests
+    allow for load (see EndsWithin).
+
+    Set QORE_TEST_VALGRIND when the test runs under valgrind, which slows a program down many times: a slow response of
+    the HTTP server, and one that stops in the middle, then have a limit ten times as long with the same pause, and the
+    times of their parts are printed.  The client that stops reading has this limit too.  QORE_TEST_HTTP_VERSION makes
+    the requests with one HTTP version only:
+    QORE_TEST_VALGRIND=1 QORE_TEST_HTTP_VERSION=3 valgrind --fair-sched=yes qore -b <this file>
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires RestClient
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+
+%exec-class HttpClientProgressTimeoutTest
+
+#! True if the test runs under valgrind: longer limits are used, and the times of the parts are printed
+const Valgrind = getenv("QORE_TEST_VALGRIND").val();
+
+#! The bound of every wait for something that a correct client and server always do; never waited out
+const Guard = Valgrind ? 600s : 60s;
+
+#! The timeout of the clients whose transfer must succeed
+const Limit = 3s;
+
+#! The pause between two parts of a slow transfer
+const Pause = 500ms;
+
+#! The number of pauses of a slow transfer, which together are longer than the limit
+const Pauses = 10;
+
+#! The timeout of the clients whose request must fail
+const ShortLimit = 1s;
+
+#! The time in which a request without data has failed: at most one second more, and load
+const EndsWithin = Valgrind ? 300s : 30s;
+
+#! The timeout of the clients that get a slow response from the HTTP server
+const SlowLimit = Valgrind ? 30s : Limit;
+
+#! The number of pauses of this response, which together are longer than its limit
+const SlowPauses = Valgrind ? 70 : Pauses;
+
+#! The timeout of the clients whose response stops in the middle, and of those that stop reading for longer than this
+/** The server must give the first part, and the rest after such a pause, without a longer delay
+*/
+const SilentLimit = Valgrind ? 30s : 3s;
+
+const Part = "0123456789";
+
+#! HTTP/1.1: the client stops reading once this much of a response is unread
+const UnreadLimit = 1024 * 1024;
+
+#! The size of a response that is larger than this limit and the buffers of both sockets
+const SlowReaderSize = 32 * 1024 * 1024;
+
+#! A socket that is reported as writable takes this much at once on all platforms
+const SlowReaderSlice = 2048;
+
+#! The client has stopped reading if the socket takes no more data for this time once more than the limit was sent
+const Stall = 2s;
+
+#! The body of the slow response
+const SlowBody = strmul(Part, Pauses);
+
+#! The header of a response whose parts are given to a receive callback as they arrive, with every HTTP version
+/** This is so for an event stream, and for a chunked body, which only HTTP/1.1 has; any other body is given to the
+    callback in one piece at its end
+*/
+const PartsHdr = {"Content-Type": "text/event-stream"};
+
+#! The HTTP versions
+const Versions = getenv("QORE_TEST_HTTP_VERSION") ? (getenv("QORE_TEST_HTTP_VERSION"),) : ("1.1", "2", "3");
+
+#! The ways to make a request and get the whole response
+/** - \c "send": the client collects the response
+    - \c "receive callback": the parts of the body are given to a callback
+    - \c "send callback": a callback gives the request body, and the client collects the response
+*/
+const Ways = ("send", "receive callback", "send callback");
+
+#! A response body whose parts are given by a closure; the end is NOTHING
+class ClosureBody inherits InputStream {
+    private {
+        code<*binary()> next;
+    }
+
+    constructor(code<*binary()> next) {
+        self.next = next;
+    }
+
+    *binary read(int limit) {
+        return next();
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+#! The times of the steps of requests, by the key of the request and the name of the step
+class StepTimes {
+    private {
+        hash<string, hash<string, list<int>>> times = {};
+        Mutex m();
+    }
+
+    #! Records the current time
+    add(string key, string step) {
+        AutoLock al(m);
+        int now = clock_get_monotonic_us();
+        hash<string, list<int>> steps = times{key} ?? {};
+        steps{step} = (steps{step} ?? ()) + now;
+        times{key} = steps;
+    }
+
+    #! Returns the last time of a step; NOTHING if there was none
+    *int getLast(string key, string step) {
+        AutoLock al(m);
+        *list<int> l = times{key}{step};
+        return l ? l.last() : NOTHING;
+    }
+
+    #! Returns the times of each step in milliseconds from a start, and the longest time between two of them
+    string describe(string key, int start) {
+        AutoLock al(m);
+        string rv;
+        foreach hash<auto> i in ((times{key} ?? {}).pairIterator()) {
+            int longest = 0;
+            for (int j = 1; j < i.value.size(); ++j) {
+                longest = max(longest, i.value[j] - i.value[j - 1]);
+            }
+            rv += sprintf("\n    %s:%s", i.key, foldl $1 + $2, (map sprintf(" %d", ($1 - start) / 1000), i.value));
+            if (longest) {
+                rv += sprintf(" (longest gap %d)", longest / 1000);
+            }
+        }
+        return rv;
+    }
+}
+
+#! The server's side of the tests
+class ProgressHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! requests without data wait until this is zero
+        Counter hold(1);
+        #! the parts that the test gives for "/given", by key
+        hash<string, Queue> given = {};
+        #! the times of the requests and of the parts of the "/slow" and "/silent" responses, before each was given to
+        #! the server, and of the steps of their clients
+        StepTimes times();
+        #! the client's port of the requests, by key
+        hash<string, int> ports = {};
+        #! the "/busy" response ends when this is zero
+        Counter busy(1);
+        Mutex m();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return cx.raw_path == "/upload";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        (string path, *string key) = cx.raw_path.split("?");
+        key = key ?? "";
+        {
+            AutoLock al(m);
+            ports{key} = cx."peer-info".port;
+        }
+        times.add(key, "server has request");
+        hash<auto> rhdr = {"Content-Type": "text/plain"};
+        if (Valgrind) {
+            # tells the events of several requests of one client apart
+            rhdr."X-Request" = key;
+        }
+        int count = 0;
+        switch (path) {
+            case "/slow":
+                return makeResponse(200, new ClosureBody(*binary sub () {
+                    if (count++ == SlowPauses) {
+                        return;
+                    }
+                    # the response is slow on purpose
+                    usleep(Pause);
+                    times.add(key, "server gives part");
+                    return binary(Part);
+                }), Valgrind && key =~ /receive/ ? rhdr + PartsHdr : rhdr);
+
+            case "/silent":
+                return makeResponse(200, new ClosureBody(*binary sub () {
+                    if (count++) {
+                        hold.waitForZero(Guard);
+                        return;
+                    }
+                    times.add(key, "server gives part");
+                    return binary(Part);
+                }), PartsHdr);
+
+            case "/none":
+                hold.waitForZero(Guard);
+                return makeResponse(200, "late", rhdr);
+
+            case "/late":
+                usleep(Pause * 4);
+                return makeResponse(200, "late", rhdr);
+
+            case "/given": {
+                Queue q = getGiven(key);
+                return makeResponse(200, new ClosureBody(*binary sub () {
+                    auto v = q.get(Guard);
+                    return v.typeCode() == NT_BINARY ? v : NOTHING;
+                }), PartsHdr);
+            }
+
+            case "/busy":
+                return makeResponse(200, new ClosureBody(*binary sub () {
+                    if (!count++) {
+                        return binary(Part);
+                    }
+                    return busy.waitForZero(100ms) ? binary(Part) : NOTHING;
+                }), PartsHdr);
+
+            case "/upload":
+                return makeResponse(200, string(readSlowly(cx."header-info")), rhdr);
+        }
+        return makeResponse(200, string(body.size()), rhdr);
+    }
+
+    Queue getGiven(string key) {
+        AutoLock al(m);
+        return given{key} ?? (given{key} = new Queue());
+    }
+
+    *int getPort(string key) {
+        AutoLock al(m);
+        return ports{key};
+    }
+
+    #! Reads an HTTP/3 request body with a pause after each half of the stream's window; returns its size
+    private int readSlowly(hash<auto> info) {
+        int size = 0;
+        int pauses = 0;
+        while (*binary chunk = info.sock.readQuicStreamDataBlock(info.session_id, info.stream_id, Guard)) {
+            size += chunk.size();
+            while (pauses < Pauses && size >= (pauses + 1) * HttpClientProgressTimeoutTest::H3Window / 2) {
+                ++pauses;
+                usleep(Pause);
+            }
+        }
+        return size;
+    }
+}
+
+#! A server for the connections of one client without TLS, one after the other, whose side is given by a closure
+class RawServer {
+    private {
+        Socket listener();
+        string url;
+        Queue result();
+        Counter running(1);
+    }
+
+    #! Starts the server
+    /** @param serve is called with each connection of the client and its number, from 0
+        @param connections the number of connections
+    */
+    constructor(code<nothing(Socket, int)> serve, int connections = 1) {
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+        background run(serve, connections);
+    }
+
+    string getUrl() {
+        return url;
+    }
+
+    #! Ends the server and raises the error of its side, if any
+    stop() {
+        listener.close();
+        running.waitForZero();
+        *hash<ExceptionInfo> ex = result.get(Guard).ex;
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    private run(code<nothing(Socket, int)> serve, int connections) {
+        on_exit running.dec();
+        try {
+            for (int i = 0; i < connections; ++i) {
+                Socket peer = TestConnectionCount::acceptOwn(listener, Guard);
+                on_exit peer.close();
+                serve(peer, i);
+            }
+            result.push({});
+        } catch (hash<ExceptionInfo> ex) {
+            result.push({"ex": ex});
+        }
+    }
+}
+
+public class HttpClientProgressTimeoutTest inherits QUnit::Test {
+    public {
+        #! the receive window of a request's stream in the HTTP/3 server
+        const H3Window = 256 * 1024;
+    }
+
+    private {
+        HttpServer server;
+        ProgressHandler handler();
+        string url;
+    }
+
+    constructor() : Test("HttpClientProgressTimeout", "1.0", \ARGV) {
+        addTestCase("a slow response takes longer than the timeout", \slowResponseTest());
+        addTestCase("RestClient: a slow response takes longer than the timeout", \restClientTest());
+        addTestCase("the server stops in the middle of the response", \silentTest());
+        addTestCase("the server does not answer", \noAnswerTest());
+        addTestCase("HTTP/1.1: a slow upload", \h1UploadTest());
+        addTestCase("HTTP/2: a slow upload", \h2UploadTest());
+        addTestCase("HTTP/3: a slow upload", \h3UploadTest());
+        addTestCase("HTTP/1.1: one large chunk that arrives slowly", \h1ChunkTest());
+        addTestCase("interim responses count", \interimTest());
+        addTestCase("HTTP/2: messages of the connection do not count", \h2ConnectionMessagesTest());
+        addTestCase("a proxy that does not answer is limited by the connect timeout", \silentProxyTest());
+        addTestCase("the limit given with a call", \callLimitTest());
+        addTestCase("a request that is repeated on a new connection has the whole limit", \repeatTest());
+        addTestCase("each request of a chain is repeated within its own time", \chainRepeatTest());
+        addTestCase("the time of a send callback does not count", \sendCallbackTimeTest());
+        addTestCase("the time of a receive callback does not count", \receiveCallbackTimeTest());
+        addTestCase("HTTP/1.1: the time in which the client does not read does not count", \h1SlowReaderTest());
+        addTestCase("HTTP/2: data of another request does not count", \h2BusyConnectionTest());
+        addTestCase("the thread is cancelled in the middle of the response", \cancelTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("progress", LoggerLevel::getLevelFatal()),
+            # the handler reads the body of an HTTP/3 upload itself
+            "quic_headers_only": True,
+        });
+        server.setDefaultHandler("progress", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        url = sprintf("https://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        # the requests without data end
+        handler.hold.dec();
+        delete server;
+    }
+
+    private HTTPClient getClient(string version, timeout limit) {
+        return new HTTPClient({
+            "url": url,
+            "http_version": version,
+            "ssl_verify_cert": False,
+            "timeout": limit,
+            "connect_timeout": Guard,
+        });
+    }
+
+    #! Makes a request in one of the Ways; returns the body of the response
+    /** @param step is called with the steps of the request that the client's code is told of, if given
+    */
+    private static string request(HTTPClient client, string way, string path, *code<nothing(string)> step) {
+        switch (way) {
+            case "send":
+                return string(client.send(NOTHING, "GET", path, NOTHING, True).body);
+
+            case "receive callback": {
+                string body;
+                client.sendWithRecvCallback(sub (hash<auto> h) {
+                    if (step) {
+                        step(h.data ? "client has part" : "client has header or end");
+                    }
+                    if (h.data) {
+                        body += string(h.data);
+                    }
+                }, NOTHING, "GET", path);
+                return body;
+            }
+        }
+        list<string> parts = ("request",);
+        return string(client.sendWithSendCallback(*data sub () {
+            # the connection is ready before the first call
+            if (step && parts) {
+                step("client is connected");
+            }
+            return shift parts;
+        }, "POST", path, NOTHING, 0, True).body);
+    }
+
+    #! Runs the code with each key in a thread of its own, as each transfer takes seconds; returns the results
+    /** The value of each key is a hash with the return value in \c value, or the exception in \c ex, and the time in
+        \c us from \c start
+    */
+    private static hash<string, hash<auto>> runEach(list<string> keylist, code<auto(string)> run) {
+        Queue results();
+        Counter running();
+        on_exit running.waitForZero();
+        foreach string key in (keylist) {
+            running.inc();
+            try {
+                background sub (string k) {
+                    on_exit running.dec();
+                    int start = clock_get_monotonic_us();
+                    hash<auto> r;
+                    try {
+                        r.value = run(k);
+                    } catch (hash<ExceptionInfo> ex) {
+                        r.ex = ex;
+                    }
+                    results.push({
+                        "key": k,
+                        "result": r + {"start": start, "us": clock_get_monotonic_us() - start},
+                    });
+                }(key);
+            } catch () {
+                # no thread was started
+                running.dec();
+                rethrow;
+            }
+        }
+        hash<string, hash<auto>> rv;
+        while (rv.size() < keylist.size()) {
+            hash<auto> h;
+            try {
+                h = results.get(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                string desc = sprintf("%s; %s", ex.desc, getProgressDesc(keylist, rv));
+                # also printed here, as the exception leaves this method only when all threads have ended
+                stderr.printf("%s: %s\n", ex.err, desc);
+                rethrow ex.err, desc;
+            }
+            rv{h.key} = h.result;
+        }
+        return rv;
+    }
+
+    #! Returns the keys without a result, and the errors in the results so far; see runEach()
+    private static string getProgressDesc(list<string> keylist, *hash<string, hash<auto>> results) {
+        list<string> missing = ();
+        list<string> errors = ();
+        foreach string key in (keylist) {
+            *hash<auto> result = results{key};
+            if (!result) {
+                missing += key;
+                continue;
+            }
+            # some of the functions return the error of the request in their value
+            *hash<auto> ex = result.ex;
+            if (!ex && result.value.typeCode() == NT_HASH) {
+                ex = result.value;
+            }
+            if (ex.err) {
+                errors += sprintf("%s: %s: %s", key, ex.err, ex.desc);
+            }
+        }
+        return sprintf("no result: %s; errors in the other results: %s", missing.join(", "),
+            errors ? errors.join(", ") : "none");
+    }
+
+    #! Waits until the client has closed the connection, which it does when it has the response
+    static waitForClose(RawHttp2TestServer::RawHttp2Connection conn) {
+        try {
+            while (True) {
+                conn.readFrame(Guard);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err !~ /^SOCKET-(CLOSED|RECV-ERROR)$/) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns "<version> <way>" for each HTTP version and way
+    private static list<string> getKeys() {
+        list<string> rv = ();
+        foreach string version in (Versions) {
+            map rv += version + " " + $1, Ways;
+        }
+        return rv;
+    }
+
+    #! Returns the value of a request that must have succeeded
+    private auto checkValue(string key, hash<auto> result) {
+        if (result.ex) {
+            fail(sprintf("%s: %s: %s", key, result.ex.err, result.ex.desc));
+        }
+        return result.value;
+    }
+
+    #! Checks that a transfer has succeeded although it took longer than the timeout
+    private checkSlow(string key, auto expected, hash<auto> result, timeout limit = Limit) {
+        assertEq(expected, checkValue(key, result), key);
+        assertGt(limit * 1000, result.us, key + ": the transfer takes longer than the timeout");
+    }
+
+    #! Prints the times of requests in milliseconds from the start of each, under valgrind
+    /** @param results the results of the requests, by key
+        @param prefix what the key of the handler has before the key of the result
+    */
+    private printTimes(hash<string, hash<auto>> results, string prefix) {
+        if (!Valgrind) {
+            return;
+        }
+        foreach hash<auto> i in (results.pairIterator()) {
+            *hash<auto> ex = i.value.ex ?? (i.value.value.typeCode() == NT_HASH ? i.value.value.ex : NOTHING);
+            printf("TIMES %s%s: port %d, ended after %d ms: %s%s\n", prefix, i.key,
+                handler.getPort(get_id(prefix + i.key)), i.value.us / 1000,
+                ex ? sprintf("%s: %s", ex.err, ex.desc) : "ok",
+                handler.times.describe(get_id(prefix + i.key), i.value.start));
+        }
+        flush();
+    }
+
+    #! Checks that a request has failed with the timeout
+    /** @param silent_us the time in which the request had no data
+    */
+    private checkTimeout(string key, hash<auto> result, int silent_us, timeout limit = ShortLimit) {
+        assertEq("SOCKET-TIMEOUT", result.ex.err, sprintf("%s: %s", key, result.ex ? result.ex.desc : "no exception"));
+        assertGe(limit * 1000, silent_us, key + ": not before the limit");
+        assertLt(EndsWithin.durationMicroseconds(), result.us, key + ": the request ends");
+    }
+
+    slowResponseTest() {
+        hash<string, hash<auto>> results = runEach(getKeys(), string sub (string key) {
+            (string version, string way) = split_key(key);
+            HTTPClient client = getClient(version, SlowLimit);
+            on_exit client.disconnect();
+            string id = get_id("slow " + key);
+            return HttpClientProgressTimeoutTest::request(client, way, "/slow?" + id, sub (string step) {
+                handler.times.add(id, step);
+            });
+        });
+        printTimes(results, "slow ");
+        map checkSlow($1.key, strmul(Part, SlowPauses), $1.value, SlowLimit), results.pairIterator();
+    }
+
+    restClientTest() {
+        list<string> keylist = Versions;
+        # under valgrind, a request with a receive callback on the same HTTP/3 connection tells when its parts are read
+        bool probe = Valgrind && inlist("3", Versions);
+        if (probe) {
+            keylist += "3 receive callback";
+        }
+        Queue shared();
+        Counter probing(probe ? 1 : 0);
+        hash<string, hash<auto>> results = runEach(keylist, auto sub (string key) {
+            string id = get_id("rest " + key);
+            if (key =~ /receive/) {
+                on_exit probing.dec();
+                *RestClient client = shared.get(Guard);
+                if (!client) {
+                    throw "NO-CLIENT", "the client of the other request was not created";
+                }
+                return HttpClientProgressTimeoutTest::request(client, "receive callback", "/slow?" + id,
+                    sub (string step) {
+                        handler.times.add(id, step);
+                    });
+            }
+            bool is_shared = probe && key == "3";
+            on_error if (is_shared) {
+                # ignored if the other request has the client
+                shared.push(NOTHING);
+            }
+            RestClient client({
+                "url": url,
+                "http_version": key,
+                "ssl_verify_cert": False,
+                "timeout": SlowLimit,
+                "connect_timeout": Guard,
+                "data": "text",
+            });
+            on_exit {
+                if (is_shared) {
+                    probing.waitForZero(Guard);
+                }
+                client.disconnect();
+            }
+            if (!Valgrind) {
+                return client.get("/slow?" + id).body;
+            }
+            handler.times.add(id, "client is created");
+            Queue events();
+            Counter watching(1);
+            client.setEventQueue(events);
+            on_exit {
+                client.setEventQueue();
+                events.push(NOTHING);
+                watching.waitForZero();
+            }
+            try {
+                background watchHeaders(events, watching);
+            } catch () {
+                # no thread was started; the other request must not wait for the client
+                watching.dec();
+                if (is_shared) {
+                    shared.push(NOTHING);
+                }
+                rethrow;
+            }
+            if (is_shared) {
+                shared.push(client);
+            }
+            on_exit handler.times.add(id, "client request ended");
+            return client.get("/slow?" + id).body;
+        });
+        printTimes(results, "rest ");
+        map checkSlow($1.key, strmul(Part, SlowPauses), $1.value, SlowLimit), results.pairIterator();
+    }
+
+    #! Records when the client has the header of a response, until the queue gives no event
+    private watchHeaders(Queue events, Counter watching) {
+        on_exit watching.dec();
+        while (*hash<auto> event = events.get()) {
+            if (event.event == EVENT_HTTP_MESSAGE_RECEIVED && event.headers."x-request") {
+                handler.times.add(event.headers."x-request", "client event with header");
+            }
+        }
+    }
+
+    silentTest() {
+        hash<string, hash<auto>> results = runEach(getKeys(), auto sub (string key) {
+            (string version, string way) = split_key(key);
+            HTTPClient client = getClient(version, SilentLimit);
+            on_exit client.disconnect();
+            string id = get_id("silent " + key);
+            try {
+                return HttpClientProgressTimeoutTest::request(client, way, "/silent?" + id, sub (string step) {
+                    handler.times.add(id, step);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                int now = clock_get_monotonic_us();
+                *int given = handler.times.getLast(id, "server gives part");
+                return {"ex": ex, "silent_us": exists given ? now - given : NOTHING};
+            }
+        });
+        printTimes(results, "silent ");
+        foreach hash<auto> i in (results.pairIterator()) {
+            auto value = checkValue(i.key, i.value);
+            assertEq(NT_HASH, value.typeCode(), i.key + ": the request fails");
+            if (!exists value.silent_us) {
+                fail(sprintf("%s: the request ended before the server gave the first part of the response: %s: %s",
+                    i.key, value.ex.err, value.ex.desc));
+            }
+            checkTimeout(i.key, i.value + {"ex": value.ex}, value.silent_us, SilentLimit);
+        }
+    }
+
+    noAnswerTest() {
+        hash<string, hash<auto>> results = runEach(getKeys(), string sub (string key) {
+            (string version, string way) = split_key(key);
+            HTTPClient client = getClient(version, ShortLimit);
+            on_exit client.disconnect();
+            return HttpClientProgressTimeoutTest::request(client, way, "/none");
+        });
+        map checkTimeout($1.key, $1.value, $1.value.us), results.pairIterator();
+    }
+
+    h1UploadTest() {
+        # the server pauses while it reads the first part; the rest is larger than the buffers of the two sockets, so
+        # that the client still sends when the server pauses for the last time
+        const int Step = 2 * 1024 * 1024;
+        const int Rest = 32 * 1024 * 1024;
+        int size = Step * Pauses + Rest;
+        RawServer raw(sub (Socket peer, int number) {
+            peer.readHTTPHeader(Guard);
+            int left = size;
+            for (int i = 0; i < Pauses; ++i) {
+                usleep(Pause);
+                left -= peer.recvBinary(Step, Guard).size();
+            }
+            while (left) {
+                left -= peer.recvBinary(min(left, Step), Guard).size();
+            }
+            peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+        });
+        bool stopped = False;
+        on_exit if (!stopped) {
+            raw.stop();
+        }
+        HTTPClient client({"url": raw.getUrl(), "timeout": Limit, "connect_timeout": Guard});
+        on_exit client.disconnect();
+        hash<auto> result = runEach(("upload",), string sub (string key) {
+            return string(client.send(binary(strmul("x", size)), "POST", "/", NOTHING, True).body);
+        }).upload;
+        checkSlow("HTTP/1.1", "ok", result);
+        stopped = True;
+        raw.stop();
+    }
+
+    h2UploadTest() {
+        # the peer lets the client send a small part of the body after each pause
+        const int Window = 65535;
+        const int Step = 16384;
+        const int FrameWindowUpdate = 8;
+        int size = Window + Step * Pauses;
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        HTTPClient client({"url": listener.getUrl(), "timeout": Limit, "connect_timeout": Guard});
+        client.setHttp2Mode("h2c");
+        hash<string, hash<auto>> results = runEach(("client", "server"), auto sub (string key) {
+            if (key == "client") {
+                # the server's side ends when the client has closed its connection
+                on_exit client.disconnect();
+                return string(client.send(binary(strmul("x", size)), "POST", "/", NOTHING, True).body);
+            }
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            on_exit conn.close();
+            int allowed = Window;
+            int got = 0;
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type != RawHttp2TestServer::FrameData) {
+                    continue;
+                }
+                got += f.payload.size();
+                if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                    conn.respond(f.stream_id, "ok");
+                    break;
+                }
+                if (got == allowed && got < size) {
+                    usleep(Pause);
+                    binary step = parse_hex_string(sprintf("%08x", Step));
+                    map conn.sendFrame(FrameWindowUpdate, 0, $1, step), (0, f.stream_id);
+                    allowed += Step;
+                }
+            }
+            HttpClientProgressTimeoutTest::waitForClose(conn);
+            return got;
+        });
+        checkSlow("HTTP/2", "ok", results.client);
+        assertEq(size, checkValue("server", results.server), "the peer has received the whole body");
+    }
+
+    h3UploadTest() {
+        # the server's handler pauses after each half of the window that it has read
+        int size = H3Window * (Pauses / 2 + 1);
+        hash<auto> result = runEach(("3",), string sub (string version) {
+            HTTPClient client = getClient(version, Limit);
+            on_exit client.disconnect();
+            return string(client.send(binary(strmul("x", size)), "POST", "/upload", NOTHING, True).body);
+        })."3";
+        checkSlow("HTTP/3", string(size), result);
+    }
+
+    h1ChunkTest() {
+        foreach string way in ("send", "receive callback") {
+            RawServer raw(sub (Socket peer, int number) {
+                peer.readHTTPHeader(Guard);
+                peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "%x\r\n", SlowBody.size()));
+                for (int i = 0; i < Pauses; ++i) {
+                    usleep(Pause);
+                    peer.send(Part);
+                }
+                peer.send("\r\n0\r\n\r\n");
+            });
+            bool stopped = False;
+            on_exit if (!stopped) {
+                raw.stop();
+            }
+            HTTPClient client({"url": raw.getUrl(), "timeout": Limit, "connect_timeout": Guard});
+            on_exit client.disconnect();
+            hash<string, hash<auto>> results = runEach((way,), string sub (string key) {
+                return HttpClientProgressTimeoutTest::request(client, key, "/");
+            });
+            checkSlow(way, SlowBody, results{way});
+            stopped = True;
+            raw.stop();
+        }
+    }
+
+    interimTest() {
+        RawServer raw(sub (Socket peer, int number) {
+            peer.readHTTPHeader(Guard);
+            for (int i = 0; i < Pauses; ++i) {
+                usleep(Pause);
+                peer.send("HTTP/1.1 102 Processing\r\n\r\n");
+            }
+            peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+        });
+        bool stopped = False;
+        on_exit if (!stopped) {
+            raw.stop();
+        }
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        hash<string, hash<auto>> results = runEach(("HTTP/1.1", "HTTP/2", "peer"), auto sub (string key) {
+            if (key == "peer") {
+                RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                on_exit conn.close();
+                int id = conn.readRequest(Guard);
+                for (int i = 0; i < Pauses; ++i) {
+                    usleep(Pause);
+                    # ":status: 103"
+                    conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, id,
+                        <0803313033>);
+                }
+                conn.respond(id, "ok");
+                HttpClientProgressTimeoutTest::waitForClose(conn);
+                return True;
+            }
+            HTTPClient client({
+                "url": key == "HTTP/2" ? listener.getUrl() : raw.getUrl(),
+                "timeout": Limit,
+                "connect_timeout": Guard,
+            });
+            if (key == "HTTP/2") {
+                client.setHttp2Mode("h2c");
+            }
+            on_exit client.disconnect();
+            return HttpClientProgressTimeoutTest::request(client, "send", "/");
+        });
+        map checkSlow($1, "ok", results{$1}), ("HTTP/1.1", "HTTP/2");
+        checkValue("peer", results.peer);
+        stopped = True;
+        raw.stop();
+    }
+
+    h2ConnectionMessagesTest() {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Counter failed(1);
+        hash<string, hash<auto>> results = runEach(("client", "peer"), auto sub (string key) {
+            if (key == "client") {
+                on_exit failed.dec();
+                HTTPClient client({"url": listener.getUrl(), "timeout": ShortLimit, "connect_timeout": Guard});
+                client.setHttp2Mode("h2c");
+                on_exit client.disconnect();
+                return HttpClientProgressTimeoutTest::request(client, "send", "/");
+            }
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            on_exit conn.close();
+            int id = conn.readRequest(Guard);
+            # the peer sends PING and WINDOW_UPDATE frames, also for the stream, until the request has failed
+            const int FrameWindowUpdate = 8;
+            while (failed.waitForZero(100ms)) {
+                try {
+                    conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, <0102030405060708>);
+                    map conn.sendFrame(FrameWindowUpdate, 0, $1, <00000001>), (0, id);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client closes the connection when the request has failed
+                    break;
+                }
+            }
+            return True;
+        });
+        checkValue("peer", results.peer);
+        checkTimeout("HTTP/2", results.client, results.client.us);
+    }
+
+    silentProxyTest() {
+        Socket proxy();
+        proxy.bindINET("127.0.0.1", 0, True);
+        proxy.listen();
+        on_exit proxy.close();
+        # the connection is accepted by the system, and nobody answers the CONNECT request
+        hash<auto> result = runEach(("proxy",), string sub (string key) {
+            HTTPClient client({
+                "url": "https://127.0.0.1:1",
+                "proxy": sprintf("http://127.0.0.1:%d", proxy.getSocketInfo().port),
+                "http_version": "1.1",
+                "ssl_verify_cert": False,
+                "connect_timeout": ShortLimit,
+                # this one does not limit the time of the connection
+                "timeout": Guard,
+            });
+            on_exit client.disconnect();
+            return HttpClientProgressTimeoutTest::request(client, "send", "/");
+        }).proxy;
+        assertRegex("CONNECT-TIMEOUT", result.ex.err ?? "no exception", result.ex.desc);
+        assertGe(ShortLimit.durationMicroseconds(), result.us, "not before the limit");
+        assertLt(EndsWithin.durationMicroseconds(), result.us, "the request ends");
+    }
+
+    callLimitTest() {
+        # each call has another limit than its client
+        hash<string, hash<auto>> results = runEach(("shorter", "longer"), string sub (string key) {
+            bool shorter = key == "shorter";
+            HTTPClient client = getClient("1.1", shorter ? Guard : ShortLimit);
+            on_exit client.disconnect();
+            list<string> parts = ("request",);
+            return string(client.sendWithSendCallback(*data sub () {
+                return shift parts;
+            }, "POST", shorter ? "/none" : "/late", NOTHING, shorter ? ShortLimit : Guard, True).body);
+        });
+        checkTimeout("shorter", results.shorter, results.shorter.us);
+        assertEq("late", checkValue("longer", results.longer), "the limit of the call applies");
+    }
+
+    repeatTest() {
+        const date Wait = 3500ms;
+        const date RepeatLimit = 6s;
+        Queue served();
+        RawServer raw(sub (Socket peer, int number) {
+            peer.readHTTPHeader(Guard);
+            if (!number) {
+                peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nfirst");
+                # the next request on this connection gets no answer: the connection is closed after a while
+                peer.readHTTPHeader(Guard);
+                served.push("closed");
+                usleep(Wait);
+                return;
+            }
+            served.push("answered");
+            usleep(Wait);
+            peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+        }, 2);
+        bool stopped = False;
+        on_exit if (!stopped) {
+            raw.stop();
+        }
+        HTTPClient client({"url": raw.getUrl(), "timeout": RepeatLimit, "connect_timeout": Guard});
+        on_exit client.disconnect();
+        assertEq("first", HttpClientProgressTimeoutTest::request(client, "send", "/"));
+        hash<auto> result = runEach(("repeat",), string sub (string key) {
+            return HttpClientProgressTimeoutTest::request(client, "send", "/");
+        }).repeat;
+        assertEq("ok", checkValue("repeat", result), "the request is repeated");
+        assertGt(RepeatLimit.durationMicroseconds(), result.us, "both together take longer than the timeout");
+        assertEq(("closed", "answered"), (served.get(Guard), served.get(Guard)));
+        stopped = True;
+        raw.stop();
+    }
+
+    #! A request that gets no connection because the client's connection manager was replaced is repeated
+    /** The time for it is the timeout and starts with each request of a chain: here the response before it, a redirect
+        or a challenge, took longer than that.  The manager is replaced with a debug hook before the second request, so
+        that it is repeated every time
+    */
+    chainRepeatTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_replace_manager_before_hop())");
+        }
+        on_exit call_function("dbg_http_client_replace_manager_before_hop", -1);
+        # with the number of redirects that the second request has followed
+        foreach string way in ("send", "receive callback") {
+            chainRepeatIntern("redirect", way, "302 Found\r\nLocation: /second", 1);
+            chainRepeatIntern("challenge", way,
+                "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth\"", 0);
+        }
+    }
+
+    private chainRepeatIntern(string response, string way, string status, int hop) {
+        string what = response + " " + way;
+        Queue requests();
+        RawServer raw(sub (Socket peer, int number) {
+            hash<auto> hdr = peer.readHTTPHeader(Guard);
+            requests.push({"path": hdr.path, "digest": (hdr.authorization ?? "") =~ /^Digest /});
+            if (number) {
+                peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+                return;
+            }
+            # the first request has its connection already, so this is for the second one
+            call_function("dbg_http_client_replace_manager_before_hop", hop);
+            peer.send("HTTP/1.1 " + status + "\r\n");
+            for (int i = 0; i < Pauses; ++i) {
+                # the header is slow on purpose: with a receive callback, the body of this response is not read
+                usleep(Pause);
+                peer.send(sprintf("X-Part-%d: %s\r\n", i, Part));
+            }
+            peer.send("Content-Length: 0\r\n\r\n");
+        }, 2);
+        bool stopped = False;
+        on_exit if (!stopped) {
+            raw.stop();
+        }
+        HTTPClient client({
+            "url": regex_subst(raw.getUrl(), "^http://", "http://user:pass@"),
+            "timeout": Limit,
+            "connect_timeout": Guard,
+        });
+        on_exit client.disconnect();
+        hash<auto> result = runEach((what,), string sub (string key) {
+            return HttpClientProgressTimeoutTest::request(client, way, "/first");
+        }){what};
+        checkSlow(what, "ok", result);
+        assertEq(-1, call_function("dbg_http_client_replace_manager_before_hop", -1), what + ": manager replaced");
+        assertEq({"path": "/first", "digest": False}, requests.get(Guard), what);
+        assertEq({"path": hop ? "/second" : "/first", "digest": !hop}, requests.get(Guard), what);
+        stopped = True;
+        raw.stop();
+    }
+
+    sendCallbackTimeTest() {
+        hash<string, hash<auto>> results = runEach(Versions, string sub (string version) {
+            HTTPClient client = getClient(version, Limit);
+            on_exit client.disconnect();
+            int count = 0;
+            return string(client.sendWithSendCallback(*data sub () {
+                if (count++) {
+                    # longer than the timeout
+                    usleep(Limit + Pause);
+                    return;
+                }
+                return Part;
+            }, "POST", "/size", NOTHING, 0, True).body);
+        });
+        map checkSlow($1.key, string(Part.size()), $1.value), results.pairIterator();
+    }
+
+    receiveCallbackTimeTest() {
+        hash<string, hash<auto>> results = runEach(Versions, string sub (string version) {
+            HTTPClient client = getClient(version, Limit);
+            on_exit client.disconnect();
+            string key = "receive-" + version;
+            Queue given = handler.getGiven(key);
+            given.push(binary(Part));
+            # the server's side ends whatever happens here
+            on_exit given.push(True);
+            string body;
+            client.sendWithRecvCallback(sub (hash<auto> h) {
+                if (!h.data) {
+                    return;
+                }
+                body += string(h.data);
+                if (body.size() == Part.size()) {
+                    # longer than the timeout; the server sends the rest only after that
+                    usleep(Limit + Pause);
+                    given.push(binary(Part));
+                    given.push(True);
+                }
+            }, NOTHING, "GET", "/given?" + key);
+            return body;
+        });
+        map checkSlow($1.key, Part + Part, $1.value), results.pairIterator();
+    }
+
+    #! The client stops reading while its receive callback leaves more than 1 MiB of the response unread
+    /** The callback returns only when the server cannot send any more, and longer than the timeout after that.  Then
+        the server sends the rest, in a body with a length or in chunks, or closes the connection, whose response ends
+        there, or sends nothing more
+    */
+    h1SlowReaderTest() {
+        hash<string, hash<auto>> results = runEach(("rest", "chunked", "close", "silent"), hash<auto> sub (string way) {
+            Queue events();
+            RawServer raw(sub (Socket peer, int number) {
+                HttpClientProgressTimeoutTest::serveSlowReader(peer, way, events);
+            });
+            bool stopped = False;
+            on_exit if (!stopped) {
+                raw.stop();
+            }
+            HTTPClient client({"url": raw.getUrl(), "timeout": SilentLimit, "connect_timeout": Guard});
+            hash<auto!> rv = {"received": 0};
+            int last_us;
+            {
+                # the server of the "silent" way ends with the connection
+                on_exit client.disconnect();
+                try {
+                    client.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (!h.data) {
+                            return;
+                        }
+                        if (!rv.received) {
+                            rv.event = events.get(Guard);
+                            usleep(SilentLimit + Pause);
+                        }
+                        rv.received += h.data.size();
+                        last_us = clock_get_monotonic_us();
+                    }, NOTHING, "GET", "/");
+                } catch (hash<ExceptionInfo> ex) {
+                    rv += {"err": ex.err, "desc": ex.desc, "silent_us": clock_get_monotonic_us() - last_us};
+                }
+            }
+            stopped = True;
+            raw.stop();
+            # the bytes that the server has sent in all
+            rv.total = events.get(Guard).sent;
+            return rv;
+        });
+        foreach hash<auto> i in (results.pairIterator()) {
+            hash<auto> rv = checkValue(i.key, i.value);
+            assertTrue(rv.event.paused, i.key + ": the client stops reading");
+            assertGt(UnreadLimit, rv.event.sent, i.key + ": the server has sent more than the limit");
+            assertEq(rv.total, rv.received, i.key + ": all data is received");
+            if (i.key == "silent") {
+                assertEq("SOCKET-TIMEOUT", rv.err, i.key + ": " + (rv.desc ?? "no exception"));
+                assertGe(SilentLimit.durationMicroseconds(), rv.silent_us, i.key + ": the time starts again");
+            } else {
+                assertNothing(rv.err, i.key + ": " + (rv.desc ?? "no exception"));
+            }
+        }
+    }
+
+    #! The server of h1SlowReaderTest()
+    /** It reports the bytes of the body sent when the client stops reading, and then those sent in all
+    */
+    static serveSlowReader(Socket peer, string way, Queue events) {
+        peer.readHTTPHeader(Guard);
+        hash<auto> length = {
+            "rest": sprintf("Content-Length: %d\r\n", SlowReaderSize),
+            "chunked": "Transfer-Encoding: chunked\r\n",
+            "close": "",
+            "silent": sprintf("Content-Length: %d\r\n", SlowReaderSize),
+        };
+        peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n%s\r\n",
+            PartsHdr."Content-Type", length{way}), Guard);
+        # the data of a chunk leaves room for its size and the ends of its lines
+        int size = way == "chunked" ? SlowReaderSlice - 7 : SlowReaderSlice;
+        string slice = strmul("x", size);
+        if (way == "chunked") {
+            slice = sprintf("%x\r\n%s\r\n", size, slice);
+        }
+        bool paused = False;
+        int sent = 0;
+        while (sent < SlowReaderSize) {
+            if (!paused && sent > UnreadLimit && !peer.isWriteFinished(Stall)) {
+                paused = True;
+                events.push({"paused": True, "sent": sent});
+                if (way == "close" || way == "silent") {
+                    break;
+                }
+            }
+            peer.send(slice, Guard);
+            sent += size;
+        }
+        if (!paused) {
+            events.push({"paused": False, "sent": sent});
+        }
+        events.push({"sent": sent});
+        if (way == "chunked") {
+            peer.send("0\r\n\r\n", Guard);
+        } else if (way == "silent") {
+            # until the client closes the connection, which ends the wait with an exception
+            bool closed = False;
+            try {
+                peer.isDataAvailable(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-CLOSED") {
+                    rethrow;
+                }
+                closed = True;
+            }
+            if (!closed) {
+                throw "TEST-ERROR", "the client has not closed the connection, or has sent data after its request";
+            }
+        }
+    }
+
+    h2BusyConnectionTest() {
+        HTTPClient client = getClient("2", Limit);
+        on_exit client.disconnect();
+        Queue started();
+        Counter busy_done(1);
+        Queue busy_result();
+        bool ended = False;
+        on_exit {
+            if (!ended) {
+                handler.busy.dec();
+            }
+            busy_done.waitForZero();
+        }
+        try {
+            background sub () {
+                on_exit busy_done.dec();
+                try {
+                    int size = 0;
+                    client.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (h.data) {
+                            if (!size) {
+                                started.push(True);
+                            }
+                            size += h.data.size();
+                        }
+                    }, NOTHING, "GET", "/busy?busy");
+                    busy_result.push({"size": size});
+                } catch (hash<ExceptionInfo> ex) {
+                    started.push(False);
+                    busy_result.push({"ex": ex});
+                }
+            }();
+        } catch () {
+            # no thread was started
+            busy_done.dec();
+            rethrow;
+        }
+        assertTrue(started.get(Guard), "the other response has started");
+        int start = clock_get_monotonic_us();
+        # the other response has data all the time, and ends only after this
+        assertThrows("SOCKET-TIMEOUT", \client.send(), (NOTHING, "GET", "/none?quiet", NOTHING, True));
+        int us = clock_get_monotonic_us() - start;
+        assertGe(Limit.durationMicroseconds(), us, "not before the limit");
+        assertLt(EndsWithin.durationMicroseconds(), us, "the request ends");
+        assertEq(handler.getPort("busy"), handler.getPort("quiet"), "both requests have used one connection");
+        ended = True;
+        handler.busy.dec();
+        hash<auto> h = busy_result.get(Guard);
+        assertNothing(h.ex, h.ex ? sprintf("%s: %s", h.ex.err, h.ex.desc) : "the other request has succeeded");
+        assertGt(Part.size(), h.size, "the other response had data after its first part");
+    }
+
+    cancelTest() {
+        foreach string version in (Versions) {
+            HTTPClient client = getClient(version, Guard);
+            on_exit client.disconnect();
+            Queue started();
+            Queue result();
+            Counter done(1);
+            on_exit done.waitForZero();
+            int tid;
+            try {
+                tid = background sub () {
+                    on_exit done.dec();
+                    try {
+                        client.sendWithRecvCallback(sub (hash<auto> h) {
+                            if (h.data) {
+                                started.push(True);
+                            }
+                        }, NOTHING, "GET", "/silent?cancel-" + version);
+                        result.push({"err": "no exception"});
+                    } catch (hash<ExceptionInfo> ex) {
+                        clear_thread_cancel();
+                        started.push(False);
+                        result.push({"err": ex.err, "desc": ex.desc});
+                    }
+                }();
+            } catch () {
+                # no thread was started
+                done.dec();
+                rethrow;
+            }
+            assertTrue(started.get(Guard), version + ": the response has started");
+            assertTrue(cancel_thread(tid, "test"), version + ": the thread is cancelled");
+            hash<auto> h = result.get(Guard);
+            assertEq("THREAD-CANCELLED", h.err, sprintf("%s: %s", version, h.desc ?? ""));
+        }
+    }
+}
+
+#! Returns the key of a request for the query of its URL
+string sub get_id(string key) {
+    return replace(key, " ", "-");
+}
+
+#! Splits a key of HttpClientProgressTimeoutTest::getKeys() into the HTTP version and the way
+list<string> sub split_key(string key) {
+    int i = key.find(" ");
+    return (key.substr(0, i), key.substr(i + 1));
+}

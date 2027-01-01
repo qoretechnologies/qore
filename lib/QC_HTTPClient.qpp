@@ -370,9 +370,33 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     This class understands and automatically decodes \c "deflate", \c "gzip", and \c "bzip2" content encodings as
     well.
 
+    @anchor httpclient_timeouts
     The default connect timeout value is 60,000 milliseconds (60 seconds), and the default I/O timeout is 300,000
-    milliseconds (5 minutes). Note that the timeout value applies to individual internal send() or recv() operations;
-    for this reason for large transfers the overall I/O time could exceed the timeout value.
+    milliseconds (5 minutes).
+
+    With every HTTP version, the I/O timeout limits the time in which no data of the request is sent or received.  It
+    starts again with all data of the request and of its response, so a transfer that keeps making progress can take
+    longer than the timeout.  Data of other requests on the same HTTP/2 or HTTP/3 connection does not count.
+    - A redirect, an authentication retry and the repetition of a request are requests of their own: each has the whole
+      timeout.
+    - The time that a callback or a stream of the caller takes to process received data or to give data to send does not
+      count.
+    - A request without any data fails when the timeout has passed at the earliest: data that arrived in time but was
+      not read yet, as on a loaded machine, is looked for first.  With a timeout below five seconds, this takes at
+      most as long as the timeout again, and never more than one second (a timeout of 100 milliseconds ends the request
+      within 200 milliseconds, one of four seconds within five seconds); with a longer timeout, it takes five seconds
+      at most.  So a very short timeout can end a request on a loaded machine although its data has arrived.  A method
+      that reads the next part of a response, such as @ref readHTTPChunk(), does not look for it: it fails when the
+      timeout has passed, and the next call returns what has arrived meanwhile.
+    - The data of a request is its header, its body, and the interim (1xx) responses, header, body and trailers of the
+      response.  A message of the connection, such as an HTTP/2 \c PING or \c WINDOW_UPDATE frame, is none.
+    - Making a connection is limited by the connect timeout, and the wait of a persistent client for its connection by
+      the I/O timeout, before the request is sent.
+    - The answer to a WebSocket upgrade request must be complete within the I/O timeout.
+
+    The time of a whole response is not limited.  Where it must be, use the \c HttpClientIo module, whose
+    \c request_timeout is a deadline for it (see @ref http_client_migration_timeouts), or limit the time of the code
+    that makes the request; the maximum response body size (see @ref setMaxResponseBodySize()) limits only the size.
 
     When an exception is thrown (for example, a response code of < \c 100 or >= \c 400 is received from the server),
     any message body returned will be in the \c "arg" key of the exception hash.
@@ -933,8 +957,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       that a redirect leads to or that @ref sendUrl() names (see @ref httpclient_redirects and
       @ref httpclient_request_url); the value must be a \c bool, an \c int or a boolean string as described in
       @ref httpclient_bool_strings
-    - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
-      clarity, ex: \c 5m)
+    - \c timeout: The I/O timeout in milliseconds (also can be a @ref relative_dates "relative date-time value" for
+      clarity, ex: \c 5m): the longest time in which no data of a request is sent or received; see
+      @ref httpclient_timeouts "timeouts"
     - \c url: A string giving the URL to connect to; for a URL in another encoding than UTF-8, see the note of
       setURL()
     - \c username: The username for HTTP basic authentication; only used if no username or password is set in the

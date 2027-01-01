@@ -1267,6 +1267,11 @@
     persistence is ended; before, the flag was reset and the next request reconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
 
+    @par The Timeout of HTTPClient and RestClient Limits the Time Without Data
+    The \c timeout starts again with all data of a request and its response (see @ref httpclient_timeouts "timeouts"),
+    so the whole timeout applies to the wait for the response after an upload too, and a warning queue (see
+    @ref Qore::HTTPClient::setWarningQueue() "HTTPClient::setWarningQueue()") can get a receive warning for this wait.
+
     @par HTTPClient Describes a Connection Only If It Is Bound to One
     @ref Qore::HTTPClient::getRemoteCertificate() "HTTPClient::getRemoteCertificate()", \c getPeerInfo() and the like
     raise \c SOCKET-NOT-OPEN if the client is not @ref Qore::HTTPClient::setPersistent() "persistent" and its own socket
