@@ -462,6 +462,66 @@ or a date, and a \c date-time string property of an object alternative a date
     - a document that was serialized by an older version of this module applies \c not only to objects after it is
       restored; read the document again to have it applied
 
+    @subsection openapi3_one_of Alternatives of a oneOf
+
+    The check of an alternative is more generous than its schema in two cases:
+    - \c null for an optional property that is not nullable is taken as missing
+    - a property that the alternative does not know is accepted, also if its \c additionalProperties is \c false, as
+      documents often declare such a property beside the alternatives
+
+    Such an alternative of a \c oneOf gives way to one that accepts the value without this.  This applies only if more
+    than one alternative accepts the value, and if exactly one of them does so without a generous check; otherwise more
+    than one match is refused.  For example, for objects, where <tt>{p: text}</tt> stands for an object schema with a
+    text property \c p, and \c closed for <tt>additionalProperties: false</tt>:
+
+    |!Alternatives|!Value|!Result
+    |<tt>{p: text, closed}</tt>, <tt>{p: integer}</tt>|<tt>{p: "a", r: 1}</tt>|accepted, by the first alternative
+    |<tt>{p: text, closed}</tt>, <tt>{p: text}</tt>|<tt>{p: "a", r: 1}</tt>|accepted, by the second alternative
+    |<tt>{q: text}</tt>, <tt>{q: null}</tt>|<tt>{q: null}</tt>|accepted, by the second alternative
+    |<tt>{q: text}</tt>, <tt>{q: integer}</tt>|<tt>{q: null}</tt>|refused: both take \c q as missing
+    |<tt>{p: text}</tt>, <tt>{p: text, q: text}</tt>|<tt>{p: "a"}</tt>|refused: both accept it
+
+    If it is not known whether an alternative needs a generous check, each match counts.  This can be so for:
+    - a value with more than 64 levels of lists and objects
+    - a date or binary value for a schema with limits such as \c maxLength, and a text with other characters than
+      printable ASCII for a schema with a \c pattern
+    - an \c anyOf of objects, which takes the first alternative that accepts the value
+    - a \c oneOf with an alternative whose \c not is not decided
+    - \c null for a property whose schema declares no type, but something else that restricts it, and for a nullable
+      schema with an \c enum without \c null or a composition that is not known to accept it
+    - an \c allOf with an \c additionalProperties other than \c true in its schema or in a member, or with a property
+      that more than one of them declares
+    - a schema with a keyword that the check does not evaluate, such as \c minProperties, \c maxProperties,
+      \c multipleOf, \c patternProperties, \c unevaluatedProperties, \c contains or \c if, with an \c enum that
+      is not one of texts, numbers or booleans for its type, with limits for a text or integer whose format makes it
+      a date or binary data, or with limits for lists or other properties without the type \c array or \c object
+    - as of OpenAPI 3.1, a schema with limits beside a \c "$ref"
+    - a schema of a document that was serialized by an older version of this module
+
+    An alternative that the check refuses does not count, also if its schema accepts the value.  If one of the other
+    alternatives accepts the value without a generous check, and the rest only with one, the value is accepted, although
+    two alternatives match it.  The check is stricter than the schema in some cases, such as:
+    - a property that an object in a property or list does not declare, if its schema has no \c additionalProperties;
+      in the data type that is made from a schema, also such a property of the object itself
+    - a value that is not an object, for a schema without a type that has \c properties, also if only a member of its
+      \c allOf declares them
+    - a number such as \c 1.0 for the type \c integer, and an integer that does not fit in 64 bits
+    - a text that does not have the form of its \c format, such as \c date, a received text for the format \c binary,
+      and a number with a \c format other than \c float and \c double
+    - a date or binary value that is sent, for a schema without such a format
+    - the limits of a received integer with the format \c unix-time, which are compared with the date
+    - a text for a \c pattern whose expression matches less than in JSON Schema, such as \c "\s" for a non-breaking
+      space
+    - a \c readOnly property in a request and a \c writeOnly property in a response
+    - an object that does not name a schema of its discriminator mapping
+    - a schema with an \c enum that has a value with more than 128 levels of lists and objects itself
+
+    For example, <tt>{x: {p: "a", s: 1}, r: 1}</tt> is accepted for the alternatives <tt>{x: {p: text}}</tt>,
+    <tt>{x: {additionalProperties: true}}</tt> and <tt>{x: {additionalProperties: true}, closed}</tt>: the first one is
+    refused because of \c s, and the third one needs a generous check because of \c r.
+
+    @since OpenApi3 1.26
+
     @subsection openapi3_circles Schemas that Refer Back to Themselves
 
     A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
@@ -627,6 +687,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       parameters, responses, headers and request bodies; a \c "%" in a name is written \c "%25", also in a generated
       document
     - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
+    - if more than one alternative of a \c oneOf accepts a value, and exactly one of them without \c null for a property
+      that is not nullable and without a property that its \c additionalProperties excludes, that one is taken; the
+      value was refused.  <b>Behaviour change</b>: a composition around such a \c oneOf sees that the value is
+      accepted, where it was refused before: a \c oneOf of it and another alternative that accepts the value refuses it
+      now (see @ref openapi3_one_of)
 
     @section openapi3_1_25 OpenApi3 v1.25
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
@@ -2476,6 +2541,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             ref = ref.copyForUse(self, NOTHING, oh."x-qore-sensitive");
         }
         return ref;
+    }
+
+    #! Returns the source of a schema that a reference names, if it is known; only while the document is read
+    /** @since OpenApi3 1.26
+    */
+    auto getReferencedSource(string refstr) {
+        *string name = (refstr =~ x/^#\/components\/schemas\/(.*)$/)[0];
+        return exists name ? source_definition_hash{AbstractRestSchemaValidator::decodeReferenceToken(name)}
+            : external_sources{refstr};
     }
 
     #! Resolves a reference to a schema in another file
@@ -8447,6 +8521,11 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         #! Original wire alternatives when the input accepts named multipart files
         *list<AbstractDataProviderType> multipart_wire_types;
+        #! If a \c oneOf takes the one alternative that accepts a value without a generous check, as the schema does
+        /** Not set if an alternative has limits that the check does not evaluate, and in a restored type whose data
+            does not have it: then more than one match is refused
+        */
+        *bool compares_checks;
         #! Validation direction retained by snapshots and derived variants
         bool for_request = True;
     }
@@ -8475,6 +8554,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
     */
     private:internal hash<auto> serializeMembers(*hash<auto> members) {
         return {"composition_keyword": composition_keyword, "schemas": schemas, "for_request": for_request,
+            "compares_checks": compares_checks,
             "multipart_wire_types": multipart_wire_types, "documents": (map $1.tryGetDocument(), schemas, $1.tryGetDocument()) ?? NOTHING};
     }
 
@@ -8507,10 +8587,19 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
     private OpenApi3UnionDataType retainSnapshotOwners(OpenApi3UnionDataType result) {
         result.documents = documents;
         result.for_request = for_request;
+        result.compares_checks = compares_checks;
         if (constraints) {
             result.setTypeConstraints(constraints);
         }
         return result;
+    }
+
+    #! Lets a \c oneOf take the one alternative that accepts a value without a generous check
+    /** Called by the schema that makes the type, before the type is used
+    */
+    setComparesChecks() {
+        checkChange("rule for more than one match");
+        compares_checks = True;
     }
 
     #! Marks an independent type snapshot for response validation
@@ -8554,6 +8643,13 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         }
 
         int matches = 0;
+        # as in the check of the schema: if more than one alternative accepts the value, the one that does so without a
+        # generous check is taken, if there is exactly one and nothing is undecided
+        int exact = 0;
+        bool possible = !compares_checks;
+        bool first_lenient = False;
+        *int lenient_before = Priv::lenient_match;
+        on_exit Priv::lenient_match = lenient_before;
         auto first_value;
         *string first_fmt;
         bool have_first = False;
@@ -8580,18 +8676,24 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     excluded = i;
                     continue;
                 }
+                remove Priv::lenient_match;
                 auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate,
                     exists multipart_wire_types);
+                int lenient = Priv::lenient_match ?? 0;
                 ++matches;
-                if (!have_first) {
+                exact += lenient ? 0 : 1;
+                possible = possible || lenient == Priv::LenientPossible;
+                if (!have_first || (composition_keyword == "oneOf" && first_lenient && !lenient)) {
                     first_value = accepted;
                     first_fmt = types[i].getOptionValue("number.format");
+                    first_lenient = lenient > 0;
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
+                possible = possible || NotSchemaCheck::getUndecided(ex).val();
                 last_exception = ex;
                 remove excluded;
             }
@@ -8611,7 +8713,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         string value_type = exists value ? value.type() : "nothing";
         if (composition_keyword == "oneOf") {
-            if (matches == 1) {
+            if (matches == 1 || (matches > 1 && !possible && exact == 1 && !Priv::is_deep(value))) {
                 checkConstraintsForInput(value, first_value, first_fmt);
                 return first_value;
             }
@@ -8931,6 +9033,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         */
         *bool uses_byte;
 
+        #! @ref True if the check evaluates all keywords of the schema that restrict a value
+        /** Not @ref True if the schema has another keyword than those in @ref WholeKeywords and @ref TypeKeywords, if
+            its \c allOf declares a property again, if one of its parts has keywords beside a \c "$ref", and in data
+            that an older version serialized: then it is not known if the schema itself accepts a value that the check
+            accepts
+        */
+        *bool checks_all;
+
+        #! If the schema has a keyword that limits a single value
+        *bool has_limits;
+
+        #! If the schema has an \c enum without \c null, which the enumerated values do not say
+        *bool enum_without_null;
+
+        #! The alternatives with keywords beside a \c "$ref", such as \c "oneOf/0", which the check does not evaluate
+        *hash<string, bool> ref_limits;
+
         #! If the schema can convert a property as a member of an \c "allOf"; set at the end of the load
         /** Not set in a schema object that is made later; see convertsMember()
         */
@@ -8984,6 +9103,68 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             "xml": True,
             "nullable": True,
             "$comment": True,
+        };
+
+        #! The keywords that restrict no value, and those that the check evaluates for each type
+        const WholeKeywords = ReferenceUseKeywords + {
+            "type": True,
+            "format": True,
+            "discriminator": True,
+            "const": True,
+            "oneOf": True,
+            "anyOf": True,
+            "not": True,
+            "$schema": True,
+            "$id": True,
+            "$anchor": True,
+            "$defs": True,
+            "contentEncoding": True,
+            "contentMediaType": True,
+            "contentSchema": True,
+        };
+
+        #! The keywords that the check evaluates only for some types, which are the keys of each hash
+        /** \c "any" is a schema without a type.  \c minProperties and \c maxProperties are not evaluated, nor is
+            \c multipleOf
+        */
+        const TypeKeywords = {
+            "minLength": {"string": True, "any": True},
+            "maxLength": {"string": True, "any": True},
+            "pattern": {"string": True, "any": True},
+            "minimum": {"integer": True, "number": True, "any": True},
+            "maximum": {"integer": True, "number": True, "any": True},
+            "exclusiveMinimum": {"integer": True, "number": True, "any": True},
+            "exclusiveMaximum": {"integer": True, "number": True, "any": True},
+            "enum": {"string": True, "integer": True, "number": True, "boolean": True},
+            "items": {"array": True},
+            "prefixItems": {"array": True},
+            "minItems": {"array": True},
+            "maxItems": {"array": True},
+            "uniqueItems": {"array": True},
+            "properties": {"object": True},
+            "additionalProperties": {"object": True},
+            "required": {"object": True, "any": True},
+        };
+
+        #! The keywords that limit a single value
+        const ValueKeywords = {
+            "minLength": True,
+            "maxLength": True,
+            "pattern": True,
+            "minimum": True,
+            "maximum": True,
+            "exclusiveMinimum": True,
+            "exclusiveMaximum": True,
+            "enum": True,
+        };
+
+        #! The formats whose values can be dates or binary data, for which the check evaluates no @ref ValueKeywords
+        const ConvertedFormats = {
+            "byte": True,
+            "binary": True,
+            "date": True,
+            "date-time": True,
+            "unix-time": True,
         };
     }
 
@@ -9089,6 +9270,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # set before any schema it declares is parsed, which can refer back to it
         schema_identity = location;
+        if (map True, keys oh, ValueKeywords{$1}) {
+            has_limits = True;
+        }
+        if (oh."enum".typeCode() == NT_LIST && !(map True, oh."enum", !exists $1 || $1 === NULL)) {
+            enum_without_null = True;
+        }
         has_const = exists keywords."const";
         if (has_const) {
             const_value = oh."const";
@@ -9212,9 +9399,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # parsing above. Other keywords, including explicit nulls, still go through their usual validation.
         if (type != "object" && type != "array" && !(oh - ("type", "format", "title", "description", "default",
                 "nullable", "x-nullable", "maxLength", "minLength", "enum", "minimum", "maximum", "pattern"))) {
+            checks_all = SchemaObject::isWhole(oh, type, type_list);
             additionalProperties = True;
             return;
         }
+
+        checks_all = SchemaObject::isWhole(oh, type, type_list);
 
         if (keywords.maxProperties) {
             maxProperties = checked_field_value(obj_type, oh, "maxProperties", NT_INT);
@@ -9409,6 +9599,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
+        # as of OpenAPI 3.1, the keywords beside a reference restrict the value, too; the references have been resolved
+        if (openapi3.is31OrLater()) {
+            if (SchemaObject::hasLimitedReference(oh, openapi3)) {
+                checks_all = False;
+            }
+            foreach string keyword in (("oneOf", "anyOf")) {
+                if (oh{keyword}.typeCode() == NT_LIST) {
+                    map ref_limits{keyword + "/" + $#} = True, oh{keyword},
+                        SchemaObject::isLimitedReference($1, openapi3);
+                }
+            }
+        }
+
         uses_not = exists notSchema;
         foreach *SchemaObject part in (allOf + oneOf + anyOf + prefix_items + cast<*SchemaObject>(items)) {
             if (part.uses_not) {
@@ -9547,6 +9750,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             if (member.undeclared_required{i.key}) {
                 continue;
+            }
+            # the check of the property does not know everything that both declare
+            if (get_object_unique_hash(properties{i.key}) != get_object_unique_hash(i.value)) {
+                # not removed: a copy of the schema takes only members with a value
+                checks_all = False;
             }
             # two members declaring the same *object* property compose it, rather than the
             # first one seen winning; see mergeAllOfProperty()
@@ -10824,8 +11032,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # alternatives are checked against their schemas, which accept only values of their own JSON type, so their
         # types must not convert values of other types either
-        AbstractDataProviderType rv = new OpenApi3UnionDataType((map $1.getAlternativeDataType(rest), schemas),
-            oneOf ? "oneOf" : "anyOf", schemas);
+        OpenApi3UnionDataType union((map $1.getAlternativeDataType(rest), schemas), oneOf ? "oneOf" : "anyOf", schemas);
+        if (!ref_limits) {
+            union.setComparesChecks();
+        }
+        AbstractDataProviderType rv = union;
         if (*hash<DataTypeConstraintInfo> constraints = getConstraintInfo()) {
             rv = rv.copyWithConstraints(cast<hash<DataTypeConstraintInfo>>((rv.getConstraints() ?? {})
                 + constraints));
@@ -10918,6 +11129,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
+        if (!checks_all || (has_limits && isUnsureValue(value))) {
+            # as in checkIntern()
+            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
+        }
         if (has_const && !isConst(serialize, value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
                 method.upr(), path, name);
@@ -10929,6 +11144,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!request && writeOnly) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y is write-only and therefore cannot be "
                 "included in a response", method.upr(), path, name);
+        }
+        if (nullable && (!exists value || value === NULL) && !isNullAccepted()) {
+            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
         }
         if (!exists value && nullable) {
             return;
@@ -11050,7 +11268,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     continue;
                 }
                 int matches = 0;
+                # the matches that did not need a generous check; see isMultiple()
+                int exact = 0;
+                bool possible = False;
                 auto accepted;
+                int accepted_lenient = 0;
+                # set if it is not known whether an alternative accepts the value
+                bool unsure = False;
+                int lenient_before = Priv::lenient_match ?? 0;
                 auto checked = serialize ? value : given;
                 NotSchemaAlternatives alternatives(not_value, place);
                 int mode = budget.getMode(value, hasOneCheck());
@@ -11067,11 +11292,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         try {
                             auto candidate = checked;
                             NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, checked));
+                            remove Priv::lenient_match;
                             member.check(serialize, request, path, method, name, \candidate);
-                            if (!matches) {
-                                accepted = candidate;
+                            if (alternatives.isClear()) {
+                                int lenient = getLenient(keyword, $#);
+                                # an "anyOf" takes the first alternative that accepts the value
+                                if (!matches || (keyword == "oneOf" && !lenient)) {
+                                    accepted = candidate;
+                                    accepted_lenient = lenient;
+                                }
+                                exact += lenient ? 0 : 1;
+                                possible = possible || lenient == Priv::LenientPossible;
+                                ++matches;
+                            } else {
+                                unsure = True;
                             }
-                            matches += alternatives.isClear() ? 1 : 0;
                         } catch (hash<ExceptionInfo> ex) {
                             # this alternative does not accept the value, unless its check failed or was ended
                             if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -11079,14 +11314,31 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             }
                             if (matches && keyword == "anyOf" && SchemaCircle::isRefusal(ex)) {
                                 # another alternative accepts the value
+                                unsure = True;
                                 continue;
                             }
+                            unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                             alternatives.addError(ex);
                         }
                     }
                 } while (alternatives.tryLists(matches > 0));
-                if (!alternatives.isUndecided(name, !matches)
-                    && (!matches || (keyword == "oneOf" && matches != 1))) {
+                if (keyword == "oneOf" && matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                    # it is not known if an alternative refused the value
+                    possible = True;
+                }
+                bool multiple = keyword == "oneOf" && SchemaObject::isMultiple(matches, exact, possible);
+                # an alternative that is not decided could accept the value without a generous check
+                bool open = !matches || (keyword == "oneOf" && matches > 1 && !possible && exact < 2);
+                bool undecided = alternatives.isUndecided(name, open);
+                if (keyword == "anyOf" && exact) {
+                    # all alternatives have been asked, and one of them accepts the value without a generous check
+                    accepted_lenient = 0;
+                } else if (matches && (unsure || (keyword == "anyOf" && accepted_lenient && possible))) {
+                    # another alternative could accept the value: for a "oneOf", it would be refused then
+                    accepted_lenient = Priv::LenientPossible;
+                }
+                Priv::lenient_match = max(accepted_lenient, lenient_before);
+                if (!undecided && (!matches || multiple)) {
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
                 }
@@ -11462,6 +11714,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             *bool inner = unknown_not_check;
             unknown_not_check = True;
             on_exit unknown_not_check = inner;
+            # a generous check of the schema of the "not" says nothing about this schema
+            *int lenient_before = Priv::lenient_match;
+            on_exit Priv::lenient_match = lenient_before;
             notSchema.checkIntern(serialize, request, notSchema.type ?? type, NOTHING, path, method, name, v, \value,
                 NOTHING, True);
         } catch (hash<ExceptionInfo> ex) {
@@ -11529,9 +11784,204 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 allOf[first].getNotValue(serialize, value, before + {"member": True}), before) : value;
     }
 
-    #! Returns if an alternative accepts a value; @a sent is the value as the alternative sends it
-    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before) {
-        on_exit NotSchemaValue::give(schema);
+    #! Returns if the check of a value can accept what the keywords of the schema refuse
+    /** The limits are not checked for a date or binary value.  The expression of a \c pattern can match other texts here
+        than in JSON Schema, such as one with a line feed at the end, but not if the text has only printable ASCII
+    */
+    private:internal bool isUnsureValue(auto value) {
+        int code = value.typeCode();
+        return code == NT_DATE || code == NT_BINARY
+            || (code == NT_STRING && pattern.val() && value =~ /[^\x20-\x7e]/);
+    }
+
+    #! Returns if the check evaluates all keywords of a schema that restrict a value
+    /** @param oh the source of the schema
+        @param type the type of the schema, \c "any" if it has none
+        @param listed if the schema has several types
+    */
+    private:internal static bool isWhole(hash<auto> oh, string type, bool listed) {
+        foreach string key in (keys oh) {
+            if (WholeKeywords{key} || key =~ /^x-/) {
+                continue;
+            }
+            # an enumeration without a type is compared by the text of its values; limits are not checked for a date or
+            # binary value, which the text or integer of a format can be
+            if ((key == "enum" ? !listed && !(TypeKeywords{key}{type} && SchemaObject::isWholeEnum(oh{key}, type))
+                : !TypeKeywords{key}{type})
+                || (ValueKeywords{key} && ConvertedFormats{oh.format ?? ""})) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns if the check compares a value with an enumeration as the schema says
+    /** The values are compared by their text, and no value is compared with an enumeration that has only \c null
+    */
+    private:internal static bool isWholeEnum(auto values, string type) {
+        if (values.typeCode() != NT_LIST) {
+            return False;
+        }
+        bool rv = False;
+        foreach auto value in (values) {
+            if (!exists value || value === NULL) {
+                continue;
+            }
+            int code = value.typeCode();
+            if (type == "string" ? code != NT_STRING : type == "boolean" ? code != NT_BOOLEAN
+                : !inlist(code, (NT_INT, NT_FLOAT, NT_NUMBER))) {
+                return False;
+            }
+            rv = True;
+        }
+        return rv;
+    }
+
+    #! Returns if a part of a schema that checks the same value or a part of it has keywords beside a \c "$ref"
+    private:internal static bool hasLimitedReference(hash<auto> oh, OpenApi3Schema doc) {
+        list<auto!> parts = ();
+        push parts, oh.items;
+        push parts, oh.additionalProperties;
+        if (oh.properties.typeCode() == NT_HASH) {
+            parts += oh.properties.values();
+        }
+        foreach string key in (("prefixItems", "allOf")) {
+            if (oh{key}.typeCode() == NT_LIST) {
+                parts += oh{key};
+            }
+        }
+        foreach auto part in (parts) {
+            if (SchemaObject::isLimitedReference(part, doc)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns if the source of a schema is a reference with other keywords that restrict a value
+    /** The check uses the schema that the reference names, without these keywords.  The schema can be a reference with
+        such keywords itself, as the component \c b in <tt>b: {"$ref": "#/components/schemas/a", minProperties: 3}</tt>
+
+        @return also @ref True if the source of a schema that is referred to is not known
+    */
+    private:internal static bool isLimitedReference(auto source, OpenApi3Schema doc) {
+        hash<string, bool> way = {};
+        while (source.typeCode() == NT_HASH && source.hasKey("$ref")) {
+            foreach string key in (keys source) {
+                if (key != "$ref" && (key == "allOf" || !ReferenceUseKeywords{key}) && key !~ /^x-/) {
+                    return True;
+                }
+            }
+            auto ref = source."$ref";
+            if (ref.typeCode() != NT_STRING || way{ref}) {
+                return True;
+            }
+            way{ref} = True;
+            source = doc.getReferencedSource(ref);
+            if (source.typeCode() != NT_HASH) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns how generous the check of an alternative was that has accepted a value
+    /** @param keyword \c "oneOf" or \c "anyOf"
+        @param alternative the index of the alternative
+
+        @return \c 0 if the schema of the alternative accepts the value; otherwise a value of @ref lenient_match
+    */
+    private:internal int getLenient(string keyword, int alternative) {
+        int rv = Priv::lenient_match ?? 0;
+        return ref_limits && ref_limits{keyword + "/" + alternative} ? max(rv, Priv::LenientPossible) : rv;
+    }
+
+    #! Returns if more than one alternative of a \c oneOf accepts a value, so that it is refused
+    /** If more than one alternative accepts it, and exactly one of them without a generous check (see
+        @ref lenient_match), that one is taken; this decides only values that are refused otherwise.  An alternative
+        that the check refuses, but not its schema, is not counted; see @ref openapi3_one_of
+
+        @param matches the number of alternatives that accept the value
+        @param exact the number of those that did not need a generous check
+        @param possible if this is not known of an alternative, so that each match counts
+    */
+    private:internal static bool isMultiple(int matches, int exact, bool possible) {
+        return matches > 1 && (possible || exact != 1);
+    }
+
+    #! Returns if an \c additionalProperties is \c false or a schema
+    private:internal static bool limitsOthers(auto additional) {
+        return exists additional && additional !== True;
+    }
+
+    #! Returns if the alternatives from the given one on certainly refuse an object
+    private:internal static bool excludeObject(list<SchemaObject> schemas, int first, bool request,
+            hash<auto> value) {
+        for (int i = first; i < schemas.size(); ++i) {
+            if (!schemas[i].excludesObject(request, value)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns if it is known that a nullable schema accepts \c null, which the check accepts without asking its parts
+    private:internal bool isNullAccepted() {
+        if (allOf || notSchema || (oneOf && anyOf) || enum_without_null || ref_limits) {
+            return False;
+        }
+        if (type_list) {
+            # the types other than null are the alternatives of an "anyOf"
+            return !oneOf;
+        }
+        if (!oneOf && !anyOf) {
+            return True;
+        }
+        # a declared type does not say here if it includes null
+        if (own_type) {
+            return False;
+        }
+        int nulls = (map $1, oneOf ? oneOf : anyOf, $1.nullType && $1.checks_all && !$1.has_const
+            && $1.isNullAccepted()).lsize();
+        if (anyOf) {
+            return nulls > 0;
+        }
+        # exactly one alternative accepts null, and each other one is known to refuse it
+        return nulls == 1 && (map $1, oneOf, !$1.own_type || $1.nullable).lsize() == 1;
+    }
+
+    #! Returns how generous it is to take \c null for an optional property with this schema as missing
+    /** @return \c 0 if the schema accepts \c null; otherwise a value of @ref lenient_match
+    */
+    private:internal int getLenientNull() {
+        if (nullable) {
+            return 0;
+        }
+        if (own_type || type_list) {
+            return Priv::LenientCertain;
+        }
+        # a type that is not declared, such as "object" because of "properties", does not say that null is refused
+        return type != "any" || !checks_all || allOf || oneOf || anyOf || notSchema || has_const || enumValues
+            || enumValueList ? Priv::LenientPossible : 0;
+    }
+
+    #! Returns if an alternative accepts a value
+    /** @param schema the alternative
+        @param serialize if the value is sent
+        @param value the value
+        @param sent the value as the alternative sends it
+        @param before see getNotValue()
+        @param lenient set to @ref True if the alternative accepted the value only with a generous check, or if that is
+        not known
+    */
+    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before,
+            reference<bool> lenient) {
+        *int lenient_before = Priv::lenient_match;
+        on_exit {
+            NotSchemaValue::give(schema);
+            Priv::lenient_match = lenient_before;
+        }
+        remove Priv::lenient_match;
         try {
             auto candidate = value;
             NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
@@ -11543,6 +11993,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             } else {
                 schema.check(serialize, before.request, "", "", "", \candidate);
             }
+            lenient = Priv::lenient_match.val();
             return True;
         } catch (hash<ExceptionInfo> ex) {
             # this alternative does not accept the value, unless its check failed or was ended
@@ -11643,17 +12094,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (place.single == NotSchemaHandOver::Lists) {
             on_exit place.single = NotSchemaHandOver::Lists;
             place.single = NotSchemaHandOver::AsItIs;
+            auto sent_lenient;
+            bool found_lenient = False;
             foreach SchemaObject schema in (matching) {
                 try {
                     auto sent = schema.getNotValue(serialize, value, before);
-                    if (isAccepting(schema, serialize, value, sent, before)) {
+                    bool lenient = False;
+                    if (!isAccepting(schema, serialize, value, sent, before, \lenient)) {
+                        continue;
+                    }
+                    if (!lenient || keyword != "oneOf") {
                         return sent;
+                    }
+                    if (!found_lenient) {
+                        sent_lenient = sent;
+                        found_lenient = True;
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     if (!NotSchemaCheck::isNoAlternative(ex)) {
                         rethrow;
                     }
                 }
+            }
+            if (found_lenient) {
+                return sent_lenient;
             }
         }
         bool same = True;
@@ -11671,10 +12135,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             push accepting, schema;
             same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
         }
+        # as in the check, a "oneOf" takes an alternative that needs a generous check only if there is no other one
+        *int lenient_index;
         foreach SchemaObject schema in (same ? () : accepting) {
-            if (isAccepting(schema, serialize, value, found[$#], before)) {
-                return found[$#];
+            bool lenient = False;
+            if (isAccepting(schema, serialize, value, found[$#], before, \lenient)) {
+                if (!lenient || keyword != "oneOf") {
+                    return found[$#];
+                }
+                lenient_index = lenient_index ?? $#;
             }
+        }
+        if (exists lenient_index) {
+            return found[lenient_index];
         }
         if (matching && !(same && found)) {
             NotSchemaCheck::refuseNoAlternative(name);
@@ -11765,9 +12238,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         hash<auto> came = value;
         bool converted;
 
+        # if it is known that the schema itself accepts an object that the check accepts: not with a keyword that the
+        # check does not know, or with an "allOf" beside or around an "additionalProperties" that limits other
+        # properties, as the check takes the properties of all members as known
+        bool known = checks_all && !(allOf && SchemaObject::limitsOthers(additionalProperties));
+
         # check "allOf" schemas, if any
         foreach SchemaObject schema in (allOf) {
             NotSchemaValue::give(schema, not_value, sender);
+            known = known && !SchemaObject::limitsOthers(schema.additionalProperties);
             hash<auto> result = serialize ? value : came;
             schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v, \result, True);
             if (serialize) {
@@ -11778,13 +12257,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 converted = True;
             }
         }
+        if (!known) {
+            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
+        }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
         if (oneOf) {
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int matches = 0;
+            # the matches that did not need a generous check; see isMultiple()
+            int exact = 0;
+            bool possible = False;
             hash<auto> accepted;
+            int accepted_lenient = 0;
+            # set if it is not known whether an alternative accepts the value
+            bool unsure = False;
+            int lenient_before = Priv::lenient_match ?? 0;
             list<string> matched_schemas;
             NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
@@ -11807,30 +12296,52 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
                         # that, two objects differing only by their "operator" enum
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, checked), sender);
+                        remove Priv::lenient_match;
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
-                            accepted = test_value;
+                            int lenient = getLenient("oneOf", $#);
+                            if (!matches || !lenient) {
+                                accepted = test_value;
+                                accepted_lenient = lenient;
+                            }
+                            exact += lenient ? 0 : 1;
+                            possible = possible || lenient == Priv::LenientPossible;
                             ++matches;
                             matched_schemas += schema.name;
+                        } else {
+                            unsure = True;
                         }
                     } catch (hash<ExceptionInfo> ex) {
                         if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             # it is not known if this schema accepts the value
                             rethrow;
                         }
+                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
                         # schema didn't match, continue
                     }
                 }
             } while (alternatives.tryLists(matches > 0));
-            if (!alternatives.isUndecided(name, !matches) && matches == 0) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
-                    "schemas", method.upr(), path, name);
+            if (matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                # it is not known if an alternative refused the value
+                possible = True;
             }
-            if (matches > 1) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
-                    "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
+            if (matches && unsure) {
+                # if the other alternative accepts the value, it is refused
+                accepted_lenient = Priv::LenientPossible;
+            }
+            Priv::lenient_match = max(accepted_lenient, lenient_before);
+            # an alternative that is not decided could accept the value without a generous check
+            if (!alternatives.isUndecided(name, !matches || (matches > 1 && !possible && exact < 2))) {
+                if (!matches) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
+                        "schemas", method.upr(), path, name);
+                }
+                if (SchemaObject::isMultiple(matches, exact, possible)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
+                        "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
+                }
             }
             if (matches) {
                 value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
@@ -11846,6 +12357,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             ValueCheckAccess budget = cast<ValueCheckAccess>(
                 (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             bool matched = False;
+            int accepted_lenient = 0;
+            # set if an alternative before the one that is taken is not decided
+            bool unsure = False;
+            int lenient_before = Priv::lenient_match ?? 0;
             NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
@@ -11862,24 +12377,34 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         hash<auto> test_value = checked;
                         # the properties are checked, for the same reason as "oneOf" above
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, checked), sender);
+                        remove Priv::lenient_match;
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
+                            accepted_lenient = getLenient("anyOf", $#);
+                            # another alternative could accept the value without a generous check
+                            if (accepted_lenient
+                                && (unsure || !SchemaObject::excludeObject(anyOf, $# + 1, request, checked))) {
+                                accepted_lenient = Priv::LenientPossible;
+                            }
                             value = converted ? SchemaObject::joinConverted(came, value, test_value) : test_value;
                             converted = !serialize;
                             matched = True;
                             break;
                         }
+                        unsure = True;
                     } catch (hash<ExceptionInfo> ex) {
                         if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             # it is not known if this schema accepts the value
                             rethrow;
                         }
+                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
                         # schema didn't match, continue
                     }
                 }
             } while (alternatives.tryLists(matched));
+            Priv::lenient_match = max(accepted_lenient, lenient_before);
             if (!alternatives.isUndecided(name, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
                     "schemas", method.upr(), path, name);
@@ -11921,6 +12446,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             # this schema says nothing about the property, which is not a reason to reject
                             # the value against it; additionalProperties=true explicitly allows it, and
                             # allow_unknown is used while selecting a composition alternative
+                            if (additionalProperties === False) {
+                                Priv::lenient_match = max(Priv::lenient_match ?? 0,
+                                    checks_all ? Priv::LenientCertain : Priv::LenientPossible);
+                            }
                             nv{key} += value{key};
                             continue;
                         }
@@ -11935,6 +12464,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         NotSchemaValue::give(prop, not_value.getPart(key));
                     }
                     prop.check(serialize, request, path, method, key, \nv{key});
+                } else if (!nullable_properties{key}) {
+                    # null is taken as missing, which the schema of the property does not say
+                    Priv::lenient_match = max(Priv::lenient_match ?? 0, prop.getLenientNull());
                 }
             }
             if (nv) {
@@ -12583,6 +13115,54 @@ namespace Priv {
 
     #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
     thread_local *NotSchemaHandOver not_hand_over;
+
+    #! If a value has been accepted only as the check is more generous than the schema, since this was cleared
+    /** The check takes \c null for an optional property that is not nullable as missing, and an alternative accepts a
+        property that it does not know also with an \c additionalProperties that is \c false.  A \c oneOf with another
+        alternative that accepts the value without this takes that one.
+    */
+    thread_local *int lenient_match;
+
+    #! A value of @ref lenient_match : it is not known if the value is accepted without this, too
+    const LenientPossible = 1;
+
+    #! A value of @ref lenient_match : the value is accepted only because of this
+    const LenientCertain = 2;
+
+    #! The levels of lists and objects in a value from which it counts as deep
+    /** The check of a \c const, \c enum or \c uniqueItems ends at 128 levels without a result; a single value for an
+        array can add levels to those of the value
+    */
+    const DeepLevels = 64;
+
+    #! Returns if a value is so deep that the check of an alternative can have ended without a result
+    /** Such an alternative looks as if it refused the value
+    */
+    bool sub is_deep(auto value, int level = 0) {
+        switch (value.typeCode()) {
+            case NT_LIST:
+                if (level == DeepLevels) {
+                    return True;
+                }
+                foreach auto part in (value) {
+                    if (is_deep(part, level + 1)) {
+                        return True;
+                    }
+                }
+                break;
+            case NT_HASH:
+                if (level == DeepLevels) {
+                    return True;
+                }
+                foreach hash<auto> part in (value.pairIterator()) {
+                    if (is_deep(part.value, level + 1)) {
+                        return True;
+                    }
+                }
+                break;
+        }
+        return False;
+    }
 
     #! Returns the object that holds what is handed over for a "not" in this thread
     NotSchemaHandOver sub get_not_hand_over() {
