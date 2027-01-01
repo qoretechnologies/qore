@@ -29,8 +29,6 @@ public namespace FixedLengthUtil {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires FixedLengthUtil
 
 list<auto> data = (
