@@ -74,6 +74,11 @@ class JwtTest inherits QUnit::Test {
         addTestCase("Unsupported algorithm", \testUnsupportedAlg());
         addTestCase("JWS raw sign and verify", \testJwsRawSignVerify());
         addTestCase("JWS raw negative", \testJwsRawNegative());
+        addTestCase("PEM keys and HMAC algorithms", \testPemKeyWithHmac());
+        addTestCase("PEM keys after other text", \testPemKeyAfterText());
+        addTestCase("secrets that are no PEM keys", \testSecretsWithDashes());
+        addTestCase("accepted algorithms", \testAcceptedAlgorithms());
+        addTestCase("claims are not checked", \testClaimsNotChecked());
         set_return_value(main());
     }
 
@@ -267,6 +272,115 @@ class JwtTest inherits QUnit::Test {
 
         # an HMAC signature must not verify under an RSA algorithm
         assertFalse(jws_verify(input, jws_sign(input, "secret", "HS256"), rsa_public_key, "RS256"));
+    }
+
+    #! Returns a token that is signed without the module, as by somebody who knows only the text of the key
+    private string forge(string alg, string key) {
+        string input = make_base64_url_string(make_json({"alg": alg, "typ": "JWT"})) + "."
+            + make_base64_url_string(make_json({"sub": "forged"}));
+        return input + "." + make_base64_url_string(hmac("SHA" + alg.substr(2), input, key));
+    }
+
+    private checkRefused(string key, string label) {
+        foreach string alg in (("HS256", "HS384", "HS512")) {
+            string text = label + " " + alg;
+            string token = forge(alg, key);
+            assertThrows("JWT-ERROR", "PEM format", \jwt_decode(), (token, key), text);
+            assertThrows("JWT-ERROR", "PEM format", \jwt_encode(), (buildClaims(), key, alg), text);
+            assertThrows("JWT-ERROR", "PEM format", \jws_sign(), ("a.b", key, alg), text);
+            assertThrows("JWT-ERROR", "PEM format", \jws_verify(), ("a.b", hmac("SHA" + alg.substr(2), "a.b", key),
+                key, alg), text);
+            # nothing is verified
+            assertFalse(cast<hash<JwtDecodeResult>>(jwt_decode(token, key, False)).signature_valid, text);
+        }
+    }
+
+    testPemKeyWithHmac() {
+        # the same kind of token is accepted with a shared secret, so the refusal comes from the key
+        foreach string alg in (("HS256", "HS384", "HS512")) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(forge(alg, "secret"), "secret")).signature_valid, alg);
+        }
+        checkRefused(rsa_public_key, "public key");
+        checkRefused(rsa_private_key, "private key");
+        foreach string type in (("CERTIFICATE", "TRUSTED CERTIFICATE", "RSA PUBLIC KEY", "RSA PRIVATE KEY",
+                "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY")) {
+            checkRefused(sprintf("-----BEGIN %s-----\nMIIB\n-----END %s-----\n", type, type), type);
+        }
+        # the default algorithm of jwt_encode() is HS256
+        assertThrows("JWT-ERROR", "PEM format", \jwt_encode(), (buildClaims(), rsa_private_key));
+    }
+
+    testPemKeyAfterText() {
+        string token = jwt_encode(buildClaims(), rsa_private_key, "RS256");
+        foreach string prefix in (("\n", " \t\r\n\n", "a comment\n", "Bag Attributes\n    friendlyName: x\n",
+                strmul("x", 1000) + "\n", "\x00\n")) {
+            string key = prefix + rsa_public_key;
+            # the key can be read, so a caller can have it
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token, key)).signature_valid, prefix);
+            checkRefused(key, sprintf("after %y", prefix.substr(0, 20)));
+        }
+        checkRefused(replace(rsa_public_key, "\n", "\r\n"), "CRLF");
+        # the start of the block in a long line, which is read in parts
+        checkRefused(strmul("x", 254) + rsa_public_key, "in a long line");
+        checkRefused(convert_encoding(rsa_public_key, "UTF-16LE"), "UTF-16");
+        checkRefused(convert_encoding(rsa_public_key, "ISO-8859-1"), "ISO-8859-1");
+    }
+
+    testSecretsWithDashes() {
+        foreach string key in (("-----", "-----BEGIN", "-----END PUBLIC KEY-----", "BEGIN PUBLIC KEY", "---- BEGIN x",
+                "", "\xff\xfe", convert_encoding("secret", "UTF-16LE"))) {
+            string token = jwt_encode(buildClaims(), key, "HS256");
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token, key)).signature_valid, sprintf("%y", key));
+            assertTrue(jws_verify("a.b", jws_sign("a.b", key, "HS512"), key, "HS512"), sprintf("%y", key));
+        }
+    }
+
+    testAcceptedAlgorithms() {
+        string hs = jwt_encode(buildClaims(), "secret", "HS256");
+        string rs = jwt_encode(buildClaims(), rsa_private_key, "RS256");
+
+        foreach auto algs in (("RS256", ("RS256",), ("RS512", "RS256"), convert_encoding("RS256", "UTF-16"))) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(rs, rsa_public_key, True, algs)).signature_valid,
+                sprintf("%y", algs));
+        }
+        # neither another algorithm nor another spelling
+        foreach auto algs in (("RS512", ("RS384", "RS512"), "HS256", "rs256", "RS256 ", "RS25", "", ("",), (), list(),
+                "RS256\x00")) {
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (rs, rsa_public_key, True, algs),
+                sprintf("%y", algs));
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (rs, NOTHING, False, algs), sprintf("%y", algs));
+        }
+        assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (hs, "secret", True, ("RS256", "RS384")));
+        # a token that somebody signed with the text of the public key
+        assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (forge("HS256", rsa_public_key), rsa_public_key,
+            True, "RS256"));
+        # the list does not replace the check of the key
+        assertThrows("JWT-ERROR", "PEM format", \jwt_decode(), (forge("HS256", rsa_public_key), rsa_public_key, True,
+            ("HS256", "RS256")));
+
+        # without a list, as before
+        assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(hs, "secret", True, NOTHING)).signature_valid);
+        assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(rs, rsa_public_key, True)).signature_valid);
+        # a list of anything else
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \jwt_decode(), (hs, "secret", True, {"a": 1}));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \jwt_decode(), (hs, "secret", True, (1, 2)));
+        # a list from a configuration, and the argument by its name
+        list<auto> untyped = ("RS256",);
+        foreach auto algs in ((parse_json("[\"RS512\", \"RS256\"]"), untyped)) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token: rs, key: rsa_public_key,
+                algorithms: algs)).signature_valid, sprintf("%y", algs));
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (hs, "secret", True, algs));
+        }
+        # a wrong key is no error
+        assertFalse(cast<hash<JwtDecodeResult>>(jwt_decode(hs, "other", True, "HS256")).signature_valid);
+    }
+
+    testClaimsNotChecked() {
+        int now = get_epoch_seconds(now_utc());
+        string token = jwt_encode({"sub": "x", "aud": "other", "exp": now - 1000, "nbf": now + 1000}, "secret");
+        hash<JwtDecodeResult> result = cast<hash<JwtDecodeResult>>(jwt_decode(token, "secret", True, "HS256"));
+        assertTrue(result.signature_valid);
+        assertEq((now - 1000, now + 1000), (result.claims.exp, result.claims.nbf));
     }
 
     testJwsRawNegative() {

@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.11";
+    version = "1.12";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,12 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_12 A2aClient v1.12
+    - @ref A2aClient::a2aVerifyAgentCard() "a2aVerifyAgentCard()" has the option \c algorithms with the signature
+      algorithms that are accepted
+    - a key or a certificate in PEM format never signs or verifies an agent card with an \c HS* algorithm
+      (<a href="https://github.com/qoretechnologies/qore/issues/10489">issue 10489</a>)
 
     @subsection A2aClient_1_11 A2aClient v1.11
     - if an agent does not know the method of a call or answers it with the HTTP status 404, 405, or 501, and its agent

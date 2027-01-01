@@ -77,6 +77,8 @@ class A2aCardSignatureTest inherits QUnit::Test {
         addTestCase("tamper detection test", \tamperDetectionTest());
         addTestCase("multiple signature test", \multipleSignatureTest());
         addTestCase("verification negative test", \verificationNegativeTest());
+        addTestCase("signatures with the text of a key test", \keyTextTest());
+        addTestCase("accepted algorithms test", \acceptedAlgorithmsTest());
 
         set_return_value(main());
     }
@@ -255,6 +257,66 @@ class A2aCardSignatureTest inherits QUnit::Test {
         });
         assertEq({"note": "unprotected"}, with_hdr.signatures[0].header);
         assertTrue(a2aVerifyAgentCard(with_hdr, TestPublicKey).verified);
+    }
+
+    #! Returns the card with a signature that is made without the module from the text of a key
+    private hash<auto> forge(string key, string alg, *string kid) {
+        hash<auto!> header = {"alg": alg};
+        if (kid) {
+            header.kid = kid;
+        }
+        string protected_b64 = make_base64_url_string(make_json(header));
+        string input = protected_b64 + "." + make_base64_url_string(a2aGetCardSigningPayload(TestCard));
+        return TestCard + {"signatures": ({"protected": protected_b64, "signature":
+            make_base64_url_string(hmac("SHA" + alg.substr(2), input, key))},)};
+    }
+
+    keyTextTest() {
+        foreach string alg in (("HS256", "HS384", "HS512")) {
+            # such a signature is right for a shared secret
+            assertTrue(a2aVerifyAgentCard(forge("shared-secret", alg, "key-1"), {"key-1": "shared-secret"}).verified,
+                alg);
+            foreach string key in ((TestPublicKey, "\n" + TestPublicKey, TestPrivateKey)) {
+                foreach auto key_info in ((key, {"key-1": key})) {
+                    foreach *string kid in (("key-1", NOTHING)) {
+                        hash<A2aCardVerification> rv = a2aVerifyAgentCard(forge(key, alg, kid), key_info);
+                        assertFalse(rv.verified, alg);
+                        assertRegex("PEM format", rv.error, alg);
+                        assertEq((), rv.verified_key_ids, alg);
+                    }
+                }
+                assertThrows("JWT-ERROR", "PEM format", \a2aSignAgentCard(), (TestCard, key, "key-1",
+                    {"algorithm": alg}), alg);
+            }
+        }
+        # without a key ID every key is tried: the public key is passed over, the secret verifies
+        assertTrue(a2aVerifyAgentCard(forge("shared-secret", "HS256"), {"key-1": TestPublicKey,
+            "key-2": "shared-secret"}).verified);
+    }
+
+    acceptedAlgorithmsTest() {
+        hash<auto> rs = a2aSignAgentCard(TestCard, TestPrivateKey, "key-1");
+        foreach auto algs in (("RS256", ("RS512", "RS256"), NOTHING)) {
+            assertTrue(a2aVerifyAgentCard(rs, TestPublicKey, {"algorithms": algs}).verified, sprintf("%y", algs));
+        }
+        foreach auto algs in (("RS512", ("HS256", "RS384"), "rs256", "", (), list())) {
+            hash<A2aCardVerification> rv = a2aVerifyAgentCard(rs, TestPublicKey, {"algorithms": algs});
+            assertFalse(rv.verified, sprintf("%y", algs));
+            assertRegex("RS256.*not accepted", rv.error, sprintf("%y", algs));
+        }
+        # each signature of a card is checked
+        hash<auto> both = a2aSignAgentCard(rs, "shared-secret", "key-2", {"algorithm": "HS256"});
+        hash<auto> key_map = {"key-1": TestPublicKey, "key-2": "shared-secret"};
+        assertEq(("key-1", "key-2"), a2aVerifyAgentCard(both, key_map).verified_key_ids);
+        assertEq(("key-1",), a2aVerifyAgentCard(both, key_map, {"algorithms": "RS256"}).verified_key_ids);
+        assertEq(("key-2",), a2aVerifyAgentCard(both, key_map, {"algorithms": ("HS256",)}).verified_key_ids);
+        assertThrows("RUNTIME-TYPE-ERROR", \a2aVerifyAgentCard(), (rs, TestPublicKey, {"algorithms": {"a": 1}}));
+        # an algorithm that the module does not support stays refused
+        hash<A2aCardVerification> rv = a2aVerifyAgentCard(TestCard + {"signatures": ({"protected":
+            make_base64_url_string(make_json({"alg": "none"})), "signature": "AA"},)}, TestPublicKey,
+            {"algorithms": "none"});
+        assertFalse(rv.verified);
+        assertRegex("unsupported", rv.error);
     }
 
     verificationNegativeTest() {
