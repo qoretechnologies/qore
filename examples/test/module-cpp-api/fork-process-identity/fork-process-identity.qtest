@@ -50,6 +50,17 @@ class ForkProcessIdentityTest inherits QUnit::Test {
     }
 
     testKrb5() {
+        # the krb5 module is only built where the Kerberos libraries are found; any other error of the load is a failure
+        try {
+            Program p(PO_NEW_STYLE);
+            p.loadModule("krb5");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "LOAD-MODULE-ERROR"
+                || ex.desc !~ /^feature 'krb5' is not builtin and no module with this name could be found/) {
+                rethrow;
+            }
+            testSkip("the krb5 module is not built");
+        }
         string dir = make_tmp_dir("fork-process-identity-");
         on_exit remove_tree(dir);
         checkCase("krb5", sprintf("TMPDIR=%s ", quote(dir)));

@@ -4120,14 +4120,6 @@ int QoreKrb5Keytab::removeEntry(const QoreKrb5Principal& principal, krb5_kvno kv
 
 static void krb5_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     assert(!krb5_process_token_fork_reg);
-    // no lock belongs to it: the pointer is only set again in the child
-    krb5_process_token_fork_reg = qore_register_fork_handler(QFR_MODULE_LEAF, "krb5_process_token", nullptr, nullptr,
-        krb5_process_token_fork_child, nullptr);
-    if (!krb5_process_token_fork_reg) {
-        xsink.outOfMemory();
-        return;
-    }
-
     krb5ns.addConstant("GSS_MUTUAL_FLAG", (int64)GSS_C_MUTUAL_FLAG);
     krb5ns.addConstant("GSS_SEQUENCE_FLAG", (int64)GSS_C_SEQUENCE_FLAG);
     krb5ns.addConstant("GSS_INTEG_FLAG", (int64)GSS_C_INTEG_FLAG);
@@ -4173,6 +4165,14 @@ static void krb5_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     krb5ns.addSystemClass(initGssCredentialClass(krb5ns));
     krb5ns.addSystemClass(initGssClientContextClass(krb5ns));
     krb5ns.addSystemClass(initGssAcceptorContextClass(krb5ns));
+
+    // the last step: the delete function, which removes the registration, is not called if the initialization fails;
+    // no lock belongs to the handler: the pointer is only set again in the child
+    krb5_process_token_fork_reg = qore_register_fork_handler(QFR_MODULE_LEAF, "krb5_process_token", nullptr, nullptr,
+        krb5_process_token_fork_child, nullptr);
+    if (!krb5_process_token_fork_reg) {
+        xsink.outOfMemory();
+    }
 }
 
 static void krb5_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

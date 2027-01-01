@@ -354,7 +354,8 @@ DLLLOCAL unsigned qore_fork_get_generation();
 
 //! tells a process from its ancestors and from the processes that it creates with fork()
 /** The process ID alone does not: a child in a PID namespace of its own can have the ID of its parent.  The fork
-    generation alone does not tell a child that was created without the fork handlers.
+    generation alone does not tell a child that was created without the fork handlers.  A child that was created without
+    the fork handlers and has the ID of its parent is not told apart.
 */
 struct QoreProcessIdentity {
     //! the process ID; 0 is no process
