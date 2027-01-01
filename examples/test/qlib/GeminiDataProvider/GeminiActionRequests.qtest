@@ -128,6 +128,9 @@ class GeminiActionRequests inherits QUnit::Test {
                 }
             }
         }
+        if (row.name == "delete-file-search-store") {
+            assertThrows("INVALID-REQUEST", \dp.doRequest(), ({"fileSearchStore": "files/f1"},));
+        }
         assertEq(0, handler.calls.size());
         auto result = dp.doRequest(row.input);
         assertEq(upload ? 2 : 1, handler.calls.size());
@@ -154,5 +157,15 @@ class GeminiActionRequests inherits QUnit::Test {
         assertThrows(upload ? "UPLOAD-ERROR" : "REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
         assertEq(1, handler.calls.size());
         assertEq(call, handler.calls[0]);
+        if (row.name == "delete-file-search-store") {
+            handler.reject = False;
+            foreach hash<auto> variant in ({"input": {}, "query": ""},
+                    {"input": {"force": True}, "query": "?force=true"}) {
+                handler.calls = ();
+                assertEq(row.expected, dp.doRequest({"fileSearchStore": "fileSearchStores/s1"} + variant.input));
+                assertEq(1, handler.calls.size());
+                assertEq(call + {"path": "/v1beta/fileSearchStores/s1" + variant.query}, handler.calls[0]);
+            }
+        }
     }
 }
