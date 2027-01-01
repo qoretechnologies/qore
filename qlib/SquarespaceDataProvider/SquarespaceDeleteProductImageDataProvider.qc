@@ -94,8 +94,8 @@ public class SquarespaceDeleteProductImageDataProvider inherits SquarespaceDataP
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string path = sprintf("v2/commerce/products/%s/images/%s", req.product_id, req.image_id);
-        doDelete(path);
+        doDelete(sprintf("v2/commerce/products/%s/images/%s", productPathId(req.product_id),
+            productPathId(req.image_id)));
         return {};
     }
 

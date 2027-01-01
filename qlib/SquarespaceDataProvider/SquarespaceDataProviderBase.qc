@@ -202,6 +202,14 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         return doRestRequest("PUT", path, body);
     }
 
+    #! A product or child identifier must select exactly one path segment
+    static string productPathId(string id) {
+        if (!trim(id).val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "INVALID-REQUEST", "Expected a nonempty product, image or variant ID";
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a DELETE request to the Squarespace API
     /** @param path the API path
         @return the response body
