@@ -1,0 +1,60 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. MIT license (see COPYING.MIT).
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires DataProviderML
+%exec-class EmptyShapeHelpersTest
+
+class EmptyShapeHelpersTest inherits QUnit::Test {
+    constructor() : Test("ML processor empty slices and fields", "1.0", \ARGV) {
+        addTestCase("emptySlice", \emptySlice());
+        addTestCase("noColumns", \noColumns());
+        addTestCase("emptyStrings", \emptyStrings());
+        addTestCase("emptyMatrix", \emptyMatrix());
+        addTestCase("zeroWidthMatrix", \zeroWidthMatrix());
+        addTestCase("emptyRecord", \emptyRecord());
+        addTestCase("nonemptyControls", \nonemptyControls());
+        set_return_value(main());
+    }
+
+    emptySlice() {
+        assertEq((), AbstractDataProviderMLProcessor::materializeShapeRows(
+            {"x": (1,)}, DataProviderShape::HashOfLists, 0, 0));
+    }
+
+    noColumns() {
+        assertEq({}, AbstractDataProviderMLProcessor::getShapeFieldValueLists(
+            {"x": (1,)}, DataProviderShape::HashOfLists, (), 1));
+    }
+
+    emptyStrings() {
+        assertEq((), AbstractDataProviderMLProcessor::getShapeFieldStringValues(
+            {"x": ()}, DataProviderShape::HashOfLists, "x", 0));
+    }
+
+    emptyMatrix() {
+        assertEq((), AbstractDataProviderMLProcessor::fieldValueListsToMatrix({"x": (1,)}, ("x",), 0, 0));
+    }
+
+    zeroWidthMatrix() {
+        assertEq(((), ()), AbstractDataProviderMLProcessor::fieldValueListsToMatrix({}, (), 0, 2));
+    }
+
+    emptyRecord() {
+        assertEq({}, AbstractDataProviderMLProcessor::recordValuesFromFieldValueLists({}, (), 0));
+    }
+
+    nonemptyControls() {
+        hash<auto> data = {"x": (3, 0)};
+        assertEq(({"x": 0},), AbstractDataProviderMLProcessor::materializeShapeRows(
+            data, DataProviderShape::HashOfLists, 1, 1));
+        assertEq(data, AbstractDataProviderMLProcessor::getShapeFieldValueLists(
+            data, DataProviderShape::HashOfLists, ("x",), 2));
+        assertEq(("3", "0"), AbstractDataProviderMLProcessor::getShapeFieldStringValues(
+            data, DataProviderShape::HashOfLists, "x", 2));
+        assertEq(((3.0,), (0.0,)), AbstractDataProviderMLProcessor::fieldValueListsToMatrix(data, ("x",), 0, 2));
+        assertEq({"x": 0}, AbstractDataProviderMLProcessor::recordValuesFromFieldValueLists(data, ("x",), 1));
+    }
+}
