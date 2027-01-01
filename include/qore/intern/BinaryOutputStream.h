@@ -101,8 +101,6 @@ public:
       BinaryNode *ret = buf.swap(new BinaryNode);
       // the data is complete: the capacity that it grew with is freed
       ret->trim();
-      // an I/O thread that wrote to the stream has no call to charge (qore#10368)
-      qore_sb_adopted(QoreValue(ret));
       return ret;
    }
 

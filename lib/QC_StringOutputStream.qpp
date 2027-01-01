@@ -133,7 +133,8 @@ nothing StringOutputStream::write(binary data) [flags=NAMED_ARGS] {
     that created the object
  */
 string StringOutputStream::getData() {
-    return os->getData(xsink);
+    // an I/O thread that wrote to the stream has no call to charge (qore#10368)
+    return qore_sb_adopted(QoreValue(os->getData(xsink)));
 }
 
 //! Returns @ref True if the stream already has data

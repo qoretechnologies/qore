@@ -116,10 +116,7 @@ public:
             return nullptr;
         }
         // the new buffer comes first: if there is no memory for it, the stream keeps its data and can be used
-        QoreStringNode* ret = buf.swap(new QoreStringNode(enc));
-        // an I/O thread that wrote to the stream has no call to charge (qore#10368)
-        qore_sb_adopted(QoreValue(ret));
-        return ret;
+        return buf.swap(new QoreStringNode(enc));
     }
 
     //! Charges the data to the current thread's sandbox call; see qore_sb_adopt_stream()

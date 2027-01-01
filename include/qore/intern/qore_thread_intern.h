@@ -1180,7 +1180,8 @@ DLLLOCAL extern std::atomic<int> qore_sandbox_interrupt_count;
 //! The check of qore_check_walk_limits() for an operation that makes it for many containers
 /** The first check is the whole one, and it finds the word with the requests of the thread.  While that word and the
     number of interrupts are 0, no limit and no interrupt is pending, and a later check is two loads; with any other
-    value it is the whole one again (see QoreCancelPollWords for the same test in native code).
+    value it is the whole one again (see QoreCancelPollWords for the same test in native code).  The two loads leave
+    the count of the parts that host code has done past a limit as it is; the whole check sets it back.
 
     An object is used by one thread only, as a local variable of the operation: the word is the thread's own while the
     thread runs.

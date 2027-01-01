@@ -30,15 +30,13 @@ class SizeMemoryLimitTest inherits QUnit::Test {
     private {
         SandboxManager sm;
         Program p;
+        #! the files of the test, which its sandboxes can read
+        TmpDir tmp();
     }
 
     constructor() : QUnit::Test("SizeMemoryLimitTest", "1.0", \ARGV) {
         sm = new SandboxManager();
-        sm.setNetworkDefaultPolicy(True);
-        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
-        p.setSandboxManager(sm);
-        # trusted code that the sandboxed code calls runs in its call
-        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+        p = getProgram(sm);
 
         addTestCase("field widths and precisions", \formatTest());
         addTestCase("indentation", \indentTest());
@@ -58,6 +56,17 @@ class SizeMemoryLimitTest inherits QUnit::Test {
     }
 
     #! Runs the code in a call of the sandbox with the given memory limit; 0 for none
+    #! Returns a Program with trusted code that runs in a call of the sandbox
+    private Program getProgram(SandboxManager sm) {
+        sm.setNetworkDefaultPolicy(True);
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # trusted code that the sandboxed code calls runs in its call
+        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+        return p;
+    }
+
     private auto call(int limit, code c) {
         sm.setMemoryLimit(limit);
         return p.callFunction("call", c);
@@ -65,6 +74,12 @@ class SizeMemoryLimitTest inherits QUnit::Test {
 
     #! The code is refused before it allocates, and what it had is given back
     private assertRefused(string label, code c, int limit = Limit) {
+        # a type that code uses for the first time is made for the whole process, and its name stays charged to the
+        # sandbox that it was made in: another one here
+        SandboxManager first();
+        first.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \getProgram(first).callFunction(), ("call", c), label);
+
         sm.setMemoryLimit(limit);
         assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \p.callFunction(), ("call", c), label);
         assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
@@ -390,15 +405,13 @@ class SizeMemoryLimitTest inherits QUnit::Test {
             h3.startSendStreamingResponse(200, {}, new StringInputStream("abc"), Large);
         });
 
-        TmpDir dir();
-        string path = dir.path + "/data";
+        string path = tmp.path + "/data";
         {
             File f();
             f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
             f.write("some data");
             f.close();
         }
-        sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
         ReadOnlyFile f(path);
         assertRefused("ReadOnlyFile::startPollRead()", auto sub () { return f.startPollRead(path, False, Large); });
         assertEq(0, sm.getMemoryUsage());

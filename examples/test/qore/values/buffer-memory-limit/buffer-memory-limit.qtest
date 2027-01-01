@@ -61,6 +61,12 @@ class BufferMemoryLimitTest inherits QUnit::Test {
     }
 
     private assertRefused(string label, code c, int used = 0) {
+        # a type that code uses for the first time is made for the whole process, and its name stays charged to the
+        # sandbox that it was made in: another one here
+        SandboxManager first();
+        first.setMemoryLimit(Limit - used);
+        assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \getProgram(first).callFunction(), ("call", c), label);
+
         sm.setMemoryLimit(Limit);
         assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \p.callFunction(), ("call", c), label);
         assertEq(used, sm.getMemoryUsage(), label + ": the memory is given back");
@@ -101,15 +107,19 @@ class BufferMemoryLimitTest inherits QUnit::Test {
         buffer<string> b = call(auto sub () { return buffer<string>::filled(2, "abc"); });
         int used = sm.getMemoryUsage();
         call(sub () { b[1] = strmul("y", 1000); });
-        assertEq(used + 997, sm.getMemoryUsage(), "the charge follows the size of the text");
+        # new storage has room for as much again, which is charged too
+        int grown = sm.getMemoryUsage();
+        assertGe(used + 997, grown, "the charge follows the size of the text");
+        assertLe(2 * (used + 997), grown, "no more than twice the size");
         assertEq(("abc", strmul("y", 1000)), b.toList());
         # code of the server changes the text: the buffer stays charged to the sandbox
         b[1] = strmul("y", 2000);
-        assertEq(used + 1997, sm.getMemoryUsage(), "changed by the server");
+        assertGe(used + 1997, sm.getMemoryUsage(), "changed by the server");
+        assertLe(2 * (used + 1997), sm.getMemoryUsage(), "changed by the server: no more than twice the size");
         b[1] = strmul("y", 1000);
-        assertEq(used + 997, sm.getMemoryUsage(), "made smaller by the server");
+        assertEq(grown, sm.getMemoryUsage(), "made smaller by the server");
         string large = strmul("z", Large);
-        assertRefused("element", sub () { b[0] = large; }, used + 997);
+        assertRefused("element", sub () { b[0] = large; }, grown);
         assertEq("abc", b[0], "the buffer is unchanged");
         remove b;
         assertEq(0, sm.getMemoryUsage());
@@ -251,7 +261,7 @@ class BufferMemoryLimitTest inherits QUnit::Test {
         buffer<string> s = call(auto sub () { return buffer<string>::filled(2, "abc"); });
         int used = sm.getMemoryUsage();
         p1.callFunction("call", sub () { s[0] = strmul("y", 1000); });
-        assertEq(used + 997, sm.getMemoryUsage(), "charged to the sandbox that made it");
+        assertGe(used + 997, sm.getMemoryUsage(), "charged to the sandbox that made it");
         assertEq(0, sm1.getMemoryUsage(), "not to the one that changes it");
         remove s;
         assertEq(0, sm.getMemoryUsage());
