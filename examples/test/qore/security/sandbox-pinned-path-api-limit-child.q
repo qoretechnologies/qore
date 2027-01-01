@@ -26,6 +26,11 @@ sandbox.parse(PinCode, "sandbox");
 
 list<string> names = ("to_outside/none", "to_outside/dir", "to_outside/loop", "none", ".");
 hash<string, string> res;
+# the refusals counted for each name
+hash<string, int> counts;
+# the directory that the link leads to, which the second policy allows
+SandboxManager other();
+other.setFilesystemDefaultPolicy(True);
 {
     # the limit is low, so this ends soon
     list<ReadOnlyFile> files();
@@ -37,6 +42,8 @@ hash<string, string> res;
         res.full = ex.err;
     }
     foreach string name in (names) {
+        int before = manager.getAccessRefusals().filesystem;
+        on_exit counts{name} = manager.getAccessRefusals().filesystem - before;
         try {
             hash<auto> h = sandbox.callFunction("pin", allowed + DirSep + name + DirSep + "new");
             res{name} = "errno " + (h.errno ?? "none");
@@ -45,5 +52,18 @@ hash<string, string> res;
             res{name} = ex.err + ": " + replace(ex.desc, name + DirSep, "<name>/");
         }
     }
+    # the same with a policy that allows the path before it
+    foreach string name in (names) {
+        int before = manager.getAccessRefusals().filesystem + other.getAccessRefusals().filesystem;
+        string key = "two:" + name;
+        try {
+            res{key} = "errno " + call_function("dbg_pin_path_managers", allowed + DirSep + name + DirSep + "new",
+                (other, manager));
+        } catch (hash<ExceptionInfo> ex) {
+            res{key} = ex.err + ": " + replace(ex.desc, name + DirSep, "<name>/");
+        }
+        counts{key} = manager.getAccessRefusals().filesystem + other.getAccessRefusals().filesystem - before;
+    }
 }
+map (res{"count:" + $1.key} = $1.value.toString()), counts.pairIterator();
 map printf("RESULT %s %s\n", $1.key, $1.value), res.pairIterator();

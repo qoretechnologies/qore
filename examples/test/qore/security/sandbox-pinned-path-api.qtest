@@ -994,11 +994,17 @@ hash<auto> sub pool_check(string path) {
             (map ($1 =~ x/^RESULT ([^ ]+) (.*)$/), output.split("\n"), $1 != "");
         assertEq("READONLYFILE-OPEN-ERROR", res.full, "no descriptor is left");
         foreach string name in ("to_outside/none", "to_outside/dir", "to_outside/loop", "none") {
-            assertEq(sprintf("FILESYSTEM-ACCESS-DENIED: Access to '%s/<name>/new' denied: the policy cannot be "
-                "applied, as the path cannot be resolved", allowed), res{name}, name);
+            string denial = sprintf("FILESYSTEM-ACCESS-DENIED: Access to '%s/<name>/new' denied: the policy cannot be "
+                "applied, as the path cannot be resolved", allowed);
+            assertEq(denial, res{name}, name);
+            assertEq(denial, res{"two:" + name}, name + " with two policies");
+            # the refusal raised with this text instead of the policy's own counts once
+            assertEq("1", res{"count:" + name}, name + ": refusals");
+            assertEq("1", res{"count:two:" + name}, name + " with two policies: refusals");
         }
         # a directory that is there and allowed has the error of the system
         assertEq("errno " + EMFILE, res{"."}, "the directory that is allowed");
+        assertEq("0", res."count:.", "an error of the system is no refusal");
     }
 
     #! runs the child that pins /dev/stdout; its output is a pipe, or the file given; returns its results and data

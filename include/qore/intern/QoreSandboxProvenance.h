@@ -203,11 +203,14 @@ public:
         @param path the path as given
         @param mode the QSEC_* access
         @param xsink for the exception of a denial, or for the error of the path
+        @param denied_by if not nullptr, set to the sandbox manager whose check raised the exception, which can also be
+        another one than a denial, for a caller that raises a refusal again with a text of its own (see
+        QoreAccessDeciderHelper)
 
         @return true if the access is allowed
     */
     DLLLOCAL static bool checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
-            int mode, ExceptionSink* xsink);
+            int mode, ExceptionSink* xsink, QoreSandboxManager** denied_by = nullptr);
 
 private:
     //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())

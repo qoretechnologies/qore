@@ -48,6 +48,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -3905,7 +3906,14 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
 int QoreTimeZoneManager::checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink) {
     ExceptionSink xsink2;
     QoreAccessProbe probe(xsink2);
-    if (!QoreSandboxComposition::checkFilesystemAccess(charge.policy_managers, name, QSEC_READ, &xsink2)) {
+    QoreSandboxManager* denied_by = nullptr;
+    if (!QoreSandboxComposition::checkFilesystemAccess(charge.policy_managers, name, QSEC_READ, &xsink2,
+            &denied_by)) {
+        // the refusal is raised again with another text: it counts for the sandbox that decided
+        std::optional<QoreAccessDeciderHelper> decider;
+        if (denied_by) {
+            decider.emplace(*denied_by);
+        }
         QoreStringDataHelper err(xsink2.getExceptionErr());
         QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
         xsink2.clear();

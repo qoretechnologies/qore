@@ -107,6 +107,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <condition_variable>
 #include <chrono>
 #include <shared_mutex>
@@ -1407,7 +1408,7 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
 }
 
 bool QoreSandboxComposition::checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
-        int mode, ExceptionSink* xsink) {
+        int mode, ExceptionSink* xsink, QoreSandboxManager** denied_by) {
     if (is_module_initialization_resource_read(path, mode)) {
         return true;
     }
@@ -1415,8 +1416,16 @@ bool QoreSandboxComposition::checkFilesystemAccess(const std::vector<QoreSandbox
     bool allowed = true;
     unsigned checked = 0;
     for (auto* manager : managers) {
-        if ((!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy check"))
-                || !checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
+        if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy check")) {
+            allowed = false;
+            break;
+        }
+        // a refusal counts for the sandbox that decides, also if it does not govern the calling code
+        QoreAccessDeciderHelper decider(*manager);
+        if (!checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
+            if (denied_by) {
+                *denied_by = manager;
+            }
             allowed = false;
             break;
         }
@@ -14158,6 +14167,18 @@ static bool q_is_literal_descriptor_alias(const char* name) {
     return !*p;
 }
 
+// raises the refusal of a path that cannot be resolved for another reason than the path in place of the policy's own;
+// another exception of the check, such as a cancellation, is raised as it is
+static void raise_unresolved(const char* name, const QoreAccessProbe& probe, ExceptionSink& policy_xsink,
+        ExceptionSink* xsink) {
+    if (probe.isRefused()) {
+        policy_xsink.clear();
+        q_deny_unresolved(name, xsink);
+    } else {
+        xsink->assimilate(policy_xsink);
+    }
+}
+
 // pins a descriptor alias for reading its status: the descriptor is duplicated, and the policy is checked for the
 // file of the duplicate, which the operation then uses (pin.dirfd, with an empty leaf)
 static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mode, bool query,
@@ -14244,6 +14265,11 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         bool* descriptor, bool* path_error) {
     assert(pin.dirfd < 0);
     assert(!descriptor || !sm);
+    // a refusal counts for the sandbox whose policy is asked, also one that is raised here with a text of its own
+    std::optional<QoreAccessDeciderHelper> decider;
+    if (sm) {
+        decider.emplace(*sm);
+    }
     // an operation that only queries the object (QSEC_PIN_QUERY) can query a descriptor alias
     bool query = mode & QSEC_PIN_QUERY;
     mode &= ~QSEC_PIN_QUERY;
@@ -14319,11 +14345,12 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                         }
                     } else {
                         ExceptionSink policy_xsink;
+                        // the refusal is raised again with another text
+                        QoreAccessProbe probe(policy_xsink);
                         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name,
                                 mode, failure.procfs, &policy_xsink)) {
-                            policy_xsink.clear();
                             resolve_xsink.clear();
-                            q_deny_unresolved(name, xsink);
+                            raise_unresolved(name, probe, policy_xsink, xsink);
                             return -1;
                         }
                     }
@@ -14341,6 +14368,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             }
             // a denial (a descriptor without a path) or an error of the resolution is raised
             xsink->assimilate(resolve_xsink);
+            // the caller can ask for the kind of the error also without os_errno
+            errno = failure.os_err;
             return -1;
         }
     }
@@ -14393,10 +14422,11 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 // such as no descriptor left: the denial has the text of a path that cannot be resolved for the same
                 // reason, so that it does not tell if the directory is there
                 ExceptionSink policy_xsink;
+                // the refusal is raised again with another text
+                QoreAccessProbe probe(policy_xsink);
                 if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode,
                         pin.procfs, &policy_xsink)) {
-                    policy_xsink.clear();
-                    q_deny_unresolved(name, xsink);
+                    raise_unresolved(name, probe, policy_xsink, xsink);
                     return -1;
                 }
             }
@@ -14865,16 +14895,21 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         errno = err;
         return rc;
     }
+    // the same text as with the first policy for an error that is not one of the path
+    const bool unresolved = rc && !q_is_path_error(err);
     for (size_t i = 1; i < managers.size(); ++i) {
         ExceptionSink policy_xsink;
+        // a refusal counts for the sandbox that decides, and once if it is raised again with another text
+        QoreAccessDeciderHelper decider(*managers[i]);
+        std::optional<QoreAccessProbe> probe;
+        if (unresolved) {
+            probe.emplace(policy_xsink);
+        }
         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name,
                 mode, pin.procfs, &policy_xsink)) {
             first_xsink.clear();
-            // the same text as with the first policy for an error that is not one of the path
-            QoreStringDataHelper code(policy_xsink.getExceptionErr());
-            if (rc && !q_is_path_error(err) && code && !strcmp(code.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
-                policy_xsink.clear();
-                q_deny_unresolved(name, xsink);
+            if (probe) {
+                raise_unresolved(name, *probe, policy_xsink, xsink);
             } else {
                 xsink->assimilate(policy_xsink);
             }
