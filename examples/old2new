@@ -64,10 +64,10 @@ sub main() {
     if (ifn == "-")
         ifn = "/dev/stdin";
 
-    on_success if (ofn)
+    on_success if (ofn != "-")
         rename(ofn + ".tmp", ofn);
 
-    on_error if (ofn)
+    on_error if (ofn != "-")
         unlink(ofn + ".tmp");
 
     FileLineIterator li(ifn);
