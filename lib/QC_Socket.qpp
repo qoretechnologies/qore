@@ -3010,11 +3010,11 @@ assert(server.recv(5) == "hello");
 
     @throw SOCKET-SOCKETPAIR-ERROR the system could not create the socket pair (ex: the process has no more file descriptors available); the error text has the system error message
 
-    @note The class is in the network functional domain (\c QDOM_NETWORK) like every method of the class, although the pair opens no network connection and reaches no file system path: code that is not allowed to use the \c NETWORK domain (see @ref Qore::Program::setParseOptions "Program::setParseOptions()") cannot call this method, and no socket pair can be made inside such a sandbox.
+    @note The class is in the network functional domain (\c QDOM_NETWORK) like every method of the class, although the pair opens no network connection and reaches no file system path: code that is not allowed to use the \c NETWORK domain (see @ref Qore::Program::setParseOptions "Program::setParseOptions()") cannot call this method, and no socket pair can be made inside such a sandbox. Because nothing outside the process is reached, no @ref Qore::SandboxManager "SandboxManager" network address policy check is applied, so a policy that denies all network addresses still allows creating a socket pair. Each call consumes two operating system file descriptors.
 
     @note UNIX domain sockets are not available on native Windows ports: there the method always throws \c SOCKET-SOCKETPAIR-ERROR
 
-    @since %Qore 3.1
+    @since %Qore 3.0
 */
 static list<Socket> Socket::socketpair() {
     int fds[2];
