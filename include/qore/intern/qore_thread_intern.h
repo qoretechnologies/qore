@@ -9707,9 +9707,6 @@ private:
     //! marks the context entered for a method of a lent object (qore#7052)
     DLLLOCAL void markCapability(const QoreObject* obj);
 
-    //! true if markCapability() pushed the context's capability frame
-    bool capability_marked = false;
-
 public:
     //! What code of the host that sandboxed code called has left after a limit (see ThreadData::takeHostRestCall())
     enum class HostRestState : unsigned char {
@@ -9743,7 +9740,12 @@ public:
 private:
     //! decided when set() switches the Program, as what was pending for the calling code can be out of sight later: a
     //! limit can be found first in a Program that this code calls, where another interrupt is known already
-    mutable HostRestState host_rest_state = HostRestState::Unpaid;
+    /** In one byte with capability_marked: the last byte of the class stays free for the members of the classes that
+        have it as a base, which are in the frames of the same calls (see the static_assert after the class)
+    */
+    mutable HostRestState host_rest_state : 2 = HostRestState::Unpaid;
+    //! true if markCapability() pushed the context's capability frame
+    bool capability_marked : 1 = false;
 
 private:
     //! restores the thread's context as it was before set() switched it
@@ -9875,6 +9877,17 @@ private:
 // made it 136 bytes); put a new member in a hole, or make room for it
 static_assert(sizeof(void*) != 8 || sizeof(ProgramThreadCountContextHelper) <= 128,
     "ProgramThreadCountContextHelper is larger than 128 bytes");
+
+//! Only for the check that a class with ProgramThreadCountContextHelper as its base can use the last byte of it
+/** UserVariantExecHelper and CodeEvaluationHelper do: without a free byte there they are 8 bytes larger, and so are
+    the frames of every call of a function, a method or a closure
+*/
+struct ProgramThreadCountContextTailCheck : public ProgramThreadCountContextHelper {
+    bool tail;
+};
+static_assert(sizeof(void*) != 8
+    || sizeof(ProgramThreadCountContextTailCheck) == sizeof(ProgramThreadCountContextHelper),
+    "ProgramThreadCountContextHelper has no free byte at its end for the classes that have it as a base");
 
 class ConstantEntry;
 
