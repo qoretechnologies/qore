@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DebugCmdLine
+%requires QUnit
+
+%exec-class FormatBreakpointEnabledTest
+
+class OfflineDebugCommandLine inherits DebugCommandLine {
+    public {
+        list<string> outputLines = ();
+    }
+
+    constructor() : DebugCommandLine() {
+    }
+
+    public printfImpl(string fmt, ...) {
+        push outputLines, vsprintf(fmt, argv);
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        return NOTHING;
+    }
+}
+
+public class FormatBreakpointEnabledTest inherits QUnit::Test {
+    constructor() : Test("FormatBreakpointEnabledTest", "1.0") {
+        addTestCase("formatBreakpoint enabled contract", \formatBreakpointEnabledTests());
+        set_return_value(main());
+    }
+
+    formatBreakpointEnabledTests() {
+        OfflineDebugCommandLine dcl();
+        hash<auto> b = {
+            "id": 1,
+            "programId": 42,
+            "enabled": "true",
+            "policy": "none",
+            "threads": (1, 2, 3),
+        };
+
+        string result_true = dcl.formatBreakpoint(b);
+        assertTrue(result_true.find("1") >= 0);
+        assertTrue(result_true.find("42") >= 0);
+        assertTrue(result_true.find("true") >= 0);
+        assertTrue(result_true.find("none") >= 0);
+        assertEq("\n", result_true.substr(-1));
+
+        string result_false = dcl.formatBreakpoint(b + {"enabled": "false"});
+        assertTrue(result_false.find("false") >= 0);
+        assertEq("\n", result_false.substr(-1));
+
+        string result_none = dcl.formatBreakpoint(b - "enabled");
+        assertTrue(result_none.find("enabled:") >= 0);
+        assertEq("\n", result_none.substr(-1));
+
+        # boolean enabled raises RUNTIME-OVERLOAD-ERROR (documented contract)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \dcl.formatBreakpoint(), (b + {"enabled": True},));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \dcl.formatBreakpoint(), (b + {"enabled": False},));
+    }
+}
