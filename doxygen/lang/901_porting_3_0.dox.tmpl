@@ -586,6 +586,12 @@
     raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
     the missing elements before upgrading.
 
+    @par HashListIterator::set() Returns True for a Valid Position
+    @ref Qore::HashListIterator::set() "HashListIterator::set()" (and
+    @ref Qore::HashListReverseIterator "HashListReverseIterator") now returns @ref True "True" for a valid position
+    and @ref False "False" for an invalid one, matching @ref Qore::ListIterator::set() "ListIterator::set()".
+    Code that checked for the inverted value must be updated.
+
     @section porting_3_0_strings Strings, Encodings and Formatting
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
