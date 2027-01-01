@@ -88,10 +88,38 @@ class LogCapture inherits LoggerAppenderWithLayout {
     }
 }
 
+class TestA2aServerHandler inherits A2aServerHandler {
+    public {
+        Queue bg_exited();
+    }
+
+    constructor(LoggerInterface logger, hash<auto> agent_card, *AbstractAuthenticator auth)
+            : A2aServerHandler(logger, agent_card, auth) {
+    }
+
+    private streamMessageBackground(string task_id, hash<A2aTaskInfo> task, hash<auto> handler_message,
+            code handler, *string context_id, hash<auto> user_message) {
+        on_exit defer_thread_cancel(sub () {
+            bg_exited.push(task_id);
+        });
+        A2aServerHandler::streamMessageBackground(task_id, task, handler_message, handler, context_id, user_message);
+    }
+
+    private streamMessageCallbackBackground(string task_id, hash<A2aTaskInfo> task,
+            hash<auto> handler_message, code<nothing(hash<auto>, hash<auto>, code<nothing(hash<auto>)>)> handler,
+            *string context_id, hash<auto> user_message, Queue queue, string version) {
+        on_exit defer_thread_cancel(sub () {
+            bg_exited.push(task_id);
+        });
+        A2aServerHandler::streamMessageCallbackBackground(task_id, task, handler_message, handler, context_id,
+            user_message, queue, version);
+    }
+}
+
 class A2aServerHandlerTest inherits QUnit::Test {
     private {
         Logger logger;
-        A2aServerHandler handler;
+        TestA2aServerHandler handler;
         HttpServer http;
         int port;
         string base_url;
@@ -137,6 +165,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("context history clear and get test", \contextHistoryClearAndGetTest());
         addTestCase("stream handler basic test", \streamHandlerBasicTest());
         addTestCase("stream handler error test", \streamHandlerErrorTest());
+        addTestCase("stream handler thread cancel test", \streamHandlerThreadCancelTest());
         addTestCase("stream RPC failed background start marks task failed", \streamRpcStartFailureTest());
         addTestCase("stream SSE failed background start marks task failed", \streamSseStartFailureTest());
         addTestCase("stream SSE malformed requests return JSON-RPC errors", \streamSseMalformedRequestsTest());
@@ -204,7 +233,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         log_capture = new LogCapture();
         logger.addAppender(log_capture);
 
-        handler = new A2aServerHandler(logger, {
+        handler = new TestA2aServerHandler(logger, {
             "name": "TestAgent",
             "description": "Test A2A agent",
             "url": "http://localhost",
@@ -1618,6 +1647,139 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertTrue(has_failed, "Task should fail on handler error");
 
         client.close();
+    }
+
+    streamHandlerThreadCancelTest() {
+        Queue started();
+        Counter wait_forever(1);
+        on_exit if (wait_forever.getCount()) {
+            wait_forever.dec();
+        }
+        handler.setStreamMessageHandler(
+            sub (hash<auto> task_info, hash<auto> msg, code token_callback) {
+                started.push(gettid());
+                wait_forever.waitForZero();
+            });
+        on_exit handler.setStreamMessageHandler(NOTHING);
+
+        HTTPClient hc({"url": base_url});
+        on_exit hc.disconnect();
+        hash<auto> info;
+
+        # 1. streamMessageBackground (JSON-RPC Accept: application/json)
+        string body = hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "message/stream",
+            "id": 1,
+            "params": {
+                "message": {"role": "user", "parts": ({"type": "text", "text": "cancel rpc"},)},
+            },
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        string task_id = parse_json(body).result.id;
+        assertTrue(task_id.val(), "RPC message/stream returned task ID");
+
+        int tid = started.get(30s);
+        cancel_thread(tid);
+        string exited_id;
+        do {
+            exited_id = handler.bg_exited.get(30s);
+        } while (exited_id != task_id);
+
+        string get_body = hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "tasks/get",
+            "id": 2,
+            "params": {"id": task_id},
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        hash<auto> got = parse_json(get_body).result;
+        assertEq(A2aTaskState::Failed, got.status.state,
+            "A2A RPC stream task whose thread was cancelled must transition to failed");
+        assertTrue(got.status.message.parts[0].text =~ /THREAD-CANCELLED/,
+            sprintf("failed task status message must mention THREAD-CANCELLED: %y", got.status.message));
+
+        # 2. streamMessageBackground with client tasks/cancel before thread cancel -> stays canceled
+        string body2 = hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "message/stream",
+            "id": 3,
+            "params": {
+                "message": {"role": "user", "parts": ({"type": "text", "text": "cancel rpc 2"},)},
+            },
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        string task_id2 = parse_json(body2).result.id;
+        int tid2 = started.get(30s);
+
+        hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "tasks/cancel",
+            "id": 4,
+            "params": {"id": task_id2},
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+
+        cancel_thread(tid2);
+        do {
+            exited_id = handler.bg_exited.get(30s);
+        } while (exited_id != task_id2);
+
+        string get_body2 = hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "tasks/get",
+            "id": 5,
+            "params": {"id": task_id2},
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        assertEq(A2aTaskState::Canceled, parse_json(get_body2).result.status.state,
+            "client-canceled A2A task must stay canceled when its thread is cancelled");
+
+        # 3. streamMessageCallbackBackground (SSE POST Accept: text/event-stream)
+        string ctx_id = "cancel-sse-ctx";
+        Queue sse_done();
+        background sub () {
+            HTTPClient sse_hc({"url": base_url, "timeout": 15s});
+            on_exit sse_hc.disconnect();
+            hash<auto> sinfo;
+            try {
+                string sbody = sse_hc.post("", make_json({
+                    "jsonrpc": "2.0",
+                    "method": "message/stream",
+                    "id": 6,
+                    "params": {
+                        "contextId": ctx_id,
+                        "message": {"role": "user", "parts": ({"type": "text", "text": "cancel sse"},)},
+                    },
+                }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeSse}, \sinfo);
+                sse_done.push({"body": sbody, "status": sinfo."response-headers".status_code});
+            } catch (hash<ExceptionInfo> ex) {
+                sse_done.push({"err": ex});
+            }
+        }();
+
+        int tid3 = started.get(30s);
+        cancel_thread(tid3);
+
+        hash<auto> sse_res = sse_done.get(30s);
+        assertFalse(exists sse_res.err, sprintf("SSE POST must finish cleanly without timeout: %y", sse_res.err));
+        assertEq(200, sse_res.status);
+        list<hash<auto>> sse_events = parseSseEvents(sse_res.body);
+        bool saw_failed = False;
+        foreach hash<auto> ev in (sse_events) {
+            if (ev.event == "TaskStatusUpdateEvent" && ev.data.params.state == A2aTaskState::Failed) {
+                saw_failed = True;
+                assertTrue(ev.data.params.message.parts[0].text =~ /THREAD-CANCELLED/,
+                    sprintf("SSE failed event must mention THREAD-CANCELLED: %y", ev.data));
+            }
+        }
+        assertTrue(saw_failed, sprintf("SSE stream must deliver failed TaskStatusUpdateEvent: %y", sse_events));
+
+        string list_body = hc.post("", make_json({
+            "jsonrpc": "2.0",
+            "method": "tasks/list",
+            "id": 7,
+            "params": {"contextId": ctx_id},
+        }), {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        list<hash<auto>> sse_tasks = parse_json(list_body).result.tasks;
+        assertEq(1, sse_tasks.size());
+        assertEq(A2aTaskState::Failed, sse_tasks[0].status.state,
+            "A2A SSE callback task whose thread was cancelled must transition to failed");
     }
 
     streamHandlerFallbackTest() {

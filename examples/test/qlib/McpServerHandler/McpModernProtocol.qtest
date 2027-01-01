@@ -45,6 +45,16 @@ class TestHandler inherits McpServerHandler {
         Counter held_go(1);
         #! gets the ID and the new status of each modern task whose tool has ended, when the server has handled it
         Queue task_results();
+        #! gets the TID of a cancelled-thread test tool when it is waiting
+        Queue cancel_started();
+        #! lets the cancelled-thread test tool return if not cancelled
+        Counter cancel_go(1);
+        #! gets the TID of the input-required-in-cancelled-thread test tool
+        Queue input_req_started();
+        #! lets the input-required test tool proceed after cancel_thread()
+        Counter input_req_go(1);
+        #! gets the taskId when executeModernTask() exits
+        Queue task_exited();
     }
 
     constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
@@ -62,6 +72,10 @@ class TestHandler inherits McpServerHandler {
             {"execution": {"taskSupport": "required"}}, NOTHING);
         registerTool("held", "runs as a task until the test lets it return", NOTHING, \heldTool(), NOTHING,
             {"execution": {"taskSupport": "required"}}, NOTHING);
+        registerTool("cancel_wait", "waits until its thread is cancelled", NOTHING, \cancelWaitTool(), NOTHING,
+            {"execution": {"taskSupport": "required"}}, NOTHING);
+        registerTool("cancel_input_req", "requests input in a cancelled thread", NOTHING, \cancelInputReqTool(),
+            NOTHING, {"execution": {"taskSupport": "required"}}, NOTHING);
         registerTool("approve", "task that needs input", NOTHING, \approveTool(), NOTHING,
             {"execution": {"taskSupport": "required"}}, NOTHING);
         registerTool("boom", "task that fails", NOTHING, \boomTool(), NOTHING,
@@ -182,9 +196,36 @@ class TestHandler inherits McpServerHandler {
         return {"content": ({"type": "text", "text": "held done"},)};
     }
 
+    hash<auto> cancelWaitTool(*hash<auto> args) {
+        cancel_started.push(gettid());
+        cancel_go.waitForZero();
+        return {"content": ({"type": "text", "text": "cancel_wait done"},)};
+    }
+
+    hash<auto> cancelInputReqTool(*hash<auto> args) {
+        hash<auto> ctx = McpServerHandler::getToolCallContext();
+        defer_thread_cancel(sub () {
+            input_req_started.push(gettid());
+            input_req_go.waitForZero();
+            ctx.handler.requestInput({
+                "ok": {"method": "elicitation/create", "params": {"message": "Confirm?"}},
+            }, {"step": 1});
+        });
+        return {"content": ({"type": "text", "text": "unreachable"},)};
+    }
+
+    private executeModernTask(string taskId, hash<McpToolInfo> info, hash<auto> cx) {
+        on_exit defer_thread_cancel(sub () {
+            task_exited.push(taskId);
+        });
+        McpServerHandler::executeModernTask(taskId, info, cx);
+    }
+
     private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
         McpServerHandler::setModernTaskResult(taskId, status, result, error_info);
-        task_results.push({"id": taskId, "status": status});
+        defer_thread_cancel(sub () {
+            task_results.push({"id": taskId, "status": status});
+        });
     }
 
     hash<auto> approveTool(*hash<auto> args) {
@@ -250,6 +291,7 @@ public class McpModernProtocolTest inherits QUnit::Test {
         addTestCase("tasks extension test", \tasksExtensionTest());
         addTestCase("client-requested task test", \clientRequestedTaskTest());
         addTestCase("tasks input required test", \tasksInputRequiredTest());
+        addTestCase("modern task thread cancel test", \modernTaskThreadCancelTest());
         addTestCase("modern-only server test", \modernOnlyServerTest());
         addTestCase("MCP Apps capability test", \uiCapabilityTest());
         addTestCase("MCP Apps tool metadata test", \uiToolMetadataTest());
@@ -902,6 +944,124 @@ public class McpModernProtocolTest inherits QUnit::Test {
         assertEq(400, unknown.status, "an unknown task ID is rejected");
         assertEq(JsonRpcHandler::JRE_InvalidParams, unknown.body.error.code,
             "an unknown task ID is an invalid-parameter error");
+    }
+
+    #! Cancelling a modern task's background thread must still record its terminal/input_required state
+    modernTaskThreadCancelTest() {
+        hash<auto> tasks_caps = {
+            McpClient::MCP_MetaClientCapabilities: {
+                "elicitation": {},
+                "extensions": {McpClient::MCP_ExtensionTasks: {}},
+            },
+        };
+
+        # Open a subscriptions/listen SSE stream for tasksStatus to verify notifyTaskStatus() delivers
+        # the terminal "failed" notification even when the task thread is cancelled
+        Socket sub_sock();
+        sub_sock.connect("localhost:" + port, 10s);
+        on_exit sub_sock.close();
+        string sub_req = make_json({
+            "jsonrpc": "2.0",
+            "id": 900,
+            "method": "subscriptions/listen",
+            "params": {
+                "_meta": BaseMeta + tasks_caps,
+                "notifications": {"tasksStatus": True},
+            },
+        });
+        sub_sock.send(sprintf("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: %s\r\nAccept: %s\r\n"
+            "%s: %s\r\n%s: subscriptions/listen\r\nContent-Length: %d\r\n\r\n%s",
+            MimeTypeJson, MimeTypeSse, McpClient::McpProtocolVersionHeader, Version,
+            McpClient::McpMethodHeader, sub_req.size(), sub_req));
+        hash<auto> sub_hdr = sub_sock.readHTTPHeader(10s);
+        assertEq(200, sub_hdr.status_code, "subscriptions/listen opens SSE stream");
+        string sub_buf = "";
+        code next_sub_msg = hash<auto> sub () {
+            while (True) {
+                int end = sub_buf.find("\n\n");
+                if (end == -1) {
+                    sub_buf += sub_sock.recv(0, 10s).toString();
+                    continue;
+                }
+                string block = sub_buf.substr(0, end);
+                sub_buf = sub_buf.substr(end + 2);
+                *hash<SseMessageInfo> evt = Socket::parseServerSentEvent(block + "\n\n");
+                if (evt.data.val()) {
+                    return parse_json(evt.data);
+                }
+            }
+        };
+        hash<auto> ack_msg = next_sub_msg();
+        assertEq("notifications/subscriptions/acknowledged", ack_msg.method,
+            "subscriptions/listen acknowledges tasksStatus subscription");
+
+        # 1. Modern task whose thread is cancelled while waiting -> status "failed" with THREAD-CANCELLED
+        hash<auto> created = post("tools/call", {"name": "cancel_wait"}, {"meta": tasks_caps});
+        assertEq(McpClient::McpResultType::Task, created.body.result.resultType);
+        string task_id = created.body.result.task.taskId;
+        assertEq("working", created.body.result.task.status, "task starts in working state");
+
+        int tid = mcp_server.cancel_started.get(30s);
+        cancel_thread(tid);
+        string exited_id;
+        do {
+            exited_id = mcp_server.task_exited.get(30s);
+        } while (exited_id != task_id);
+
+        hash<auto> after = post("tasks/get", {"taskId": task_id}, {"meta": tasks_caps});
+        assertEq(200, after.status);
+        assertEq("failed", after.body.result.status,
+            "modern task whose thread was cancelled must transition to failed");
+        assertTrue(after.body.result.error.message =~ /THREAD-CANCELLED/,
+            sprintf("failed task error must mention THREAD-CANCELLED: %y", after.body.result.error));
+
+        hash<auto> status_notif = next_sub_msg();
+        assertEq("notifications/tasks", status_notif.method,
+            "subscribed stream receives tasksStatus notification on thread cancel");
+        assertEq(task_id, status_notif.params.taskId);
+        assertEq("failed", status_notif.params.status);
+
+        # 2. Modern task cancelled by client before its thread is cancelled -> keeps "cancelled"
+        hash<auto> created2 = post("tools/call", {"name": "cancel_wait"}, {"meta": tasks_caps});
+        string task_id2 = created2.body.result.task.taskId;
+        int tid2 = mcp_server.cancel_started.get(30s);
+
+        hash<auto> cancelled = post("tasks/cancel",
+            {"taskId": task_id2, "reason": "client stopped"}, {"meta": tasks_caps});
+        assertEq(200, cancelled.status);
+        hash<auto> mid = post("tasks/get", {"taskId": task_id2}, {"meta": tasks_caps});
+        assertEq("cancelled", mid.body.result.status);
+
+        cancel_thread(tid2);
+        do {
+            exited_id = mcp_server.task_exited.get(30s);
+        } while (exited_id != task_id2);
+
+        hash<auto> after2 = post("tasks/get", {"taskId": task_id2}, {"meta": tasks_caps});
+        assertEq("cancelled", after2.body.result.status,
+            "client-cancelled modern task must stay cancelled when its thread is cancelled");
+        assertFalse(after2.body.result.hasKey("error"),
+            "client-cancelled modern task must not carry an error");
+
+        # 3. setModernTaskInputRequired() when the thread has a pending cancellation
+        mcp_server.input_req_go = new Counter(1);
+        on_exit if (mcp_server.input_req_go.getCount()) {
+            mcp_server.input_req_go.dec();
+        }
+        hash<auto> created3 = post("tools/call", {"name": "cancel_input_req"}, {"meta": tasks_caps});
+        string task_id3 = created3.body.result.task.taskId;
+        int tid3 = mcp_server.input_req_started.get(30s);
+        cancel_thread(tid3);
+        mcp_server.input_req_go.dec();
+        do {
+            exited_id = mcp_server.task_exited.get(30s);
+        } while (exited_id != task_id3);
+
+        hash<auto> after3 = post("tasks/get", {"taskId": task_id3}, {"meta": tasks_caps});
+        assertEq("input_required", after3.body.result.status,
+            "setModernTaskInputRequired must record input_required even in a cancelled thread");
+        assertTrue(exists after3.body.result.inputRequests.ok,
+            "input_required task must carry its inputRequests");
     }
 
     #! A client that sends the task augmentation asks for task execution itself
