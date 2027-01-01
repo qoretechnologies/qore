@@ -24903,9 +24903,10 @@ constexpr size_t QORE_TWO_BODY_MAX_IR_INSTS = 256;
 }
 
 std::vector<const LocalVar*> QoreIRToLLVM::collectTwoBodyGenericRefParams(const QoreIRFunction& func) const {
-    // Note: a body lowered from source.nativeBody() (with native_throw_terminates) is allowed here because
-    // both the JIT IR-interpreter dispatch and the AOT .ref_slow body execute the same `func` IR body, so
-    // throw-dismissal fallthrough behaves identically to the single general native body.
+    // Note: a body lowered from source.nativeBody() (with native_throw_terminates) is eligible here; in JIT mode,
+    // standard entries with non-empty jit_entry_runtime_locals are refused before setting jit_ir_fallback (because
+    // the entry dispatch exits before locals_entry instantiates those locals), while fast entries instantiate
+    // ast_visible_body_locals in qore_rt_exec_ir_generic_ref_fast() and AOT .ref_slow is native code.
     if (is_two_body_clone_ || std_wrapper_fast_fn || func.parent_slot_count || func.takes_body_entry_location
             || func.reflective_frame || func.has_opaque_ast_local_access
             || func.blocks.empty()) {
@@ -26075,7 +26076,12 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     }
                 }
             }
-            if (ir_persistent && fast_ok) {
+            // Standard-entry JIT dispatch exits before locals_entry instantiates jit_entry_runtime_locals
+            // (e.g. a catch local used in a throw inside a --enable-debug native_throw_body), while
+            // qore_rt_exec_ir_generic_ref() runs with func.cached_pre_instantiated which treats them as
+            // already instantiated.  Keep one general body when a standard entry has such locals.
+            bool std_native_locals_ok = fast_entry_args || func.jit_entry_runtime_locals.empty();
+            if (ir_persistent && fast_ok && std_native_locals_ok) {
                 jit_ir_fallback = &func;
             }
         }

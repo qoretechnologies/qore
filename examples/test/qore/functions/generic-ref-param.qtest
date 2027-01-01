@@ -1067,8 +1067,9 @@ public class GenericRefParamTest inherits QUnit::Test {
         assertEq(6, c4v);
         assertEq(("throw-dtor:c4_local", "dtor:c4_ret", "dtor:c4_param"), dtor_log);
 
-        # C4 (standard entry with $argv object): must match the plain non-generic function's destruction order
-        # (in ast/ir/jit/tiered: local throws, then $argv object, then return value)
+        # C4 (standard entry with $argv object): must match the plain non-generic function's destruction order,
+        # and in non-AOT modes (ast/ir/jit/tiered) must match ast's exact order: local, $argv object, returned object.
+        # (In qcc AOT executables, both generic and plain functions release the return value before $argv.)
         dtor_log = ();
         assertThrows("DTOR-ERR", "c4_std_local", sub () {
             plain_return_extra_arg_local_throws(5);
@@ -1081,10 +1082,19 @@ public class GenericRefParamTest inherits QUnit::Test {
         });
         assertEq(6, c4s);
         assertEq(expected_c4_order, dtor_log);
+        if (!ENV.QORE_GENERIC_REF_AOT) {
+            assertEq(("throw-dtor:c4_std_local", "dtor:c4_extra", "dtor:c4_std_ret"), dtor_log);
+        }
 
         # Verify JIT IR-interpreter dispatch counters in debug builds (standard entry and fast entry via wrapper)
 %ifdef QoreDebug
         bool is_jit = (new Program(get_parse_options())).getExecMode() == EM_JIT;
+        if (is_jit) {
+            # Trigger background JIT compilation of batch_call_read_union_int_first + read_union_int_first
+            # and wait deterministically for it to finish.
+            assertEq(42, batch_call_read_union_int_first(41));
+            dbg_wait_bg_compile_idle();
+        }
         int std_before = dbg_generic_ref_ir_dispatch_count();
         int fast_before = dbg_generic_ref_ir_dispatch_fast_count();
 %endif
@@ -1094,11 +1104,6 @@ public class GenericRefParamTest inherits QUnit::Test {
         assertEq(42, batch_call_read_union_int_first(41));
 %ifdef QoreDebug
         if (is_jit) {
-            # Background JIT compilation of batch_call_read_union_int_first + read_union_int_first is asynchronous;
-            # keep invoking until the compiled batch takes over and hits qore_rt_exec_ir_generic_ref_fast().
-            for (int i = 0; i < 200000 && dbg_generic_ref_ir_dispatch_fast_count() == fast_before; ++i) {
-                assertEq(42, batch_call_read_union_int_first(41));
-            }
             assertGt(std_before, dbg_generic_ref_ir_dispatch_count(),
                 "JIT standard-entry generic ref dispatch counter incremented");
             assertGt(fast_before, dbg_generic_ref_ir_dispatch_fast_count(),

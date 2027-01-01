@@ -45,7 +45,7 @@ class GenericRefParamAotTest inherits QUnit::Test {
         assertTrue(is_file(exe), "qcc " + opt + " produced executable");
 
         hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(
-            sprintf("%s %s --enable-debug", env, exe));
+            sprintf("QORE_GENERIC_REF_AOT=1 %s %s --enable-debug", env, exe));
         assertEq(0, run.rc, sprintf("AOT %s exit code (stdout: %y, stderr: %y)", opt, run.stdout, run.stderr));
         assertEq("", run.stderr, "AOT " + opt + " stderr is clean");
         assertRegex("Ran 11 test cases, 11 succeeded \\(\\d+ assertions\\)", run.stdout, "AOT " + opt + " output");
