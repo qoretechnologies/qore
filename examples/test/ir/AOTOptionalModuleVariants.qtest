@@ -350,6 +350,8 @@ public namespace Top {
         write(artifact_dir + "/Uses.qm", changed);
         out = runScript(UsesScript + "\n", False);
         assertRegex("changed without Opt\\|Uses\\.qm$", out, "the source is loaded instead of the variant: " + out);
+        assertRegex("BINARY-MODULE-SOURCE-FALLBACK.*Uses\\.without-Opt\\.qmod.*out of date", out,
+            "the fallback warning names the out-of-date variant and reason: " + out);
         # compiled again, the variant is loaded
         compile("Uses", changed, "Uses.without-Opt.qmod", "--without-module=Opt");
         out = runScript(UsesScript, False);
@@ -664,6 +666,9 @@ public namespace Top {
         out = runScript(UsesScript, False);
         assertEq("without Opt|Uses.qm", out.split("\n").last(), "the source is loaded: " + out);
         assertRegex("BINARY-MODULE-SOURCE-FALLBACK", out, "the fallback to the source is reported: " + out);
+        assertRegex("BINARY-MODULE-SOURCE-FALLBACK.*Uses\\.without-Opt\\.qmod.*compiled without the optional modules "
+            "none.*cannot be loaded are 'Opt'", out,
+            "the fallback warning names the refused variant and mismatched optional modules: " + out);
     }
 
     twoTest() {
@@ -688,6 +693,18 @@ public namespace Top {
         unlink(artifact_dir + "/Two.without-Opt-Opt2.qmod");
         string out = runScript(script, False);
         assertRegex("Two.*cannot be loaded|requires module 'Opt", out, "no variant is used: " + out);
+        # a variant compiled without both Opt and Opt2, placed where only Opt is missing, is refused and the
+        # fallback warning names the variant and both lists
+        installOpt("Opt2");
+        compile("Two", TwoSource, "Two.without-Opt.qmod", "--without-module=Opt --without-module=Opt2");
+        write(artifact_dir + "/Two.qm", TwoSource);
+        unlink(opt_dir + "/Opt.qm");
+        out = runScript(script, True);
+        assertEq("- Opt2|Two.qm", out.split("\n").last(), "the source is loaded when the two-name variant mismatches: "
+            + out);
+        assertRegex("BINARY-MODULE-SOURCE-FALLBACK.*Two\\.without-Opt\\.qmod.*compiled without the optional modules "
+            "'Opt', 'Opt2'.*cannot be loaded are 'Opt'", out,
+            "the fallback warning names the variant and why it was refused: " + out);
     }
 
     dependentTest() {
