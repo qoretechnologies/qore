@@ -126,7 +126,7 @@
  "first" "any" "all" "count" "take" "drop" "takewhile" "takeuntil"] @keyword.operator
 (find_modifier) @keyword.operator
 
-["constructor" "destructor" "copy" "context" "summarize" "by" "sortBy" "sortDescendingBy" "@debug" "@assert"
+["constructor" "destructor" "copy" "context" "subcontext" "summarize" "by" "sortBy" "sortDescendingBy" "@debug" "@assert"
  "@discard"] @keyword
 
 ; ==================== Operators ====================

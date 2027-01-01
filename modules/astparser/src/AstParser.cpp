@@ -322,6 +322,24 @@ std::string AstParser::preprocessConditionals(const std::string& source, CSTCanc
         return condStack.top().active && condStack.top().parentActive;
     };
 
+    bool inDoubleQuote = false;
+    bool inSingleQuote = false;
+    bool inBackquote = false;
+    bool inBlockComment = false;
+    // Regex literal state across lines:
+    // - expectRegex: true after =~, !~, or keyword 'case' (cleared on non-whitespace non-regex token)
+    // - slashRegexParts: remaining '/' delimiters to close (1 for /../, m/../, x/../; 2 for s/../../, tr/../../)
+    // - braceRegexBodies: remaining '{...}' bodies to close (1 for m{..}, x{..}; 2 for s{..}{..}, tr{..}{..})
+    // - braceRegexDepth: nesting depth inside the current '{...}' regex body (0 when between body 1 and body 2)
+    bool expectRegex = false;
+    int slashRegexParts = 0;
+    int braceRegexBodies = 0;
+    int braceRegexDepth = 0;
+
+    auto isWordChar = [](char c) -> bool {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    };
+
     size_t pos = 0;
     while (pos < source.size()) {
         if (cancel()) {
@@ -335,10 +353,12 @@ std::string AstParser::preprocessConditionals(const std::string& source, CSTCanc
 
         std::string line = source.substr(pos, lineEnd - pos);
 
-        // Trim leading whitespace for directive detection
+        // Trim leading whitespace for directive detection (only outside strings, backquotes, regexes, and block comments)
+        bool inLexical = inDoubleQuote || inSingleQuote || inBackquote || inBlockComment
+            || slashRegexParts > 0 || braceRegexBodies > 0;
         size_t firstNonSpace = line.find_first_not_of(" \t");
         std::string trimmed;
-        if (firstNonSpace != std::string::npos) {
+        if (!inLexical && firstNonSpace != std::string::npos) {
             trimmed = line.substr(firstNonSpace);
         }
 
@@ -428,6 +448,136 @@ std::string AstParser::preprocessConditionals(const std::string& source, CSTCanc
                 }
             }
         } else {
+            // Update multi-line string / backquote / regex / block-comment state across active code lines
+            // so directives embedded inside literals are not preprocessed, and quotes or '/*' inside regexes
+            // do not falsely open strings or comments.
+            for (size_t i = pos; i < lineEnd && i < source.size(); ++i) {
+                char c = source[i];
+                if (inBlockComment) {
+                    if (c == '*' && i + 1 < lineEnd && source[i + 1] == '/') {
+                        inBlockComment = false;
+                        ++i;
+                    }
+                } else if (inDoubleQuote) {
+                    if (c == '\\') {
+                        ++i;
+                    } else if (c == '"') {
+                        inDoubleQuote = false;
+                    }
+                } else if (inSingleQuote) {
+                    if (c == '\\' && i + 1 < lineEnd && source[i + 1] == '\\') {
+                        ++i;
+                    } else if (c == '\'') {
+                        inSingleQuote = false;
+                    }
+                } else if (inBackquote) {
+                    if (c == '`') {
+                        inBackquote = false;
+                    }
+                } else if (slashRegexParts > 0) {
+                    if (c == '\\') {
+                        ++i;
+                    } else if (c == '/') {
+                        --slashRegexParts;
+                    }
+                } else if (braceRegexBodies > 0) {
+                    if (braceRegexDepth == 0) {
+                        if (c == ' ' || c == '\t' || c == '\r') {
+                            continue;
+                        } else if (c == '{') {
+                            braceRegexDepth = 1;
+                        } else {
+                            // Malformed second body; bail out of brace regex state
+                            braceRegexBodies = 0;
+                            --i;
+                        }
+                    } else if (c == '\\') {
+                        ++i;
+                    } else if (c == '{') {
+                        ++braceRegexDepth;
+                    } else if (c == '}') {
+                        --braceRegexDepth;
+                        if (braceRegexDepth == 0) {
+                            --braceRegexBodies;
+                        }
+                    }
+                } else {
+                    if (c == ' ' || c == '\t' || c == '\r') {
+                        continue;
+                    }
+                    if (c == '#') {
+                        break;
+                    }
+                    if (c == '/' && i + 1 < lineEnd && source[i + 1] == '*') {
+                        inBlockComment = true;
+                        ++i;
+                        continue;
+                    }
+                    if (expectRegex) {
+                        if (c == '/') {
+                            expectRegex = false;
+                            slashRegexParts = 1;
+                            continue;
+                        }
+                        if ((c == 'm' || c == 'x') && i + 1 < lineEnd
+                                && (source[i + 1] == '/' || source[i + 1] == '{')) {
+                            expectRegex = false;
+                            if (source[i + 1] == '/') {
+                                slashRegexParts = 1;
+                            } else {
+                                braceRegexBodies = 1;
+                                braceRegexDepth = 1;
+                            }
+                            ++i;
+                            continue;
+                        }
+                        if (c == 's' && i + 1 < lineEnd
+                                && (source[i + 1] == '/' || source[i + 1] == '{')) {
+                            expectRegex = false;
+                            if (source[i + 1] == '/') {
+                                slashRegexParts = 2;
+                            } else {
+                                braceRegexBodies = 2;
+                                braceRegexDepth = 1;
+                            }
+                            ++i;
+                            continue;
+                        }
+                        if (c == 't' && i + 2 < lineEnd && source[i + 1] == 'r'
+                                && (source[i + 2] == '/' || source[i + 2] == '{')) {
+                            expectRegex = false;
+                            if (source[i + 2] == '/') {
+                                slashRegexParts = 2;
+                            } else {
+                                braceRegexBodies = 2;
+                                braceRegexDepth = 1;
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        // Any other token clears expectRegex (except '=~'/'!~' right after 'case')
+                        if (!((c == '=' || c == '!') && i + 1 < lineEnd && source[i + 1] == '~')) {
+                            expectRegex = false;
+                        }
+                    }
+                    if ((c == '=' || c == '!') && i + 1 < lineEnd && source[i + 1] == '~') {
+                        expectRegex = true;
+                        ++i;
+                    } else if (c == 'c' && i + 4 <= lineEnd
+                            && source.compare(i, 4, "case") == 0
+                            && (i == pos || !isWordChar(source[i - 1]))
+                            && (i + 4 == lineEnd || !isWordChar(source[i + 4]))) {
+                        expectRegex = true;
+                        i += 3;
+                    } else if (c == '"') {
+                        inDoubleQuote = true;
+                    } else if (c == '\'') {
+                        inSingleQuote = true;
+                    } else if (c == '`') {
+                        inBackquote = true;
+                    }
+                }
+            }
             result.append(source, pos, lineEnd - pos);
         }
 
