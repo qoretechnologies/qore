@@ -92,6 +92,8 @@ public class LazySharedCycleGcTest inherits QUnit::Test {
         addTestCase("LazySharedValue: builder drops last outside ref during build", \builderDropsSelfRefTest());
         addTestCase("LazySharedValue: two callers with drop and failure", \twoCallersDropAndFailTest());
         addTestCase("LazySharedMap: unlimited map cycle and max_size builder release", \mapCycleAndMaxSizeTest());
+        addTestCase("LazySharedMap: two threads racing on last max_size entry", \mapTwoThreadsLastEntryTest());
+        addTestCase("LazySharedMap: fork double completion preserves built_count and builder", \mapForkDoubleCompletionTest());
         addTestCase("LazySharedValue: DGC scan does not wait for running build", \scanDoesNotWaitForBuildTest());
         set_return_value(main());
     }
@@ -239,7 +241,7 @@ public class LazySharedCycleGcTest inherits QUnit::Test {
 
     private twoCallersDropAndFailTest() {
         Tracked::reset();
-        # Part 1: two callers, builder drops outside ref while Thread 2 waits
+        # Part 1: two callers, builder drops outside ref while Thread 2 runs concurrently
         {
             hash<auto> box = {};
             Counter in_build(1);
@@ -371,6 +373,146 @@ public class LazySharedCycleGcTest inherits QUnit::Test {
         }
         assertEq(1, Tracked::count("m_pub_owner"));
         assertEq(1, Tracked::count("m_pub_payload_x"));
+    }
+
+    private mapTwoThreadsLastEntryTest() {
+        Tracked::reset();
+        Counter in_build(1);
+        Counter allow_finish(1);
+        Counter t2_done(1);
+        int k2_builds = 0;
+        code make_builder = code sub () {
+            Tracked captured("m_last2_cap");
+            return auto sub (string k) {
+                if (k == "k2") {
+                    ++k2_builds;
+                    in_build.dec();
+                    allow_finish.waitForZero();
+                }
+                return captured.tag + ":" + k;
+            };
+        };
+        LazySharedMap lm(make_builder(), 2);
+        assertEq("m_last2_cap:k1", lm.get("k1"));
+        assertEq(0, Tracked::count("m_last2_cap"));
+
+        auto t2_val;
+        *hash<ExceptionInfo> t2_ex;
+        background sub () {
+            on_exit t2_done.dec();
+            try {
+                in_build.waitForZero();
+                allow_finish.dec();
+                t2_val = lm.get("k2");
+            } catch (hash<ExceptionInfo> ex) {
+                t2_ex = ex;
+            }
+        }();
+        auto t1_val = lm.get("k2");
+        t2_done.waitForZero();
+        assertNothing(t2_ex);
+        assertEq("m_last2_cap:k2", t1_val);
+        assertEq("m_last2_cap:k2", t2_val);
+        assertEq(1, k2_builds);
+        # Builder released exactly once after reaching max_size=2
+        assertEq(1, Tracked::count("m_last2_cap"));
+        assertThrows("SHARED-INIT-ERROR", \lm.get(), ("k3",));
+    }
+
+    private mapForkDoubleCompletionTest() {
+%ifdef Windows
+        testSkip("fork() is not available on Windows");
+%endif
+        # Run each fork case in a clean single-threaded subprocess so background threads from earlier
+        # test cases cannot affect fork().
+        for (int fail_orig = 0; fail_orig <= 1; ++fail_orig) {
+            string code_str = sprintf("
+%%modern
+int fail_orig = %d;
+*LazySharedMap lm;
+bool forked_child = False;
+int calls = 0;
+*hash<PipeInfo> pipe;
+lm = new LazySharedMap(auto sub (string k) {
+    ++calls;
+    if (k == 'k1' && calls == 1) {
+        pipe = File::getPipe();
+        int pid = fork();
+        if (pid == 0) {
+            forked_child = True;
+            pipe.read.close();
+            Counter done(1);
+            auto child_t2_val;
+            *hash<ExceptionInfo> child_t2_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    child_t2_val = lm.get('k1');
+                } catch (hash<ExceptionInfo> ex) {
+                    child_t2_ex = ex;
+                }
+            }();
+            done.waitForZero();
+            if (child_t2_ex || child_t2_val != 'v:k1:2') {
+                pipe.write.write('ERR:child_t2');
+                Qore::exit(0);
+            }
+            if (fail_orig) {
+                throw 'ORIG-FAIL', 'original builder fails after child thread published';
+            }
+            return 'v:k1:orig';
+        }
+        pipe.write.close();
+        string child_msg;
+        while (*binary b = pipe.read.readBinary(4096, 30s)) {
+            child_msg += b.toString();
+        }
+        if (child_msg != 'OK') {
+            throw 'CHILD-FAILED', sprintf('child reported: %%y', child_msg);
+        }
+        return 'v:k1:parent';
+    }
+    return 'v:' + k + ':' + calls;
+}, 2);
+try {
+    auto v1 = lm.get('k1');
+    if (forked_child) {
+        if (v1 != 'v:k1:2') {
+            pipe.write.write('ERR:v1=' + string(v1));
+            Qore::exit(0);
+        }
+    }
+} catch (hash<ExceptionInfo> ex) {
+    if (!forked_child || !fail_orig || ex.err != 'ORIG-FAIL') {
+        if (forked_child) {
+            pipe.write.write('ERR:ex=' + ex.err);
+            Qore::exit(0);
+        }
+        rethrow;
+    }
+}
+if (forked_child) {
+    # k1 must still be built with child thread's value, and k2 must still build (builder NOT prematurely released)
+    if (!lm.isBuilt('k1') || lm.get('k1') != 'v:k1:2') {
+        pipe.write.write('ERR:k1_after');
+        Qore::exit(0);
+    }
+    if (lm.get('k2') != 'v:k2:3') {
+        pipe.write.write('ERR:k2_after');
+        Qore::exit(0);
+    }
+    pipe.write.write('OK');
+    Qore::exit(0);
+}
+if (lm.get('k2') != 'v:k2:2') {
+    throw 'PARENT-ERR', 'unexpected k2 in parent';
+}
+", fail_orig);
+            string qore_bin = ENV.QORE_TEST_BIN ?? (is_file("/proc/self/exe") ? "/proc/self/exe" : "qore");
+            string quoted = "'" + replace(code_str, "'", "'\\''") + "'";
+            int rc = system(sprintf("%s -e %s", qore_bin, quoted));
+            assertEq(0, rc, sprintf("fork double completion (fail_orig=%d) must exit 0", fail_orig));
+        }
     }
 
     private scanDoesNotWaitForBuildTest() {

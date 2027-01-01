@@ -782,7 +782,23 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         unpublished.discard(xsink);
     }
     sl.lock();
-    entry->builder_tid.store(0, std::memory_order_release);
+    if (entry->builder_tid.load(std::memory_order_relaxed) == tid && entry->builder_pid == pid) {
+        entry->builder_tid.store(0, std::memory_order_release);
+    }
+    if (entry->built) {
+        // Another thread (for example, a second builder started in a child after fork()) already completed and
+        // published this entry: keep the published value, never double-count or remove it, and release our redundant
+        // value outside l.
+        QoreValue redundant = value.release();
+        rv = *xsink ? QoreValue() : entry->value.refSelf();
+        cond.broadcast();
+        if (redundant) {
+            sl.unlock();
+            redundant.discard(xsink);
+            sl.lock();
+        }
+        return *xsink ? -1 : 1;
+    }
     if (*xsink) {
         // nothing is published: the waiters build the value again, or fail on their own
         if (process_shared && qore_value_check_stops() == check_stops) {
@@ -956,7 +972,11 @@ QoreValue QoreLazySharedMap::get(const QoreStringNode* key, int64 timeout_ms, Ex
 
 void QoreLazySharedMap::buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) {
     // a key whose build fails leaves no entry, so that keys that callers give cannot make the map grow; removed by key,
-    // and only if the entry is still the one of the key
+    // and only if the entry is still the one of the key and has not already been built (e.g., by another thread after a
+    // fork)
+    if (entry->built) {
+        return;
+    }
     auto i = entries.find(entry->key);
     if (i != entries.end() && i->second == entry) {
         entries.erase(i);

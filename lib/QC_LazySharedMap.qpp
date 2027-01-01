@@ -48,7 +48,9 @@
 
     A LazySharedMap created without a \c max_size limit keeps its builder (and any values that the builder captures)
     until the map is destroyed, because new keys can still be built on demand; a map with a positive \c max_size
-    releases its builder once all \c max_size entries have been built.  The garbage collector's cycle scanner follows
+    releases its builder outside the internal lock once all \c max_size entries have been built (if a destructor of a
+    captured value raises an exception during that release, that exception is raised to the caller of that get() call
+    while the built value remains published for subsequent callers).  The garbage collector's cycle scanner follows
     both the builder and all published values so reference cycles through the map are collected.
 
     @note see @ref Qore::Thread::LazySharedValue "LazySharedValue" for the two modes of the object (process-shared and
