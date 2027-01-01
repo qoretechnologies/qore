@@ -434,6 +434,16 @@ DLLLOCAL int qore_thread_creator(QoreThreadCreator& creator, ExceptionSink* xsin
 DLLLOCAL int qore_get_thread_visibility(QoreThreadVisibility& vis, ExceptionSink* xsink);
 
 // this structure holds all thread data that can be addressed with the qore tid
+//! values of ThreadEntry::in_open
+enum qore_in_open_e : unsigned char {
+    //! the thread is in no open() that can be ended
+    QIO_NONE = 0,
+    //! every request ends the open()
+    QIO_ANY = 1,
+    //! only a sandbox limit ends the open() (see ThreadEntry::waiting_limits_only)
+    QIO_LIMITS_ONLY = 2,
+};
+
 class ThreadEntry {
 public:
     pthread_t ptid;
@@ -537,6 +547,22 @@ public:
     */
     std::atomic<bool> waiting_fd_limits_only{false};
 
+    //! how the thread's current open() of a file can be ended: one of the QIO_* values
+    /** Set by the thread itself before the open() and cleared under thread_list.lck after it; a canceller reads it
+        under the lock, after it has set the request flag, and sends the thread the signal that ends the open() (see
+        qore_cancellable_openat()).  The same seq_cst pairing with the request flag as for waiting_fd defeats the race
+        with a request that is made just before the open().
+    */
+    std::atomic<unsigned char> in_open{0};
+    //! true if a canceller has sent the signal for the current open(); written under thread_list.lck
+    bool open_signalled = false;
+
+    //! the bits of the memory accounts that the thread is charged to (QoreSandboxMemoryAccount::getMask()), 0 for none
+    /** Written by the thread itself without a lock; read by the threads that find a memory limit exceeded
+        (QoreThreadList::requestSandboxMemoryLimit())
+    */
+    std::atomic<uint64_t> sandbox_accounts{0};
+
     //! the thread's cancellation wakeup channel, or -1 if it has not been created
     /** Created on the thread's first qore_cancellable_poll() and closed when its TID is released or the thread
         leaves a reserved TID; only changed under thread_list.lck.  The descriptor is polled for readability; how
@@ -545,6 +571,9 @@ public:
     */
     int wake_fd = -1;
     //! the process that created the wakeup channel; a forked child creates its own instead of sharing it
+    /** The child fork handler of the thread list sets it to 0, as a child in a PID namespace of its own can have the
+        process ID of its parent.
+    */
     pid_t wake_pid = 0;
     //! the nesting depth of qore_cancel_wakeup_register() registrations; only used by the thread itself
     int wake_reg_depth = 0;
@@ -588,6 +617,16 @@ public:
         holding the lock).
     */
     DLLLOCAL void closeCancelWakeup();
+
+    //! Gives the active registration of the thread a channel of its own in a child created with fork()
+    /** Must be called by the thread itself with thread_list.lck held.  An inherited eventfd or pipe is shared with the
+        parent, where a drain in one process loses the signal of the other, and a kqueue is not inherited.  The new
+        channel takes the same descriptor number, which the caller's own loop holds, and starts signalled, so that a
+        request made around the fork() is seen.  Does nothing if the channel is the process's own.
+
+        @return 0, or -1 with errno set if the channel cannot be created: the registration is then not signalled
+    */
+    DLLLOCAL int renewCancelWakeup();
 
     //! Clears the given request bits; must be called with thread_list.lck held
     /** With @ref QCR_THREAD_CANCEL, every pending request of every requester and its reason are discarded.  The lock
@@ -772,14 +811,41 @@ public:
         }
     }
 
-    //! called without the lock after the release of the last TID in a child without a main thread (see releaseIntern())
+    //! called without the lock when only service threads are left in a child without a main thread (see
+    //! releaseIntern() and addServiceThreads())
     /** Such a child ends when its last thread that runs Qore code has ended (qore#7613); it is ended once, by the
-        thread whose release left no TID in use, also if a TID is used and released again meanwhile (a foreign thread)
+        thread that left no other TID in use, also if a TID is used and released again meanwhile (a foreign thread).
+        Returns only if another thread ends the process already
     */
     DLLLOCAL void afterLastRelease() {
         if (!fork_child_ending.exchange(true)) {
             qore_fork_child_threads_ended();
         }
+    }
+
+    //! Returns true in a child process that a thread other than the main thread created with fork() (qore#7613)
+    /** Takes no lock: only changed by forkChild(), while the child has one thread
+    */
+    DLLLOCAL bool forkChildWithoutMain() const {
+        return fork_child_without_main;
+    }
+
+    //! Changes the number of service threads in a child without a main thread; lck must not be held (qore#10408)
+    /** A service thread is a thread of the library's asynchronous I/O that only waits for work: an I/O thread, or a
+        callback worker without an item.  It has a TID, but does not keep such a child alive.  The numbers are kept in
+        such a child only.
+
+        @param delta the change
+
+        @return true if no other thread is left: the caller then calls afterLastRelease(), holding no lock
+    */
+    DLLLOCAL bool addServiceThreads(int delta) {
+        assert(fork_child_without_main);
+        AutoLocker al(lck);
+        assert(delta >= 0 || service_threads >= static_cast<unsigned>(-delta));
+        service_threads += delta;
+        assert(service_threads <= num_threads.load(std::memory_order_relaxed));
+        return delta > 0 && num_threads.load(std::memory_order_relaxed) == service_threads;
     }
 
     //! wakes the threads in joinThread(); lck must not be held
@@ -1044,10 +1110,34 @@ public:
         assert(tid > 0 && tid < MAX_QORE_THREADS);
         // seq_cst pairs with the waiter side exactly as in cancelThread()
         entry[tid].cancel_requested.fetch_or(QCR_SANDBOX_LIMIT, std::memory_order_seq_cst);
+        closeStackGuard(tid);
         // a wait registered before the request must see it: either its check after the registration sees the bit,
         // or this signal wakes the poll
         signalWaitingFd(tid, true);
     }
+
+    //! Sets the sandbox limit bit of every thread that is charged to one of the given memory accounts; acquires lck
+    /** Each of them looks for the limit at its next cancellation point, and clears the bit if none of its own is
+        exceeded.  Waits are not woken: a thread that waits uses no memory, and the memory can be freed before the wait
+        ends.  Never throws
+
+        @param mask the bits of the accounts (QoreSandboxMemoryAccount::getMask())
+    */
+    DLLLOCAL void requestSandboxMemoryLimit(uint64_t mask);
+
+    //! Records the memory accounts that the current thread is charged to; takes no lock
+    /** A thread looks at its limits after this when it continues a call (QoreSandboxBudgetStack::flagOverLimit()), so
+        that either it sees the exceeded limit, or the thread that found it sees the accounts
+    */
+    DLLLOCAL void setSandboxAccounts(int tid, uint64_t mask) {
+        assert(tid >= 0 && tid < MAX_QORE_THREADS);
+        entry[tid].sandbox_accounts.store(mask, std::memory_order_seq_cst);
+    }
+
+    //! Makes the next stack check of the thread look for a sandbox limit or an interrupt (ThreadData::stack_guard)
+    /** Called after the request was made, with lck held or for the current thread; takes no lock
+    */
+    DLLLOCAL void closeStackGuard(int tid);
 
     //! Clears the current thread's sandbox limit bit unless one of its budgets has expired; acquires lck
     /** The budgets are checked under lck: the watchdog sets a budget's expired flag before it takes lck to set the
@@ -1145,6 +1235,9 @@ public:
     */
     DLLLOCAL int getCancelWakeupFd(int tid);
 
+    //! Calls ThreadEntry::renewCancelWakeup() for the current thread with lck held
+    DLLLOCAL int renewCancelWakeupFd(int tid);
+
     //! Signals the wakeup channel of a thread blocked in qore_cancellable_poll(), if any
     /** lck must be held for another thread; the current thread may signal its own channel without it
         (requestSandboxLimitSelf()), as only the thread itself changes its waiting descriptor and wakeup channel
@@ -1152,6 +1245,25 @@ public:
         @param limit true for a sandbox limit, which also wakes a wait registered with \a limits_only
     */
     DLLLOCAL void signalWaitingFd(int tid, bool limit = false);
+
+    //! Records that the current thread is about to open a file with qore_cancellable_openat()
+    /** seq_cst as in setCurrentWaitingFd(): the thread checks for a request after this store and before the open()
+
+        @param limits_only true if only a sandbox limit is to end the open()
+    */
+    DLLLOCAL void setCurrentOpen(int tid, bool limits_only) {
+        assert(tid >= 0 && tid < MAX_QORE_THREADS);
+        assert(!entry[tid].open_signalled);
+        entry[tid].in_open.store(limits_only ? QIO_LIMITS_ONLY : QIO_ANY, std::memory_order_seq_cst);
+#ifdef DEBUG
+        dbgNoteWait(tid, true);
+#endif
+    }
+
+    //! Ends the record made with setCurrentOpen(); no canceller signals the thread for it after this has returned
+    /** @return true if a canceller has sent the signal; it can still be on its way to the thread
+    */
+    DLLLOCAL bool clearCurrentOpen(int tid);
 
     //! Registers the current thread's wakeup channel before it blocks in a poll
     /** seq_cst pairs with the seq_cst store of the cancellation flag on the cancel side; the waiter must check
@@ -1372,6 +1484,8 @@ protected:
     bool fork_thread_not_main = false;
     //! true in a child process that a thread other than the main thread created with fork() (qore#7613)
     bool fork_child_without_main = false;
+    //! the number of threads in use that are service threads, in such a child only (see addServiceThreads())
+    unsigned service_threads = 0;
     //! set when such a child ends (see afterLastRelease())
     std::atomic<bool> fork_child_ending{false};
 
@@ -1382,9 +1496,10 @@ protected:
     QoreCondition dbg_wait_cond;
 #endif
 
-    //! releases the TID; returns true if it was the last TID in use in a child without a main thread (qore#7613)
-    /** Decided with the lock held, so that only the thread whose release left no TID in use ends the child (see
-        afterLastRelease())
+    //! releases the TID; returns true if it was the last TID in use in a child without a main thread (qore#7613), apart
+    //! from those of service threads (qore#10408)
+    /** Decided with the lock held, so that only the thread whose release left no other TID in use ends the child (see
+        afterLastRelease()); a service thread stops being one before it releases its TID
 
         @param tid the TID to release
         @param may_end false for the TID of a foreign thread: its end does not end the child, whose application goes
@@ -1396,7 +1511,8 @@ protected:
         entry[tid].cleanup();
         ++entry[tid].release_count;
         if (tid) {
-            return !--num_threads && fork_child_without_main && may_end;
+            // no thread is a service thread in any other process
+            return --num_threads == service_threads && fork_child_without_main && may_end;
         }
         return false;
     }

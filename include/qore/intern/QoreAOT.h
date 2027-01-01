@@ -548,7 +548,37 @@ struct QoreAOTConcreteHashDeclCache {
     native code uses index-based lookups instead of embedded pointers.
 */
 struct QoreAOTContext {
+    //! the context has one reference, which the caller owns; it is released with release()
     QoreAOTContext();
+
+    //! Takes a reference for a thread that runs code with the context
+    DLLLOCAL void ref() {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    //! Releases a reference to \a ctx, if any; the last one deletes the context
+    /** The owner of a context (a variant, top-level code, or the code that runs an initializer) has one reference, and so
+        does each background thread that runs the helper of a background expression with it: the context of an
+        initializer is released when the initializer has run, which such a thread can outlive
+    */
+    DLLLOCAL static void release(QoreAOTContext* ctx) {
+        if (ctx && ctx->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete ctx;
+        }
+    }
+
+    //! Records the variant that owns the context, or nullptr for top-level code and for an initializer
+    /** Called once, before the context is published: no thread is started with a context without it
+    */
+    DLLLOCAL void setOwner(const AbstractQoreFunctionVariant* variant) {
+        owner_variant = variant;
+        owner_set = true;
+    }
+
+    //! the variant that owns the context, if any; see setOwner()
+    const AbstractQoreFunctionVariant* owner_variant = nullptr;
+    //! true once setOwner() has been called
+    bool owner_set = false;
 
     QoreProgram* pgm = nullptr;     //!< Program owning the deserialized AOT symbols for type/name resolution
     QoreProgram* local_owner_pgm = nullptr;  //!< Optional owner for lazily deserialized LocalVars
@@ -691,10 +721,6 @@ struct QoreAOTContext {
         return native_body_locals ? native_body_locals->declarations : runtime_body_locals;
     }
 
-    //! Destructor: deref all held expression values, then free arrays.
-    //! Implemented in QoreAOT.cpp because it needs QoreValue.
-    ~QoreAOTContext();
-
     //! Returns true when source-stripped debug IR can be materialized lazily.
     bool hasLazyDebugIR() const {
         return debug_metadata && debug_ir_size;
@@ -743,7 +769,23 @@ struct QoreAOTContext {
             }
         }
     }
+
+private:
+    std::atomic<unsigned> refs{1};
+
+    //! Dereferences the held expression values, then frees the arrays; private: only release() deletes a context
+    ~QoreAOTContext();
 };
+
+//! Releases the reference of a QoreAOTContextHolder
+struct QoreAOTContextReleaser {
+    DLLLOCAL void operator()(QoreAOTContext* ctx) const {
+        QoreAOTContext::release(ctx);
+    }
+};
+
+//! Holds one reference to an AOT context
+using QoreAOTContextHolder = std::unique_ptr<QoreAOTContext, QoreAOTContextReleaser>;
 
 //! Compile-time slot assignment map for AOT pointer indirection.
 /** Assigns monotonically increasing slot indices to each unique pointer encountered

@@ -11787,7 +11787,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 case QoreIROpcode::PushImplicitLoopContext: case QoreIROpcode::SetImplicitLoopElement:
                 case QoreIROpcode::ClearImplicitLoopElement: case QoreIROpcode::PopImplicitLoopContext:
                 case QoreIROpcode::PinCallTarget: case QoreIROpcode::PinMemberCallTarget:
-                case QoreIROpcode::IteratorElementType:
+                case QoreIROpcode::IteratorElementType: case QoreIROpcode::ReleaseIndexReceiver:
                     return false;
             }
 #ifdef DEBUG

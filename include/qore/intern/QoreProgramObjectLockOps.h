@@ -39,6 +39,7 @@
 #include <qore/QoreRWLock.h>
 #include <qore/RWLock.h>
 
+#include <mutex>
 #include <utility>
 
 /** The non-virtual DLLLOCAL member functions of QoreObject, QoreProgram, QoreBreakpoint, QoreCounter, QoreCondition,
@@ -361,7 +362,10 @@ public:
         unlockForForkImpl(b);
     }
 
-    // internal use only - for internal counters
+    //! waits until the count is 0; internal use only, for internal counters
+    /** The wait also ends if QoreCounter::destructor() is called; the caller cannot tell the two apart, as there is no
+        exception here
+    */
     DLLLOCAL static void waitForZeroImpl(QoreCounter* b);
     DLLLOCAL void waitForZero() {
         waitForZeroImpl(b);
@@ -411,6 +415,12 @@ public:
     DLLLOCAL int waitWithInterrupt(QoreThreadLock& l, ExceptionSink* xsink, const char* operation, int (*before_block)(void*), void* arg) {
         return waitWithInterruptImpl(b, l, xsink, operation, before_block, arg);
     }
+
+    //! returns the lock that serializes the first uses of the locks and conditions of objects in a child of fork()
+    /** Held by qore_smart_lock_ops::renew() and qore_queue_private::renew() too.  fork() waits for its holder, so that no
+        child sees an object half renewed; therefore the holder waits for nothing: it only tries another lock
+    */
+    DLLLOCAL static std::mutex& getRenewLock();
 
     //! initializes the condition again in a child process created with fork(), where its waiters do not exist
     /** internal
@@ -564,13 +574,23 @@ public:
     DLLLOCAL explicit qore_rwlock_intern_ops(const RWLock& r) : b(const_cast<RWLock*>(&r)) {
     }
 
-    //! drops the counts of the waiting threads of a process that this one descends from (qore_smart_lock_ops)
-    /** @return true if they were dropped
+    //! the part of the read-write lock of qore_smart_lock_ops::renew()
+    /** @param whole false if a thread of the parent was changing the lock at the moment of fork(): the maps of the
+        readers are then given up without being read; if there were readers, the lock is held by unknown threads from
+        then on (VLock::unknownHolder())
     */
-    DLLLOCAL static bool dropVanishedWaitersImpl(RWLock* b);
-    DLLLOCAL bool dropVanishedWaiters() {
-        return dropVanishedWaitersImpl(b);
-    }
+    DLLLOCAL void renewState(bool whole);
+
+#ifdef DEBUG
+    //! the part of the read-write lock of qore_smart_lock_ops::dbgHalfChange()
+    DLLLOCAL void dbgHalfChange(class QoreDbgHalfChanged& state) const;
+#endif
+
+    //! returns true if the threads that hold the lock are not known (see renewState())
+    DLLLOCAL bool holdersUnknown() const;
+
+    //! raises an exception and returns true if the threads that hold the lock are not known
+    DLLLOCAL bool checkHoldersUnknown(ExceptionSink* xsink) const;
 
     //! returns the number of threads of this process that wait to read or to write; takes the lock's internal mutex
     DLLLOCAL int getWaiting(bool readers) const;

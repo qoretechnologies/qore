@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class BuiltinBaseFailedConstructorTest
+
+#! each class derives from a builtin class whose destructor gives something back, and has a constructor that fails
+class FailingLock inherits AutoLock {
+    constructor(Mutex m, *Queue kept) : AutoLock(m) {
+        if (kept) {
+            kept.push(self);
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class UnlockedLock inherits AutoLock {
+    constructor(Mutex m) : AutoLock(m) {
+        unlock();
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingReadLock inherits AutoReadLock {
+    constructor(RWLock l, *Queue kept) : AutoReadLock(l) {
+        if (kept) {
+            kept.push(self);
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingWriteLock inherits AutoWriteLock {
+    constructor(RWLock l, *Queue kept) : AutoWriteLock(l) {
+        if (kept) {
+            kept.push(self);
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingSemaphore inherits AutoSemaphore {
+    constructor(Semaphore s, bool release_first = False) : AutoSemaphore(s) {
+        if (release_first) {
+            release();
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingScope inherits ThreadCapabilityScope {
+    constructor(hash<auto> caps) : ThreadCapabilityScope(caps) {
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingPromise inherits Promise<int> {
+    constructor(Queue futures, *int value) {
+        futures.push(getFuture());
+        if (exists value) {
+            set(value);
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingResource inherits AbstractThreadResource {
+    public {
+        static int cleanups = 0;
+    }
+
+    constructor() {
+        set_thread_resource(self);
+        throw "TEST-ERROR", "constructor";
+    }
+
+    cleanup() {
+        ++FailingResource::cleanups;
+    }
+}
+
+class FailingDatasource inherits Datasource {
+    constructor(string ds) : Datasource(ds) {
+        exec("insert into test values (1)");
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+class FailingDeclaration inherits SqlMutationDeclaration {
+    constructor(Datasource ds, hash<SqlMutationInfo> info) : SqlMutationDeclaration(ds, info) {
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+#! An object of a class derived from a builtin class gives back what the builtin class took if its constructor fails
+class BuiltinBaseFailedConstructorTest inherits QUnit::Test {
+    private {
+        TmpDir tmp();
+        int databases = 0;
+    }
+
+    constructor() : Test("builtin base classes of an object whose constructor fails", "1.0", \ARGV) {
+        addTestCase("AutoLock", \lockTest());
+        addTestCase("AutoReadLock and AutoWriteLock", \rwLockTest());
+        addTestCase("the last reference ends in another thread", \otherThreadTest());
+        addTestCase("AutoSemaphore", \semaphoreTest());
+        addTestCase("ThreadCapabilityScope", \scopeTest());
+        addTestCase("Promise", \promiseTest());
+        addTestCase("AbstractThreadResource", \resourceTest());
+        addTestCase("Datasource", \datasourceTest());
+        addTestCase("SqlMutationDeclaration", \declarationTest());
+        set_return_value(main());
+    }
+
+    lockTest() {
+        Mutex m();
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingLock l(m); });
+        assertEq(0, m.trylock());
+        m.unlock();
+
+        # a lock that is not held any more is not released again
+        *hash<ExceptionInfo> ex = getException(sub () { UnlockedLock l(m); });
+        assertEq("TEST-ERROR", ex.err);
+        assertNothing(ex.next);
+        assertEq(0, m.trylock());
+        m.unlock();
+    }
+
+    rwLockTest() {
+        RWLock l();
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingReadLock rl(l); });
+        assertEq(0, l.numReaders());
+        assertFalse(l.lockOwner());
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingWriteLock wl(l); });
+        assertFalse(l.lockOwner());
+        assertEq(0, l.tryWriteLock());
+        l.writeUnlock();
+    }
+
+    #! the same as with a destructor: a lock belongs to its thread, and another thread cannot release it
+    otherThreadTest() {
+        RWLock l();
+        Queue kept();
+        Queue results();
+        code drop = sub () {
+            try {
+                {
+                    # the last reference ends with the block
+                    object o = kept.get(30s);
+                }
+                results.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        };
+
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingWriteLock wl(l, kept); });
+        background drop();
+        assertEq("LOCK-ERROR", results.get(30s));
+        assertTrue(l.writeLockOwner());
+        l.writeUnlock();
+
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingReadLock rl(l, kept); });
+        background drop();
+        assertEq("LOCK-ERROR", results.get(30s));
+        assertTrue(l.readLockOwner());
+        l.readUnlock();
+
+        # an AutoLock is only released by the thread that holds the lock, without an exception
+        Mutex m();
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingLock al(m, kept); });
+        background drop();
+        assertEq("no exception", results.get(30s));
+        # still held by this thread
+        assertEq(-1, m.trylock());
+        m.unlock();
+    }
+
+    semaphoreTest() {
+        Semaphore s(2);
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingSemaphore fs(s); });
+        assertEq(2, s.availablePermits());
+        # a permit that the constructor has given back is not released again
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingSemaphore fs(s, True); });
+        assertEq(2, s.availablePermits());
+    }
+
+    scopeTest() {
+        list<string> before = keys get_thread_capabilities() ?? ();
+        hash<auto> caps = {"test-failed-constructor": sub () {}};
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingScope s(caps); });
+        assertNothing(get_thread_capability("test-failed-constructor"));
+        assertEq(before, keys get_thread_capabilities() ?? ());
+    }
+
+    promiseTest() {
+        Queue futures();
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingPromise p(futures); });
+        object<Future> f = futures.get(30s);
+        # without a wait for the timeout
+        assertThrows("PROMISE-ERROR", "destroyed", \f.get(), 30s);
+
+        # a value that was set stays
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingPromise p(futures, 42); });
+        f = futures.get(30s);
+        assertEq(42, f.get(30s));
+    }
+
+    #! cleanup() cannot be called for an object whose constructor failed
+    resourceTest() {
+        Queue results();
+        background sub () {
+            try {
+                FailingResource r();
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+            try {
+                throw_thread_resource_exceptions();
+                results.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        }();
+        assertEq("TEST-ERROR", results.get(30s));
+        assertEq("no exception", results.get(30s));
+        assertEq(0, FailingResource::cleanups);
+    }
+
+    datasourceTest() {
+        string db = setupDatabase();
+        *hash<ExceptionInfo> ex = getException(sub () { FailingDatasource ds(db); });
+        assertEq("TEST-ERROR", ex.err);
+        # the same exception as in the destructor
+        assertEq("DATASOURCE-TRANSACTION-EXCEPTION", ex.next.err);
+
+        # the transaction was rolled back
+        Datasource ds(db);
+        on_exit ds.commit();
+        assertEq(0, ds.selectRow("select count(*) as c from test").c);
+        ds.exec("insert into test values (2)");
+        assertEq(1, ds.selectRow("select count(*) as c from test").c);
+    }
+
+    declarationTest() {
+        string db = setupDatabase();
+        Datasource ds(db);
+        hash<SqlMutationInfo> info = <SqlMutationInfo>{
+            "op_id": "op-1",
+            "path_id": "test.insert",
+            "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+        };
+        assertThrows("TEST-ERROR", "constructor", sub () { FailingDeclaration d(ds, info); });
+        assertNothing(ds.getMutationDeclaration());
+    }
+
+    #! returns the connection string of a new database with an empty table
+    private string setupDatabase() {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        string db = "sqlite3:@" + join_paths(tmp.path, sprintf("%d.db", ++databases));
+        Datasource ds(db);
+        ds.exec("create table test (id integer)");
+        ds.commit();
+        return db;
+    }
+
+    private *hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

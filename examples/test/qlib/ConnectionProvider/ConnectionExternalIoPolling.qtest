@@ -178,10 +178,24 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
         };
     }
 
+    private {
+        #! The module with the connection classes that sandboxed code cannot use
+        string fixture_module = normalize_dir(get_script_dir()) + "/ExternalIoPollingFixture.qm";
+
+        #! The modules of the connection classes
+        const ConnectionModules = ("DataProvider", "ConnectionProvider", "RestClient", "SmtpClient", "Pop3Client",
+            "ImapClient", "ServerSentEventClient", "WebSocketClient", "GoogleCloudStorageRestClient",
+            "UnstructuredRestClient", "VoyageRestClient", "ConnectDataProvider", "GoogleRestClient");
+
+        #! The Program of the last connection that getMaker() made, which can be used only as long as it exists
+        *Program maker_pgm;
+    }
+
     constructor() : Test("ConnectionProvider external I/O sandbox: polling", "1.0") {
         # a case for each kind, so that each one shows its own result
         foreach string kind in (keys Calls) {
             addTestCase("a sandboxed caller is refused before a client is created: " + kind, \refusedTest(), kind);
+            addTestCase("the check of a subclass adds refusals only: " + kind, \subclassCheckTest(), kind);
         }
         addTestCase("the host uses the same connections", \hostTest());
         addTestCase("a sandboxed caller uses an allowed connection", \allowedTest());
@@ -191,7 +205,7 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        load_module(normalize_dir(get_script_dir()) + "/ExternalIoPollingFixture.qm");
+        load_module(fixture_module);
     }
 
     #! Returns a Program with a sandbox that calls the code it is given
@@ -234,8 +248,10 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
         @param external if it is a connection of the fixture
         @param listener the socket
         @param port the port of a server to connect to in place of the socket
+        @param make creates the connection of the class with the name given from the configuration
     */
-    private static AbstractConnection getConnection(string kind, bool external, Socket listener, *int port) {
+    private static AbstractConnection getConnection(string kind, bool external, Socket listener, *int port,
+            *code make) {
         hash<auto> config = Config{kind} ?? {};
         string address = sprintf("127.0.0.1:%d", port ?? listener.getSocketInfo().port);
         hash<auto!> opts = config.opts ?? {};
@@ -243,13 +259,49 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             opts.platform_url = "http://" + address;
         }
         string cls = config."class" ?? kind;
-        return Class::forName(external ? "PollingFixture" + cls : PlainClasses{cls}).newObject({
+        string class_name = external ? "PollingFixture" + cls : PlainClasses{cls};
+        hash<auto> conn_config = {
             "name": "external-io-" + kind,
             "desc": "external I/O polling",
             "url": config.url ?? sprintf("%s://%s%s%s", config.scheme ?? "http", config.login, address,
                 config.path),
             "opts": opts,
-        });
+        };
+        return make ? make(class_name, conn_config) : Class::forName(class_name).newObject(conn_config);
+    }
+
+    #! Returns a function that creates a connection of a subclass with a check of its own
+    /** @param refuses if the check refuses sandboxed callers; otherwise it accepts every caller
+    */
+    private code getMaker(bool refuses) {
+        return AbstractConnection sub (string class_name, hash<auto> config) {
+            Program p(PO_NEW_STYLE);
+            map p.loadModule($1), ConnectionModules;
+            p.loadModule(fixture_module);
+            if (inlist(class_name, ("PlainHttpBasedConnection", "PlainDiscordConnection"))) {
+                p.importClass(class_name);
+            }
+            p.parse(sprintf("
+class CheckedConnection inherits %s {
+    public {
+        int calls = 0;
+    }
+
+    constructor(hash<auto> config) : %s(config) {
+    }
+
+    checkSandboxAccess(*bool sandboxed) {
+        ++calls;
+        if (%s && (sandboxed ?? SandboxManager::isRestricted())) {
+            throw \"TEST-REFUSED\", \"refused by the subclass\";
+        }
+    }
+}
+AbstractConnection sub make(hash<auto> config) { return new CheckedConnection(config); }
+", class_name, class_name, refuses ? "True" : "False"), "connection-checked-subclass");
+            maker_pgm = p;
+            return p.callFunction("make", config);
+        };
     }
 
     #! Returns an FTP server for the kind that needs one: its data provider logs in when it is created
@@ -274,6 +326,8 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
                 message.setBody("test");
                 return call_object_method(conn, method, message);
             }
+            case "getFileLocationRedirect":
+                return conn.getFileLocationRedirect("x", False);
             case "getSubtypeProvider": {
                 hash<auto> subtype = Subtypes{conn.getType()};
                 return conn.getDataProvider(subtype.name, subtype.opts);
@@ -336,6 +390,51 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
         }
         assertFalse(listener.isDataAvailable(0), kind + ": no connection is made");
         assertEq(status, conn.status, kind + ": the status is unchanged");
+    }
+
+    #! Returns the number of calls of the check that a subclass of the test recorded
+    private static int getCalls(object conn) {
+        return conn.calls;
+    }
+
+    subclassCheckTest(string kind) {
+        Program p = getSandboxed();
+        list<string> methods = ("get", "getAsync", "ping", "getFileLocationHandler", "getFileLocationRedirect")
+            + Calls{kind};
+        foreach bool refuses in ((False, True)) {
+            Socket listener = getListener();
+            *FtpServer server = getServer(kind);
+            on_exit if (server) {
+                server.shutdown();
+            }
+            # a check that accepts every caller: a class that sandboxed code cannot use; one that refuses: any other
+            AbstractConnection conn = getConnection(kind, !refuses, listener, server ? server.getPort() : NOTHING,
+                getMaker(refuses));
+            int calls = 0;
+            foreach string method in (methods) {
+                string label = sprintf("%s %s(), the check of the subclass %s", kind, method,
+                    refuses ? "refuses" : "accepts");
+                int count = clientCount();
+                *hash<ExceptionInfo> error;
+                try {
+                    p.callFunction("through", auto sub () { return callMethod(conn, method); });
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertEq(refuses ? "TEST-REFUSED" : "APP-SANDBOX-ACCESS-DENIED", error.err, label);
+                assertNothing(error.next, label + ": one error");
+                calls += refuses ? 1 : 0;
+                assertEq(calls, getCalls(conn), label + ": calls of the check");
+                assertEq(count, clientCount(), label + ": no client is created");
+            }
+            assertFalse(listener.isDataAvailable(0), kind + ": no connection is made");
+
+            # the host is not checked
+            foreach string method in (Calls{kind}) {
+                checkResult(method, callMethod(conn, method), sprintf("%s %s() of the host", kind, method));
+            }
+            assertEq(calls, getCalls(conn), kind + ": the check is not made for the host");
+        }
     }
 
     hostTest() {

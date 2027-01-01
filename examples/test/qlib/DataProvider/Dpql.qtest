@@ -176,6 +176,7 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("completion quotes keyword keys", \keywordKeyCompletionTests());
         addTestCase("completion of the keys of a field path", \fieldPathCompletionTests());
         addTestCase("completion of a key of a list", \listKeyCompletionTests());
+        addTestCase("completion of a key of an optional hash", \optionalKeyCompletionTests());
         addTestCase("completion of an open quoted field reference", \openQuotedReferenceCompletionTests());
         addTestCase("completion after quoted text in an accessor", \quotedAccessorTextCompletionTests());
         addTestCase("item-scoped arguments", \itemScopedArgTests());
@@ -692,6 +693,30 @@ public class DpqlTest inherits QUnit::Test {
         }
         # no wildcard [*] for the hash that a quoted key gives
         assertEq((), operators('@spec{"a}b"}['));
+    }
+
+    #! An optional hash has the completions of a hash, and a soft scalar has no wildcard
+    optionalKeyCompletionTests() {
+        HashDataType product_t("product");
+        product_t.addField(new QoreDataField("sku", "sku", AbstractDataProviderType::get("string")));
+        HashDataType order_t("order");
+        order_t.addField(new QoreDataField("product", "product", product_t.getOrNothingType()));
+        hash<string, AbstractDataField> fields = {
+            "order": new QoreDataField("order", "order", order_t.getOrNothingType()),
+            "orders": new QoreDataField("orders", "orders", new ListDataType(order_t.getOrNothingType(), True)),
+            "quantity": new QoreDataField("quantity", "quantity", AbstractDataProviderType::get("softint")),
+        };
+        code<list<string>(string)> labels = list<string> sub (string text) {
+            return map $1.label, DataProvider::getDpqlCompletions(text, text.size(), fields),
+                $1.kind == "field" || ($1.kind == "operator" && $1.label != "..");
+        };
+        assertEq(("*", "product"), labels('@order{'));
+        assertEq(("*", "sku"), labels('@order{product}{'));
+        assertEq((), labels('@order['));
+        assertEq(("product",), labels('@orders{'));
+        assertEq(("*",), labels('@orders['));
+        assertEq((), labels('@quantity['));
+        assertEq((), labels('@quantity{'));
     }
 
     #! Completion inserts a key that is a keyword quoted

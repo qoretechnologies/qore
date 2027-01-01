@@ -275,6 +275,9 @@ public class HttpAsyncSocketIoController {
 
         #! Protects @ref recent_closes
         Mutex recent_closes_lock();
+
+        #! Protects lazy creation of per-stream @ref Priv::StreamListenerSlot instances
+        Mutex stream_slot_init_lck();
     }
 
     private {
@@ -545,6 +548,12 @@ public class HttpAsyncSocketIoController {
     }
 
     private:internal {
+        #! The callback that gets the messages instead of the logger, and its level (see setLogCallback())
+        *hash<auto> log_callback;
+
+        #! Known only to this object, which reads the log values of the requests with it (see HttpRequestLogContext)
+        object log_context_key = new Mutex();
+
         #! True if the log() of the object is this class's, so that logIntern() calls logImpl() directly
         /** A subclass can reimplement log(), which then gets every message of the controller as it is; an object
             whose log() is this class's (of this class, or of a subclass that does not reimplement it) is logged with
@@ -606,7 +615,7 @@ public class HttpAsyncSocketIoController {
         - \c io_operation_timeout: the time allowed for an I/O operation of a connection: the TLS handshake of a
           connection to an HTTPS listener, reading the first request of a connection, reading a request header
           after the idle time (\c ttl) of a keep-alive connection, and waiting for progress sending an HTTP/1
-          response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than zero
+          response (default @ref AsyncSocketIo::AsyncSocketIoController::DefaultIoOperationTimeout "AsyncSocketIoController::DefaultIoOperationTimeout"); must be greater than zero
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
@@ -1001,6 +1010,58 @@ public class HttpAsyncSocketIoController {
         logger = new_logger;
     }
 
+    #! Sets a callback that gets the messages of the controller instead of its logger
+    /** With a callback, the controller gives each request that arrives an @ref HttpRequestLogContext object in the
+        \c "log-context" key of the request context.  The application can set a value there, once, and the callback gets
+        this value with each message about the request, also with the messages that are written after the handler has
+        returned (about a response that is still being sent, the end of an SSE stream or of a WebSocket connection).
+
+        @par Example:
+        @code{.py}
+controller.setLogCallback(sub (int level, string msg, auto value) {
+    app_log(level, msg, value.request_id);
+}, LoggerLevel::INFO);
+
+# in the handler, after the request has been authenticated; a request that arrived before the callback was set
+# has no object
+if (cx."log-context") {
+    cx."log-context".setValue({"request_id": id});
+}
+        @endcode
+
+        - The callback gets the level (see @ref Qore::Logger::LoggerLevel "LoggerLevel"), the finished message, with the
+          sensitive data masked as for the logger, and the value: @ref nothing if the message is not about one request
+          (a listener, the start and stop, an idle connection, an HTTP/2 or HTTP/3 connection with all its streams) or
+          if no value has been set yet.
+        - It is called in the thread that writes the message: a thread of a handler or of a callback, or one that stops
+          the controller, and by several threads at the same time.  It must not block, must not call the server and must
+          not wait for a thread that does: some messages, such as those about listeners and closed persistent sessions,
+          are written while the controller holds one of its locks.
+        - In a thread that runs for sandboxed code, such as a handler of a sandboxed Program that registers a
+          connection, the callback acts for that code: a check such as
+          @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()" refuses a
+          change to an object of the application, and the message is lost, as the exception is ignored.
+        - An exception that it raises is ignored, as one of the logger is.
+        - It gets only the messages of the controller, not those of the HTTP server and its listeners.  A subclass of
+          this class with a \c log() method of its own gets the messages itself, without a value; the callback is then
+          only called if this method calls that of this class.
+
+        @param cb the callback, or @ref nothing to remove it; the logger then gets the messages again
+        @param level the messages of this level and above are given to the callback; if not given, the logger decides
+        which messages are written, and without a logger all are
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change
+        the callback of an object that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @since HttpServerAsyncIo 1.28
+    */
+    setLogCallback(*code<nothing(int, string, auto)> cb, *int level) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the log callback of");
+        # one value, so that a message never gets the callback with another one's level
+        log_callback = cb ? {"cb": cb, "level": level} : NOTHING;
+    }
+
 %ifdef QoreDebug
     #! @cond nodoc
     #! Sets the test hook that startDrain() calls after its snapshot of the connections (debug builds of the library only)
@@ -1019,8 +1080,9 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDrainSnapshotHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the drain snapshot hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        # the functional domain of these methods refuses a caller restricted from process control; restricted Programs
+        # load this module, so they do not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the drain snapshot hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1062,8 +1124,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetRequestPlaceHook(*code<nothing(string, string, int, int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the request place hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request place hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1086,8 +1147,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetLingeringCloseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the lingering close hook of HTTP connections", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lingering close hook of HTTP connections from a context with "
                 "restricted process control";
         }
@@ -1108,8 +1168,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDestructorHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the destructor hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the destructor hook of HTTP I/O controllers from a context with "
                 "restricted process control";
         }
@@ -1133,8 +1192,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetAcceptHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the accept hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the accept hook of HTTP servers from a context with restricted "
                 "process control";
         }
@@ -1158,8 +1216,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetDispatchResultHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the dispatch result hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch result hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1185,8 +1242,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetRunningDispatchEndHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the dispatch end hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch end hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1212,8 +1268,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetServerResumeDrainHook(*code<nothing(HttpAsyncSocketIoController)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the server resume drain hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the server resume drain hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1236,8 +1291,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetHandlerTaskErrorHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistration("set the handler task error hook of HTTP servers");
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the handler task error hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1265,8 +1319,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetH3TargetHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the HTTP/3 target hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the HTTP/3 target hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1301,8 +1354,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetConnectionUpdateHook(*code<nothing(HttpAsyncSocketIoController, string, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the connection update hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the connection update hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1329,8 +1381,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetDeletedStopHook(*code<nothing(HttpAsyncSocketIoController, string, int)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the deleted-object stop hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the deleted-object stop hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1370,8 +1421,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP I/O controllers from a context with "
                 "restricted process control";
         }
@@ -1385,8 +1435,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetPoolStopDoneHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the pool stop done hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the pool stop done hook of HTTP I/O controllers from a context "
                 "with restricted process control";
         }
@@ -1399,8 +1448,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStreamsClosedHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the streams closed hook of HTTP I/O controllers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the streams closed hook of HTTP I/O controllers from a context "
                 "with restricted process control";
         }
@@ -1422,8 +1470,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetFailPoolStopThread(bool fail) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistration("make the stops of HTTP I/O controllers fail to start a thread");
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot make the stops of HTTP I/O controllers fail to start a thread from a "
                 "context with restricted process control";
         }
@@ -1448,8 +1495,7 @@ public class HttpAsyncSocketIoController {
     static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the connection submission hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
                 "with restricted process control";
         }
@@ -1473,8 +1519,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the stop submission wait hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1498,8 +1543,7 @@ public class HttpAsyncSocketIoController {
     */
     static dbgSetSubmissionRefusedHook(*code<nothing(string, bool)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the submission refusal hook of HTTP servers", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the submission refusal hook of HTTP servers from a context with "
                 "restricted process control";
         }
@@ -1769,28 +1813,30 @@ public class HttpAsyncSocketIoController {
             *HttpServer::HttpListenerInterface listener, *hash<auto> cx, *string uh, string phase) {
         string id = uh ?? "<unknown>";
         if (!exists target || !exists sock) {
-            logIntern(LoggerLevel::DEBUG, "Skipping onError callback for %s during %s: target=%y socket=%y (%s)",
-                id, phase, exists target, exists sock, log_get_masked_exception_summary(ex));
+            logRequest(cx."log-context", LoggerLevel::DEBUG,
+                "Skipping onError callback for %s during %s: target=%y socket=%y (%s)", id, phase, exists target,
+                exists sock, log_get_masked_exception_summary(ex));
             return;
         }
         try {
             call_object_method(target, "onError", sock, ex, listener, cx);
         } catch () {
-            logIntern(LoggerLevel::ERROR, "onError callback threw for %s during %s", id, phase);
+            logRequest(cx."log-context", LoggerLevel::ERROR, "onError callback threw for %s during %s", id, phase);
         }
     }
 
-    private bool wakeSocketIfPresent(*AbstractPollableIoObjectBase sock, *string uh, string phase) {
+    private bool wakeSocketIfPresent(*AbstractPollableIoObjectBase sock, *string uh, string phase,
+            auto log_context) {
         string id = uh ?? "<unknown>";
         if (!exists sock) {
-            logIntern(LoggerLevel::DEBUG, "Skipping socket wake for %s during %s: no socket", id, phase);
+            logRequest(log_context, LoggerLevel::DEBUG, "Skipping socket wake for %s during %s: no socket", id, phase);
             return False;
         }
         try {
             controller.wakeSocket(sock);
             return True;
         } catch () {
-            logIntern(LoggerLevel::DEBUG, "Socket wake failed for %s during %s", id, phase);
+            logRequest(log_context, LoggerLevel::DEBUG, "Socket wake failed for %s during %s", id, phase);
             return False;
         }
     }
@@ -3071,7 +3117,7 @@ public class HttpAsyncSocketIoController {
                 # thread; the call is created by a static method, as this stop can run in the destructor, where a
                 # closure created here would refer to the object being destroyed, which background refuses
                 code<nothing()> stop_pool = AsyncIoController::wrapModuleCleanupWork(
-                    HttpAsyncSocketIoController::getPoolStop(pool, stop_logger));
+                    HttpAsyncSocketIoController::getPoolStop(pool, stop_logger, log_callback));
                 background stop_pool();
             } catch (hash<ExceptionInfo> ex) {
                 # no thread can be started (a thread limit): the pool is not stopped; its queued tasks keep it alive
@@ -3261,7 +3307,7 @@ public class HttpAsyncSocketIoController {
             # the call is created by a static method, as this stop can run in the destructor, where a closure created
             # here would refer to the object being destroyed, which background refuses
             code<nothing()> stop_pool = AsyncIoController::wrapModuleCleanupWork(
-                HttpAsyncSocketIoController::getPoolStopWait(pool, w, logger));
+                HttpAsyncSocketIoController::getPoolStopWait(pool, w, logger, log_callback));
             # test hook (a debug build of the library only): no thread can be started
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_fail_pool_stop_thread) {
                 throw "THREAD-CREATION-FAILURE", "the thread that stops the handler pool is not started (test)";
@@ -3388,6 +3434,73 @@ public class HttpAsyncSocketIoController {
         controller.waitStop();
     }
 
+    #! Lazily initializes and returns the per-stream listener slot for an HTTP/2 stream
+    private:internal Priv::StreamListenerSlot getH2StreamSlot(reference<*Priv::StreamListenerSlot> slot_ref,
+            Http2PollOperation h2op, int stream_id) {
+        if (slot_ref) {
+            return slot_ref;
+        }
+        AutoLock al(stream_slot_init_lck);
+        if (!slot_ref) {
+            slot_ref = new Priv::StreamListenerSlot(
+                sub (object listener) {
+                    h2op.registerStreamListener(stream_id, listener);
+                },
+                sub () {
+                    h2op.deregisterStreamListener(stream_id);
+                });
+        }
+        return slot_ref;
+    }
+
+    #! Lazily initializes and returns the per-stream listener slot for an HTTP/3 stream
+    private:internal Priv::StreamListenerSlot getH3StreamSlot(reference<*Priv::StreamListenerSlot> slot_ref,
+            Http3ServerPollOperation h3op, int session_id, int stream_id) {
+        if (slot_ref) {
+            return slot_ref;
+        }
+        AutoLock al(stream_slot_init_lck);
+        if (!slot_ref) {
+            slot_ref = new Priv::StreamListenerSlot(
+                sub (object listener) {
+                    h3op.registerStreamListener(session_id, stream_id, listener);
+                },
+                sub () {
+                    h3op.deregisterStreamListener(session_id, stream_id);
+                });
+        }
+        return slot_ref;
+    }
+
+    #! Watches a multiplexed stream for peer close/reset or connection end
+    /** Validates @a callback with check_thread_callable(), reserves the stream's exclusive listener slot
+        (throwing @c HTTP-STREAM-LISTENER-ERROR without replacing any existing listener if already taken),
+        and registers a one-shot watcher.  Returns an idempotent unwatch closure that releases the slot and
+        suppresses any future callback invocation.  An exception that the callback raises is logged as a message
+        about the request of @a log_context.
+    */
+    private code<nothing()> watchStreamClose(Priv::StreamListenerSlot slot, code<nothing()> callback,
+            code<bool()> closed_check, auto log_context) {
+        check_thread_callable(callback, "HttpAsyncSocketIoController::watch_stream_close()");
+        int token = slot.reserve();
+        Priv::StreamCloseWatcher watcher(remove callback, closed_check, slot, token,
+            getStreamCloseWatchLogCall(log_context));
+        slot.register(token, watcher);
+        return sub () {
+            watcher.unwatch();
+        };
+    }
+
+    #! Returns the call that logs an exception raised by the callback of a stream close watch; see watchStreamClose()
+    /** Created by a method of its own, so that it keeps no reference to the callback
+    */
+    private:internal code<nothing(hash<ExceptionInfo>)> getStreamCloseWatchLogCall(auto log_context) {
+        return sub (hash<ExceptionInfo> ex) {
+            logRequest(log_context, LoggerLevel::DEBUG, "stream close watch callback failed: %s",
+                log_get_masked_exception_summary(ex));
+        };
+    }
+
     #! Watches the transmission of the response on an HTTP/2 or HTTP/3 stream
     /** Called on the request's handler thread before the response is submitted.  The callback is called exactly
         once, on a handler pool thread, with @ref True "True" once the response has been sent (HTTP/2: the frame
@@ -3413,8 +3526,8 @@ public class HttpAsyncSocketIoController {
         %Program, as a thread of the handler pool calls it with the restrictions of its %Program
     */
     private watchMultiplexedResponseSend(HttpAsyncTarget target, code<nothing(bool)> callback,
-            code<bool(code<nothing(bool)>)> watch) {
-        Priv::HttpAfterSendHolder after_send(remove callback);
+            code<bool(code<nothing(bool)>)> watch, auto log_context) {
+        Priv::HttpAfterSendHolder after_send(remove callback, log_context);
         bool watched;
         try {
             # the poll operation calls this on a controller worker, where no user code may run
@@ -3427,7 +3540,8 @@ public class HttpAsyncSocketIoController {
                 # (qore#9746)
                 rethrow;
             }
-            logIntern(LoggerLevel::DEBUG, "cannot watch the transmission of a multiplexed response: %s",
+            logRequest(after_send.log_context, LoggerLevel::DEBUG,
+                "cannot watch the transmission of a multiplexed response: %s",
                 log_get_masked_exception_summary(ex));
         }
         if (!watched) {
@@ -3502,7 +3616,8 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             # the handler pool no longer accepts tasks (the controller is stopping); the callback must still be
             # called exactly once
-            logIntern(LoggerLevel::DEBUG, "cannot submit a response transmission result to the handler pool: %s",
+            logRequest(after_send.log_context, LoggerLevel::DEBUG,
+                "cannot submit a response transmission result to the handler pool: %s",
                 log_get_masked_exception_summary(ex));
             c = remove unsubmitted;
             if (!c) {
@@ -3519,16 +3634,39 @@ public class HttpAsyncSocketIoController {
                 }
                 # the callers still have to handle the connection.  Nor is the callback called here: this can be an
                 # I/O thread, or run with locks held
-                logIntern(LoggerLevel::ERROR, "cannot call the after_send callback: no thread can be started for it: "
-                    "%s", log_get_masked_exception_summary(bg_ex));
+                logRequest(after_send.log_context, LoggerLevel::ERROR,
+                    "cannot call the after_send callback: no thread can be started for it: %s",
+                    log_get_masked_exception_summary(bg_ex));
             }
+        }
+    }
+
+    #! Logs that a handler pool could not be stopped; static, so that the call that stops it refers to no controller
+    /** @param stop_logger the logger, if any
+        @param cbi the log callback with its level, if any (see setLogCallback())
+        @param ex the error
+    */
+    private:internal static logPoolStopError(*LoggerInterface stop_logger, *hash<auto> cbi, hash<ExceptionInfo> ex) {
+        # a logger or callback that fails is ignored, as in log() (qore#8731)
+        try {
+            if (!HttpAsyncSocketIoController::isLevelEnabled(LoggerLevel::ERROR, stop_logger, cbi)) {
+                return;
+            }
+            string msg = sprintf("Async HTTP shutdown stopping handler pool failed: %s",
+                log_get_masked_exception_summary(ex));
+            if (cbi) {
+                cbi.cb(LoggerLevel::ERROR, msg, NOTHING);
+            } else {
+                stop_logger.error("%s", msg);
+            }
+        } catch () {
         }
     }
 
     #! Returns a call that stops a handler pool and ends the given wait for it; static, so that it does not refer to
     #! an object (see waitPoolStop())
     private:internal static code<nothing()> getPoolStopWait(*Priv::HttpHandlerPool pool, *Priv::HttpPoolStopWait w,
-            *LoggerInterface stop_logger) {
+            *LoggerInterface stop_logger, *hash<auto> cbi) {
         return sub () {
             on_exit {
                 if (Option::HAVE_LIBRARY_DEBUGGING) {
@@ -3557,35 +3695,25 @@ public class HttpAsyncSocketIoController {
             on_exit {
                 remove stop_logger;
             }
+            on_exit {
+                remove cbi;
+            }
             try {
                 pool.stopWait();
             } catch (hash<ExceptionInfo> ex) {
-                if (stop_logger) {
-                    # a logger that fails is ignored, as in log() (qore#8731)
-                    try {
-                        stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s",
-                            log_get_masked_exception_summary(ex));
-                    } catch () {
-                    }
-                }
+                HttpAsyncSocketIoController::logPoolStopError(stop_logger, cbi, ex);
             }
         };
     }
 
     #! Returns a call that stops a handler pool; static, so that it does not refer to an object
-    private:internal static code<nothing()> getPoolStop(Priv::HttpHandlerPool pool, *LoggerInterface stop_logger) {
+    private:internal static code<nothing()> getPoolStop(Priv::HttpHandlerPool pool, *LoggerInterface stop_logger,
+            *hash<auto> cbi) {
         return sub () {
             try {
                 pool.stopWait();
             } catch (hash<ExceptionInfo> ex) {
-                if (stop_logger) {
-                    # a logger that fails is ignored, as in log() (qore#8731)
-                    try {
-                        stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s",
-                            log_get_masked_exception_summary(ex));
-                    } catch () {
-                    }
-                }
+                HttpAsyncSocketIoController::logPoolStopError(stop_logger, cbi, ex);
             }
         };
     }
@@ -4587,8 +4715,6 @@ public class HttpAsyncSocketIoController {
             "type": "request",
             "conn_info": conn_info,
         }, sub () {
-            logIntern(LoggerLevel::DEBUG, "HTTP/1.x request routed to persistent queue: %y %s %s",
-                uh, conn_info.hdr.method, getLogRequestPath(conn_info.hdr.path));
             # pinned where it is taken, so that a request with no persistent queue pays nothing: see
             # @ref httpasyncio_lock_pin
             RWLock route_m_pin = m;
@@ -4596,6 +4722,14 @@ public class HttpAsyncSocketIoController {
             remove connections{uh};
         })) {
             return False;
+        }
+        # without the lock of the queues, which the callback above runs under; the session has the request already: its
+        # handler can have set the value, or have caused this object to be deleted
+        try {
+            logRequest(conn_info, LoggerLevel::DEBUG,
+                "HTTP/1.x request routed to persistent queue: %y %s",
+                uh, getLogRequestLine(conn_info.hdr.method, conn_info.hdr.path));
+        } catch () {
         }
         return True;
     }
@@ -6003,6 +6137,10 @@ public class HttpAsyncSocketIoController {
             AutoWriteLock al(m_pin);
             remove connections{uh};
             return;
+        }
+        # the connection has no request now
+        if (cx."log-context" instanceof HttpRequestLogContext) {
+            remove cx."log-context";
         }
         hash<HttpActiveConnectionInfo> cinfo;
         {
@@ -7889,8 +8027,8 @@ public class HttpAsyncSocketIoController {
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
-        logIntern(LoggerLevel::DEBUG, "HTTP/3 request ready: session=%d stream=%d %s %s",
-            session_id, stream_id, request.method, getLogRequestPath(request.path));
+        logIntern(LoggerLevel::DEBUG, "HTTP/3 request ready: session=%d stream=%d %s",
+            session_id, stream_id, getLogRequestLine(request.method, request.path));
 
         # NOTE: h3op is already in STATE_READING — getOutput() atomically
         # transitions from STATE_REQUEST_READY to STATE_READING when it
@@ -7952,6 +8090,11 @@ public class HttpAsyncSocketIoController {
         if (exists peer_info_future) {
             cx{"peer-info-future"} = peer_info_future;
         }
+        # the request gets an object for its log value
+        if (log_callback) {
+            cx = getRequestContext(cx);
+        }
+        auto log_context = cx."log-context";
 
         bool errors_ended;
         {
@@ -7979,8 +8122,8 @@ public class HttpAsyncSocketIoController {
         bool is_websocket_connect = is_extended_connect
             && request.headers.":protocol" == "websocket";
         if (is_extended_connect) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
-                request.headers.":protocol", session_id, stream_id,
+            logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
+                getLogRequestField(request.headers.":protocol"), session_id, stream_id,
                 getLogRequestPath(request.path));
         }
 
@@ -8031,18 +8174,6 @@ public class HttpAsyncSocketIoController {
                 listener.registerQuicConnectStreamQueue(session_id, stream_id,
                     stream_data_queue);
             }
-            # test hook: widens the window between the read of the request and the registration of its Queue, in
-            # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
-            @debug {
-                # a live test hook: read only for code that may read external information, as the environment is
-                # (qore#9153)
-                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
-                    ? getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")
-                    : NOTHING;
-                if (delay_ms) {
-                    usleep(delay_ms.toInt() * 1000);
-                }
-            }
             # Register the Queue with the H3 poll operation for dispatch tracking; a Queue of a stream whose session
             # has closed meanwhile is not registered, and gets the end of the stream (qore#7836)
             h3op.registerStreamQueue(session_id, stream_id, stream_data_queue, !stream_uses_frame_state);
@@ -8059,6 +8190,10 @@ public class HttpAsyncSocketIoController {
             send_bound.sendOrReset(listener, session_id, stream_id, data, end_stream,
                 sub () { controller.wakeSocket(listener); });
         };
+
+        # Lazily allocated only if this stream uses watch_stream_close, register_sse_close_notify,
+        # or register_stream_listener (zero per-request allocation on ordinary requests).
+        *Priv::StreamListenerSlot stream_slot;
 
         # Convert to HttpConnectionInfo (same dispatch chain as HTTP/2)
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
@@ -8084,14 +8219,31 @@ public class HttpAsyncSocketIoController {
                     watchMultiplexedResponseSend(new_cinfo.target, remove callback,
                         bool sub (code<nothing(bool)> cb) {
                             return h3op.watchResponseSend(session_id, stream_id, cb);
-                        });
+                        }, log_context);
+                },
+                "watch_stream_close": code<nothing()> sub (code<nothing()> callback) {
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    return watchStreamClose(slot, remove callback,
+                        bool sub () {
+                            return h3op.isStreamPeerClosed(session_id, stream_id);
+                        }, log_context);
+                },
+                "is_stream_peer_closed": bool sub () {
+                    return h3op.isStreamPeerClosed(session_id, stream_id);
                 },
                 "register_stream_listener": sub (object listener) {
-                    h3op.registerStreamListener(session_id, stream_id, listener);
+                    check_thread_callable(listener, "Http3ServerPollOperation::registerStreamListener()");
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    # Preserves existing replacement semantics among register_stream_listener callers while
+                    # refusing a slot held by watch_stream_close or register_sse_close_notify.
+                    int token = slot.reserve(True);
+                    slot.register(token, listener);
                 },
                 # removes the listener of a stream that has ended
                 "deregister_stream_listener": sub () {
-                    h3op.deregisterStreamListener(session_id, stream_id);
+                    if (stream_slot) {
+                        stream_slot.releaseRaw();
+                    }
                 },
                 # Wires an SSE response stream to the QUIC stream-teardown
                 # notification.  QUIC multiplexes every session onto the shared
@@ -8099,6 +8251,9 @@ public class HttpAsyncSocketIoController {
                 # can report that this one stream (or its session) died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
+                    Priv::StreamListenerSlot slot = getH3StreamSlot(\stream_slot, h3op, session_id, stream_id);
+                    int token = slot.reserve();
+                    on_error slot.release(token);
                     HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
                         sse_conn);
                     HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
@@ -8106,14 +8261,14 @@ public class HttpAsyncSocketIoController {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
                         getSseDeregistration(uh, sse, sub () {
-                            h3op.deregisterStreamListener(session_id, stream_id);
+                            slot.release(token);
                         }));
                     bool drains = registerSseStream(uh, linfo.http_listener, sse);
                     on_error deregisterSseStream(uh, get_object_unique_hash(sse));
-                    h3op.registerStreamListener(session_id, stream_id, notifier);
-                    watchSseServerEnd(new_cinfo.target, sse, notifier);
+                    slot.register(token, notifier);
+                    watchSseServerEnd(new_cinfo.target, sse, notifier, log_context);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(new_cinfo.target, listener,
-                        new_cinfo.listener, session_id));
+                        new_cinfo.listener, session_id, log_context));
                     if (drains) {
                         endDrainingSseStreams((sse,));
                     }
@@ -8325,8 +8480,8 @@ public class HttpAsyncSocketIoController {
                         listener.cleanupQuicStream(session_id, stream_id);
                     } catch () {}
                 });
-                handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id,
-                    prepared_result, place);
+                handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, prepared_result, place,
+                    conn_info.cx."log-context");
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -8334,16 +8489,18 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 # the target was deleted after the test above, by another thread (qore#8067)
                 if (!new_cinfo.target) {
-                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id,
+                        conn_info);
                     return;
                 }
-                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/3 request session=%d stream=%d: %s",
+                logRequest(conn_info, LoggerLevel::ERROR,
+                    "Error preparing HTTP/3 request session=%d stream=%d: %s",
                     session_id, stream_id, log_get_masked_exception_summary(ex));
                 try {
                     listener.submitQuicResponse(session_id, stream_id, 500,
                         {"content-type": "text/plain"}, "Internal Server Error");
                 } catch () {}
-                wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response");
+                wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response", conn_info);
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
@@ -8435,7 +8592,8 @@ public class HttpAsyncSocketIoController {
                     # it to the I/O controller).  Calling resumeMultiplexedReading()
                     # from this handler thread races with the I/O thread's dispatch
                     # of subsequent requests, causing lost requests and 30s timeouts.
-                    handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, result, place);
+                    handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, result, place,
+                        conn_info.cx."log-context");
                 } catch (hash<ExceptionInfo> ex) {
                     # also in a canceled thread: the client gets an answer
                     defer_thread_cancel(sub () {
@@ -8443,20 +8601,22 @@ public class HttpAsyncSocketIoController {
                         # stream is cleaned up when the task ends (qore#8091)
                         if (!new_cinfo.target) {
                             refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, get_object_unique_hash(listener),
-                                session_id, stream_id);
+                                session_id, stream_id, conn_info);
                             return;
                         }
-                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/3 request session=%d stream=%d: %s",
+                        logRequest(conn_info, LoggerLevel::ERROR,
+                            "Error handling HTTP/3 request session=%d stream=%d: %s",
                             session_id, stream_id, log_get_masked_exception_summary(ex));
                         try {
                             listener.submitQuicResponse(session_id, stream_id, 500,
                                 {"content-type": "text/plain"},
                                 "Internal Server Error");
                         } catch (hash<ExceptionInfo> ex2) {
-                            logIntern(LoggerLevel::DEBUG, "failed to send 500 response for session=%d "
+                            logRequest(conn_info, LoggerLevel::DEBUG,
+                                "failed to send 500 response for session=%d "
                                 "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
                         }
-                        wakeSocketIfPresent(listener, uh, "HTTP/3 handler error response");
+                        wakeSocketIfPresent(listener, uh, "HTTP/3 handler error response", conn_info);
                     });
                 }
             });
@@ -8467,17 +8627,20 @@ public class HttpAsyncSocketIoController {
                 # a target that was deleted (no value) cannot take the task: the request is refused, and the listener
                 # stops accepting (qore#8091)
                 if (!new_cinfo.target) {
-                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id,
+                        conn_info);
                     return;
                 }
-                logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s",
+                logRequest(conn_info, LoggerLevel::ERROR,
+                    "Failed to submit HTTP/3 handler for session=%d stream=%d: %s",
                     session_id, stream_id, log_get_masked_exception_summary(ex));
                 try {
                     # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
                     Priv::HttpTaskHandoff::callTarget(new_cinfo.target,
                         sub () { new_cinfo.target.cancelPreparedHttpRequest(conn_info); });
                 } catch (hash<ExceptionInfo> cancel_ex) {
-                    logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/3 request preparation for session=%d "
+                    logRequest(conn_info, LoggerLevel::ERROR,
+                        "Failed to cancel HTTP/3 request preparation for session=%d "
                         "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(cancel_ex));
                 }
                 try {
@@ -8485,10 +8648,11 @@ public class HttpAsyncSocketIoController {
                         {"content-type": "text/plain"},
                         "Service Unavailable");
                 } catch (hash<ExceptionInfo> ex2) {
-                    logIntern(LoggerLevel::DEBUG, "failed to send 503 response for session=%d "
+                    logRequest(conn_info, LoggerLevel::DEBUG,
+                        "failed to send 503 response for session=%d "
                         "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
                 }
-                wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response");
+                wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response", conn_info);
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
@@ -8537,16 +8701,18 @@ public class HttpAsyncSocketIoController {
         @param owner the hash that the listener is registered with
         @param session_id the request's QUIC session
         @param stream_id the request's stream
+        @param log_context the object with the log value of the request, if any
     */
     private:internal refuseHttp3RequestOfDeletedTarget(string uh, hash<HttpActiveConnectionInfo> cinfo, string owner,
-            int session_id, int stream_id) {
+            int session_id, int stream_id, auto log_context) {
         on_exit {
             try {
                 cinfo.sock.cleanupQuicStream(session_id, stream_id);
             } catch () {}
         }
         stopAcceptingOfDeleted(owner, "async target");
-        handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, Priv::DeletedTargetRefusal::refusal());
+        handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, Priv::DeletedTargetRefusal::refusal(), NOTHING,
+            log_context);
     }
 
     #! Starts the producer of a response's body on a thread of its own, which gives the place of the request back
@@ -8595,24 +8761,26 @@ public class HttpAsyncSocketIoController {
         @param place the place of the request, if it has one that the caller has not given back
     */
     private handleHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
-        defer_thread_cancel(\sendHttp3MultiplexedResult(), uh, cinfo, session_id, stream_id, result, place);
+            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place,
+            auto log_context) {
+        defer_thread_cancel(\sendHttp3MultiplexedResult(), uh, cinfo, session_id, stream_id, result, place,
+            log_context);
     }
 
     #! Implements handleHttp3MultiplexedResult(), which defers the cancellation of the thread
     private:internal sendHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
+            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place,
+            auto log_context) {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
         if (response_delay > 0ms && responseRequiresHandlerThread(result)) {
-            logIntern(LoggerLevel::WARN, "ignoring response_delay=%y for HTTP/3 session=%d "
+            logRequest(log_context, LoggerLevel::WARN, "ignoring response_delay=%y for HTTP/3 session=%d "
                 "stream=%d on %y: streaming/blocking responses cannot be paced on the "
                 "dispatcher pool", response_delay, session_id, stream_id, uh);
             response_delay = 0ms;
         }
         if (deferRequestResult(uh, response_delay, sub () {
-                handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id,
-                    result);
+                handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result, NOTHING, log_context);
             })) {
             return;
         }
@@ -8621,14 +8789,14 @@ public class HttpAsyncSocketIoController {
             # For HTTP/3, don't close the entire connection — HTTP/3 is multiplexed,
             # so closing the connection would kill all active streams.  Instead, send
             # the error response on this stream and let the connection continue.
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 handler requested close for session %d stream %d on %y "
+            logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 handler requested close for session %d stream %d on %y "
                 "(stream-only; connection stays open)", session_id, stream_id, uh);
             if (result.code) {
                 try {
                     cinfo.sock.submitQuicResponse(session_id, stream_id, result.code, result.hdr,
                         result.body);
                 } catch (hash<ExceptionInfo> ex) {
-                    logIntern(LoggerLevel::DEBUG, "HTTP/3 close response session=%d stream=%d failed: "
+                    logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 close response session=%d stream=%d failed: "
                         "%s", session_id, stream_id, log_get_masked_exception_summary(ex));
                 }
             }
@@ -8637,7 +8805,7 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.dedicated) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 session %d stream %d on %y handed to dedicated handler",
+            logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 session %d stream %d on %y handed to dedicated handler",
                 session_id, stream_id, uh);
             return;
         }
@@ -8693,15 +8861,16 @@ public class HttpAsyncSocketIoController {
                 } else {
                     cinfo.sock.submitQuicResponse(session_id, stream_id, result.code,
                         result.hdr, result.body);
-                    wakeSocketIfPresent(cinfo.sock, uh, "HTTP/2 handler error response");
+                    wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 handler response", log_context);
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the handler submitted the response on its stream itself (ex: with a poll operation): the stream is
                 # left to it (qoretechnologies/qore#7212)
                 if (ex.desc =~ /^response already submitted/) {
-                    logIntern(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the handler submitted the "
+                    logRequest(log_context, LoggerLevel::DEBUG,
+                        "HTTP/3 session=%d stream=%d on %y: the handler submitted the "
                         "response", session_id, stream_id, uh);
-                    wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 response submitted by the handler");
+                    wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 response submitted by the handler", log_context);
                     return;
                 }
                 # the stream closed before the response, as when the client reset it at the deadline of its request
@@ -8709,11 +8878,12 @@ public class HttpAsyncSocketIoController {
                 # (qoretechnologies/qore#7803; a response with a body in memory is then not sent without an error, as
                 # with HTTP/2)
                 if (ex.err == "QUIC-STREAM-CLOSED") {
-                    logIntern(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the response is not sent: %s",
+                    logRequest(log_context, LoggerLevel::DEBUG,
+                        "HTTP/3 session=%d stream=%d on %y: the response is not sent: %s",
                         session_id, stream_id, uh, log_get_masked_exception_desc(ex));
                     return;
                 }
-                logIntern(LoggerLevel::ERROR,
+                logRequest(log_context, LoggerLevel::ERROR,
                     "Error submitting HTTP/3 response for session=%d stream=%d on %y: %s",
                     session_id, stream_id, uh, log_get_masked_exception_summary(ex));
                 # the client must not wait for a response that is not sent: a response that is refused before
@@ -8732,7 +8902,7 @@ public class HttpAsyncSocketIoController {
                         }
                     }
                 }
-                wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 refused response");
+                wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 refused response", log_context);
             }
             # connections{uh} stays: it's the h3op's socket-level entry, not
             # per-request.  Cleaned up on h3op close/error or result.close.
@@ -8740,7 +8910,8 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.streaming) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 streaming response for session=%d stream=%d on %y (type=%y)",
+            logRequest(log_context, LoggerLevel::DEBUG,
+                "HTTP/3 streaming response for session=%d stream=%d on %y (type=%y)",
                 session_id, stream_id, uh, result.stream_type);
             # The streaming handler manages the stream lifecycle directly
             # (SSE events sent via submitQuicStreamData).
@@ -8755,7 +8926,7 @@ public class HttpAsyncSocketIoController {
         # response).  Just wake the controller and return; do NOT send a spurious 500
         # on the already-completed stream, which would corrupt the HTTP/3 session.
         if (!result.code) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 session %d stream %d on %y: handler already sent "
+            logRequest(log_context, LoggerLevel::DEBUG, "HTTP/3 session %d stream %d on %y: handler already sent "
                 "response (no code in result)", session_id, stream_id, uh);
             controller.wakeSocket(cinfo.sock);
             return;
@@ -9209,7 +9380,8 @@ public class HttpAsyncSocketIoController {
             try {
                 dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "failed to report a delayed response as not sent: %s",
+                logRequest(cinfo, LoggerLevel::ERROR,
+                    "failed to report a delayed response as not sent: %s",
                     log_get_masked_exception_summary(ex));
             }
         }
@@ -9632,6 +9804,11 @@ public class HttpAsyncSocketIoController {
             if (op instanceof HttpConnectionPollOperationBase) {
                 cast<HttpConnectionPollOperationBase>(op).setCompletionContext(self, uh, cinfo.state,
                     cinfo.target);
+                # kept with the operation: a stop removes the entry before the operation's end is reported
+                auto log_context = cinfo.cx."log-context";
+                if (log_context instanceof HttpRequestLogContext) {
+                    cast<HttpConnectionPollOperationBase>(op).setLogContext(log_context);
+                }
                 submit_op = op;
             } else if (op instanceof Http3ServerPollOperation) {
                 # Http3ServerPollOperation manages its own completion via
@@ -9661,8 +9838,15 @@ public class HttpAsyncSocketIoController {
                 if (state == HttpConnectionState::SendStreamResponse || state == HttpConnectionState::SendAndReadHeader
                         || state == HttpConnectionState::SendStreamAndReadHeader) {
                     hash<auto> settings = getStreamSendSettings(cinfo.listener);
-                    submit_op = new DelegatingPollOperation(op, complete, NOTHING, io_operation_timeout,
-                        settings.stream_send_min_rate, settings.stream_send_min_rate_window);
+                    auto log_context = cinfo.cx."log-context";
+                    if (log_context instanceof HttpRequestLogContext) {
+                        # kept with the operation: a stop removes the entry before the operation's end is reported
+                        submit_op = new Priv::HttpResponsePollOperation(op, complete, io_operation_timeout,
+                            settings.stream_send_min_rate, settings.stream_send_min_rate_window, log_context);
+                    } else {
+                        submit_op = new DelegatingPollOperation(op, complete, NOTHING, io_operation_timeout,
+                            settings.stream_send_min_rate, settings.stream_send_min_rate_window);
+                    }
                 } else {
                     submit_op = new DelegatingPollOperation(op, complete);
                 }
@@ -9692,7 +9876,8 @@ public class HttpAsyncSocketIoController {
             # the connections that it finds
             if (have_removed_listeners && cinfo.listener && cinfo.state != HttpConnectionState::LingeringClose
                     && cinfo.state != HttpConnectionState::SendStreamResponse && listenerRemoved(cinfo.listener)) {
-                logIntern(LoggerLevel::DEBUG, "connection %s submitted after its listener was removed; ending it", uh);
+                logRequest(cinfo, LoggerLevel::DEBUG,
+                    "connection %s submitted after its listener was removed; ending it", uh);
                 try {
                     controller.cancelByOwner(owner);
                 } catch () {
@@ -9701,7 +9886,8 @@ public class HttpAsyncSocketIoController {
                 cancelDelayedResponses((uh,));
             }
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR, "Failed to submit connection op for %s (state=%y): %s",
+            logRequest(cinfo, LoggerLevel::ERROR,
+                "Failed to submit connection op for %s (state=%y): %s",
                 uh, cinfo.state, log_get_masked_exception_summary(ex));
             # the operation of an HTTP/3 listener is that of all its sessions: the listener goes on with a new one
             if (cinfo.stream_op instanceof Http3ServerPollOperation) {
@@ -9764,13 +9950,14 @@ public class HttpAsyncSocketIoController {
         # the canceled result of an HTTP/3 listener's operation with an error is a failure of the operation, which is
         # handled below: the listener goes on with another one (see handleQuicAcceptResult())
         if (result.canceled && !(result.ex && result.spop instanceof Http3ServerPollOperation)) {
-            logIntern(LoggerLevel::DEBUG, "connection op canceled: %s state=%y", uh, orig_state);
             # Close the socket so the remote peer detects the disconnection
             *hash<HttpActiveConnectionInfo> cancel_cinfo;
             {
                 AutoWriteLock al(m_pin);
                 cancel_cinfo = remove connections{uh};
             }
+            logRequest(getOperationLogContext(result.spop, orig_state, cancel_cinfo), LoggerLevel::DEBUG,
+                "connection op canceled: %s state=%y", uh, orig_state);
             if (cancel_cinfo && cancel_cinfo.sock) {
                 try {
                     cancel_cinfo.sock.close();
@@ -9805,8 +9992,14 @@ public class HttpAsyncSocketIoController {
 
         if (!cinfo) {
             # the code that removed the entry has reported the response (see reportSentResponses())
-            logIntern(LoggerLevel::DEBUG, "connection gone for %s during %y callback", uh, orig_state);
+            logRequest(getOperationLogContext(result.spop, orig_state), LoggerLevel::DEBUG,
+                "connection gone for %s during %y callback", uh, orig_state);
             return;
+        }
+        # what follows is about the request of the entry only while its response is being sent
+        if (cinfo.cx."log-context" instanceof HttpRequestLogContext
+                && !getOperationLogContext(result.spop, orig_state, cinfo)) {
+            remove cinfo.cx."log-context";
         }
 
         # the operation of an HTTP/3 listener failed: it is that of all the sessions of the listener, which goes on with
@@ -9850,7 +10043,8 @@ public class HttpAsyncSocketIoController {
             *string close_reason = result.spop instanceof Http2PollOperation
                 ? cast<Http2PollOperation>(result.spop).getCloseReason()
                 : NOTHING;
-            logIntern(LoggerLevel::DEBUG, "handleConnectionResult: error for %s state=%y: %s%s",
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "handleConnectionResult: error for %s state=%y: %s%s",
                 uh, orig_state, log_get_masked_exception_summary(result.ex),
                 close_reason ? ": " + close_reason : "");
             if (result.spop instanceof Http2PollOperation) {
@@ -10106,7 +10300,8 @@ public class HttpAsyncSocketIoController {
                         submitConnectionOp(uh, new_cinfo);
                         # Wake the socket to flush any data queued during
                         # header send (SSE events, WS frames)
-                        wakeSocketIfPresent(cinfo.sock, uh, "HTTP/2 submit failure resume");
+                        wakeSocketIfPresent(cinfo.sock, uh, "HTTP/1.1 stream start",
+                            new_cinfo);
                     } else if (cinfo.after_send || cinfo.return_to_idle_after_send) {
                         # the response has been written; report it, then keep the connection if the response
                         # allows it; the callback is missing if it was refused (see writeResponseEntry())
@@ -10228,6 +10423,10 @@ public class HttpAsyncSocketIoController {
             try { sock.close(); } catch () {}
             return;
         }
+        # the response has been sent
+        if (cx."log-context" instanceof HttpRequestLogContext) {
+            remove cx."log-context";
+        }
         AbstractPollOperation op;
         try {
             op = sock.startPollLingeringClose();
@@ -10286,7 +10485,7 @@ public class HttpAsyncSocketIoController {
             HttpServer::http_send_streamed_response(sock, result.code, status_msg, result.hdr ?? {},
                 auto sub () { return is.read(65536); }, send_timeout);
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR,
+            logRequest(cx."log-context", LoggerLevel::ERROR,
                 "HTTP/1.x stream send error for %y: %s", uh, log_get_masked_exception_summary(ex));
             try { is.unassignThread(); } catch () {}
             try { sock.close(); } catch () {}
@@ -10336,7 +10535,7 @@ public class HttpAsyncSocketIoController {
         }
         @debug {
             if (asyncio_trace) {
-                logIntern(LoggerLevel::INFO,
+                logRequest(cinfo, LoggerLevel::INFO,
                     "connection error: state=%y conn=%y err=%s",
                     state, uh, log_get_masked_exception_summary(ex));
             }
@@ -10350,7 +10549,8 @@ public class HttpAsyncSocketIoController {
         # (qore#10277)
         if (state == HttpConnectionState::SendStreamResponse && cinfo.suppress_send_error_log
                 && (ex.err == "SOCKET-SEND-ERROR" || ex.err == "SOCKET-SSL-ERROR" || ex.err == "SOCKET-CLOSED")) {
-            logIntern(LoggerLevel::DEBUG, "Suppressing send error on half-closed 400 response for %y: %s", uh,
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "Suppressing send error on half-closed 400 response for %y: %s", uh,
                 log_get_masked_exception_summary(ex));
             {
                 AutoWriteLock al(m_pin);
@@ -10368,7 +10568,7 @@ public class HttpAsyncSocketIoController {
                 || state == HttpConnectionState::Http3Sending)
             && ex.err == "SOCKET-HTTP-ERROR"
             && ex.desc =~ /remote end closed connection/) {
-            logIntern(LoggerLevel::DEBUG, "Connection closed by peer during read: %y", uh);
+            logRequest(cinfo, LoggerLevel::DEBUG, "Connection closed by peer during read: %y", uh);
             handleConnectionClosed(uh, cinfo);
             return;
         }
@@ -10381,7 +10581,8 @@ public class HttpAsyncSocketIoController {
                 || state == HttpConnectionState::SendAndReadHeader)
             && ex.err == "HTTP-HEADER-TOO-LARGE"
             && cinfo.sock.isOpen()) {
-            logIntern(LoggerLevel::WARN, "HTTP request header received on %s is too large: %s; answering with 431 "
+            logRequest(cinfo, LoggerLevel::WARN,
+                "HTTP request header received on %s is too large: %s; answering with 431 "
                 "(Request Header Fields Too Large)", uh, log_get_masked_exception_summary(ex));
             if (sendBadRequest(uh, cinfo, ex.desc, 431, "Request Header Fields Too Large")) {
                 return;
@@ -10404,7 +10605,8 @@ public class HttpAsyncSocketIoController {
                 || state == HttpConnectionState::SendAndReadHeader)
             && ex.err == "HTTP-UNSUPPORTED-TRANSFER-CODING"
             && cinfo.sock.isOpen()) {
-            logIntern(LoggerLevel::WARN, "HTTP request received on %s with an unsupported transfer coding: %s; "
+            logRequest(cinfo, LoggerLevel::WARN,
+                "HTTP request received on %s with an unsupported transfer coding: %s; "
                 "answering with 501 (Not Implemented)", uh, log_get_masked_exception_summary(ex));
             if (sendBadRequest(uh, cinfo, ex.desc, 501, "Not Implemented")) {
                 return;
@@ -10420,7 +10622,8 @@ public class HttpAsyncSocketIoController {
             && ex.err == "SOCKET-HTTP-ERROR"
             && cinfo.sock.isOpen()) {
             # the target's error callback closes the socket, so the bad request is logged here
-            logIntern(LoggerLevel::WARN, "invalid HTTP request header received on %s: %s; answering with 400 (Bad "
+            logRequest(cinfo, LoggerLevel::WARN,
+                "invalid HTTP request header received on %s: %s; answering with 400 (Bad "
                 "Request)", uh, log_get_masked_exception_summary(ex));
             if (sendBadRequest(uh, cinfo, ex.desc)) {
                 return;
@@ -10470,7 +10673,7 @@ public class HttpAsyncSocketIoController {
                 "Connection": "close",
             }, desc + "\n");
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "%d response to %s not started: %s", code, uh,
+            logRequest(cinfo, LoggerLevel::DEBUG, "%d response to %s not started: %s", code, uh,
                 log_get_masked_exception_summary(ex));
             return False;
         }
@@ -10505,7 +10708,8 @@ public class HttpAsyncSocketIoController {
         listener)
     */
     private refuseUncountedDispatch(string uh, hash<HttpActiveConnectionInfo> cinfo, bool close_sock) {
-        logIntern(LoggerLevel::ERROR, "the dispatch Counter of the listener of %y was deleted: the request is "
+        logRequest(cinfo, LoggerLevel::ERROR,
+            "the dispatch Counter of the listener of %y was deleted: the request is "
             "refused", uh);
         if (!close_sock) {
             return;
@@ -10567,6 +10771,10 @@ public class HttpAsyncSocketIoController {
         if (draining && drainsConn(cinfo.listener)) {
             output.info.close = True;
         }
+        # the request gets an object for its log value; that of the last request of the connection is not kept
+        if (log_callback || cinfo.cx."log-context") {
+            cinfo.cx = getRequestContext(cinfo.cx);
+        }
         string dispatch_uh = uh;
         Socket dispatch_sock = cinfo.sock;
         HttpAsyncTarget dispatch_target = cinfo.target;
@@ -10602,7 +10810,7 @@ public class HttpAsyncSocketIoController {
             "ssl": dispatch_ssl,
         };
 
-        logIntern(LoggerLevel::DEBUG, "Header complete for keep-alive: %y", dispatch_uh);
+        logRequest(cinfo, LoggerLevel::DEBUG, "Header complete for keep-alive: %y", dispatch_uh);
 
         # Check if H1 request body should be read by I/O controller
         # Only pre-read Content-Length bodies — NOT chunked. Chunked encoding
@@ -10659,6 +10867,7 @@ public class HttpAsyncSocketIoController {
                             cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
                         upd.state = HttpConnectionState::ReadBody;
                         upd.stream_op = body_op;
+                        upd.cx = dispatch_cx;
                         upd.pending_hdr = output.hdr;
                         upd.pending_header_info = output.info;
                         # of the previous request on the connection
@@ -10679,7 +10888,7 @@ public class HttpAsyncSocketIoController {
                     if (connectionGone(dispatch_uh, dispatch_sock)) {
                         return;
                     }
-                    logIntern(LoggerLevel::ERROR, "Error starting body read for %y: %s",
+                    logRequest(cinfo, LoggerLevel::ERROR, "Error starting body read for %y: %s",
                         dispatch_uh, log_get_masked_exception_summary(ex));
                     # Fall through to normal dispatch — handler will read body
                 }
@@ -10941,7 +11150,8 @@ public class HttpAsyncSocketIoController {
             refuseHttp1RequestOfDeletedTarget(uh, sock, conn_info.listener, conn_info.cx);
             return;
         }
-        logIntern(LoggerLevel::ERROR, "Request of %y not handled: %s", uh, log_get_masked_exception_summary(ex));
+        logRequest(conn_info, LoggerLevel::ERROR,
+            "Request of %y not handled: %s", uh, log_get_masked_exception_summary(ex));
         cancelPreparedRequest(uh, target, conn_info);
         # the cancel has run, also if the controller was deleted in it (qore#7996)
         canceled = True;
@@ -11119,7 +11329,8 @@ public class HttpAsyncSocketIoController {
             refuseHttp1RequestOfDeletedTarget(uh, sock, conn_info.listener, conn_info.cx);
             return;
         }
-        logIntern(LoggerLevel::ERROR, "%s for %y: %s", msg, uh, log_get_masked_exception_summary(ex));
+        logRequest(conn_info, LoggerLevel::ERROR,
+            "%s for %y: %s", msg, uh, log_get_masked_exception_summary(ex));
         cancelPreparedRequest(uh, target, conn_info);
         # the cancel has run, also if the controller was deleted in it
         canceled = True;
@@ -11192,7 +11403,8 @@ public class HttpAsyncSocketIoController {
             *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        logIntern(LoggerLevel::ERROR, "the async target of %y was deleted: the request is refused", uh);
+        logRequest(cx."log-context", LoggerLevel::ERROR,
+            "the async target of %y was deleted: the request is refused", uh);
         bool sent;
         try {
             # a request of a listener whose connections were closed is not answered (qore#7692)
@@ -11229,7 +11441,8 @@ public class HttpAsyncSocketIoController {
             # Priv::HttpTaskHandoff::callTarget())
             Priv::HttpTaskHandoff::callTarget(target, sub () { target.cancelPreparedHttpRequest(conn_info); });
         } catch (hash<ExceptionInfo> cancel_ex) {
-            logIntern(LoggerLevel::ERROR, "Failed to cancel request preparation for %y: %s", uh,
+            logRequest(conn_info, LoggerLevel::ERROR,
+                "Failed to cancel request preparation for %y: %s", uh,
                 log_get_masked_exception_summary(cancel_ex));
         }
     }
@@ -11254,7 +11467,8 @@ public class HttpAsyncSocketIoController {
             refuseHttp1RequestOfDeletedTarget(uh, sock, listener, cx);
             return;
         }
-        logIntern(LoggerLevel::ERROR, "Error %s for %y: %s", what, uh, log_get_masked_exception_summary(ex));
+        logRequest(cx."log-context", LoggerLevel::ERROR,
+            "Error %s for %y: %s", what, uh, log_get_masked_exception_summary(ex));
         try {
             dispatchOnError(target, sock, ex, listener, cx, uh, phase);
         } catch () {
@@ -11314,7 +11528,7 @@ public class HttpAsyncSocketIoController {
     /** @return True if the response is sent, after which the connection is closed
     */
     private bool refuseSlowBody(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<ExceptionInfo> ex) {
-        logIntern(LoggerLevel::ERROR, "HTTP/1.1 request body read timeout on %s: %s", uh,
+        logRequest(cinfo, LoggerLevel::ERROR, "HTTP/1.1 request body read timeout on %s: %s", uh,
             log_get_masked_exception_summary(ex));
         return sendBadRequest(uh, cinfo, "Request Timeout: the request body did not arrive in time (listener options "
             "\"request_body_min_rate\", \"request_body_min_rate_window\" and \"request_body_timeout\")", 408,
@@ -11365,7 +11579,7 @@ public class HttpAsyncSocketIoController {
             if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT" && refuseSlowBody(uh, cinfo, ex)) {
                 return;
             }
-            logIntern(LoggerLevel::ERROR, "Error reading the body for %y: %s", uh,
+            logRequest(cinfo, LoggerLevel::ERROR, "Error reading the body for %y: %s", uh,
                 log_get_masked_exception_summary(ex));
             handleConnectionClosed(uh, cinfo);
             return;
@@ -11444,7 +11658,7 @@ public class HttpAsyncSocketIoController {
             conn_info.header_info.pending_body = pending;
         }
 
-        logIntern(LoggerLevel::DEBUG, "Body read complete for %y: %d bytes", uh,
+        logRequest(cinfo, LoggerLevel::DEBUG, "Body read complete for %y: %d bytes", uh,
             body_data ? body_data.size() : 0);
 
         if (routeRequestToPersistentQueue(dispatch_uh, conn_info)) {
@@ -11629,7 +11843,7 @@ public class HttpAsyncSocketIoController {
         # result and the report of the result hold: the handler-pool task that calls the callback takes it, so that it
         # is released there, inside the worker's active count (qore#7989)
         if (result.after_send) {
-            after_send = new Priv::HttpAfterSendHolder(remove result.after_send);
+            after_send = new Priv::HttpAfterSendHolder(remove result.after_send, cx."log-context");
         }
         # the caller gives the key of the connection's entry, the unique hash of its socket, which it holds
         # already: no pseudo-method call per request (qore#8144)
@@ -11660,7 +11874,7 @@ public class HttpAsyncSocketIoController {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
         if (response_delay > 0ms && (responseRequiresHandlerThread(result) || isCloseDelimitedStream(result))) {
-            logIntern(LoggerLevel::WARN, "ignoring response_delay=%y for %y: streaming/blocking "
+            logRequest(cx."log-context", LoggerLevel::WARN, "ignoring response_delay=%y for %y: streaming/blocking "
                 "responses cannot be paced on the dispatcher pool", response_delay, uh);
             response_delay = 0ms;
         }
@@ -11767,7 +11981,7 @@ public class HttpAsyncSocketIoController {
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "Error starting fused stream send+read for %y: %s",
+                logRequest(cx."log-context", LoggerLevel::ERROR, "Error starting fused stream send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
                 closeUnsentConnection(uh, sock);
             }
@@ -11805,7 +12019,7 @@ public class HttpAsyncSocketIoController {
                 hash<HttpActiveConnectionInfo> cinfo = writeResponseEntry(uh, new_cinfo);
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "Error starting stream send for %y: %s",
+                logRequest(cx."log-context", LoggerLevel::ERROR, "Error starting stream send for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
                 closeUnsentConnection(uh, sock);
                 notifyResponseSent(target, after_send, False);
@@ -11843,7 +12057,7 @@ public class HttpAsyncSocketIoController {
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "Error starting fused send+read for %y: %s",
+                logRequest(cx."log-context", LoggerLevel::ERROR, "Error starting fused send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
                 closeUnsentConnection(uh, sock);
             }
@@ -11879,7 +12093,7 @@ public class HttpAsyncSocketIoController {
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "Error starting chunked fused send+read for %y: %s",
+                logRequest(cx."log-context", LoggerLevel::ERROR, "Error starting chunked fused send+read for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
                 closeUnsentConnection(uh, sock);
             }
@@ -11932,7 +12146,7 @@ public class HttpAsyncSocketIoController {
                     return;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "Error sending HTTP/1.x response for %y: %s",
+                logRequest(cx."log-context", LoggerLevel::ERROR, "Error sending HTTP/1.x response for %y: %s",
                     uh, log_get_masked_exception_summary(ex));
                 closeUnsentConnection(uh, sock);
                 notifyResponseSent(target, after_send, False);
@@ -11958,13 +12172,13 @@ public class HttpAsyncSocketIoController {
             # ends, as a stop ends the streams that it finds (qore#8097)
             if (has_been_stopped) {
                 closeUnsentConnection(uh, sock);
-                dispatchSseStreamEnd(target, result.stream_operation, uh);
+                dispatchSseStreamEnd(target, result.stream_operation, uh, cx."log-context");
                 return;
             }
             if (result.stream_operation instanceof HttpSseStreamPollOperation) {
                 # before the controller polls the stream; the connection serves nothing else and has no limit of its own
                 cast<HttpSseStreamPollOperation>(result.stream_operation).setHeartbeatRunner(
-                    getSseHeartbeatRunner(target));
+                    getSseHeartbeatRunner(target, NOTHING, NOTHING, NOTHING, cx."log-context"));
             }
             # For H1 SSE/WS: send HTTP response headers via async poll operation
             # before entering streaming mode
@@ -11999,11 +12213,11 @@ public class HttpAsyncSocketIoController {
                     }
                     submitConnectionOp(uh, cinfo);
                 } catch (hash<ExceptionInfo> ex) {
-                    logIntern(LoggerLevel::ERROR, "Error sending SSE response for %y: %s",
+                    logRequest(cx."log-context", LoggerLevel::ERROR, "Error sending SSE response for %y: %s",
                         uh, log_get_masked_exception_summary(ex));
                     closeUnsentConnection(uh, sock);
                     # the stream has ended before it started
-                    dispatchSseStreamEnd(target, result.stream_operation, uh);
+                    dispatchSseStreamEnd(target, result.stream_operation, uh, cx."log-context");
                 }
             } else {
                 hash<HttpActiveConnectionInfo> cinfo;
@@ -12069,7 +12283,8 @@ public class HttpAsyncSocketIoController {
         if (refusal) {
             # raises the exception again if the callback was not the reason
             rv = writeResponseEntryIntern(uh, entry, unless_stopped);
-            logIntern(LoggerLevel::ERROR, "cannot report the transmission result of the response for %y to its "
+            logRequest(entry, LoggerLevel::ERROR,
+                "cannot report the transmission result of the response for %y to its "
                 "after_send callback: %s", uh, log_get_masked_exception_summary(refusal));
             dispatchResponseSendResult(entry.target, refused, False);
         }
@@ -12126,14 +12341,16 @@ public class HttpAsyncSocketIoController {
     */
     private:internal endStreamedResponseOfDeletedTarget(string uh, Socket sock, auto linfo, hash<auto> cx,
             *Priv::HttpAfterSendHolder after_send, bool sent) {
-        logIntern(LoggerLevel::DEBUG, "the async target of %y was deleted before its response was complete: "
+        logRequest(cx."log-context", LoggerLevel::DEBUG,
+            "the async target of %y was deleted before its response was complete: "
             "the connection is closed", uh);
         *HttpAsyncTarget target;
         try {
             target = new Priv::DeletedTargetRefusal(self);
             notifyResponseSent(target, after_send, sent);
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR, "cannot report the result of the response of %y, whose async target was "
+            logRequest(cx."log-context", LoggerLevel::ERROR,
+                "cannot report the result of the response of %y, whose async target was "
                 "deleted: %s", uh, log_get_masked_exception_summary(ex));
         }
         if (!sent) {
@@ -12200,7 +12417,7 @@ public class HttpAsyncSocketIoController {
     private handleConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        logIntern(LoggerLevel::INFO, "Connection closed: %y", uh);
+        logRequest(cinfo, LoggerLevel::INFO, "Connection closed: %y", uh);
 
         signalPersistentQueuesForConnection(uh);
 
@@ -12230,7 +12447,7 @@ public class HttpAsyncSocketIoController {
         try {
             controller.cancel(cinfo.sock);
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "Error cancelling operation for %y: %s", uh,
+            logRequest(cinfo, LoggerLevel::DEBUG, "Error cancelling operation for %y: %s", uh,
                 log_get_masked_exception_summary(ex));
         }
     }
@@ -12246,8 +12463,9 @@ public class HttpAsyncSocketIoController {
         @param target the async target of the connection
         @param op the connection's operation; nothing is done unless it is an SSE stream operation
         @param uh the connection's unique hash, for logging
+        @param log_context the object with the log value of the request that set up the stream, if any
     */
-    private dispatchSseStreamEnd(*HttpAsyncTarget target, *AbstractPollOperation op, string uh) {
+    private dispatchSseStreamEnd(*HttpAsyncTarget target, *AbstractPollOperation op, string uh, auto log_context) {
         if (!(op instanceof HttpSseStreamPollOperation)) {
             return;
         }
@@ -12255,7 +12473,7 @@ public class HttpAsyncSocketIoController {
         try {
             cb = cast<HttpSseStreamPollOperation>(op).takeCloseCallback();
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR, "cannot take the SSE close callback for %s: %s", uh,
+            logRequest(log_context, LoggerLevel::ERROR, "cannot take the SSE close callback for %s: %s", uh,
                 log_get_masked_exception_summary(ex));
             return;
         }
@@ -12264,7 +12482,7 @@ public class HttpAsyncSocketIoController {
         }
         # the call is created by another method, so that this frame keeps no reference to the callback, which is
         # handed over to the thread that runs it (qore#7986)
-        runOnHandlerPool(target, getSseCloseCall(remove cb, uh));
+        runOnHandlerPool(target, getSseCloseCall(remove cb, uh, log_context));
     }
 
     #! Has the close notifier of a multiplexed SSE stream tear the stream down when the server ends it (qore#8903)
@@ -12282,10 +12500,11 @@ public class HttpAsyncSocketIoController {
         @param target the async target of the request that set up the stream
         @param sse the SSE stream
         @param notifier the close notifier of the stream, which is registered with the poll operation
+        @param log_context the object with the log value of the request that set up the stream, if any
     */
     private:internal watchSseServerEnd(*HttpAsyncTarget target, AbstractSseConnection sse,
-            SseStreamCloseNotifier notifier) {
-        sse.setServerEndCallback(getSseServerEndCallback(target, notifier));
+            SseStreamCloseNotifier notifier, auto log_context) {
+        sse.setServerEndCallback(getSseServerEndCallback(target, notifier, log_context));
     }
 
     #! Returns the object with which an event stream has its heartbeat message callback called on the handler pool
@@ -12297,10 +12516,12 @@ public class HttpAsyncSocketIoController {
         @param sock the socket of the connection (HTTP/2) or of the listener (HTTP/3); no value for HTTP/1.x
         @param listener the listener of the connection
         @param quic_session_id the connection's session ID (HTTP/3)
+        @param log_context the object with the log value of the request that set up the stream, if any
     */
     private:internal Priv::SseHeartbeatRunner getSseHeartbeatRunner(HttpAsyncTarget target, *Socket sock,
-            *HttpServer::HttpListenerInterface listener, *int quic_session_id) {
+            *HttpServer::HttpListenerInterface listener, *int quic_session_id, auto log_context) {
         hash<auto> refs;
+        refs.log_context = log_context;
         refs.ctrl @= self;
         refs.target @= target;
         refs.sock @= sock;
@@ -12321,7 +12542,8 @@ public class HttpAsyncSocketIoController {
             try {
                 return ctrl.submitStreamCall(target, body, abort, sock, listener, quic_session_id, False);
             } catch (hash<ExceptionInfo> ex) {
-                ctrl.logIntern(LoggerLevel::WARN, "no handler thread for the heartbeat message callback of an event "
+                ctrl.logRequest(refs.log_context, LoggerLevel::WARN,
+                    "no handler thread for the heartbeat message callback of an event "
                     "stream; the stream sends its fixed message: %s", log_get_masked_exception_summary(ex));
                 return False;
             }
@@ -12345,7 +12567,7 @@ public class HttpAsyncSocketIoController {
     /** Created by a method of its own, so that the frame of the caller keeps no reference to it
     */
     private:internal code<nothing()> getSseServerEndCallback(*HttpAsyncTarget target,
-            SseStreamCloseNotifier notifier) {
+            SseStreamCloseNotifier notifier, auto log_context) {
         return sub () {
             # the end of the stream is reported in its close() or abort(), which never raises an exception because
             # of it: a failure to hand the teardown over is logged here; the teardown must not run in this thread,
@@ -12353,7 +12575,8 @@ public class HttpAsyncSocketIoController {
             try {
                 runOnHandlerPool(target, getSseServerEndCall(notifier), False);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "cannot hand over the teardown of an SSE stream that the server ended; "
+                logRequest(log_context, LoggerLevel::ERROR,
+                    "cannot hand over the teardown of an SSE stream that the server ended; "
                     "it is torn down when its connection closes: %s", log_get_masked_exception_summary(ex));
             }
         };
@@ -12367,12 +12590,12 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Returns the call of the close callback of an SSE stream, which logs an exception that the callback raises
-    private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh) {
+    private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh, auto log_context) {
         return sub () {
             try {
                 cb();
             } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::ERROR, "SSE close callback threw for %s: %s", uh,
+                logRequest(log_context, LoggerLevel::ERROR, "SSE close callback threw for %s: %s", uh,
                     log_get_masked_exception_summary(ex));
             }
         };
@@ -12391,8 +12614,8 @@ public class HttpAsyncSocketIoController {
         if (cinfo.after_send) {
             dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
         }
-        dispatchSseStreamEnd(cinfo.target, cinfo.stream_op, uh);
-        dispatchSseStreamEnd(cinfo.target, cinfo.pending_stream_op, uh);
+        dispatchSseStreamEnd(cinfo.target, cinfo.stream_op, uh, cinfo.cx."log-context");
+        dispatchSseStreamEnd(cinfo.target, cinfo.pending_stream_op, uh, cinfo.cx."log-context");
     }
 
     #! Reports to the notifier of a request whose connection stays open that the request has returned
@@ -12524,7 +12747,7 @@ public class HttpAsyncSocketIoController {
             HttpSseStreamPollOperation op) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        logIntern(LoggerLevel::INFO, "SSE disconnect: %y", uh);
+        logRequest(cinfo, LoggerLevel::INFO, "SSE disconnect: %y", uh);
 
         {
             AutoWriteLock al(m_pin);
@@ -12537,24 +12760,24 @@ public class HttpAsyncSocketIoController {
         try {
             cinfo.sock.close();
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "Error closing SSE socket for %y: %s", uh,
+            logRequest(cinfo, LoggerLevel::DEBUG, "Error closing SSE socket for %y: %s", uh,
                 log_get_masked_exception_summary(ex));
         }
 
         # the stream's close callback runs exactly once, also when the pool no longer takes tasks
-        dispatchSseStreamEnd(cinfo.target, op, uh);
+        dispatchSseStreamEnd(cinfo.target, op, uh, cinfo.cx."log-context");
 
         try {
             submitToHandlerPool(cinfo.target, sub () {
                 try {
                     cinfo.target.onSseDisconnect(cinfo.sock, cinfo.listener, cinfo.cx);
                 } catch (hash<ExceptionInfo> ex) {
-                    logIntern(LoggerLevel::ERROR, "onSseDisconnect callback threw for %s: %s",
+                    logRequest(cinfo, LoggerLevel::ERROR, "onSseDisconnect callback threw for %s: %s",
                         uh, log_get_masked_exception_summary(ex));
                 }
             });
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR, "Failed to submit onSseDisconnect for %y: %s",
+            logRequest(cinfo, LoggerLevel::ERROR, "Failed to submit onSseDisconnect for %y: %s",
                 uh, log_get_masked_exception_summary(ex));
         }
     }
@@ -12575,7 +12798,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         int close_code = op.getCloseCode();
         string close_reason = op.getCloseReason();
-        logIntern(LoggerLevel::INFO, "WebSocket close: %y (code: %d)", uh, close_code);
+        logRequest(cinfo, LoggerLevel::INFO, "WebSocket close: %y (code: %d)", uh, close_code);
 
         {
             AutoWriteLock al(m_pin);
@@ -12594,12 +12817,12 @@ public class HttpAsyncSocketIoController {
                     cinfo.target.onWebSocketClose(cinfo.sock, close_code, close_reason,
                         cinfo.listener, cinfo.cx);
                 } catch (hash<ExceptionInfo> ex) {
-                    logIntern(LoggerLevel::ERROR, "onWebSocketClose callback threw for %s: %s",
+                    logRequest(cinfo, LoggerLevel::ERROR, "onWebSocketClose callback threw for %s: %s",
                         uh, log_get_masked_exception_summary(ex));
                 }
             });
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR, "Failed to submit onWebSocketClose for %y: %s",
+            logRequest(cinfo, LoggerLevel::ERROR, "Failed to submit onWebSocketClose for %y: %s",
                 uh, log_get_masked_exception_summary(ex));
         }
     }
@@ -12647,6 +12870,10 @@ public class HttpAsyncSocketIoController {
         }
 
         int stream_id = request.stream_id;
+        # the request gets an object for its log value; the entry of the connection does not have it
+        if (log_callback) {
+            cinfo.cx = getRequestContext(cinfo.cx);
+        }
 
         # Check for RFC 8441 extended CONNECT over HTTP/2 (CONNECT with :protocol)
         bool is_extended_connect = request.method == "CONNECT" &&
@@ -12655,8 +12882,8 @@ public class HttpAsyncSocketIoController {
             request.headers.":protocol" == "websocket";
 
         if (is_extended_connect) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s): %y stream=%d %s",
-                request.headers.":protocol", uh, stream_id,
+            logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s): %y stream=%d %s",
+                getLogRequestField(request.headers.":protocol"), uh, stream_id,
                 getLogRequestPath(request.path));
             handleHttp2ExtendedConnect(uh, cinfo, h2op, request, stream_id,
                 is_websocket_connect);
@@ -12665,8 +12892,8 @@ public class HttpAsyncSocketIoController {
 
         # Multiplexed path: h2op stays on the I/O thread, handler sends response via
         # submitHttp2Response() — supports true HTTP/2 multiplexing with all response types
-        logIntern(LoggerLevel::DEBUG, "HTTP/2 request ready: %y stream=%d %s %s",
-            uh, stream_id, request.method, getLogRequestPath(request.path));
+        logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 request ready: %y stream=%d %s",
+            uh, stream_id, getLogRequestLine(request.method, request.path));
 
         # Build header hash
         # the fields are given under "headers", and at the top level unless the listener turned it off (the accepted
@@ -12734,6 +12961,7 @@ public class HttpAsyncSocketIoController {
         HttpAsyncTarget dispatch_target = cinfo.target;
         *HttpServer::HttpListenerInterface dispatch_listener = cinfo.listener;
         hash<auto> dispatch_cx = cinfo.cx;
+        auto log_context = dispatch_cx."log-context";
         bool dispatch_ssl = cinfo.ssl;
         Http2PollOperation dispatch_h2op = h2op;
         hash<HttpActiveConnectionInfo> dispatch_cinfo = <HttpActiveConnectionInfo>{
@@ -12771,6 +12999,10 @@ public class HttpAsyncSocketIoController {
             }
         }
 
+        # Lazily allocated only if this stream uses watch_stream_close or register_sse_close_notify
+        # (zero per-request allocation on ordinary requests).
+        *Priv::StreamListenerSlot stream_slot;
+
         # Convert HTTP/2 request to HttpConnectionInfo format
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
@@ -12789,7 +13021,17 @@ public class HttpAsyncSocketIoController {
                     watchMultiplexedResponseSend(dispatch_target, remove callback,
                         bool sub (code<nothing(bool)> cb) {
                             return dispatch_h2op.watchResponseSend(dispatch_stream_id, cb);
-                        });
+                        }, log_context);
+                },
+                "watch_stream_close": code<nothing()> sub (code<nothing()> callback) {
+                    Priv::StreamListenerSlot slot = getH2StreamSlot(\stream_slot, dispatch_h2op, dispatch_stream_id);
+                    return watchStreamClose(slot, remove callback,
+                        bool sub () {
+                            return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
+                        }, log_context);
+                },
+                "is_stream_peer_closed": bool sub () {
+                    return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                 },
                 # Wires an SSE response stream to the HTTP/2 stream-teardown
                 # notification.  HTTP/2 multiplexes streams onto one connection,
@@ -12797,6 +13039,9 @@ public class HttpAsyncSocketIoController {
                 # this one stream died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
+                    Priv::StreamListenerSlot slot = getH2StreamSlot(\stream_slot, dispatch_h2op, dispatch_stream_id);
+                    int token = slot.reserve();
+                    on_error slot.release(token);
                     HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
                         sse_conn);
                     HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
@@ -12804,14 +13049,14 @@ public class HttpAsyncSocketIoController {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
                         getSseDeregistration(dispatch_uh, sse, sub () {
-                            dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
+                            slot.release(token);
                         }));
                     bool drains = registerSseStream(dispatch_uh, dispatch_listener, sse);
                     on_error deregisterSseStream(dispatch_uh, get_object_unique_hash(sse));
-                    dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
-                    watchSseServerEnd(dispatch_target, sse, notifier);
+                    slot.register(token, notifier);
+                    watchSseServerEnd(dispatch_target, sse, notifier, log_context);
                     sse.setHeartbeatRunner(getSseHeartbeatRunner(dispatch_target, dispatch_sock,
-                        dispatch_listener));
+                        dispatch_listener, NOTHING, log_context));
                     if (drains) {
                         endDrainingSseStreams((sse,));
                     }
@@ -12948,7 +13193,8 @@ public class HttpAsyncSocketIoController {
             # the listener is checked again, as the target's code can delete it
             return conn_info.listener && target && target.canDeferRequestBody(conn_info) && conn_info.listener;
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "cannot collect a request body before the dispatch: %s",
+            logRequest(conn_info, LoggerLevel::DEBUG,
+                "cannot collect a request body before the dispatch: %s",
                 log_get_masked_exception_summary(ex));
             return False;
         }
@@ -12961,7 +13207,8 @@ public class HttpAsyncSocketIoController {
                 target.requestBodyAborted(conn_info, error);
             }
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::DEBUG, "cannot report an aborted request: %s", log_get_masked_exception_summary(ex));
+            logRequest(conn_info, LoggerLevel::DEBUG,
+                "cannot report an aborted request: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -12989,7 +13236,7 @@ public class HttpAsyncSocketIoController {
             if (!dispatch_cinfo.target) {
                 b.release();
                 ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_cinfo.sock, dispatch_stream_id,
-                    sub () {
+                    conn_info, sub () {
                         try {
                             dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
                         } catch () {}
@@ -13021,17 +13268,24 @@ public class HttpAsyncSocketIoController {
     */
     private:internal bool pushMultiplexedRequest(string key, hash<HttpConnectionInfo> conn_info, int stream_id,
             *code<nothing()> resume_reading) {
-        return pushPersistentQueue(key, conn_info.hdr, {
+        if (!pushPersistentQueue(key, conn_info.hdr, {
             "type": "request",
             "conn_info": conn_info,
             "stream_id": stream_id,
             "body_streaming": conn_info.header_info.body_streaming,
             "resume_reading": resume_reading,
-        }, sub () {
-            logIntern(LoggerLevel::DEBUG, "%s request routed to persistent queue: %y stream=%d %s %s",
-                conn_info.hdr.http_version, key, stream_id, conn_info.hdr.method,
-                getLogRequestPath(conn_info.hdr.path));
-        });
+        })) {
+            return False;
+        }
+        # as in routeRequestToPersistentQueue()
+        try {
+            logRequest(conn_info, LoggerLevel::DEBUG,
+                "%s request routed to persistent queue: %y stream=%d %s",
+                conn_info.hdr.http_version, key, stream_id,
+                getLogRequestLine(conn_info.hdr.method, conn_info.hdr.path));
+        } catch () {
+        }
+        return True;
     }
 
     #! Returns the call that gives a request that waits to the persistent session of its connection
@@ -13102,7 +13356,7 @@ public class HttpAsyncSocketIoController {
                         if (!dispatch_cinfo.target) {
                             p.release();
                             ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                                sub () {
+                                conn_info, sub () {
                                     if (deferred) {
                                         deferred.release();
                                     }
@@ -13183,17 +13437,19 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 # a target that was deleted (no value) refuses the request (qore#8091)
                 if (!dispatch_target) {
-                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, cleanup_stream);
+                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, conn_info,
+                        cleanup_stream);
                     return;
                 }
-                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 request stream=%d on %y: %s",
+                logRequest(conn_info, LoggerLevel::ERROR,
+                    "Error preparing HTTP/2 request stream=%d on %y: %s",
                     dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
                 try {
                     dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
                         {"content-type": "text/plain"}, "Internal Server Error");
                 } catch () {}
                 wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                    "HTTP/2 preparation error response");
+                    "HTTP/2 preparation error response", conn_info);
                 cleanup_stream();
             });
             return;
@@ -13261,10 +13517,12 @@ public class HttpAsyncSocketIoController {
                         # a target that was deleted (no value) refuses the request; the stream is cleaned up when the
                         # task ends (qore#8091)
                         if (!dispatch_target) {
-                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id);
+                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                                conn_info);
                             return;
                         }
-                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
+                        logRequest(conn_info, LoggerLevel::ERROR,
+                            "Error handling HTTP/2 request stream=%d on %y: %s",
                             dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
                         if (end_body_queue) {
                             end_body_queue();
@@ -13274,11 +13532,12 @@ public class HttpAsyncSocketIoController {
                                 {"content-type": "text/plain"},
                                 "Internal Server Error");
                         } catch (hash<ExceptionInfo> ex2) {
-                            logIntern(LoggerLevel::DEBUG, "submitHttp2Response 500 stream=%d failed: %s",
+                            logRequest(conn_info, LoggerLevel::DEBUG,
+                                "submitHttp2Response 500 stream=%d failed: %s",
                                 dispatch_stream_id, log_get_masked_exception_summary(ex2));
                         }
                         wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                            "HTTP/2 multiplexed handler error response");
+                            "HTTP/2 multiplexed handler error response", conn_info);
                     });
                 }
             });
@@ -13289,16 +13548,18 @@ public class HttpAsyncSocketIoController {
                 # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the
                 # request is refused below with the same response (qore#8091)
                 if (!dispatch_target) {
-                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id, conn_info);
                 } else {
-                    logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 multiplexed handler for stream=%d "
+                    logRequest(conn_info, LoggerLevel::ERROR,
+                        "Failed to submit HTTP/2 multiplexed handler for stream=%d "
                         "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
                     try {
                         # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
                         Priv::HttpTaskHandoff::callTarget(dispatch_target,
                             sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
                     } catch (hash<ExceptionInfo> cancel_ex) {
-                        logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 request preparation for stream=%d "
+                        logRequest(conn_info, LoggerLevel::ERROR,
+                            "Failed to cancel HTTP/2 request preparation for stream=%d "
                             "on %y: %s", dispatch_stream_id, dispatch_uh,
                             log_get_masked_exception_summary(cancel_ex));
                     }
@@ -13309,7 +13570,8 @@ public class HttpAsyncSocketIoController {
                         {"content-type": "text/plain"},
                         "Service Unavailable");
                 } catch () {}
-                wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 submit failure response");
+                wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 submit failure response",
+                    conn_info);
                 cleanup_stream();
             });
         }
@@ -13331,8 +13593,9 @@ public class HttpAsyncSocketIoController {
             bool is_websocket_connect = True) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        logIntern(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s, multiplexed): %y stream=%d %s",
-            request.headers.":protocol", uh, stream_id,
+        logRequest(cinfo, LoggerLevel::DEBUG,
+            "HTTP/2 extended CONNECT (%s, multiplexed): %y stream=%d %s",
+            getLogRequestField(request.headers.":protocol"), uh, stream_id,
             getLogRequestPath(request.path));
 
         # Tells the session that the handler is done with the stream once the request has been handled: the session
@@ -13408,7 +13671,8 @@ public class HttpAsyncSocketIoController {
             if (ex.err != "HTTP2-STATE-ERROR") {
                 rethrow;
             }
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT: %y stream=%d: reading was resumed already: %s",
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "HTTP/2 extended CONNECT: %y stream=%d: reading was resumed already: %s",
                 dispatch_uh, dispatch_stream_id, log_get_masked_exception_desc(ex));
         }
         if (resumed) {
@@ -13431,7 +13695,8 @@ public class HttpAsyncSocketIoController {
             }
             submitConnectionOp(dispatch_uh, new_cinfo);
         } else {
-            wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 extended CONNECT after a concurrent resume");
+            wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 extended CONNECT after a concurrent resume",
+                cinfo);
         }
 
         # Build header hash
@@ -13534,7 +13799,7 @@ public class HttpAsyncSocketIoController {
                         if (!dispatch_cinfo.target) {
                             p.release();
                             ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                                cleanup_stream);
+                                conn_info, cleanup_stream);
                             return;
                         }
                         ctrl.dispatchHttp2Connect(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
@@ -13572,17 +13837,18 @@ public class HttpAsyncSocketIoController {
                 # a target that was deleted (no value) refuses the request (qore#8091)
                 if (!dispatch_target) {
                     refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                        cleanup_stream);
+                        conn_info, cleanup_stream);
                     return;
                 }
-                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 extended CONNECT stream=%d: %s",
+                logRequest(conn_info, LoggerLevel::ERROR,
+                    "Error preparing HTTP/2 extended CONNECT stream=%d: %s",
                     dispatch_stream_id, log_get_masked_exception_summary(ex));
                 try {
                     dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
                         {"content-type": "text/plain"}, "Internal Server Error");
                 } catch () {}
                 wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                    "HTTP/2 extended CONNECT preparation error response");
+                    "HTTP/2 extended CONNECT preparation error response", conn_info);
                 cleanup_stream();
             });
             return;
@@ -13631,10 +13897,12 @@ public class HttpAsyncSocketIoController {
                         # a target that was deleted (no value) refuses the request; the stream is cleaned up when the
                         # task ends (qore#8091)
                         if (!dispatch_target) {
-                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id);
+                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                                conn_info);
                             return;
                         }
-                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 extended CONNECT stream=%d: "
+                        logRequest(conn_info, LoggerLevel::ERROR,
+                            "Error handling HTTP/2 extended CONNECT stream=%d: "
                             "%s", dispatch_stream_id, log_get_masked_exception_summary(ex));
                         # NOTE: do NOT call cinfo.target.onError() here — that closes the shared
                         # connection socket which breaks all other streams.  In HTTP/2 multiplexed
@@ -13645,7 +13913,7 @@ public class HttpAsyncSocketIoController {
                                 "Internal Server Error");
                         } catch () {}
                         wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                            "HTTP/2 extended CONNECT handler error response");
+                            "HTTP/2 extended CONNECT handler error response", conn_info);
                     });
                 }
             });
@@ -13656,16 +13924,18 @@ public class HttpAsyncSocketIoController {
                 # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the
                 # request is refused below with the same response (qore#8091)
                 if (!dispatch_target) {
-                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id, conn_info);
                 } else {
-                    logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
+                    logRequest(conn_info, LoggerLevel::ERROR,
+                        "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
                         "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
                     try {
                         # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
                         Priv::HttpTaskHandoff::callTarget(dispatch_target,
                             sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
                     } catch (hash<ExceptionInfo> cancel_ex) {
-                        logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 extended CONNECT preparation for "
+                        logRequest(conn_info, LoggerLevel::ERROR,
+                            "Failed to cancel HTTP/2 extended CONNECT preparation for "
                             "stream=%d on %y: %s", dispatch_stream_id, dispatch_uh,
                             log_get_masked_exception_summary(cancel_ex));
                     }
@@ -13677,7 +13947,7 @@ public class HttpAsyncSocketIoController {
                         "Service Unavailable");
                 } catch () {}
                 wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                    "HTTP/2 extended CONNECT submit failure response");
+                    "HTTP/2 extended CONNECT submit failure response", conn_info);
                 cleanup_stream();
             });
         }
@@ -13697,18 +13967,19 @@ public class HttpAsyncSocketIoController {
         @param uh the connection's key
         @param sock the connection's socket
         @param stream_id the request's stream
+        @param log_context the object with the log value of the request, if any
         @param cleanup_stream the release of the session's record of the stream, if it is released here
     */
-    private:internal refuseHttp2RequestOfDeletedTarget(string uh, Socket sock, int stream_id,
+    private:internal refuseHttp2RequestOfDeletedTarget(string uh, Socket sock, int stream_id, auto log_context,
             *code<nothing()> cleanup_stream) {
         # first, so that the connection's next requests are refused
-        startRefusalOfDeletedTarget(uh, stream_id);
+        startRefusalOfDeletedTarget(uh, stream_id, log_context);
         try {
             sock.submitHttp2Response(stream_id, 503, {"content-type": "text/plain"}, "Service Unavailable");
         } catch () {
         }
         try {
-            wakeSocketIfPresent(sock, uh, "HTTP/2 refusal of a deleted target");
+            wakeSocketIfPresent(sock, uh, "HTTP/2 refusal of a deleted target", log_context);
         } catch () {
         }
         if (cleanup_stream) {
@@ -13789,9 +14060,9 @@ public class HttpAsyncSocketIoController {
     /** Called before the connection's reading is resumed, so that the resume, and the connection's next requests, find
         a target that refuses them
     */
-    private:internal startRefusalOfDeletedTarget(string uh, int stream_id) {
-        logIntern(LoggerLevel::ERROR, "the async target of HTTP/2 stream %d on %y was deleted: the request is "
-            "refused", stream_id, uh);
+    private:internal startRefusalOfDeletedTarget(string uh, int stream_id, auto log_context) {
+        logRequest(log_context, LoggerLevel::ERROR,
+            "the async target of HTTP/2 stream %d on %y was deleted: the request is refused", stream_id, uh);
         try {
             replaceDeletedTargetOfConnection(uh);
         } catch () {
@@ -13826,7 +14097,7 @@ public class HttpAsyncSocketIoController {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
         if (response_delay > 0ms && responseRequiresHandlerThread(result)) {
-            logIntern(LoggerLevel::WARN, "ignoring response_delay=%y for HTTP/2 stream=%d "
+            logRequest(cinfo, LoggerLevel::WARN, "ignoring response_delay=%y for HTTP/2 stream=%d "
                 "on %y: streaming/blocking responses cannot be paced on the dispatcher "
                 "pool", response_delay, stream_id, uh);
             response_delay = 0ms;
@@ -13841,14 +14112,14 @@ public class HttpAsyncSocketIoController {
             # For HTTP/2, don't close the entire connection — HTTP/2 is multiplexed,
             # so closing the connection would kill all active streams.  Instead, send
             # the error response on this stream and let the connection continue.
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 handler requested close for stream %d on %y "
+            logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 handler requested close for stream %d on %y "
                 "(stream-only; connection stays open)", stream_id, uh);
             if (result.code) {
                 try {
                     cinfo.sock.submitHttp2Response(stream_id, result.code, result.hdr,
                         result.body);
                 } catch (hash<ExceptionInfo> ex) {
-                    logIntern(LoggerLevel::DEBUG, "HTTP/2 close response stream=%d failed: %s",
+                    logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 close response stream=%d failed: %s",
                         stream_id, log_get_masked_exception_summary(ex));
                 }
             }
@@ -13861,7 +14132,8 @@ public class HttpAsyncSocketIoController {
             # The handler manages the stream directly via sendStreamData() /
             # submitConnectResponse() etc.  h2op is still on the I/O thread
             # handling other streams, so do NOT remove the connection or close.
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 stream %d on %y handed to dedicated handler", stream_id, uh);
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "HTTP/2 stream %d on %y handed to dedicated handler", stream_id, uh);
             controller.wakeSocket(cinfo.sock);
             return;
         }
@@ -13897,7 +14169,7 @@ public class HttpAsyncSocketIoController {
                         stream_id, result.code, resp_hdr, result.input_stream);
                     if (!rv) {
                         # Memory-backed stream — I/O thread drives it.
-                        logIntern(LoggerLevel::DEBUG, "HTTP/2 stream %d: submitting "
+                        logRequest(cinfo, LoggerLevel::DEBUG, "HTTP/2 stream %d: submitting "
                             "InputStream response (CL=%y)",
                             stream_id, result.hdr."Content-Length");
                         controller.wakeSocket(cinfo.sock);
@@ -13955,7 +14227,8 @@ public class HttpAsyncSocketIoController {
                 # the handler submitted the response on its stream itself (ex: with a poll operation): the stream is
                 # left to it (qoretechnologies/qore#7212)
                 if (ex.desc =~ /^response already submitted/) {
-                    logIntern(LoggerLevel::DEBUG, "HTTP/2 stream=%d on %y: the handler submitted the response",
+                    logRequest(cinfo, LoggerLevel::DEBUG,
+                        "HTTP/2 stream=%d on %y: the handler submitted the response",
                         stream_id, uh);
                     # as after a response that the controller submits
                     try {
@@ -13963,7 +14236,7 @@ public class HttpAsyncSocketIoController {
                     } catch () {}
                     return;
                 }
-                logIntern(connection_gone ? LoggerLevel::DEBUG : LoggerLevel::ERROR,
+                logRequest(cinfo, connection_gone ? LoggerLevel::DEBUG : LoggerLevel::ERROR,
                     "Error submitting HTTP/2 response for stream=%d on %y: %s",
                     stream_id, uh, log_get_masked_exception_summary(ex));
                 if (!connection_gone) {
@@ -13993,7 +14266,8 @@ public class HttpAsyncSocketIoController {
         # handler sends data via sendStreamData() / submitConnectResponse() etc.
         # h2op continues on the I/O thread handling other streams.
         if (result.streaming) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 streaming response for stream=%d on %y (type=%y)",
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "HTTP/2 streaming response for stream=%d on %y (type=%y)",
                 stream_id, uh, result.stream_type);
             # The streaming handler manages the stream lifecycle directly.
             # h2op stays on the I/O thread reading other streams.
@@ -14007,7 +14281,8 @@ public class HttpAsyncSocketIoController {
         # response).  Just wake the controller and return; do NOT send a spurious 500
         # on the already-completed stream, which would corrupt the HTTP/2 session.
         if (!result.code) {
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 stream %d on %y: handler already sent response "
+            logRequest(cinfo, LoggerLevel::DEBUG,
+                "HTTP/2 stream %d on %y: handler already sent response "
                 "(no code in result)", stream_id, uh);
             controller.wakeSocket(cinfo.sock);
             return;
@@ -14019,7 +14294,7 @@ public class HttpAsyncSocketIoController {
             cinfo.sock.submitHttp2Response(stream_id, result.code, result.hdr, result.body);
             controller.wakeSocket(cinfo.sock);
         } catch (hash<ExceptionInfo> ex) {
-            logIntern(LoggerLevel::ERROR,
+            logRequest(cinfo, LoggerLevel::ERROR,
                 "Error submitting HTTP/2 fallback response for stream=%d on %y: %s",
                 stream_id, uh, log_get_masked_exception_summary(ex));
         }
@@ -14222,6 +14497,14 @@ public class HttpAsyncSocketIoController {
         # the controller's own log(): its implementation is called as it is, with no argument list, so that a
         # message that the logger does not enable costs one level check, as a direct call of log() did
         if (own_log) {
+            try {
+                # most messages of a request: not logged
+                if (!log_callback && !(logger && logger.isEnabledFor(level))) {
+                    return;
+                }
+            } catch () {
+                # logImpl() reports it
+            }
             logImpl(level, fmt, argv);
             return;
         }
@@ -14235,6 +14518,96 @@ public class HttpAsyncSocketIoController {
             @debug(stderr.printf("HttpAsyncSocketIoController::log(): the error is dropped: %s: %s\n",
                 get_ex_pos(ex), log_get_masked_exception_summary(ex)));
         }
+    }
+
+    #! Logs a message about one request, as logIntern() does
+    /** @param log_context the object with the log value of the request, which the log callback gets (see
+        setLogCallback()), or the information of the request's connection, whose context has the object: it is looked up
+        only for a message that the callback gets; any other value is ignored, as a context can come from the
+        application
+    */
+    private:internal logRequest(auto log_context, int level, string fmt, ...) {
+        if (own_log) {
+            try {
+                # as in logIntern()
+                if (!log_callback && !(logger && logger.isEnabledFor(level))) {
+                    return;
+                }
+            } catch () {
+                # logImpl() reports it
+            }
+            logImpl(level, fmt, argv, log_context);
+            return;
+        }
+        # log() gets the message as any other
+        softlist<auto> args = (level, fmt);
+        if (argv) {
+            args += argv;
+        }
+        call_function_args(\logIntern(), args);
+    }
+
+    #! Returns the context of a new request, with an object for its log value if there is a log callback
+    /** @param cx the context of the connection or of the request; the object of an earlier request of the same
+        connection is not kept
+    */
+    private:internal hash<auto> getRequestContext(hash<auto> cx) {
+        if (log_callback) {
+            cx."log-context" = new HttpRequestLogContext(log_context_key);
+        } else if (cx.hasKey("log-context")) {
+            remove cx."log-context";
+        }
+        return cx;
+    }
+
+    #! Returns the object with the log value of the request that the operation of a connection belongs to, if any
+    /** A connection keeps the context of its last request while the operation that sends the response also waits for
+        the next request and reads its header: an error of the connection is one of the last request only until its
+        response has been sent
+
+        @param op the operation, which holds the object of its request
+        @param state the state of the connection when the operation was submitted
+        @param cinfo the entry of the connection, if there still is one
+    */
+    private:internal auto getOperationLogContext(*AbstractPollOperation op, string state,
+            *hash<HttpActiveConnectionInfo> cinfo) {
+        *object rv = op instanceof HttpConnectionPollOperationBase
+            ? cast<HttpConnectionPollOperationBase>(op).getLogContext()
+            : (op instanceof Priv::HttpResponsePollOperation
+                ? cast<Priv::HttpResponsePollOperation>(op).log_context
+                : NOTHING);
+        if (!rv) {
+            auto log_context = cinfo.cx."log-context";
+            # another value under the key is the application's own
+            if (!(log_context instanceof HttpRequestLogContext)) {
+                return;
+            }
+            rv = log_context;
+        }
+        if (op && (state == HttpConnectionState::SendAndReadHeader
+                || state == HttpConnectionState::SendStreamAndReadHeader)) {
+            string op_state = op.getState();
+            if (op_state != "sending" && op_state != "sending-headers" && op_state != "streaming-body"
+                && op_state != "send-error") {
+                return;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a message of the given level is written
+    /** @param cbi the log callback with its level, if any (see setLogCallback())
+    */
+    private:internal bool isLogEnabled(int level, *hash<auto> cbi) {
+        return HttpAsyncSocketIoController::isLevelEnabled(level, logger, cbi);
+    }
+
+    #! Returns @ref True "True" if a message of the given level is written to the given logger or callback
+    private:internal static bool isLevelEnabled(int level, *LoggerInterface logger, *hash<auto> cbi) {
+        if (cbi && exists cbi.level) {
+            return level >= cbi.level;
+        }
+        return logger ? logger.isEnabledFor(level) : cbi.toBool();
     }
 
     #! Logs a message; an exception of the logger is not propagated
@@ -14253,8 +14626,22 @@ public class HttpAsyncSocketIoController {
     #! The implementation of log() of this class; an exception of the logger is not propagated (see log())
     /** logIntern() calls it directly for an object whose log() is this class's (see own_log)
     */
-    private:internal logImpl(int level, string fmt, *list<auto> args) {
+    private:internal logImpl(int level, string fmt, *list<auto> args, auto log_context) {
         try {
+            # read once: another thread can change it
+            *hash<auto> cbi = log_callback;
+            if (cbi) {
+                if (isLogEnabled(level, cbi)) {
+                    if (log_context.typeCode() == NT_HASH) {
+                        log_context = log_context.cx."log-context";
+                    }
+                    cbi.cb(level, vsprintf(fmt, args),
+                        log_context instanceof HttpRequestLogContext
+                            ? cast<HttpRequestLogContext>(log_context).getValueForOwner(log_context_key)
+                            : NOTHING);
+                }
+                return;
+            }
             # the message is formatted only if it is logged: this is called several times for every request
             if (logger && logger.isEnabledFor(level)) {
                 # use "%s" wrapper so the already-formatted message is treated as a
@@ -14270,26 +14657,45 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Returns a safe request target only when protocol diagnostics are enabled
-    /** This is an argument of a call of log(), and is evaluated before it, outside of the handling of log(): an
+    #! Returns True if protocol diagnostics are enabled, so that a value of a request is masked for a message
+    /** The values are arguments of a call of log(), and are evaluated before it, outside of the handling of log(): an
         exception of the logger (an isEnabledFor() that raises) is dropped here, as in log(), so that it does not cut
         off the handling of the request whose message is logged, such as its routing to a persistent queue
-        (qore#8731); the target is then not given
+        (qore#8731); the value is then not given
     */
-    private string getLogRequestPath(string path) {
+    private bool isRequestLogged() {
         try {
-            if (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG)) {
-                return "";
-            }
+            # for every request: without a callback only the check of the logger
+            *hash<auto> cbi = log_callback;
+            return cbi ? isLogEnabled(LoggerLevel::DEBUG, cbi)
+                : (logger && logger.isEnabledFor(LoggerLevel::DEBUG)).toBool();
         } catch (hash<ExceptionInfo> ex) {
             # a logging failure is not the controller's (see log()); debug runs show it
-            @debug(stderr.printf("HttpAsyncSocketIoController::getLogRequestPath(): the error of the logger is "
+            @debug(stderr.printf("HttpAsyncSocketIoController::isRequestLogged(): the error of the logger is "
                 "dropped: %s: %s\n", get_ex_pos(ex), log_get_masked_exception_summary(ex)));
-            return "";
+            return False;
         }
+    }
+
+    #! Returns a safe request target only when protocol diagnostics are enabled
+    private string getLogRequestPath(string path) {
         # the target is also masked as a log message, as the request line of the server is: the values of sensitive
         # names stay masked in every query log masking mode (qore#9192)
-        return http_mask_data(query_log_mask.maskTarget(path));
+        return isRequestLogged() ? http_mask_data(query_log_mask.maskTarget(path)) : "";
+    }
+
+    #! Returns the method and the safe target of a request only when protocol diagnostics are enabled
+    /** The method of an HTTP/1.x request is everything before the first space, so it can be any text
+    */
+    private string getLogRequestLine(auto method, string path) {
+        return isRequestLogged()
+            ? sprintf("%s %s", http_get_masked_excerpt(method), http_mask_data(query_log_mask.maskTarget(path)))
+            : "";
+    }
+
+    #! Returns the value of a field of a request, masked, only when protocol diagnostics are enabled
+    private auto getLogRequestField(auto value) {
+        return isRequestLogged() ? http_get_masked_excerpt(value) : NOTHING;
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode
@@ -16479,6 +16885,22 @@ class SseHeartbeatRunner {
     }
 }
 
+#! The operation that sends an HTTP/1.x response, with the object for the log value of its request
+/** Used only if the server has a log callback (see HttpAsyncSocketIoController::setLogCallback())
+*/
+class HttpResponsePollOperation inherits DelegatingPollOperation {
+    public {
+        #! the object for the log value of the request
+        auto log_context;
+    }
+
+    constructor(AbstractPollOperation op, code on_complete, timeout stall_timeout, int min_rate, timeout rate_window,
+            auto log_context) : DelegatingPollOperation(op, on_complete, NOTHING, stall_timeout, min_rate,
+                rate_window) {
+        self.log_context = log_context;
+    }
+}
+
 #! The after_send callback of a response, which only the task that reports the response's result takes (qore#7989)
 /** The callback (@ref HttpServerAsyncIo::HttpRequestResultInfo::after_send "HttpRequestResultInfo::after_send", or
     the callback given to the \c watch_response_send closure of an HTTP/2 or HTTP/3 request) is put behind this object
@@ -16489,6 +16911,11 @@ class SseHeartbeatRunner {
     task: in a task of the handler pool, inside the worker's active count, whichever thread releases this object last
 */
 class HttpAfterSendHolder {
+    public {
+        #! the object with the log value of the request, if any (see HttpAsyncSocketIoController::logRequest())
+        auto log_context;
+    }
+
     private {
         #! the callback, until the call takes it
         *code<nothing(bool)> callback;
@@ -16496,8 +16923,9 @@ class HttpAfterSendHolder {
         *bool unclaimed = True;
     }
 
-    constructor(code<nothing(bool)> callback) {
+    constructor(code<nothing(bool)> callback, auto log_context) {
         self.callback = remove callback;
+        self.log_context = log_context;
     }
 
     #! Returns @ref True "True" for the first call only, whose caller reports the result to the callback
@@ -17151,6 +17579,199 @@ class HttpServerResumeNotifierOp inherits AsyncSocketIo::NotifierPollOperation {
             return;
         }
         on_signal();
+    }
+}
+
+#! Coordinates ownership of a multiplexed stream's single poll-operation listener slot.
+class StreamListenerSlot {
+    private {
+        const KindFree = 0;
+        const KindRaw = 1;
+        const KindExclusive = 2;
+
+        Mutex lck();
+        #! Non-zero token of the current listener owning the slot; 0 when free
+        int active_token = 0;
+        #! Ownership kind of active_token (KindFree, KindRaw, or KindExclusive)
+        int active_kind = KindFree;
+        #! True once register_fn has been entered for active_token
+        bool registered = False;
+        #! True while deregister_fn is running for active_token (blocks new claims until removed)
+        bool releasing = False;
+        int next_token = 0;
+        code<nothing(object)> register_fn;
+        code<nothing()> deregister_fn;
+    }
+
+    constructor(code<nothing(object)> register_fn, code<nothing()> deregister_fn) {
+        self.register_fn = register_fn;
+        self.deregister_fn = deregister_fn;
+    }
+
+    #! Reserves the slot and returns a positive token.
+    /** @param replaceable if True (used by HTTP/3 \c register_stream_listener), replaces an existing
+        \c KindRaw registration without error while still refusing a slot held by \c KindExclusive
+        (\c watch_stream_close or \c register_sse_close_notify) or currently being released.
+        @throw HTTP-STREAM-LISTENER-ERROR the slot is occupied and cannot be replaced
+    */
+    int reserve(bool replaceable = False) {
+        AutoLock al(lck);
+        if (active_token) {
+            if (replaceable && active_kind == KindRaw && !releasing) {
+                active_token = ++next_token;
+                # Keep registered unchanged: the previous raw listener is still installed in the poll
+                # operation, so a concurrent deregister_stream_listener() arriving before register()
+                # still removes it.
+                return active_token;
+            }
+            throw "HTTP-STREAM-LISTENER-ERROR",
+                "a stream listener is already registered for this stream";
+        }
+        active_token = ++next_token;
+        active_kind = replaceable ? KindRaw : KindExclusive;
+        registered = False;
+        return active_token;
+    }
+
+    #! Registers @a listener for @a token. On error, removes from poll op first, then frees the slot
+    #! inside defer_thread_cancel() so cancelled threads cannot leave a stale listener behind.
+    register(int token, object listener) {
+        {
+            AutoLock al(lck);
+            if (active_token != token || releasing) {
+                return;
+            }
+            registered = True;
+        }
+        try {
+            register_fn(listener);
+        } catch () {
+            defer_thread_cancel(sub () {
+                release(token);
+            });
+            rethrow;
+        }
+    }
+
+    #! Removes the listener from the poll operation first, then frees the slot. Cancellation-safe and idempotent.
+    release(int token) {
+        defer_thread_cancel(sub () {
+            bool do_deregister = False;
+            {
+                AutoLock al(lck);
+                if (active_token != token || releasing) {
+                    return;
+                }
+                releasing = True;
+                do_deregister = registered;
+            }
+            on_exit {
+                AutoLock al(lck);
+                if (active_token == token) {
+                    active_token = 0;
+                    active_kind = KindFree;
+                    registered = False;
+                    releasing = False;
+                }
+            }
+            if (do_deregister) {
+                try {
+                    deregister_fn();
+                } catch () {}
+            }
+        });
+    }
+
+    #! Releases a KindRaw slot (HTTP/3 deregister_stream_listener) without disturbing an exclusive watch/SSE slot.
+    releaseRaw() {
+        defer_thread_cancel(sub () {
+            int tok = 0;
+            {
+                AutoLock al(lck);
+                if (active_token && active_kind == KindRaw && !releasing) {
+                    tok = active_token;
+                }
+            }
+            if (tok) {
+                release(tok);
+            }
+        });
+    }
+}
+
+#! One-shot stream-close listener for watch_stream_close.
+class StreamCloseWatcher {
+    private {
+        Mutex lck();
+        *code<nothing()> callback;
+        bool done = False;
+        code<bool()> closed_check;
+        StreamListenerSlot slot;
+        int token;
+        #! logs an exception of the callback; it holds the controller, so it is released with the callback
+        *code<nothing(hash<ExceptionInfo>)> log_error;
+    }
+
+    constructor(code<nothing()> callback, code<bool()> closed_check, StreamListenerSlot slot, int token,
+            code<nothing(hash<ExceptionInfo>)> log_error) {
+        self.callback = callback;
+        self.closed_check = closed_check;
+        self.slot = slot;
+        self.token = token;
+        self.log_error = log_error;
+    }
+
+    #! Called on registration, peer reset/close, connection/session close, or stream data wakeup.
+    /** Ignores wakeups while the stream is still open; when peer-closed, marks done, removes the listener
+        before freeing the slot, and invokes the callback at most once inside defer_thread_cancel()
+        (logging any callback exception at DEBUG so controller workers and sibling streams are unaffected).
+    */
+    nothing notifyIo() {
+        if (!closed_check()) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            *code<nothing()> cb;
+            *code<nothing(hash<ExceptionInfo>)> log_cb;
+            {
+                AutoLock al(lck);
+                if (done) {
+                    return;
+                }
+                done = True;
+                cb = remove callback;
+                log_cb = remove log_error;
+            }
+            slot.release(token);
+            if (cb) {
+                try {
+                    cb();
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        log_cb(ex);
+                    } catch () {}
+                }
+            }
+        });
+    }
+
+    #! Stops watching the stream and suppresses any future callback delivery. Cancellation-safe and idempotent.
+    nothing unwatch() {
+        defer_thread_cancel(sub () {
+            bool need_release = False;
+            {
+                AutoLock al(lck);
+                if (!done) {
+                    done = True;
+                    remove callback;
+                    remove log_error;
+                    need_release = True;
+                }
+            }
+            if (need_release) {
+                slot.release(token);
+            }
+        });
     }
 }
 

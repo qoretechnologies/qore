@@ -35,8 +35,12 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/VLock.h"
 
 #include <cerrno>
+#include <mutex>
+#include <new>
 #include <sys/time.h>
 
 void Queue::deref(ExceptionSink* xsink) {
@@ -45,6 +49,67 @@ void Queue::deref(ExceptionSink* xsink) {
         delete this;
     }
 }
+
+bool qore_queue_private::renew() {
+    std::lock_guard<std::mutex> lg(qore_condition_ops::getRenewLock());
+    if (waiting_generation.load(std::memory_order_relaxed) == qore_fork_get_generation()) {
+        // another thread of this process used the queue at the same time
+        return false;
+    }
+    // a thread that holds the lock here does not exist: each one of this process comes through this function first
+    const bool whole = !l.trylock();
+    if (whole) {
+        l.unlock();
+    } else {
+        // nothing of the old state is read, released or destroyed; the object's scan count can include the queue for
+        // ever, which only makes scans look at it
+        head = nullptr;
+        tail = nullptr;
+        new (&consume_hook) std::shared_ptr<QoreConsumeHook>();
+        new (&room_listeners) std::vector<std::shared_ptr<QoreQueueRoomListener>>();
+        room_wanted = false;
+        room_below = 0;
+        new (&err) std::string();
+        desc = nullptr;
+        err_pgm_id = 0;
+        err_sandboxed = false;
+        err_host_origin = false;
+        scan_count = 0;
+        scan_holder = nullptr;
+        if (getLenIntern() != Queue_Deleted) {
+            setLenIntern(0);
+            // short enough to be stored in the string itself: no memory is allocated with the renew lock held
+            err = "QUEUE-ERROR";
+        }
+        l.reinitAfterFork();
+    }
+    read_waiting.store(0, std::memory_order_relaxed);
+    write_waiting.store(0, std::memory_order_relaxed);
+    qore_condition_ops(read_cond).reinitAfterFork();
+    qore_condition_ops(write_cond).reinitAfterFork();
+    // marks the queue as one of this process, so it comes last: another thread that sees it does not come here
+    waiting_generation.store(qore_fork_get_generation(), std::memory_order_release);
+    return !whole;
+}
+
+#ifdef DEBUG
+void qore_queue_private::dbgHold(bool changing, const std::function<void ()>& f) {
+    Locker al(*this);
+    QoreDbgHalfChanged state;
+    if (changing) {
+        state.add(&head, sizeof head);
+        state.add(&tail, sizeof tail);
+        state.add(&consume_hook, sizeof consume_hook);
+        state.add(&room_listeners, sizeof room_listeners);
+        state.add(&err, sizeof err);
+        state.add(&desc, sizeof desc);
+        state.add(&scan_count, sizeof scan_count);
+        state.add(&scan_holder, sizeof scan_holder);
+    }
+    f();
+    state.restore();
+}
+#endif
 
 void qore_queue_private::destructor(ExceptionSink* xsink) {
     // tells the room listeners that the queue no longer takes values, after the lock (issue #5859)
@@ -55,7 +120,11 @@ void qore_queue_private::destructor(ExceptionSink* xsink) {
     QoreConsumeNotifier cn;
     // declared before the lock, so that the values are released after it
     NodeListRelease values(xsink);
-    AutoLocker al(&l);
+    Locker al(*this);
+    // a second call finds nothing left to do, as the call at the last release after the destructor of the object
+    if (getLenIntern() == Queue_Deleted) {
+        return;
+    }
     if (unsigned rw = getReadWaitingIntern()) {
         xsink->raiseException("QUEUE-ERROR", "Queue deleted while there %s %d waiting thread%s for reading", rw == 1 ? "is" : "are", rw, rw == 1 ? "" : "s");
         read_cond.broadcast();
@@ -88,12 +157,12 @@ void qore_queue_private::measureAllIntern(QoreConsumeNotifier& cn) {
 }
 
 void qore_queue_private::setConsumeHook(std::shared_ptr<QoreConsumeHook> hook) {
-    AutoLocker al(&l);
+    Locker al(*this);
     consume_hook = std::move(hook);
 }
 
 std::shared_ptr<QueueItemConsumeHook> qore_queue_private::getItemConsumeHook() {
-    AutoLocker al(&l);
+    Locker al(*this);
     std::shared_ptr<QueueItemConsumeHook> rv = std::dynamic_pointer_cast<QueueItemConsumeHook>(consume_hook);
     if (!rv) {
         // a queue whose items no stream reports yet; any other hook would not know the items
@@ -107,7 +176,7 @@ std::shared_ptr<QueueItemConsumeHook> qore_queue_private::getItemConsumeHook() {
 void qore_queue_private::forgetRefusedItem(const AbstractQoreNode* node) {
     std::shared_ptr<QueueItemConsumeHook> hook;
     {
-        AutoLocker al(&l);
+        Locker al(*this);
         hook = std::dynamic_pointer_cast<QueueItemConsumeHook>(consume_hook);
     }
     if (hook) {
@@ -389,6 +458,13 @@ void qore_queue_private::insertIntern(QoreValue v) {
 }
 
 void qore_queue_private::raiseErrorIntern(ExceptionSink* xsink) {
+    if (!desc) {
+        // see renew()
+        xsink->raiseException(err.c_str(), "the Queue cannot be used: another thread was using it when this process was "
+            "created with fork(), so its values are not known; Queue::clearError() makes it an empty Queue that can be "
+            "used");
+        return;
+    }
     xsink->raiseException(err.c_str(), desc->stringRefSelf());
     // the text that sandboxed code chose is reported marked, whoever reads from or writes to the queue (qore#7139)
     if (err_sandboxed) {
@@ -414,7 +490,7 @@ int qore_queue_private::checkWriteIntern(ExceptionSink* xsink, bool always_error
 
 void qore_queue_private::pushAndTakeRef(QoreValue n) {
     {
-        AutoLocker al(&l);
+        Locker al(*this);
         if (getLenIntern() != Queue_Deleted && err.empty()) {
             assert(max == -1);
 
@@ -437,7 +513,7 @@ void qore_queue_private::pushAndTakeRef(QoreValue n) {
 QoreQueue::TryPushResult qore_queue_private::tryPush(ExceptionSink* xsink, QoreValue n, bool ignore_max) {
     QoreQueue::TryPushResult rv;
     {
-        AutoLocker al(&l);
+        Locker al(*this);
         if (getLenIntern() == Queue_Deleted) {
             rv = QoreQueue::QTP_DELETED;
         } else if (!err.empty()) {
@@ -462,12 +538,12 @@ QoreQueue::TryPushResult qore_queue_private::tryPush(ExceptionSink* xsink, QoreV
 }
 
 void qore_queue_private::addRoomListener(std::shared_ptr<QoreQueueRoomListener> listener) {
-    AutoLocker al(&l);
+    Locker al(*this);
     room_listeners.push_back(std::move(listener));
 }
 
 bool qore_queue_private::armRoomBelow(size_t limit) {
-    AutoLocker al(&l);
+    Locker al(*this);
     int len = getLenIntern();
     // a deleted queue takes no more values: it has room, and its listeners were told
     if (len < 0 || static_cast<size_t>(len) < limit) {
@@ -481,7 +557,7 @@ bool qore_queue_private::armRoomBelow(size_t limit) {
 void qore_queue_private::removeRoomListener(const QoreQueueRoomListener* listener) {
     // the listener removed is released after the lock
     std::shared_ptr<QoreQueueRoomListener> removed;
-    AutoLocker al(&l);
+    Locker al(*this);
     for (auto i = room_listeners.begin(), e = room_listeners.end(); i != e; ++i) {
         if (i->get() == listener) {
             removed = std::move(*i);
@@ -492,7 +568,7 @@ void qore_queue_private::removeRoomListener(const QoreQueueRoomListener* listene
 }
 
 void qore_queue_private::countValues(QoreObject& self) {
-    AutoLocker al(&l);
+    Locker al(*this);
     assert(!scan_count);
     for (QoreQueueNode* w = head; w; w = w->next) {
         if (needs_scan(w->node)) {
@@ -512,7 +588,7 @@ void qore_queue_private::push(ExceptionSink* xsink, QoreObject* self, QoreValue 
     RefusedItemGuard refused(*this, n);
 
     {
-        SafeLocker sl(&l);
+        Locker sl(*this);
         if (waitToStoreIntern(sl, xsink, timeout_ms, to, check)) {
             return;
         }
@@ -547,7 +623,7 @@ void qore_queue_private::insert(ExceptionSink* xsink, QoreObject* self, QoreValu
     RefusedItemGuard refused(*this, n);
 
     {
-        SafeLocker sl(&l);
+        Locker sl(*this);
         if (waitToStoreIntern(sl, xsink, timeout_ms, to, check)) {
             return;
         }
@@ -574,7 +650,7 @@ QoreValue qore_queue_private::shift(ExceptionSink* xsink, QoreObject* self, int 
         QoreConsumeNotifier cn;
         // declared before the lock, so that the weak reference is released after it
         ScanHolderRelease release;
-        SafeLocker sl(&l);
+        Locker sl(*this);
 
         if (checkWriteIntern(xsink, true)) {
             return QoreValue();
@@ -643,7 +719,7 @@ QoreValue qore_queue_private::pop(ExceptionSink* xsink, QoreObject* self, int ti
         QoreConsumeNotifier cn;
         // declared before the lock, so that the weak reference is released after it
         ScanHolderRelease release;
-        SafeLocker sl(&l);
+        Locker sl(*this);
 
         if (checkWriteIntern(xsink, true)) {
             return QoreValue();
@@ -706,7 +782,7 @@ void qore_queue_private::clear(ExceptionSink* xsink, QoreObject* self) {
         QoreConsumeNotifier cn;
         // declared before the lock, so that the values are released after it
         NodeListRelease values(xsink);
-        AutoLocker al(&l);
+        Locker al(*this);
 
         if (checkWriteIntern(xsink)) {
             return;
@@ -751,7 +827,7 @@ void qore_queue_private::setError(const char* n_err, const QoreStringNode* n_des
         QoreConsumeNotifier cn;
         // declared before the lock, so that the values are released after it
         NodeListRelease values(xsink);
-        AutoLocker al(&l);
+        Locker al(*this);
         if (getLenIntern() == Queue_Deleted) {
             return;
         }
@@ -789,7 +865,7 @@ void qore_queue_private::setError(const char* n_err, const QoreStringNode* n_des
 }
 
 void qore_queue_private::clearError() {
-    AutoLocker al(&l);
+    Locker al(*this);
     if (getLenIntern() == Queue_Deleted) {
         return;
     }
@@ -808,6 +884,7 @@ bool qore_queue_private::scanMembers(RObject& obj, RSetHelper& rsh) {
     // the lock is only tried: blocking here or returning true could cause a deadlock; a queue whose lock is held
     // cannot report its values, so the scan is made due again at its object (see design/dgc.md, "A container that a
     // scan finds locked")
+    enter();
     if (l.trylock()) {
         rsh.containerContended(obj);
         return false;
@@ -993,7 +1070,7 @@ Queue* Queue::queueRefSelf() const {
 QoreListNode* qore_queue_private::getValuesForCheck() const {
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
-        AutoLocker al(l);
+        Locker al(*this);
         for (const QoreQueueNode* n = head; n; n = n->next) {
             rv->push(n->node.refSelf(), nullptr);
         }

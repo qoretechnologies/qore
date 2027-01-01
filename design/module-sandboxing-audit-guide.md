@@ -184,7 +184,19 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   not trusted and has the same sandbox, or the same Program (`mayUseTenantModule()`); never to library code while it
   is initialized or while a library module's children are attached (`attachChildModules()` sets a barrier for a
   library parent), so a module that a tenant loaded first does not satisfy a library module's `%requires`,
-  `%try-module` or `%try-child-module`; a request from other code, a reload included, raises `LOAD-MODULE-ERROR`.
+  `%try-module` or `%try-child-module`; a request from other code, a reload included, raises `LOAD-MODULE-ERROR`;
+- the code of a module that code with no sandbox chose acts for the Program that chose it: the module's Program holds
+  that Program's ID (`module_owner_pgm_id`, set by `QoreModuleManager::setModuleOwnerProgram()` from the load frame
+  before the module is parsed or initialized), and `qore_caller_owner_program_id()` returns it, so that the module can
+  require, or load at run time, another module of that Program.  `qore_module_owner_program_id()` gives the ID only
+  when restricted code loads the module into its own Program, or the code of such a module does; never for a load by
+  any other module (library code included), by unrestricted code that serves restricted code, or during the
+  initialization of library code, as these can load modules for several callers whose modules must stay apart; a
+  Program container keeps its own ID.  Both functions give the ID only if all restricted code on the call stack
+  belongs to that Program, itself or as the code of its modules (`qore_restricted_callers_owner()`): code that runs for
+  another caller can load what that caller chose.  Code with a sandbox, also one that trusts its code, counts as other
+  code, and a module initialization barrier or a trusted build hides none of it.  Restrictions recorded without their
+  Program (those of a thread's starter, or of the creator of an object or call reference) count as other code, too.
 
 Two more rules close the remaining routes:
 
@@ -2182,7 +2194,9 @@ one `SandboxManager::isSandboxed()` call, with no lock.
 
 Consumers that serve a sandboxed caller on a thread its sandbox does not govern call
 `DataProviderActionCatalog::checkSandboxAccess(app_name, sandboxed)` before using an app for the caller, and
-`AbstractConnection::checkSandboxAccess(sandboxed)` before using a connection for it. They pass the
+`AbstractConnection::requireSandboxAccess(sandboxed)` before using a connection for it (it is final, and also checks the
+connection's own app if its class gave one with `setSandboxAccessApp()`; an override of
+`AbstractConnection::checkSandboxAccess()` can only refuse further callers). They pass the
 app's name, so the registered info decides, never a hash the caller supplied, and decide `sandboxed` from what they
 know about the caller, never from a value the caller supplied. Without an explicit `sandboxed` argument, the caller
 is sandboxed if
@@ -2211,7 +2225,15 @@ Audit findings for apps:
    sandboxed code later (a connection that a server pings on a tenant's behalf, for example). An object of such a
    module that does I/O for its callers and is neither a factory nor a connection uses `DataProviderSandboxCheck`,
    created with the object (in a member initializer, not lazily while serving a caller, as its methods run with the
-   provenance of the code that created it)
+   provenance of the code that created it). A module whose I/O Qore does not control checks the caller where a client
+   is created (`getImpl()` and `getAsyncImpl()` of its connection classes), not only where a connection is asked for one
+   The connection classes of the `amqp` and `nats` modules and `SftpServerConnection` of the `ssh` module override
+   `getDataProvider()` without `getLentDataProviderSource()`, and the test above reads `qlib` only: such a method must
+   call it first if its module ever declares `external_io`. Sandboxed code cannot restore a connection from serialized
+   data (`AbstractConnection` does not inherit `SandboxSerializable`), so `deserializeMembers()` needs no such check; it
+   would also refuse a host that restores a connection in a sandboxed Program with `Program::deserialize()`. Trusted
+   class code that calls `Program::deserialize()` or `Serializable::deserializeTrusted()` for a sandboxed caller decides
+   that itself; the check of the connection still applies to its use
 6. **Uncontrolled actions in a controlled app**: an action's provider is decided by the declarations of the app it
    belongs to, so a module must not contribute an action whose class does uncontrolled external I/O to the app of
    another module that does not declare `external_io` (or that is `sandbox_aware`); register such an action in an
@@ -2699,6 +2721,8 @@ bool qore_check_cancel(ExceptionSink* xsink = nullptr);
 // Waits that end as soon as cancellation is requested (qore_thread.h)
 int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, ExceptionSink* xsink,
     const char* operation = "poll");
+int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+    const char* operation = "open");
 int qore_cancel_wakeup_register(ExceptionSink* xsink, const char* operation = "wait");
 int qore_cancel_wakeup_check(ExceptionSink* xsink, const char* operation = "wait");
 void qore_cancel_wakeup_unregister();

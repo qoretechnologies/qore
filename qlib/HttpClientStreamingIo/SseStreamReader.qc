@@ -34,8 +34,9 @@ public namespace HttpClientStreamingIo {
 
     @par Example: Reading SSE events over any HTTP version
     @code{.py}
-HttpClientConnectionManager mgr({"url": "https://api.example.com"});
-HttpClientStreamHandle stream = mgr.acquireStream();
+%requires HttpClientIo
+HttpClientConnectionManager mgr();
+HttpClientStreamHandle stream = mgr.acquireStream("https://api.example.com");
 stream.startStreaming("POST", "/events",
     {"Accept": "text/event-stream", "Content-Type": "application/json"},
 );
@@ -48,13 +49,15 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
 
     @par Example: With content encoding
     @code{.py}
-HttpClientStreamHandle stream = mgr.acquireStream();
+%requires HttpClientIo
+HttpClientConnectionManager mgr();
+HttpClientStreamHandle stream = mgr.acquireStream("https://api.example.com");
 stream.startStreaming("GET", "/stream", {"Accept-Encoding": "gzip"});
 
 # Pass content encoding from response headers
 SseStreamReader reader(stream, "gzip");
 while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
-    processEvent(evt);
+    printf("Event: %y  Data: %y\n", evt.event, evt.data);
 }
     @endcode
 */

@@ -1,0 +1,53 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - fork() and the threads of a pool whose object ends without its destructor
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReleasedPoolTest
+
+#! A pool ends in the same way if the destructor of its object is not run
+/** The program released-pool/probes.q releases the last reference to pools that were made, whose constructor failed, or
+    whose destructor could not be called: in a thread of its own, in a task of the pool, which must not wait for itself,
+    and in a child process, which has no threads to wait for.  It ends with an error if one of them waits without an end.
+*/
+class ReleasedPoolTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReleasedPool", "1.0", \ARGV) {
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    private static list<string> getExpected() {
+        list<string> l = ();
+        foreach list<string> c in (("deleted", "no exception"), ("destructor refused", "DBG-DESTRUCTOR-REFUSED"),
+            ("constructor failed", "no exception")) {
+            l += sprintf("%s, another thread: %s", c[0], c[1]);
+            l += sprintf("%s, a task of the pool: %s / canceled", c[0], c[1]);
+            if (Option::HAVE_FORK) {
+                l += sprintf("%s, a child process: %s / goes on", c[0], c[1]);
+            }
+        }
+        return l;
+    }
+
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library: it refuses the call of a destructor");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string file = get_script_dir() + DirSep + "released-pool" + DirSep + "probes.q";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file));
+            assertEq(getExpected(), trim(out).split("\n"), mode);
+        }
+    }
+}

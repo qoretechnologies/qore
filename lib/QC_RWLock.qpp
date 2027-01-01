@@ -34,6 +34,7 @@
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreObjectPrivateData.h"
 
 //! The RWLock class implements a read-write thread lock
 /** @par Overview
@@ -70,8 +71,9 @@
     moment is never released, as that thread does not exist in the child: a thread there that would wait
     for it gets a \c LOCK-ERROR exception at once, with or without a timeout.  A read lock can still be shared with such
     a reader, but the write lock cannot be taken any more.
-    The one exception is a lock that a thread of the parent was just taking or releasing at that moment: a thread of
-    the child can wait for it for ever.
+    If a thread of the parent was just taking or releasing the lock at that moment, it is free in the child, or raises
+    \c LOCK-ERROR there as a lock that such a thread holds does.  If it had readers, it is not known who they are, and
+    each use of the lock in the child raises \c LOCK-ERROR.
     The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
     can release them there.
 
@@ -87,7 +89,7 @@ RWLock rwl();
     @endcode
  */
 RWLock::constructor() {
-    self->setPrivate(CID_RWLOCK, new RWLock);
+    self->setPrivate(CID_RWLOCK, new QoreObjectPrivateData<RWLock>);
 }
 
 //! Destroys the RWLock object
@@ -113,7 +115,7 @@ RWLock new_rwl = rwl.copy();
     @endcode
  */
 RWLock::copy() {
-    self->setPrivate(CID_RWLOCK, new RWLock);
+    self->setPrivate(CID_RWLOCK, new QoreObjectPrivateData<RWLock>);
 }
 
 //! Acquires the read lock; blocks if the write lock is already acquired by another thread

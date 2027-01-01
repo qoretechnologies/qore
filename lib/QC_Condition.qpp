@@ -181,6 +181,7 @@ printf("finally some_value is 0\n");
     @note
     - The lock is held again when the method returns, also when it raises \c THREAD-CANCELLED or
       \c PROGRAM-INTERRUPTED, so an @ref on_exit "on_exit" statement that releases it stays correct
+    - A thread whose wait ends with one of these exceptions uses up no signal(): another waiting thread is woken
     - As with a POSIX condition variable, the method can return 0 although neither signal() nor broadcast() was
       called (a spurious wakeup), for example when a @ref Qore::SandboxManager::requestInterrupt() "program interrupt"
       of another %Program, or a cancellation request that is not delivered to the thread, wakes the wait; wait in a
@@ -230,6 +231,7 @@ while (some_value > 0) {
     @note
     - The lock is held again when the method returns, also when it raises \c THREAD-CANCELLED or
       \c PROGRAM-INTERRUPTED, so an @ref on_exit "on_exit" statement that releases it stays correct
+    - A thread whose wait ends with one of these exceptions uses up no signal(): another waiting thread is woken
     - As with a POSIX condition variable, the method can return 0 although neither signal() nor broadcast() was
       called (a spurious wakeup), for example when a @ref Qore::SandboxManager::requestInterrupt() "program interrupt"
       of another %Program, or a cancellation request that is not delivered to the thread, wakes the wait; wait in a
@@ -261,5 +263,10 @@ printf("%d thread(s) waiting on the Condition\n", cond.wait_count(m));
     @endcode
  */
 int Condition::wait_count(AbstractSmartLock[AbstractSmartLock] lock) [flags=NAMED_ARGS] {
+    // the call setup returns if there is no lock object, which gcc 15 does not see at -O3: without this check it warns of
+    // a write to address zero (-Wstringop-overflow) where the waiting threads of the lock are dropped
+    if (!lock) {
+        return 0;
+    }
     return c->wait_count(*lock);
 }

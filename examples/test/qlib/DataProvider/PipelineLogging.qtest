@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - queued pipeline callbacks run in a worker thread
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%exec-class PipelineLoggingTest
+
+class LogProbe {
+    public { int log_types = 0; }
+
+    string fullType() {
+        # Shape detection also asks for the type, independently of logging.
+        if (get_thread_call_stack()[2].function == "DataProviderPipeline::submit") {
+            ++log_types;
+        }
+        return "probe";
+    }
+}
+
+class LogPass inherits AbstractDataProcessor {
+    public { int names = 0; }
+
+    string className() {
+        ++names;
+        return "LogPass";
+    }
+
+    private bool supportsBulkApiImpl() { return False; }
+    private submitImpl(code<nothing(auto)> enqueue, auto r) { enqueue(r); }
+}
+
+class LogOverride inherits DataProvider::DataProviderPipeline {
+    public {
+        Queue info();
+        Queue debug();
+    }
+    constructor(hash<PipelineOptionInfo> opts) : DataProviderPipeline(opts) {}
+    logInfo(string fmt, ...) {
+        if (fmt =~ /submit data called/) {
+            info.push(vsprintf(fmt, argv));
+        }
+    }
+    logDebug(string fmt, ...) {
+        if (fmt =~ /data processor .* output/) {
+            debug.push(fmt);
+        }
+    }
+}
+
+# The unqualified class name alone cannot identify the base implementation.
+namespace Other {
+    class DataProviderPipeline inherits LogOverride {
+        public { static int type_calls = 0; }
+
+        constructor(hash<PipelineOptionInfo> opts) : LogOverride(opts) {}
+
+        private string fullType(*bool qualified) {
+            ++type_calls;
+            return "object<::DataProvider::DataProviderPipeline>";
+        }
+    }
+}
+
+class PipelineLoggingTest inherits QUnit::Test {
+    constructor() : Test("PipelineLogging", "1.0") {
+        addTestCase("configured info and debug", \configured());
+        addTestCase("overrides without callbacks", \overrides());
+        addTestCase("no type text when log disabled, synchronous", sub () { disabled(True); });
+        addTestCase("no type text when log disabled, queued", sub () { disabled(False); });
+        addTestCase("same class name in another namespace", \sameName());
+        addTestCase("copy without callbacks", \copyDisabled());
+        set_return_value(main());
+    }
+
+    exercise(DataProvider::DataProviderPipeline p, LogProbe r) {
+        p.append(new LogPass());
+        p.submit(r);
+        p.waitDone();
+    }
+
+    configured() {
+        foreach bool sync in ((True, False)) {
+            LogProbe r();
+            Queue info();
+            Queue debug_messages();
+            DataProvider::DataProviderPipeline p(<PipelineOptionInfo>{
+                "synchronous": sync, "output_callback": sub (auto v) {},
+                "info_log": sub (string fmt, ...) {
+                    if (fmt =~ /submit data called/) { info.push(vsprintf(fmt, argv)); }
+                },
+                "debug_log": sub (string fmt, ...) {
+                    if (fmt =~ /data processor .* output/) { debug_messages.push(fmt); }
+                }
+            });
+            exercise(p, r);
+            assertEq(1, r.log_types);
+            assertEq(1, info.size());
+            assertRegex("submit data called.*probe", info.get(1s));
+            assertEq(1, debug_messages.size());
+        }
+    }
+
+    overrides() {
+        foreach bool sync in ((True, False)) {
+            LogProbe r();
+            LogOverride p(<PipelineOptionInfo>{"synchronous": sync, "output_callback": sub (auto v) {}});
+            exercise(p, r);
+            assertEq(1, r.log_types);
+            assertEq(1, p.info.size());
+            assertEq("submit data called (probe)", p.info.get(1s));
+            assertEq(1, p.debug.size());
+        }
+    }
+
+    sameName() {
+        Other::DataProviderPipeline::type_calls = 0;
+        Other::DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True});
+        assertEq(0, Other::DataProviderPipeline::type_calls);
+        LogProbe r();
+        exercise(p, r);
+        assertEq(1, p.info.size());
+        assertEq(1, p.debug.size());
+    }
+
+    copyDisabled() {
+        DataProvider::DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True});
+        LogProbe r();
+        exercise(p.copy(), r);
+        assertEq(0, r.log_types);
+    }
+
+    disabled(bool sync) {
+        LogProbe r();
+        DataProvider::DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": sync, "output_callback": sub (auto v) {}});
+        LogPass processor();
+        p.append(processor);
+        processor.names = 0;
+        p.submit(r);
+        p.waitDone();
+        assertEq(0, processor.names);
+        assertEq(0, r.log_types);
+    }
+}

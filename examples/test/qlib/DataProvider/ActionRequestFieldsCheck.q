@@ -13,6 +13,7 @@
 # - "no_input": the actions whose data provider has no request type, and whose form has no fields for a request
 # - "dynamic": the actions whose form is given by the data provider itself, so that there is nothing to compare
 # - "differences": the actions whose data provider does not fit the options of the form: action -> texts
+#   (or that require an option of a group, of which only one has to be given)
 # - "errors": the errors of the actions whose data provider cannot be created: error -> actions
 # - "protocol": the protocol that a connection of the application uses; none for an application without connections, or
 #   if the connection cannot be created
@@ -205,7 +206,10 @@ class ActionRequestFieldsCheck {
                 if (result.trigger) {
                     result = {"differences": getTriggerDifferences(app, action, credentials)};
                 }
-                if (result.without) {
+                list<string> grouped = getGroupDifferences(action);
+                if (grouped) {
+                    differences{action.action} = (result.differences ?? ()) + grouped;
+                } else if (result.without) {
                     without += action.action;
                 } else if (result.no_input) {
                     no_input += action.action;
@@ -255,6 +259,12 @@ class ActionRequestFieldsCheck {
         rv += map "requires " + $1.key, fields.pairIterator(), !action.options{$1.key}
             && ($1.value.isMandatory() || $1.value.getAttributes().required) && !exists $1.value.getDefaultValue();
         return rv;
+    }
+
+    #! Returns the options of the form that are required and belong to a group, of which only one has to be given
+    private static list<string> getGroupDifferences(hash<DataProviderActionInfo> action) {
+        return map "requires in a group " + $1.key, action.options.pairIterator(),
+            $1.value.required && $1.value.required_groups;
     }
 
     #! Returns the options of the form that a search refuses, and the search options that it requires without an option

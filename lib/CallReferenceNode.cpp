@@ -399,7 +399,7 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
     // only the restricting options are domains: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
     static_assert(std::is_trivially_destructible_v<QoreParseOptions>,
         "code run at exit can use the object: it must have no destructor (qore#8448)");
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+    const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     QoreParseOptions rv;
     switch (v.getType()) {
@@ -483,6 +483,37 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
             return QoreParseOptions();
     }
     return rv & restricting;
+}
+
+bool qore_callable_is_sandboxed(const QoreValue v) {
+    qore_type_t t = v.getType();
+    if (t != NT_FUNCREF && t != NT_RUNTIME_CLOSURE) {
+        return false;
+    }
+    const ResolvedCallReferenceNode* rcr = v.get<const ResolvedCallReferenceNode>();
+    // the code that made it, which chose the call; the code of a module makes its own calls, also when it runs for
+    // sandboxed code.  The Program of the reference is that of its creator, but for a reference to a method, which
+    // keeps the creator's Program apart (captureCreatorView())
+    if (const ResolvedCallReferenceNodeIntern* intern = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(rcr)) {
+        if (intern->getNonModuleCreatorParseOptions()) {
+            const QoreProgram* creator = intern->getCreatorParseOptions()->creator_pgm;
+            if (qore_program_is_sandboxed(creator ? creator : rcr->getProgram())) {
+                return true;
+            }
+        }
+    }
+    // the Program whose code it runs, as in qore_callable_restrictions_po()
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return qore_program_is_sandboxed(qore_call_reference_code_program(rcr));
+    }
+    const QoreClass* cls = m->getClass();
+    if (QoreProgram* code_pgm = qore_class_private::get(*cls)->getReferencedSourceProgram()) {
+        const bool rv = qore_program_is_sandboxed(code_pgm);
+        code_pgm->deref();
+        return rv;
+    }
+    return qore_program_is_sandboxed(cls->getProgram());
 }
 
 QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v) {

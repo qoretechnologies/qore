@@ -58,11 +58,11 @@ int SmartMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeo
         if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
             return -1;
         }
-        qore_smart_lock_ops(this).dropVanishedWaiters();
         waiting++;
         int rc =  nvl->waitOn((AbstractSmartLock *)this, vl, xsink, wait_ms);
         waiting--;
         if (rc) {
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
         }
     }
@@ -102,7 +102,6 @@ int SmartMutex::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsi
         return -1;
     }
 
-    qore_smart_lock_ops(this).dropVanishedWaiters();
     // insert into cond map
     cond_map_t::iterator i = cmap.find(cond);
     if (i == cmap.end()) {
@@ -178,7 +177,6 @@ int SmartMutex::externWaitImpl(int mtid, QoreCondition *cond, ExceptionSink *xsi
 }
 
 void SmartMutex::destructorImpl(ExceptionSink *xsink) {
-    qore_smart_lock_ops(this).dropVanishedWaiters();
     cond_map_t::iterator i = cmap.begin(), e = cmap.end();
     if (i != e) {
         xsink->raiseException("LOCK-ERROR", "%s object deleted in TID %d while one or more Condition variables were "
@@ -191,6 +189,7 @@ void SmartMutex::destructorImpl(ExceptionSink *xsink) {
 }
 
 bool SmartMutex::owns_lock() {
-    AutoLocker al(&asl_lock);
-    return tid == q_gettid() ? true : false;
+    qore_smart_lock_guard al(this);
+    int mtid = q_gettid();
+    return tid == mtid && !qore_smart_lock_ops(this).heldByVanishedNamesake(mtid);
 }

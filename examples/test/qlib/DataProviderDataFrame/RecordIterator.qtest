@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires dataframe
+%requires DataProvider
+%requires DataProviderDataFrame
+
+%exec-class RecordIteratorTest
+
+class RecordIteratorTest inherits QUnit::Test {
+    constructor() : Test("RecordIterator", "1.0", \ARGV) {
+        addTestCase("factory advertises the dataframe provider", \factory());
+        addTestCase("filtered iteration preserves row order and expires after the last row", \filtered());
+        set_return_value(main());
+    }
+
+    factory() {
+        DataFrameDataProviderFactory f();
+        assertEq("dataframe", f.getInfo().name);
+        assertEq(DataFrameDataProvider::ProviderInfo, f.getProviderInfo());
+        assertEq("DataFrameDataProvider", f.getClass().getName());
+    }
+
+    filtered() {
+        DataFrame::DataFrame df({"id": (1, 2, 3), "name": ("A", "B", "C")});
+        DataFrameRecordIterator it(df, {"id": {">=": 2}});
+        assertFalse(it.valid());
+        assertTrue(it.next());
+        assertTrue(it.valid());
+        assertEq({"id": 2, "name": "B"}, it.getValue());
+        assertTrue(it.next());
+        assertEq({"id": 3, "name": "C"}, it.getValue());
+        assertFalse(it.next());
+        assertFalse(it.valid());
+        DataFrameRecordIterator empty_rows(df, {"id": 4});
+        assertFalse(empty_rows.next());
+        assertFalse(empty_rows.valid());
+    }
+}

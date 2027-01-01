@@ -108,7 +108,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 "desc": "Comma-separated aggregate expressions in the format "
                     "`name=op(field)` or `op(field)`.\n\n"
                     "Supported operations: `count()`, `sum(field)`, `avg(field)`, "
-                    "`min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\n"
+                    "`min(field)`, `max(field)`, `first(field)`, `last(field)`. "
+                    "`first` and `last` require `exact=False`. "
+                    "`count_values(field)` and `count_distinct(field)` require `exact=True`.\n\n"
                     "Output field name defaults to `op_field` (or `count` for `count()`). "
                     "Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1255,7 +1257,8 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     }
 
     #! Returns the value of one native aggregation of a field for a group
-    /** The result column of an aggregation of a field with more than one aggregation is <field>_<op>
+    /** The result column of an aggregation of a field with more than one aggregation is
+        <tt>&lt;field&gt;_&lt;op&gt;</tt>
     */
     private static auto getNativeAggValue(*hash<auto> aggs, string field, string op, int i) {
         string col = field + "_" + op;

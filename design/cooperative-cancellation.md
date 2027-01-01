@@ -525,6 +525,7 @@ below):
 |---|---|---|
 | condition variable (`QoreCondition`, or a `std::condition_variable` with its `std::mutex`) | broadcast the condition after holding its mutex | `ThreadEntry::waiting_on` / `waiting_broadcast` / `waiting_mutex` |
 | descriptor (`poll()`) | signal the thread's wakeup channel, which is polled with the caller's descriptors | `ThreadEntry::waiting_fd` |
+| `open()` of a named pipe | send the thread the reserved signal | `ThreadEntry::in_open` |
 
 Converted waits:
 
@@ -533,6 +534,7 @@ Converted waits:
 | backquote / `backquote()` output read | `qore_cancellable_poll()` |
 | `File` reads and `File::isDataAvailable()` on pipes, FIFOs and terminals | `qore_cancellable_poll()` |
 | blocked writes to stdout / stderr streams | `qore_cancellable_poll()` |
+| the open of a file (`File`, `ReadOnlyFile`, `QoreFdStreambuf`, `qore_open_internal()`, database files) | `qore_cancellable_openat()` |
 | `sleep()`, `usleep()`, `File` read backoff, `File::lock()` retry interval | `qore_cancellable_sleep()` |
 | `StreamPipe` reads, writes and close | `QoreCondition::waitWithInterrupt()` |
 | `Datasource` transaction lock wait | `QoreCondition::waitWithInterrupt()` |
@@ -570,6 +572,33 @@ the leader: its unreaped PID keeps the group ID from being reused, so no signal 
 `system.qtest` and `backquote.qtest` interrupt commands whose shell, or whose subshells after the shell has ended,
 are starting processes, and read a FIFO that every process of the command holds open to end-of-file.
 
+#### Open of a named pipe
+
+`open(2)` of a FIFO waits for the other end inside the system call, where no descriptor can be polled.  Opening it with
+`O_NONBLOCK` first is no substitute: a writer gets `ENXIO` without a reader, and a reader that polls cannot tell "no
+writer yet" from "the writer has closed".  `qore_cancellable_openat()` therefore ends the call with a signal:
+
+- **The signal** is reserved when the library is initialized (`qore_open_signal_init()`): the first real-time signal
+  from `SIGRTMIN + 2` on with the default disposition on Linux, `SIGURG` elsewhere.  It is sent with `pthread_kill()`
+  only to a thread whose `ThreadEntry::in_open` is set, under the lock of the thread list, which the thread takes to
+  clear the mark, so it is never sent to a thread that has left the function.
+- **No lost request.**  The call reads the path from a copy in the frame, and the handler, which runs in the same
+  thread, empties the copy.  A signal just before the system call makes it fail with `ENOENT` and create nothing; a
+  signal in the call ends it with `EINTR`, or, with `SA_RESTART`, starts it again with the empty name.  The thread
+  sets `in_open` and then checks for a request; the canceller sets the request and then reads `in_open` (seq_cst on
+  both sides).
+- **No request to deliver** (a request withdrawn meanwhile, or the signal sent by another process): the open is tried
+  again with a fresh copy.
+- **What it ends:** in the destructor of a trusted class only a sandbox limit (`QIO_LIMITS_ONLY`); nothing while
+  cancellation is deferred.  A request made before the open ends only the open of a FIFO (checked with `fstatat()`
+  when a request is pending), so a cancelled thread can open other files in its cleanup.  A request made
+  during the open of another file ends it only for a caller with an exception sink; for one without, which would take
+  `ECANCELED` for an error of the file, the open is tried again.
+- **Signal masks:** the library's threads leave the signal unblocked.  A foreign thread that blocks it gets it
+  unblocked for the time of the open only.
+- **Other waits** of the thread see at most one `EINTR` for a signal delivered late, which they retry; the handler is
+  installed with `SA_RESTART | SA_ONSTACK` and does nothing outside an open.
+
 #### Wakeup descriptor
 
 `qore_cancellable_poll()` (internal, `qore_thread_intern.h`) waits like `poll(2)` for the caller's
@@ -597,8 +626,21 @@ descriptors plus the thread's **wakeup channel**:
   canceller can never signal a closed descriptor.
 - **fork and exec.**  Every channel descriptor is close-on-exec.  The creating process ID is recorded:
   a forked child that waits replaces the inherited channel with its own, so a cancellation in either
-  process can never wake the other.  On macOS a kqueue is not inherited at all, and the child only
-  forgets the descriptor number.
+  process can never wake the other.  The child fork handler of the thread list clears the recorded ID, as a
+  child in a PID namespace of its own can have the process ID of its parent.  On macOS a kqueue is not
+  inherited at all, and the child only forgets the descriptor number.
+- **fork inside a registration.**  If the forking thread has an active `qore_cancel_wakeup_register()`
+  registration, the child fork handler of the thread list gives it a channel of the child's own
+  (`ThreadEntry::renewCancelWakeup()`), with `thread_list.lck` held since before the fork and nothing
+  allocated by the library.  The new channel takes the same descriptor number, since the caller's loop holds
+  that number, and it starts signalled, so the child checks once for a request made around the fork.  On
+  macOS the number is taken only if it is free in the child.  A registration that the child never ends stays
+  usable: later waits are nested in it.  An `epoll` set inherited from the parent still watches the parent's
+  channel, so a child that goes on waiting needs a set of its own.  If the channel cannot be created, the
+  child neither signals nor drains the inherited one; the next wait, check or nested registration tries
+  again and raises `THREAD-ERROR` if that fails.  Until then no request wakes a loop that polls the
+  descriptor itself, so such a loop calls `qore_cancel_wakeup_check()` once after the fork.  On macOS, a
+  number that something else in the child has taken makes this last until the registration ends.
 - **Failure.**  If the channel cannot be created (descriptor exhaustion), the wait raises
   `THREAD-ERROR` instead of waiting uninterruptibly.
 
@@ -614,6 +656,9 @@ lock APIs set on the thread's `VLock` around their single wait.  `VLock::condWai
 `QoreCondition::waitWithInterrupt()` on the lock's internal condition (or, for `Condition::wait()`, on
 the user's condition).  A condition wait reacquires its lock under a `VLockCancellationSuspend` before
 it raises the cancellation, so `Condition::wait()` always returns with the lock held, as before.
+A signal can wake a thread before the request comes, and the thread then raises the cancellation instead
+of acting on the signal; `condWait()` sees that the condition was signaled during the wait and signals it
+once more, so that another waiter is woken (at worst one spurious wake-up).
 
 ### Condition waits
 
@@ -755,7 +800,9 @@ each call that the thread is in (`visit_thread_call_sandboxes()`).
 **Cost**: while no interrupt is requested of any manager, a check does not look for a sandbox at all (see "Cost of a
 check"), with one sandbox or several.  While one is requested somewhere in the process, a check of code in a sandbox
 that is not itself interrupted makes the walk over the calls of its thread in addition to the lookup of the governing
-manager.  A capture makes the walk once, and allocates only if there is an enclosing sandbox.
+manager.  Each call of user code is such a check (see "Calls after an exceeded limit" in
+[sandbox-resource-limits.md](sandbox-resource-limits.md)).  A capture makes the walk once, and allocates only if there
+is an enclosing sandbox.
 
 ### `qore_cancel_thread()` Implementation
 
@@ -910,7 +957,8 @@ The check raises what the element limits raise, with two differences:
 - it is not limited to the operators, so the exception names the operation, or `"nested value"` for `q_check_stack()`.
 
 A deferral of the cancellation suppresses it as well, and the destructor of a trusted class completes in spite of an
-interrupt, as with `qore_check_cancel()`.
+interrupt, as with `qore_check_cancel()`.  An exit block of trusted code has the time of its cleanup first (see
+`QoreSandboxInterruptCleanup`); a long operation in it ends after that.
 
 Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
 100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
@@ -1272,7 +1320,15 @@ point at each iteration, so on a cancelled thread it raises the cancellation aga
 the cleanup (a `map` expression is not one, in any execution mode: it stops only for a limit of sandboxed code, in
 that code itself, see "Element limits").  A waiter registers itself in a
 synchronized method before it waits and the cleanup pushes only while a waiter is registered, so no
-wakeup is lost and the queue does not grow without one:
+wakeup is lost and the queue does not grow without one (see the example below).
+
+A sandbox's limit or interrupt bounds such cleanup, but does not skip it: each call of user code is a
+check point for them, and code of the host has calls of its own from the moment at which its thread
+finds the limit, before the limit is reported as well, so its cleanup methods run (see "Calls after an
+exceeded limit" in `sandbox-resource-limits.md`).  Cleanup that needs more than 1000 calls and more than
+one second can be ended by the exception.
+
+The cleanup method of such a waiter:
 
 ```qore
 synchronized leave(int token) {

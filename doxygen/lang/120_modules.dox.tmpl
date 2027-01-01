@@ -194,6 +194,7 @@ ModuleName/
         billing services including customers, subscriptions, invoices, coupons, and webhook triggers
     |user|@ref chargebeerestclientintro "ChargebeeRestClient"|Provides APIs for \
         communicating with <a href="https://www.chargebee.com">Chargebee</a>'s REST API with API Key authentication
+    |user|@ref chartsintro "Charts"|Builds Vega-Lite bar, line and scatter charts from report records
     |user|@ref chromadataproviderintro "ChromaDataProvider"|Provides a \
         @ref dataproviderintro "data provider" API for <a href="https://www.trychroma.com">Chroma</a> vector-database servers
     |user|@ref chromarestclientintro "ChromaRestClient"|providing APIs for \
@@ -671,6 +672,7 @@ ModuleName/
         @ref dataproviderintro "data provider" integration
     |user|@ref netsuiterestclientintro "NetSuiteRestClient"|providing APIs for \
         communicating with Oracle NetSuite cloud REST APIs
+    |user|@ref obligationsintro "Obligations"|Tracks expected deliveries and reports missing or late arrivals
     |binary|@ref ocrintro "ocr"|Provides text extraction from images \
         using the Tesseract OCR engine with confidence scores and block-level bounding boxes
     |user|@ref odbcfirebirdsqlutilintro "OdbcFirebirdSqlUtil"|Provides a high-level \
@@ -883,6 +885,8 @@ ModuleName/
         client-side support for Server Sent Events (SSE)
     |user|@ref serversenteventhandlerintro "ServerSentEventHandler"|Provides \
         server-side support for Server Sent Events (SSE)
+    |user|@ref servicelifecycleintro "ServiceLifecycle"|Provides HTTP \c /livez and \c /readyz fast routes and \
+        orderly shutdown for services
     |user|@ref servicenowrestclientintro "ServiceNowRestClient"|providing APIs for \
         communicating with the ServiceNow REST API
     |user|@ref servicenowrestdataproviderintro "ServiceNowRestDataProvider"|Provides a \
@@ -1034,6 +1038,7 @@ ModuleName/
         @ref dataproviderintro "data provider" API for WooCommerce e-commerce services
     |user|@ref woocommercerestclientintro "WooCommerceRestClient"|Provides APIs for \
         communicating with WooCommerce's REST API
+    |user|@ref workcalendarintro "WorkCalendar"|Counts working days and resolves deadlines in a named time zone
     |user|@ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase"|Provides a \
         high-level DB-independent API for working with Firebird database objects; this module supports \
         @ref jdbcfirebirdsqlutilintro "JdbcFirebirdSqlUtil" and \
@@ -1870,7 +1875,14 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
 
     @note
     - Any unhandled exceptions in the \c init closure will cause the module to fail to load, and it cannot be loaded
-      again in the process
+      again in the process; its \c del closure still runs once when the process ends.  A private module (see
+      @ref Qore::Program::loadApplyToPrivateUserModule() "Program::loadApplyToPrivateUserModule()") does not take the
+      module's name, so the module can still be loaded, privately or not
+    - If the \c init closure of a new version of a loaded module raises an exception (see reload_module() and
+      @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" with \a reinject), the version that
+      was loaded before stays in use, and the exception is raised in the calling code
+    - A version of a module that is not in use, and a private module, are kept under a unique name (such as
+      \c "!!private-MyModule-1"), which cannot be used to load them
     - The \c init closure acts for the whole process, so a thread cancellation (see @ref Qore::cancel_thread()
       "cancel_thread()"), a sandbox interrupt and the sandbox limits on time, memory and stack of the code that loads
       the module do not end it: a cancellation, an interrupt or a time limit is raised in that code after the module is
@@ -1934,15 +1946,15 @@ module MyWorkerModule {
     - @ref qore_namespaces "namespaces": namespaces themselves must be declared <b><tt>public</tt></b> in order for any of their contents also to be exported (it is an error to try to declare public members of a module-private namespace). ex: @code{.py}
 public namespace MyNamespace { ... }@endcode
     - @ref qore_classes "classes": classes not declared <b><tt>public</tt></b> will not be exported; there is no way to export part of a class; either the entire class is exported or it is not. ex: @code{.py}
-public MyNamespace {
-    public MyClass { ... }
+public namespace MyNamespace {
+    public class MyClass { ... }
 }@endcode
     - @ref constants "constants": constants must be declared <b><tt>public</tt></b> to be exported; ex: @code{.py}
 public namespace MyNamespace {
     public const MyConst = 100;
 }@endcode
     - @ref qore_functions "functions": function variants must be declared <b><tt>public</tt></b> in order to be exported. ex: @code{.py}
-public MyNamespace {
+public namespace MyNamespace {
     public int sub my_func() { ... }
 }@endcode
     - @ref global_variables "global variables": only global variables declared <b><tt>public</tt></b> will be exported. ex: @code{.py}
@@ -2093,8 +2105,8 @@ public class Lookup {
     A <b>library module</b>, a user module found in a directory of the process-wide module path (\c QORE_MODULE_DIR
     (see @ref environment_variables) and the built-in module directories, not a directory that a
     @ref Qore::Program "Program" adds with @ref append-module-path "%append-module-path" or
-    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them, nor a module that
-    restricted code names by its path), is parsed and initialized with
+    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them), is parsed and
+    initialized with
     its own options: those that its source sets, without the @ref parse_options "parse options" of the
     %Program that loads it (only @ref Qore::PO_ENABLE_DEBUG "PO_ENABLE_DEBUG" is inherited, from a %Program that may
     control the process).  It is therefore
@@ -2111,6 +2123,14 @@ public class Lookup {
     builtins of the \c DEBUGGER domain, as QUnit does).  Since %Qore 3.0; before, a library module inherited the restrictions of the
     %Program that loaded it first, so whether a restricted %Program could load it depended on which %Program had
     loaded it first.
+
+    A module given by its path is the same library module if the path leads to the file that the module search loads
+    for its name or, if that is an AOT module, to the source in the same directory.  Any other file beneath a directory
+    of the process-wide module path is loaded with the restrictions of the code that names it, or of the %Program with
+    a @ref Qore::SandboxManager "SandboxManager" that this code loads it into; if the code that names it is
+    sandboxed (@ref Qore::SandboxManager::isRestricted()), the file is that
+    code's own module, as a file elsewhere is: it cannot have the name of a library module, which raises
+    \c LOAD-MODULE-ERROR (load the module by its name, or give the file another name), and no other code can use it.
 
     Any other user module (a module loaded by a path outside the process-wide module path, found in a directory
     that a %Program added, or loaded into a Program container with Program::loadApplyToUserModule() or
@@ -2295,7 +2315,7 @@ module foo {
 
     del = sub () {
         print("goodbye, cruel world!\n");
-    }
+    };
 }
 
 # do not use "$", assume local scope for variables

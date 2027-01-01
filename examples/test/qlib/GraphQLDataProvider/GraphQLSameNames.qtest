@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# fields of an object with the same GraphQL name in the GraphQL schema of a data provider
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLSameNamesTest
+
+#! a provider with the given record type, and optionally with a child of the same kind
+class RecordProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record;
+        *RecordProvider child;
+    }
+
+    constructor(hash<string, AbstractDataField> record, *RecordProvider child) {
+        self.record = record;
+        self.child = child;
+    }
+
+    string getName() {
+        return child ? "parent" : "thing";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "supports_children": exists child,
+            "has_record": True,
+        };
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return child ? ("thing",) : NOTHING;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        return name == "thing" ? child : NOTHING;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+}
+
+class GraphQLSameNamesTest inherits QUnit::Test {
+    private {
+        # pairs of field names with the GraphQL name "a_b"
+        const Pairs = (
+            ("a-b", "a_b"),
+            ("a_b", "a-b"),
+            ("a-b", "a.b"),
+        );
+    }
+
+    constructor() : Test("GraphQLSameNames", "1.0") {
+        addTestCase("an object", \objectTest());
+        addTestCase("an object in a list in an object", \listTest());
+        addTestCase("the record of a child provider", \childTest());
+        addTestCase("an object that is a JSON value", \jsonTest());
+        set_return_value(main());
+    }
+
+    private objectTest() {
+        foreach list<string> names in (Pairs) {
+            checkError(names, new RecordProvider(getRecord(getObject(names))));
+        }
+    }
+
+    private listTest() {
+        foreach list<string> names in (Pairs) {
+            HashDataType outer("outer");
+            outer.addField(new QoreDataField("list", "list", new ListDataType(getObject(names))));
+            checkError(names, new RecordProvider(getRecord(outer)));
+        }
+    }
+
+    private childTest() {
+        hash<string, AbstractDataField> record = getRecord(getObject(("a", "b")));
+        foreach list<string> names in (Pairs) {
+            hash<string, AbstractDataField> child = {};
+            foreach string name in (names) {
+                child{name} = new QoreDataField(name, name, AbstractDataProviderTypeMap."*string");
+            }
+            # only the child is left out
+            DataProviderGraphQLSchema schema = getSchema(new RecordProvider(record, new RecordProvider(child)));
+            assertNRegex("thing", schema.getSdl());
+            assertEq((("thing", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES),),
+                (map ($1.name, $1.code), schema.getSkippedChildren()));
+        }
+    }
+
+    private jsonTest() {
+        # the object can have the provider's own names
+        foreach list<string> names in (Pairs) {
+            HashDataType outer("outer");
+            outer.addField(new QoreDataField("json", "json", getObject(names)));
+            DataProviderGraphQLSchema schema(new RecordProvider(getRecord(outer)), {"max_generated_types": 1});
+            assertRegex("json: JSON", schema.getSdl());
+        }
+    }
+
+    # checks that no schema is made for the provider
+    private checkError(list<string> names, RecordProvider provider) {
+        assertThrows("GRAPHQL-SCHEMA-ERROR", sprintf("fields \"%s\" and \"%s\" that both map to the GraphQL field name "
+            "\"a_b\"", names[0], names[1]), \getSchema(), (provider,));
+    }
+
+    private DataProviderGraphQLSchema getSchema(RecordProvider provider) {
+        DataProviderGraphQLSchema schema(provider);
+        schema.getExecutor();
+        return schema;
+    }
+
+    # returns a record with an object of the given type
+    private hash<string, AbstractDataField> getRecord(AbstractDataProviderType type) {
+        hash<string, AbstractDataField> rv = {};
+        rv.obj = new QoreDataField("obj", "obj", type);
+        return rv;
+    }
+
+    private HashDataType getObject(list<string> names) {
+        HashDataType rv("object");
+        foreach string name in (names) {
+            rv.addField(new QoreDataField(name, name, AbstractDataProviderTypeMap."*string"));
+        }
+        return rv;
+    }
+}

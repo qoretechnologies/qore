@@ -11,6 +11,7 @@
 %requires cppapiuser
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class CancellablePollTest
 
@@ -24,6 +25,28 @@ class CancellablePollTest inherits QUnit::Test {
         #! the most a woken wait may take to end after the request, in microseconds; the wait has no timeout, so
         #! a missed wakeup never ends it
         const MaxLatencyUs = 100000;
+
+        #! the steps of cpp_api_fork_in_registration(), and whether the parent is cancelled while the child makes them
+        const ForkSteps = {
+            "unregister": True,
+            "check": True,
+            "poll": True,
+            "rewait": True,
+            "no-channel": True,
+            "nested": True,
+            "nested-no-channel": True,
+            "grandchild": True,
+            "first-check": False,
+            "cancel": False,
+            "own": False,
+            "wait": False,
+            # the registration ends before the fork()
+            "new-wait": True,
+            "new-cancel": False,
+        };
+
+        #! the steps that a child with the process ID of its parent makes
+        const SamePidSteps = ("check", "poll", "own", "nested", "new-wait", "new-cancel");
     }
 
     constructor() : QUnit::Test("CancellablePollTest", "1.0", \ARGV) {
@@ -31,6 +54,12 @@ class CancellablePollTest inherits QUnit::Test {
         addTestCase("a cancellation ends the wait", \testCancel());
         addTestCase("a request made before the wait", \testPending());
         addTestCase("a delivered request leaves no readiness", \testReadinessCleared());
+        # a test case for each step of the child, so that each is reported
+        foreach hash<auto> i in (ForkSteps.pairIterator()) {
+            addTestCase("a registration at a fork(): " + i.key, \testFork(), (i.key, i.value));
+        }
+        addTestCase("a registration at a fork() whose child has the parent's process ID", \testForkSamePid());
+        addTestCase("a registration and a held Mutex at a fork()", \testForkWithLock());
         set_return_value(main());
     }
 
@@ -127,6 +156,93 @@ class CancellablePollTest inherits QUnit::Test {
         started.get();
         cancel_thread(tid, "readiness");
         assertFalse(result.get(), "the next registration's descriptor is not readable");
+    }
+
+    #! parent and child each see their own cancellation, and only that, when a wait is registered at the fork()
+    testFork(string step, bool cancelled) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        hash<auto> h = cpp_api_fork_in_registration(step);
+        # one comparison, so that a failure shows what both processes saw
+        assertEq({"child": 0, "readable": cancelled, "delivered": cancelled}, h, "every check of the child passed, "
+            "and the parent is woken by its own cancellation only");
+        # the calling thread's next wait starts unsignalled
+        assertFalse(cpp_api_wakeup_fd_readable(), "no readiness is left in the parent");
+    }
+
+    #! the same with a child in a PID namespace of its own, where it has the process ID that the parent has in its own
+    /** Needs a parent with the process ID 1: ForkSamePid.qr runs in a user and PID namespace, which needs no privileges
+        where the system allows it
+    */
+    testForkSamePid() {
+        if (PlatformOS != "Linux") {
+            testSkip("PID namespaces exist only on Linux");
+        }
+        int rc;
+        # a PID namespace in another one, each with a process ID 1
+        string check = trim(backquote("unshare -Urpf --mount-proc unshare -pf sh -c 'echo $$' 2>/dev/null", \rc));
+        if (rc || check != "1") {
+            testSkip("this system does not let the test create PID namespaces");
+        }
+        list<string> args = (TestInterpreter::qore_interpreter(), get_script_dir() + "/ForkSamePid.qr")
+            + SamePidSteps;
+        string output = backquote("unshare -Urpf --mount-proc " + (map quote($1), args).join(" ") + " 2>&1", \rc);
+        string expected = foldl $1 + $2, (map sprintf("%s: child 0, readable %d, delivered %d\n", $1, ForkSteps{$1},
+            ForkSteps{$1}), SamePidSteps);
+        assertEq((0, expected), (rc, output), "every check of the children passed, and the parent is woken by its own "
+            "cancellation only");
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    #! in the child, the forking thread still holds its Mutex, and its registration has a channel of its own
+    testForkWithLock() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Mutex m();
+        m.lock();
+        on_exit m.unlock();
+        hash<auto> h = cpp_api_fork_in_registration("lock", int sub () {
+            int tid = gettid();
+            Queue attempt();
+            background sub () {
+                try {
+                    # the holder exists in the child, so that the attempt ends by its time limit and not with LOCK-ERROR
+                    attempt.push(m.lock(250ms) ? "held" : "taken");
+                } catch (hash<ExceptionInfo> ex) {
+                    attempt.push(ex.err);
+                    return;
+                }
+                # taken when the forking thread releases it; the request then ends the wait of that thread
+                if (!m.lock(1m)) {
+                    m.unlock();
+                    cancel_thread(tid);
+                }
+            }();
+            switch (attempt.get(1m)) {
+                case "held": break;
+                case "LOCK-ERROR": return 1;
+                case "taken": return 2;
+                default: return 3;
+            }
+            # nothing that a cancellation can end follows, as the thread can make its request from here on
+            m.unlock();
+            return 0;
+        });
+        string part = "both parts work";
+        if (h.child == -1) {
+            part = "the child was not woken after the release of the Mutex, or did not exit";
+        } else if (h.child > 10) {
+            part = "broken: the Mutex of the forking thread (VLock::renewAfterFork())";
+        } else if (h.child || !h.readable || !h.delivered) {
+            part = "broken: the wakeup channel (ThreadEntry::renewCancelWakeup())";
+        }
+        assertEq({"child": 0, "readable": True, "delivered": True}, h, part);
+        assertFalse(cpp_api_wakeup_fd_readable(), "no readiness is left in the parent");
     }
 
     #! runs a call in a new thread, cancels it once it has started, and returns its exception and the time from the

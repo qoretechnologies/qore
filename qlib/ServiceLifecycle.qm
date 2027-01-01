@@ -1,0 +1,920 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ServiceLifecycle.qm Qore user module for service health routes and orderly shutdown
+
+/*  ServiceLifecycle.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# minimum Qore version
+%requires qore >= 3.0
+
+%modern
+
+%requires HttpServer
+%requires Mime
+
+module ServiceLifecycle {
+    version = "1.0";
+    desc    = "user module for service liveness/readiness fast routes and orderly shutdown";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage ServiceLifecycle Module
+
+    @tableofcontents
+
+    @section servicelifecycleintro ServiceLifecycle Module Introduction
+
+    The %ServiceLifecycle module provides HTTP liveness and readiness probe routes built on
+    @ref HttpServer::HttpServer::addFastRoute() "HttpServer fast routes" and @ref Qore::FastCell "FastCell" together
+    with an orderly shutdown sequence for Qore services running under Kubernetes or another process supervisor.
+
+    Classes and types:
+    - @ref ServiceLifecycle::ServiceLifecycle "ServiceLifecycle": manages \c /livez and \c /readyz fast routes,
+      multi-part readiness state, signal-driven or programmatic shutdown, bounded HTTP drain, cooperative worker
+      completion, and reverse-order cleanup hooks.
+    - @ref ServiceLifecycle::ServiceLifecycleOptions "ServiceLifecycleOptions": configuration options for probe paths,
+      cell staleness limits, expected readiness parts, signal installation, and shutdown timeouts.
+    - @ref ServiceLifecycle::ServiceCleanupErrorInfo "ServiceCleanupErrorInfo": exception recorded when a cleanup hook
+      throws during shutdown.
+    - @ref ServiceLifecycle::ServiceShutdownInfo "ServiceShutdownInfo": summary returned by
+      @ref ServiceLifecycle::ServiceLifecycle::run() "ServiceLifecycle::run()".
+
+    @subsection servicelifecycle_probes Health and Readiness Probes
+
+    %ServiceLifecycle does not implement a separate health server or custom probe engine.  Calling
+    @ref ServiceLifecycle::ServiceLifecycle::attachHealthRoutes() "attachHealthRoutes()" (or passing an
+    @ref HttpServer::HttpServer "HttpServer" to the constructor) wires two fast routes onto the server using
+    @ref Qore::FastCell "FastCell":
+    - \c /livez (configurable via \c livez_path): returns \c 200 \c "ready" while alive and \c 503 \c "not ready" if
+      stopped or stale.  If \c liveness_timeout is set, the application refreshes the liveness cell with
+      @ref ServiceLifecycle::ServiceLifecycle::alive() "alive()".
+    - \c /readyz (configurable via \c readyz_path): starts as \c 503 \c "not ready".  Returns \c 200 \c "ready" only
+      when the service is not ending, @ref ServiceLifecycle::ServiceLifecycle::setReady() "setReady(True)" has been
+      called, and every expected or registered part has reported ready via
+      @ref ServiceLifecycle::ServiceLifecycle::setPartReady() "setPartReady()".
+
+    Fallback ordinary handlers returning \c 503 \c "not ready" are registered on both paths so that a stale
+    @ref Qore::FastCell "FastCell" never falls through to a default handler returning \c 200.  HTTP responses contain
+    only the HTTP status and \c "ready" or \c "not ready" (never part names, versions, or hostnames); the program can
+    inspect unready part names locally via
+    @ref ServiceLifecycle::ServiceLifecycle::getUnreadyParts() "getUnreadyParts()".
+
+    @subsection servicelifecycle_signals Signal Handling and ProviderIndex
+
+    By default, @ref ServiceLifecycle::ServiceLifecycle::run() "run()" installs signal handlers for \c SIGTERM and
+    \c SIGINT (when @ref Qore::Option::HAVE_SIGNAL_HANDLING is @ref True and \c install_signal_handlers is @ref True)
+    and removes them with @ref Qore::remove_signal_handler() "remove_signal_handler()" before returning.  The signal
+    handler only enqueues the signal number into an internal @ref Qore::Thread::Queue "Queue"; the shutdown sequence
+    runs on the thread that called @ref ServiceLifecycle::ServiceLifecycle::run() "run()".  The module never calls
+    @ref Qore::exit() "exit()".
+
+    When Qore runs with signal handling disabled (<tt>qore -b</tt>), or when \c install_signal_handlers is @ref False,
+    shutdown is driven programmatically via @ref ServiceLifecycle::ServiceLifecycle::stop() "stop()".
+
+    @note Qore's @ref Qore::set_signal_handler() "set_signal_handler()" replaces any previously installed handler for
+    that signal and does not return the previous closure, so the last caller to call
+    @ref Qore::set_signal_handler() "set_signal_handler()" wins for a given signal.  In particular,
+    @ref ProviderIndex::ProviderIndex::cancelWorkers() "ProviderIndex::cancelWorkers()" documents installing a
+    \c SIGTERM handler in caller code.  If a program uses both %ServiceLifecycle and %ProviderIndex, do not install a
+    competing \c SIGTERM handler after starting @ref ServiceLifecycle::ServiceLifecycle::run() "run()"; either
+    register \c ProviderIndex::cancelWorkers() via
+    @ref ServiceLifecycle::ServiceLifecycle::addCleanup() "addCleanup()" or pass
+    <tt>install_signal_handlers: False</tt> and invoke both
+    @ref ServiceLifecycle::ServiceLifecycle::stop() "stop()" and \c ProviderIndex::cancelWorkers() from a single
+    application signal handler.
+
+    @par Example:
+    @code{.py}
+%modern
+%requires HttpServer
+%requires ServiceLifecycle
+
+HttpServer http();
+http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 8080});
+
+ServiceLifecycle life(http, <ServiceLifecycleOptions>{
+    "stop_timeout": 20s,
+    "expected_parts": ("db", "cache"),
+});
+
+life.addWorker("processor", sub (ServiceLifecycle l) {
+    while (!l.waitEnding(5s)) {
+        # periodic work; wakes immediately when stop() or SIGTERM arrives
+    }
+});
+life.addCleanup("close-resources", sub () {
+    # runs once in reverse registration order after workers finish or time out
+});
+
+life.setPartReady("db", True);
+life.setPartReady("cache", True);
+life.setReady(True);
+
+hash<ServiceShutdownInfo> info = life.run();
+    @endcode
+
+    @section servicelifecyclerelnotes Release Notes
+
+    @subsection servicelifecycle_1_0 ServiceLifecycle 1.0
+    - initial release
+*/
+
+#! Main ServiceLifecycle namespace
+public namespace ServiceLifecycle {
+    #! Configuration options for @ref ServiceLifecycle
+    public hashdecl ServiceLifecycleOptions {
+        #! Total shared time budget for orderly shutdown (unready grace, HTTP drain, and worker completion)
+        timeout stop_timeout = 20s;
+
+        #! Optional grace delay after flipping readiness to 503 and before stopping HTTP listeners
+        /** In Kubernetes, a pod \c preStop sleep is usually preferred; this option is provided for other load
+            balancers.  Default is \c 0ms (no extra delay).
+        */
+        timeout unready_time = 0ms;
+
+        #! Exact HTTP path for the liveness probe fast route
+        string livez_path = "/livez";
+
+        #! Exact HTTP path for the readiness probe fast route
+        string readyz_path = "/readyz";
+
+        #! Maximum age for the liveness @ref Qore::FastCell "FastCell" before falling back to \c 503 (\c 0 disables expiry)
+        timeout liveness_timeout = 0ms;
+
+        #! Maximum age for the readiness @ref Qore::FastCell "FastCell" before falling back to \c 503 (\c 0 disables expiry)
+        timeout readiness_timeout = 0ms;
+
+        #! Optional list of part names expected to report ready before \c /readyz returns \c 200
+        /** Any part named here starts as not ready until @ref ServiceLifecycle::setPartReady() marks it ready
+            (or @ref ServiceLifecycle::removePart() removes it).
+        */
+        *list<string> expected_parts;
+
+        #! Whether @ref ServiceLifecycle::run() installs signal handlers for @ref signals (default @ref True)
+        bool install_signal_handlers = True;
+
+        #! Signals handled by @ref ServiceLifecycle::run() when @ref install_signal_handlers is @ref True
+        /** Defaults to <tt>(SIGTERM, SIGINT)</tt> when signal handling is available on the platform.
+        */
+        *list<int> signals;
+    }
+
+    #! Error captured from a cleanup hook during orderly shutdown
+    public hashdecl ServiceCleanupErrorInfo {
+        #! Name of the cleanup hook that raised the exception
+        string name;
+
+        #! Exception information raised by the cleanup hook
+        hash<ExceptionInfo> ex;
+    }
+
+    #! Result returned by @ref ServiceLifecycle::run() after orderly shutdown completes
+    public hashdecl ServiceShutdownInfo {
+        #! @ref True when HTTP servers stopped in time, all workers ended in time, and no cleanup threw
+        bool clean;
+
+        #! Signal number that triggered shutdown, or @ref nothing if triggered by @ref ServiceLifecycle::stop()
+        *int signal;
+
+        #! Sorted names of tracked workers still running after @ref ServiceLifecycleOptions::stop_timeout expired
+        list<string> remaining_workers = ();
+
+        #! Errors raised by cleanup hooks (all cleanups still run in reverse order)
+        list<hash<ServiceCleanupErrorInfo>> cleanup_errors = ();
+
+        #! @ref True if any managed @ref HttpServer::HttpServer "HttpServer" did not finish stopping within the shared timeout
+        bool http_stop_timed_out = False;
+    }
+
+    #! Fallback ordinary HTTP handler for probe paths when a FastCell is stale or the fast route does not answer
+    class ServiceHealthFallbackHandler inherits HttpServer::AbstractHttpRequestHandler {
+        hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            return <HttpServer::HttpResponseInfo>{
+                "code": 503,
+                "body": "not ready",
+                "hdr": {"Content-Type": Mime::MimeTypeText},
+            };
+        }
+    }
+
+    #! Coordinates HTTP health fast routes (\c /livez and \c /readyz), cooperative workers, and orderly shutdown
+    public class ServiceLifecycle {
+        private {
+            #! Protects lifecycle state, readiness parts, servers, workers, and cleanups
+            Mutex lock();
+
+            #! Signalled when shutdown begins (@ref ending transitions to @ref True)
+            Condition stop_cond();
+
+            #! Signalled whenever a tracked worker finishes
+            Condition worker_cond();
+
+            #! Queue receiving signal numbers from signal handlers or @ref nothing from @ref stop()
+            Queue signal_queue();
+
+            #! FastCell backing the \c /livez fast route (1 = alive, 0 = not alive)
+            FastCell live_cell;
+
+            #! FastCell backing the \c /readyz fast route (1 = ready, 0 = not ready)
+            FastCell ready_cell;
+
+            #! Validated configuration options
+            hash<ServiceLifecycleOptions> opts;
+
+            #! Signals to install in @ref run()
+            list<int> signal_list = ();
+
+            #! Top-level readiness flag controlled by @ref setReady()
+            bool top_ready = False;
+
+            #! Registered readiness parts: part name -> ready bool
+            hash<string, bool> parts = {};
+
+            #! @ref True once shutdown has been triggered
+            bool ending = False;
+
+            #! @ref True while @ref run() is executing (exclusive run guard)
+            bool running = False;
+
+            #! @ref True once signals are installed and @ref addWorker() may launch workers immediately
+            bool workers_admitted = False;
+
+            #! @ref True once shutdown has completed
+            bool completed = False;
+
+            #! Cached result after @ref run() finishes
+            *hash<ServiceShutdownInfo> shutdown_result;
+
+            #! First signal that triggered shutdown, if any
+            *int stop_signal;
+
+            #! Managed HttpServer instances stopped in step 4 of shutdown
+            list<HttpServer::HttpServer> servers = ();
+
+            #! Worker callbacks registered via @ref addWorker() to start when @ref run() begins
+            list<hash<auto>> pending_workers = ();
+
+            #! Active worker counts by name (supports multiple workers or unique names cleanly)
+            hash<string, int> active_workers = {};
+
+            #! Total active workers currently running
+            int active_worker_count = 0;
+
+            #! Registered cleanup callbacks (run once in reverse order)
+            list<hash<auto>> cleanups = ();
+
+            #! Sequence number for unnamed cleanups
+            int cleanup_seq = 0;
+
+            #! @ref True once cleanups have executed
+            bool cleanups_ran = False;
+        }
+
+        #! Creates a ServiceLifecycle instance, optionally attaching probe routes to an @ref HttpServer::HttpServer "HttpServer"
+        /** @param hs optional @ref HttpServer::HttpServer "HttpServer" to attach health routes to and stop during
+                shutdown
+            @param options optional @ref ServiceLifecycleOptions configuration
+
+            @throw SERVICE-LIFECYCLE-ERROR invalid option value (negative timeout, invalid or identical probe paths,
+                or empty expected part name)
+        */
+        constructor(*HttpServer::HttpServer hs, *hash<ServiceLifecycleOptions> options) {
+            initOptions(options);
+            if (hs) {
+                attachHealthRoutes(hs, True);
+            }
+        }
+
+        #! Creates a ServiceLifecycle instance without an initial @ref HttpServer::HttpServer "HttpServer"
+        /** @param options @ref ServiceLifecycleOptions configuration
+
+            @throw SERVICE-LIFECYCLE-ERROR invalid option value
+        */
+        constructor(hash<ServiceLifecycleOptions> options) {
+            initOptions(options);
+        }
+
+        #! Wires \c /livez and \c /readyz fast routes and 503 stale fallback handlers onto an @ref HttpServer::HttpServer "HttpServer"
+        /** @param hs the @ref HttpServer::HttpServer "HttpServer" to configure
+            @param manage_stop if @ref True (the default), @ref run() stops \a hs with
+                @ref HttpServer::HttpServer::stopNoWait() "stopNoWait()" and
+                @ref HttpServer::HttpServer::waitStop() "waitStop()" within the shared shutdown budget
+        */
+        attachHealthRoutes(HttpServer::HttpServer hs, bool manage_stop = True) {
+            if (manage_stop) {
+                AutoLock al(lock);
+                if (ending || completed) {
+                    throw "SERVICE-LIFECYCLE-ERROR",
+                        "cannot register an HTTP server after shutdown has begun";
+                }
+            }
+            hash<auto> live_route = {
+                "public": True,
+                "rules": (
+                    {
+                        "cell": live_cell,
+                        "op": "==",
+                        "value": 1,
+                        "response": {"code": 200, "body": "ready", "content_type": Mime::MimeTypeText},
+                    },
+                ),
+                "otherwise": {"code": 503, "body": "not ready", "content_type": Mime::MimeTypeText},
+            };
+            hash<auto> ready_route = {
+                "public": True,
+                "rules": (
+                    {
+                        "cell": ready_cell,
+                        "op": "==",
+                        "value": 1,
+                        "response": {"code": 200, "body": "ready", "content_type": Mime::MimeTypeText},
+                    },
+                ),
+                "otherwise": {"code": 503, "body": "not ready", "content_type": Mime::MimeTypeText},
+            };
+            hs.addFastRoute(opts.livez_path, live_route);
+            hs.addFastRoute(opts.readyz_path, ready_route);
+
+            # When a FastCell is stale, the fast route falls through to the ordinary handler chain; register
+            # explicit 503 handlers so requests never reach a default 200 handler.
+            ServiceHealthFallbackHandler fallback();
+            hs.setHandler("service-lifecycle-livez", opts.livez_path, NOTHING, fallback);
+            hs.setHandler("service-lifecycle-readyz", opts.readyz_path, NOTHING, fallback);
+
+            if (manage_stop) {
+                addServer(hs);
+            }
+        }
+
+        #! Registers an @ref HttpServer::HttpServer "HttpServer" to be stopped during orderly shutdown without adding probe routes
+        /** @throw SERVICE-LIFECYCLE-ERROR if shutdown has already begun
+        */
+        addServer(HttpServer::HttpServer hs) {
+            AutoLock al(lock);
+            if (ending || completed) {
+                throw "SERVICE-LIFECYCLE-ERROR", "cannot register an HTTP server after shutdown has begun";
+            }
+            foreach HttpServer::HttpServer existing in (servers) {
+                if (existing == hs) {
+                    return;
+                }
+            }
+            push servers, hs;
+        }
+
+        #! Refreshes the liveness @ref Qore::FastCell "FastCell" timestamp and marks the service alive
+        alive() {
+            AutoLock al(lock);
+            if (!ending) {
+                live_cell.set(1);
+            }
+        }
+
+        #! Refreshes the readiness @ref Qore::FastCell "FastCell" timestamp without changing readiness state
+        touchReady() {
+            AutoLock al(lock);
+            ready_cell.setBool(computeReadyLocked());
+        }
+
+        #! Sets the top-level readiness flag
+        /** The \c /readyz probe returns \c 200 \c "ready" only when the service is not ending, top-level readiness is
+            @ref True, and every declared or registered part is ready.
+        */
+        setReady(bool ready = True) {
+            AutoLock al(lock);
+            top_ready = ready;
+            ready_cell.setBool(computeReadyLocked());
+        }
+
+        #! Announces an expected readiness part before it has reported ready
+        /** If \a name is not yet registered, it is added with state @ref False (not ready) and \c /readyz flips to
+            \c 503 until @ref setPartReady() marks it ready or @ref removePart() removes it.  If \a name is already
+            registered, its current readiness value is preserved.
+
+            @throw SERVICE-LIFECYCLE-ERROR if \a name is empty
+        */
+        expectPart(string name) {
+            if (!name.val()) {
+                throw "SERVICE-LIFECYCLE-ERROR", "readiness part name cannot be empty";
+            }
+            AutoLock al(lock);
+            if (!parts.hasKey(name)) {
+                parts{name} = False;
+                ready_cell.setBool(computeReadyLocked());
+            }
+        }
+
+        #! Reports readiness for a named part, adding the part if it was not previously registered
+        /** @param name non-empty part name
+            @param ready @ref True if the part is ready, @ref False otherwise
+
+            @throw SERVICE-LIFECYCLE-ERROR if \a name is empty
+        */
+        setPartReady(string name, bool ready = True) {
+            if (!name.val()) {
+                throw "SERVICE-LIFECYCLE-ERROR", "readiness part name cannot be empty";
+            }
+            AutoLock al(lock);
+            parts{name} = ready;
+            ready_cell.setBool(computeReadyLocked());
+        }
+
+        #! Removes a named readiness part and recomputes aggregate readiness
+        /** @return @ref True if \a name was registered and removed
+        */
+        bool removePart(string name) {
+            AutoLock al(lock);
+            if (!parts.hasKey(name)) {
+                return False;
+            }
+            delete parts{name};
+            ready_cell.setBool(computeReadyLocked());
+            return True;
+        }
+
+        #! Returns @ref True if the service is currently ready (not ending, top-level ready, and all parts ready)
+        bool isReady() {
+            AutoLock al(lock);
+            return computeReadyLocked();
+        }
+
+        #! Returns the sorted names of all registered readiness parts that are currently not ready
+        /** HTTP responses on \c /readyz never include part names; call this method inside the program for diagnostics.
+        */
+        list<string> getUnreadyParts() {
+            AutoLock al(lock);
+            list<string> unready = ();
+            foreach hash<auto> kv in (parts.pairIterator()) {
+                if (!kv.value) {
+                    push unready, kv.key;
+                }
+            }
+            return sort(unready);
+        }
+
+        #! Returns @ref True once shutdown has been triggered via @ref stop() or a handled signal
+        bool isEnding() {
+            AutoLock al(lock);
+            return ending;
+        }
+
+        #! Waits until shutdown begins or \a timeout_ms elapses, using a @ref Qore::Thread::Condition "Condition"
+        /** @param timeout_ms maximum time to wait (\c 0 waits indefinitely until @ref stop() or a signal triggers shutdown)
+
+            @return @ref True if shutdown has begun, @ref False if the timeout elapsed first
+        */
+        bool waitEnding(timeout timeout_ms = 0) {
+            AutoLock al(lock);
+            if (ending) {
+                return True;
+            }
+            if (timeout_ms <= 0) {
+                while (!ending) {
+                    stop_cond.wait(lock);
+                }
+                return True;
+            }
+            int deadline_us = clock_get_monotonic_us() + int(timeout_ms) * 1000;
+            while (!ending) {
+                int rem_us = deadline_us - clock_get_monotonic_us();
+                if (rem_us <= 0) {
+                    return False;
+                }
+                int rem_ms = (rem_us + 999) / 1000;
+                stop_cond.wait(lock, rem_ms);
+            }
+            return True;
+        }
+
+        #! Registers a named cooperative worker callback to be started in a background thread
+        /** If @ref run() has not started yet, the worker is queued and launched when @ref run() starts (unless
+            @ref stop() was already called).  If @ref run() is active and not yet ending, the worker starts
+            immediately.  If shutdown has already begun, no new worker is started.
+
+            The callback is invoked with this @ref ServiceLifecycle instance as its single argument
+            (a zero-argument closure is also accepted by Qore's calling rules).
+
+            @param name non-empty worker name reported in @ref ServiceShutdownInfo::remaining_workers if it outlives
+                @ref ServiceLifecycleOptions::stop_timeout
+            @param work worker callback
+
+            @return @ref True if the worker was accepted/started, @ref False if shutdown had already begun
+
+            @throw SERVICE-LIFECYCLE-ERROR if \a name is empty
+        */
+        bool addWorker(string name, code work) {
+            if (!name.val()) {
+                throw "SERVICE-LIFECYCLE-ERROR", "worker name cannot be empty";
+            }
+            bool start_now = False;
+            {
+                AutoLock al(lock);
+                if (ending) {
+                    return False;
+                }
+                if (workers_admitted) {
+                    start_now = True;
+                    active_workers{name} = (active_workers{name} ?? 0) + 1;
+                    ++active_worker_count;
+                } else {
+                    push pending_workers, {"name": name, "work": work};
+                }
+            }
+            if (start_now) {
+                launchWorker(name, work);
+            }
+            return True;
+        }
+
+        #! Registers a named cleanup callback executed once in reverse registration order during shutdown
+        /** @param name non-empty name recorded in @ref ServiceCleanupErrorInfo if \a fn throws
+            @param fn cleanup callback taking no arguments
+
+            @throw SERVICE-LIFECYCLE-ERROR if \a name is empty or cleanups have already run
+        */
+        addCleanup(string name, code fn) {
+            if (!name.val()) {
+                throw "SERVICE-LIFECYCLE-ERROR", "cleanup name cannot be empty";
+            }
+            AutoLock al(lock);
+            if (cleanups_ran) {
+                throw "SERVICE-LIFECYCLE-ERROR", "cannot add cleanup after shutdown cleanups have already run";
+            }
+            push cleanups, {"name": name, "fn": fn};
+        }
+
+        #! Registers an unnamed cleanup callback executed once in reverse registration order during shutdown
+        addCleanup(code fn) {
+            AutoLock al(lock);
+            if (cleanups_ran) {
+                throw "SERVICE-LIFECYCLE-ERROR", "cannot add cleanup after shutdown cleanups have already run";
+            }
+            ++cleanup_seq;
+            push cleanups, {"name": sprintf("cleanup-%d", cleanup_seq), "fn": fn};
+        }
+
+        #! Triggers orderly shutdown; safe to call multiple times, from multiple threads, and from inside a worker
+        /** Marks the service as ending, immediately flips the \c /readyz @ref Qore::FastCell "FastCell" to \c 0
+            (\c 503), wakes any threads waiting in @ref waitEnding(), and wakes @ref run().  Returns immediately
+            without blocking so a worker can call @ref stop() without deadlocking.
+        */
+        stop() {
+            bool notify = False;
+            {
+                AutoLock al(lock);
+                if (!ending) {
+                    ending = True;
+                    ready_cell.set(0);
+                    stop_cond.broadcast();
+                    notify = True;
+                }
+            }
+            if (notify) {
+                signal_queue.push(NOTHING);
+            }
+        }
+
+        #! Runs the service lifecycle until @ref stop() or a configured signal triggers orderly shutdown
+        /** Starts any queued workers, optionally installs signal handlers, waits until shutdown is triggered, then:
+            -# Ensures \c /readyz returns \c 503 and @ref isEnding() returns @ref True.
+            -# Waits for @ref ServiceLifecycleOptions::unready_time (capped by the remaining shared timeout) if > 0.
+            -# Stops all managed @ref HttpServer::HttpServer "HttpServer" instances with
+               @ref HttpServer::HttpServer::stopNoWait() "stopNoWait()" and
+               @ref HttpServer::HttpServer::waitStop() "waitStop()" within the remaining shared timeout.
+            -# Waits on a @ref Qore::Thread::Condition "Condition" for all tracked workers to exit within the remaining
+               shared timeout; no thread is killed.
+            -# Runs all registered cleanups once in reverse order, recording any exceptions without skipping remaining
+               cleanups.
+            -# Restores (removes) any signal handlers installed by this call and returns @ref ServiceShutdownInfo.
+
+            Does not call @ref Qore::exit() "exit()".
+
+            @return @ref ServiceShutdownInfo summarizing shutdown status, any workers still running after
+                @ref ServiceLifecycleOptions::stop_timeout, and any cleanup errors
+
+            @throw SERVICE-LIFECYCLE-ERROR if @ref run() is already executing in another thread
+        */
+        hash<ServiceShutdownInfo> run() {
+            {
+                AutoLock al(lock);
+                if (completed) {
+                    return shutdown_result;
+                }
+                if (running) {
+                    throw "SERVICE-LIFECYCLE-ERROR", "ServiceLifecycle::run() is already running";
+                }
+                running = True;
+            }
+            on_exit {
+                AutoLock al(lock);
+                workers_admitted = False;
+                running = False;
+            }
+
+            list<int> installed_signals = ();
+            on_exit {
+                foreach int sig in (installed_signals) {
+                    try {
+                        remove_signal_handler(sig);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # ignore removal errors during teardown (e.g. if signal handling is disabled)
+                    }
+                }
+            }
+
+%ifdef HAVE_SIGNAL_HANDLING
+            if (opts.install_signal_handlers && signal_list) {
+                foreach int sig in (signal_list) {
+                    installSignalHandler(sig, sub (int s) {
+                        signal_queue.push(s);
+                    });
+                    push installed_signals, sig;
+                }
+            }
+%endif
+
+            # Atomically enable immediate worker launch admission and snapshot pending workers only after signal
+            # installation succeeds; any concurrent addWorker() during signal setup queued into pending_workers.
+            list<hash<auto>> to_start = ();
+            {
+                AutoLock al(lock);
+                if (!ending) {
+                    workers_admitted = True;
+                    to_start = pending_workers;
+                }
+                pending_workers = ();
+            }
+
+            *hash<ExceptionInfo> launch_ex;
+            foreach hash<auto> w in (to_start) {
+                bool should_launch = False;
+                {
+                    AutoLock al(lock);
+                    if (!ending) {
+                        active_workers{w.name} = (active_workers{w.name} ?? 0) + 1;
+                        ++active_worker_count;
+                        should_launch = True;
+                    }
+                }
+                if (!should_launch) {
+                    break;
+                }
+                try {
+                    launchWorker(w.name, w.work);
+                } catch (hash<ExceptionInfo> ex) {
+                    launch_ex = ex;
+                    stop();
+                    break;
+                }
+            }
+
+            # Wait for stop() or the first signal on this normal thread (signal handler only pushes to signal_queue)
+            if (!launch_ex) {
+                while (True) {
+                    {
+                        AutoLock al(lock);
+                        if (ending) {
+                            break;
+                        }
+                    }
+                    auto ev = signal_queue.get();
+                    AutoLock al(lock);
+                    if (!ending) {
+                        ending = True;
+                        if (exists ev) {
+                            stop_signal = int(ev);
+                        }
+                        ready_cell.set(0);
+                        stop_cond.broadcast();
+                    }
+                    break;
+                }
+            }
+
+            int deadline_us = clock_get_monotonic_us() + int(opts.stop_timeout) * 1000;
+
+            # Optional unready grace delay before stopping HTTP listeners (skipped on startup failure; Condition wait)
+            if (!launch_ex && opts.unready_time > 0ms) {
+                int grace_end_us = clock_get_monotonic_us() + int(opts.unready_time) * 1000;
+                if (grace_end_us > deadline_us) {
+                    grace_end_us = deadline_us;
+                }
+                Mutex grace_m();
+                Condition grace_c();
+                AutoLock gl(grace_m);
+                while (True) {
+                    int rem_us = grace_end_us - clock_get_monotonic_us();
+                    if (rem_us <= 0) {
+                        break;
+                    }
+                    grace_c.wait(grace_m, (rem_us + 999) / 1000);
+                }
+            }
+
+            # Stop all managed HTTP servers within the shared remaining budget
+            list<HttpServer::HttpServer> stop_servers;
+            {
+                AutoLock al(lock);
+                stop_servers = servers;
+            }
+            foreach HttpServer::HttpServer hs in (stop_servers) {
+                hs.stopNoWait();
+            }
+            bool http_timed_out = False;
+            foreach HttpServer::HttpServer hs in (stop_servers) {
+                int rem_us = deadline_us - clock_get_monotonic_us();
+                if (rem_us <= 0) {
+                    # Never pass 0 to waitStop(), because waitStop(0) waits forever
+                    http_timed_out = True;
+                    break;
+                }
+                int rem_ms = (rem_us + 999) / 1000;
+                if (hs.waitStop(rem_ms) != 0) {
+                    http_timed_out = True;
+                }
+            }
+
+            # Wait for tracked workers to finish cooperatively within the shared remaining budget
+            list<string> remaining_workers = ();
+            {
+                AutoLock al(lock);
+                while (active_worker_count > 0) {
+                    int rem_us = deadline_us - clock_get_monotonic_us();
+                    if (rem_us <= 0) {
+                        break;
+                    }
+                    int rem_ms = (rem_us + 999) / 1000;
+                    worker_cond.wait(lock, rem_ms);
+                }
+                foreach hash<auto> kv in (active_workers.pairIterator()) {
+                    if (kv.value > 0) {
+                        push remaining_workers, kv.key;
+                    }
+                }
+                remaining_workers = sort(remaining_workers);
+            }
+
+            # Run registered cleanups once in reverse order, preserving every exception
+            list<hash<auto>> cleanups_to_run = ();
+            {
+                AutoLock al(lock);
+                if (!cleanups_ran) {
+                    cleanups_ran = True;
+                    cleanups_to_run = cleanups;
+                }
+            }
+            list<hash<ServiceCleanupErrorInfo>> cleanup_errors = ();
+            for (int i = cleanups_to_run.size() - 1; i >= 0; --i) {
+                hash<auto> entry = cleanups_to_run[i];
+                try {
+                    entry.fn();
+                } catch (hash<ExceptionInfo> ex) {
+                    push cleanup_errors, <ServiceCleanupErrorInfo>{
+                        "name": entry.name,
+                        "ex": ex,
+                    };
+                }
+            }
+
+            hash<ServiceShutdownInfo> result;
+            {
+                AutoLock al(lock);
+                live_cell.set(0);
+                result = <ServiceShutdownInfo>{
+                    "clean": !http_timed_out && !remaining_workers && !cleanup_errors && !exists launch_ex,
+                    "signal": stop_signal,
+                    "remaining_workers": remaining_workers,
+                    "cleanup_errors": cleanup_errors,
+                    "http_stop_timed_out": http_timed_out,
+                };
+                shutdown_result = result;
+                completed = True;
+            }
+            if (launch_ex) {
+                throw launch_ex.err, launch_ex.desc, launch_ex.arg;
+            }
+            return result;
+        }
+
+        private initOptions(*hash<ServiceLifecycleOptions> options) {
+            opts = options ?? <ServiceLifecycleOptions>{};
+            if (opts.stop_timeout < 0ms) {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("stop_timeout cannot be negative (%y)", opts.stop_timeout);
+            }
+            if (opts.unready_time < 0ms) {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("unready_time cannot be negative (%y)", opts.unready_time);
+            }
+            if (opts.liveness_timeout < 0ms) {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("liveness_timeout cannot be negative (%y)", opts.liveness_timeout);
+            }
+            if (opts.readiness_timeout < 0ms) {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("readiness_timeout cannot be negative (%y)", opts.readiness_timeout);
+            }
+            if (!opts.livez_path.val() || opts.livez_path[0] != "/") {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("livez_path must start with '/': %y", opts.livez_path);
+            }
+            if (!opts.readyz_path.val() || opts.readyz_path[0] != "/") {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("readyz_path must start with '/': %y", opts.readyz_path);
+            }
+            if (opts.livez_path == opts.readyz_path) {
+                throw "SERVICE-LIFECYCLE-ERROR",
+                    sprintf("livez_path and readyz_path must be distinct (%y)", opts.livez_path);
+            }
+            if (exists opts.expected_parts) {
+                foreach string name in (opts.expected_parts) {
+                    if (!name.val()) {
+                        throw "SERVICE-LIFECYCLE-ERROR", "expected_parts cannot contain an empty name";
+                    }
+                    parts{name} = False;
+                }
+            }
+            if (exists opts.signals) {
+                signal_list = opts.signals;
+            } else {
+%ifdef HAVE_SIGNAL_HANDLING
+                signal_list = (SIGTERM, SIGINT);
+%endif
+            }
+            live_cell = new FastCell(1, opts.liveness_timeout);
+            ready_cell = new FastCell(0, opts.readiness_timeout);
+        }
+
+        private bool computeReadyLocked() {
+            if (ending || !top_ready) {
+                return False;
+            }
+            foreach bool ready in (parts.iterator()) {
+                if (!ready) {
+                    return False;
+                }
+            }
+            return True;
+        }
+
+        private launchWorker(string name, code work) {
+            try {
+                startWorkerThread(name, work);
+            } catch (hash<ExceptionInfo> ex) {
+                finishWorker(name);
+                rethrow;
+            }
+        }
+
+        #! Spawns the background thread for a tracked worker; overridable in tests to inject launch failures
+        private startWorkerThread(string name, code work) {
+            background runWorker(name, work);
+        }
+
+%ifdef HAVE_SIGNAL_HANDLING
+        #! Installs one OS signal handler; overridable in tests to synchronize or inject registration failures
+        private installSignalHandler(int sig, code handler) {
+            set_signal_handler(sig, handler);
+        }
+%endif
+
+        private runWorker(string name, code work) {
+            on_exit finishWorker(name);
+            work(self);
+        }
+
+        private finishWorker(string name) {
+            AutoLock al(lock);
+            int remaining = (active_workers{name} ?? 1) - 1;
+            if (remaining <= 0) {
+                delete active_workers{name};
+            } else {
+                active_workers{name} = remaining;
+            }
+            --active_worker_count;
+            if (active_worker_count <= 0) {
+                worker_cond.broadcast();
+            }
+        }
+    }
+}

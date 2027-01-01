@@ -12,6 +12,7 @@
 class CounterTest inherits QUnit::Test {
     constructor() : QUnit::Test("Counter", "1.0") {
         addTestCase("CounterTest", \CounterTest());
+        addTestCase("a copy of a Counter that is deleted at that moment", \deletedCopyTest());
         set_return_value(main());
     }
 
@@ -23,5 +24,21 @@ class CounterTest inherits QUnit::Test {
         assertEq(0, c.dec());
         assertEq(0, c.getCount());
         assertThrows("COUNTER-ERROR", \c.dec());
+        c.inc();
+        Counter copy = c.copy();
+        assertEq(1, copy.getCount());
+        copy.inc();
+        assertEq(1, c.getCount());
+    }
+
+    #! the copy does not start with the value that marks a deleted Counter
+    deletedCopyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a library with debugging support");
+        }
+        Counter c(2);
+        # debug-builtin-guard: the check of HAVE_LIBRARY_DEBUGGING above
+        call_function("dbg_destroy_counter", c);
+        assertThrows("COUNTER-ERROR", "copy.*deleted in another thread", sub () { c.copy(); });
     }
 }

@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QC_Counter.h"
+#include "qore/intern/QoreObjectPrivateData.h"
 
 #include <climits>
 
@@ -57,7 +58,7 @@ Counter::constructor(softint initial_value = 0) [flags=NAMED_ARGS] {
       xsink->raiseException("COUNTER-ERROR", "Counter::constructor() called with initial value " QLLD ", however value must be non-negative", initial_value);
       return;
    }
-   self->setPrivate(CID_COUNTER, new Counter(initial_value));
+   self->setPrivate(CID_COUNTER, new QoreObjectPrivateData<Counter>(initial_value));
 }
 
 //! Destroys the Counter object
@@ -81,9 +82,18 @@ Counter::destructor() {
     @code{.py}
 Counter new_counter = counter.copy();
     @endcode
+
+    @throw COUNTER-ERROR the original object was deleted in another thread while it was copied
  */
 Counter::copy() {
-   self->setPrivate(CID_COUNTER, new Counter(c->getCount()));
+   int count = c->getCount();
+   // a deleted Counter has no count
+   if (count < 0) {
+      xsink->raiseException("COUNTER-ERROR", "cannot execute Counter::copy(): Counter has been deleted in another "
+         "thread");
+      return;
+   }
+   self->setPrivate(CID_COUNTER, new QoreObjectPrivateData<Counter>(count));
 }
 
 //! Atomically increments the counter value

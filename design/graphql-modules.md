@@ -194,9 +194,10 @@ it to a `GraphQLHandler`), which is why the bridge has no HTTP/WebSocket depende
 **Type mapping** recurses the DataProvider type tree: scalar base types map to GraphQL scalars;
 dates to a `DateTime` custom scalar (ISO-8601 via the executor coercer hook), binary to `Base64`,
 free-form hashes to `JSON`; list types to GraphQL lists; object/hash types with declared fields to
-generated nested GraphQL object types. Recursion is bounded (`max_type_depth`) with a `JSON`
-fallback for unbounded/recursive types. (Note: "soft" Qore types report `isList()` true but have no
-element type, so a real list is detected by the presence of an element type.)
+generated nested GraphQL object types. Recursion is bounded by the depth (`max_type_depth`)
+and by the number of generated types (`max_generated_types`, counted level by level for each provider) with a
+`JSON` fallback for unbounded/recursive types. ("Soft" scalar types, which convert a list, and optional
+objects are no lists: `isList()` tells the type of the values.)
 
 GraphQL forbids using an output object type in input position, so a non-scalar field appearing in a
 mutation argument (`create`/`update`-`set`/`upsert`, the record `Input`) gets a *parallel* `input`
@@ -204,6 +205,12 @@ type generated alongside its output `type` (recursively, including lists of obje
 sanitized nested field names round-trip back to the provider's native names structurally — driven by
 the provider record type, not a precomputed map — so arbitrarily deep nested objects and
 lists-of-objects map back correctly.
+
+An object below the generated types is a `JSON` value, which the GraphQL validation does not check, so
+the bridge checks its names while it maps them. They can be the GraphQL names or the provider's own
+names; a name that no field has, two names for one field, and a GraphQL name that several fields have
+are errors that name the field and its place (ex: `unknown field "x" in "outer.list[1]"`). An object
+whose type accepts other fields keeps them as they are given.
 
 **Capabilities → operations**, gated on `DataProviderInfo` flags:
 - `supports_read` → a `search` query field;
@@ -219,7 +226,15 @@ lists-of-objects map back correctly.
   prefixed `<child>Create`/`<child>Update`/`<child>Delete`/`<child>Upsert` mutations gated on the
   *child's* own capability flags. Child `update`/`delete` use the raw DPQL `where` selector (not a
   typed filter) so per-provider operator gating stays unambiguous; each child resolver re-fetches
-  the child provider and builds a fresh spec at call time (the child may be request-scoped).
+  the child provider and builds a fresh spec at call time (the child may be request-scoped). A child that
+  cannot be mapped is left out and listed with its reason by `getSkippedChildren()`: it cannot be opened, has no
+  record type, has two fields with the same GraphQL name, or has itself the GraphQL name of another child (then
+  all of them are left out) or of the `search` field, or one of its types has the name of a type that the schema
+  already has (type names are joined from the names of the child and the field: `a` + `b` and `aB`). Children are
+  mapped in the binary order of their names, not in the order in which the provider gives them, so which one stays
+  does not depend on the database or its collation. A name given twice counts once. If two
+  fields of one record would have types with the same name, the second one has the `JSON` scalar and is listed
+  with its place. The list is for the program that makes the schema and is in no response.
 
 **Filtering** uses DPQL (Data Provider Query Language) as the where-condition mechanism, since the
 DataProvider layer consumes DPQL natively. Two forms are offered and combined (AND-ed): a raw `where`

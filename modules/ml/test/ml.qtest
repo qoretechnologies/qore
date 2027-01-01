@@ -652,6 +652,14 @@ public class MlTest inherits QUnit::Test {
         assertEq(0, di.device_id);
         assertEq(True, di.device_storage);
 
+        # the payload size of a range doesn't copy the values to the host (qore#9631)
+        buffer<float32> dev_buffer = dev.getBuffer();
+        assertEq(0, dev_buffer.payloadBytes(start: 1, count: 2));
+        assertEq(0, dev_buffer.payloadBytes(4, 0));
+        assertThrows("BUFFER-RANGE-ERROR", sub () { auto x = dev_buffer.payloadBytes(1, 4); });
+        assertFalse(dev_buffer.hostStorage());
+        assertTrue(dev_buffer.deviceStorage());
+
         # reading transparently materializes back to identical host values
         assertEq(host.toList(), dev.toList());
         assertTrue(dev.hostStorage());

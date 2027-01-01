@@ -1,0 +1,33 @@
+# Extended regular expressions (POSIX ERE, one per line) identifying tests that must never be retried
+# automatically in CI (sandbox, memory limits, rights/privileges, and sign-in/authentication).
+# Empty lines and lines starting with '#' are ignored.
+# Every pattern must be a valid POSIX ERE and match at least one .qtest file in examples/test/.
+
+# Sandbox
+(^|[^[:alnum:]_])SandboxManager([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])setSandboxManager\(
+
+# Memory limits and allocation failure hooks
+(^|[^[:alnum:]_])setMemoryLimit([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])dbg_fail_allocation([^[:alnum:]_]|$)
+MEMORY-ALLOCATION-ERROR
+
+# Rights, privileges and domain restrictions
+(^|[^[:alnum:]_])PO_NO_NETWORK([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_FILESYSTEM([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_PROCESS_CONTROL([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_EXTERNAL_PROCESS([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_DATABASE([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_MODULES([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])PO_NO_CHILD_PO_RESTRICTIONS([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])has_acl([^[:alnum:]_]|$)
+PrivilegedClassMembers
+SandboxTrustedPrivateAccess
+
+# Sign-in, authentication and credential protection
+oauth2_grant_type
+AuthError
+(^|[^[:alnum:]_])JWT([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])get_masked_url([^[:alnum:]_]|$)
+(^|[^[:alnum:]_])mask_diagnostic_url([^[:alnum:]_]|$)
+RedirectCredentials

@@ -1,0 +1,319 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# child providers that are left out of the GraphQL schema of a data provider
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLSkippedChildrenTest
+
+#! a provider with the given record type
+class TableProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        string name;
+        *hash<string, AbstractDataField> record;
+        list<hash<auto>> data = ();
+    }
+
+    constructor(string name, *hash<string, AbstractDataField> record) {
+        self.name = name;
+        self.record = record;
+    }
+
+    string getName() {
+        return name;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "has_record": exists record,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        if (name == "broken") {
+            throw "TABLE-ERROR", "no description";
+        }
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+}
+
+#! a data source with the given tables
+class SourceProvider inherits TableProvider {
+    public {
+        hash<string, TableProvider> tables;
+        list<string> names;
+        bool readable;
+    }
+
+    constructor(list<string> names, hash<string, TableProvider> tables, *hash<string, AbstractDataField> record,
+            bool readable = True) : TableProvider("source", record) {
+        self.names = names;
+        self.tables = tables;
+        self.readable = readable;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": readable,
+            "supports_children": True,
+            "has_record": True,
+        };
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return names;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        if (name == "locked") {
+            throw "OPEN-ERROR", "no access";
+        }
+        return tables{name};
+    }
+}
+
+class GraphQLSkippedChildrenTest inherits QUnit::Test {
+    constructor() : Test("GraphQLSkippedChildren", "1.0") {
+        addTestCase("no child provider is left out", \noneTest());
+        addTestCase("a child provider that cannot be opened", \accessTest());
+        addTestCase("a child provider without a record type", \recordTypeTest());
+        addTestCase("two fields with the same GraphQL name", \fieldNamesTest());
+        addTestCase("child providers with the same GraphQL name", \childNamesTest());
+        addTestCase("many child providers with the same GraphQL name", \manyNamesTest());
+        addTestCase("a child provider with the name of the search field", \searchTest());
+        addTestCase("types with the same name", \typeNamesTest());
+        addTestCase("a type name of a child provider that is left out is free", \freeNamesTest());
+        addTestCase("a name that is given twice", \twiceTest());
+        addTestCase("all kinds together", \allTest());
+        addTestCase("the record of the provider itself", \rootTest());
+        set_return_value(main());
+    }
+
+    private noneTest() {
+        check((), (), {});
+    }
+
+    private accessTest() {
+        # an error, and no child provider without an error
+        check((("locked", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE, "OPEN-ERROR: no access"),), ("locked",),
+            {});
+        check((("missing", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE,
+            ".+"),), ("missing",), {});
+    }
+
+    private recordTypeTest() {
+        check((("broken", DataProviderGraphQLSchema::SKIPPED_NO_RECORD_TYPE, "TABLE-ERROR: no description"),),
+            ("broken",), {"broken": getTable("broken")});
+        check((("plain", DataProviderGraphQLSchema::SKIPPED_NO_RECORD_TYPE, "no record type"),),
+            ("plain",), {"plain": new TableProvider("plain")});
+    }
+
+    private fieldNamesTest() {
+        check((("clash", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES, "fields \"a-b\" and \"a_b\""),),
+            ("clash",), {"clash": getTable("clash", ("a-b", "a_b"))});
+        # in an object of the record, after an object that can be mapped and has types of its own
+        HashDataType good("good");
+        good.addField(new QoreDataField("full-name", "full-name", AbstractDataProviderTypeMap."*string"));
+        good.addField(new QoreDataField("time", "time", AbstractDataProviderTypeMap."*date"));
+        HashDataType bad("bad");
+        foreach string name in (("a-b", "a_b")) {
+            bad.addField(new QoreDataField(name, name, AbstractDataProviderTypeMap."*string"));
+        }
+        hash<string, AbstractDataField> record = {};
+        record.good = new QoreDataField("good", "good", good);
+        record.bad = new QoreDataField("bad", "bad", bad);
+        DataProviderGraphQLSchema schema = check((("clash", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES,
+            "fields \"a-b\" and \"a_b\""),), ("clash",), {"clash": new TableProvider("clash", record)});
+        # nothing of the child provider is left
+        assertNRegex("DateTime", schema.getSdl());
+        assertEq(("Query", "Mutation"), keys schema.getResolvers());
+    }
+
+    private childNamesTest() {
+        foreach list<string> names in ((("x-y", "x_y"), ("x_y", "x-y"), ("item", "Item"))) {
+            hash<string, TableProvider> tables = map {$1: getTable($1)}, names;
+            # the entries and the names in the text are in binary order
+            list<string> sorted = names[0] == "item" ? ("Item", "item") : ("x-y", "x_y");
+            check((map ($1, DataProviderGraphQLSchema::SKIPPED_CHILD_NAME,
+                sprintf("\"%s\", \"%s\"\\] have", sorted[0], sorted[1])), sorted), names, tables);
+        }
+    }
+
+    private manyNamesTest() {
+        # 12 names in binary order that all have the GraphQL name "n_m"
+        list<string> names = map "n" + $1 + "m", (" ", "!", "#", "$", "%", "&", "(", ")", "*", "+", "-", ".");
+        string first = foldl $1 + ", " + $2, (map "\"" + $1 + "\"", (select names, $# < 10));
+        foreach hash<auto> row in ((
+            {"size": 10, "more": ""},
+            {"size": 11, "more": " and 1 more"},
+            {"size": 12, "more": " and 2 more"},
+        )) {
+            list<string> given = select names, $# < row.size;
+            SourceProvider provider(reverse(given), (map {$1: getTable($1)}, given), getRecord(("id",)));
+            string text = "the child providers [" + first + "]" + row.more + " have the same GraphQL name";
+            # each child provider has its entry
+            assertEq((map ($1, DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, text), given),
+                (map ($1.name, $1.code, $1.desc), getSchema(provider).getSkippedChildren()), row.size + " names");
+        }
+    }
+
+    private searchTest() {
+        hash<string, TableProvider> tables = {"search": getTable("search")};
+        check((("search", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "search"),), ("search",), tables);
+        # the provider itself has no search field
+        DataProviderGraphQLSchema schema(new SourceProvider(("search",), tables, getRecord(("id",)), False));
+        assertEq((), schema.getSkippedChildren());
+        assertRegex("search\\(limit: Int, offset: Int\\): \\[sourceRecordChildSearch!\\]!", schema.getSdl());
+    }
+
+    private typeNamesTest() {
+        # the type of the field "b" of "a" has the same name as the type of "aB" and that of "AB"; the first name in
+        # binary order stays, whatever the order in which the provider gives them
+        foreach list<string> names in ((("a", "aB"), ("AB", "a"))) {
+            hash<string, TableProvider> tables = map {$1: getTable($1)}, names;
+            tables.a = new TableProvider("a", getObjectRecord("b", "street"));
+            list<auto> skipped = ((names[1], DataProviderGraphQLSchema::SKIPPED_TYPE_NAME, "sourceRecordChildAB"),);
+            DataProviderGraphQLSchema schema = check(skipped, names, tables, names[0]);
+            # the one that stays has its own fields
+            assertRegex(names[0] == "a"
+                ? "type sourceRecordChildAB \\{\n  street: String\n\\}"
+                : "type sourceRecordChildAB \\{\n  id: String\n\\}", schema.getSdl());
+            DataProviderGraphQLSchema other = check(skipped, reverse(names), tables, names[0]);
+            assertEq(schema.getSdl(), other.getSdl());
+            assertEq(schema.getSkippedChildren(), other.getSkippedChildren());
+        }
+
+        # an object in the record of the provider itself
+        SourceProvider provider(("item", "good"), {"item": getTable("item"), "good": getTable("good")},
+            getObjectRecord("childItem", "street"));
+        DataProviderGraphQLSchema schema = getSchema(provider);
+        assertEq((("item", DataProviderGraphQLSchema::SKIPPED_TYPE_NAME),),
+            (map ($1.name, $1.code), schema.getSkippedChildren()));
+        assertRegex("type sourceRecordChildItem \\{\n  street: String\n\\}", schema.getSdl());
+        assertRegex("type sourceRecordChildGood \\{\n  id: String\n\\}", schema.getSdl());
+        assertEq(("search", "good"), getQueryFields(schema));
+    }
+
+    private freeNamesTest() {
+        # "a" is left out when the type of its field "b" has a name already, and "aB" then takes this name
+        hash<string, AbstractDataField> record = getObjectRecord("b", "full-name") + getRecord(("x-y", "x_y"));
+        hash<string, TableProvider> tables = {"a": new TableProvider("a", record), "aB": getTable("aB")};
+        DataProviderGraphQLSchema schema = check((("a", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES,
+            "fields \"x-y\" and \"x_y\""),), ("a", "aB"), tables, "aB");
+        # the schema is the same as without "a"
+        DataProviderGraphQLSchema other = check((), ("aB",), tables, "aB");
+        assertEq(other.getSdl(), schema.getSdl());
+        assertEq(keys other.getResolvers(), keys schema.getResolvers());
+    }
+
+    private twiceTest() {
+        # a child provider that can be mapped has one field and no entry
+        hash<string, TableProvider> tables = {"item": getTable("item")};
+        DataProviderGraphQLSchema schema = getSchema(new SourceProvider(("item", "item"), tables, getRecord(("id",))));
+        assertEq((), schema.getSkippedChildren());
+        assertEq(("search", "item"), getQueryFields(schema));
+        # one that is left out has one entry, and nothing of it is in the type with the name of that of its field "b"
+        hash<string, AbstractDataField> record = getObjectRecord("b", "full-name") + getRecord(("x-y", "x_y"));
+        tables = {"a": new TableProvider("a", record), "aB": getTable("aB")};
+        schema = check((("a", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES,
+            "fields \"x-y\" and \"x_y\""),), ("a", "aB", "a"), tables, "aB");
+        assertRegex("type sourceRecordChildAB \\{\n  id: String\n\\}", schema.getSdl());
+        DataProviderGraphQLSchema other = check((), ("aB",), tables, "aB");
+        assertEq(other.getSdl(), schema.getSdl());
+        assertEq(keys other.getResolvers(), keys schema.getResolvers());
+    }
+
+    private allTest() {
+        # the entries are in the binary order of the names
+        check((
+            ("broken", DataProviderGraphQLSchema::SKIPPED_NO_RECORD_TYPE, "TABLE-ERROR"),
+            ("clash", DataProviderGraphQLSchema::SKIPPED_FIELD_NAMES, "a-b"),
+            ("locked", DataProviderGraphQLSchema::SKIPPED_NOT_ACCESSIBLE, "OPEN-ERROR"),
+            ("x-y", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "x_y"),
+            ("x_y", DataProviderGraphQLSchema::SKIPPED_CHILD_NAME, "x-y"),
+        ), ("locked", "broken", "x-y", "clash", "x_y"), {
+            "broken": getTable("broken"),
+            "x-y": getTable("x-y"),
+            "clash": getTable("clash", ("a-b", "a_b")),
+            "x_y": getTable("x_y"),
+        });
+    }
+
+    private rootTest() {
+        SourceProvider provider(("good",), {"good": getTable("good")}, getRecord(("a-b", "a_b")));
+        assertThrows("GRAPHQL-SCHEMA-ERROR", "\"a-b\" and \"a_b\"", \getSchema(), (provider,));
+    }
+
+    # makes the schema of a data source with a good table and the given ones, and checks the ones that are left out;
+    # skipped has the name, the code and a pattern for the text of each; other is the name of a further table that is
+    # there
+    private DataProviderGraphQLSchema check(list<auto> skipped, list<string> names,
+            hash<string, TableProvider> tables, *string other) {
+        TableProvider good = getTable("good");
+        good.data = ({"id": "1"},);
+        SourceProvider provider(names + "good", tables + {"good": good}, getRecord(("id",)));
+        DataProviderGraphQLSchema schema = getSchema(provider);
+        list<hash<GraphQLSkippedChildInfo>> l = schema.getSkippedChildren();
+        assertEq((map $1[0], skipped), (map $1.name, l));
+        assertEq((map $1[1], skipped), (map $1.code, l));
+        foreach list<auto> row in (skipped) {
+            assertRegex(row[2], l[$#].desc);
+        }
+        # the good table is there, and the others are neither in the schema nor in a response
+        GraphQLExecutor ex = schema.getExecutor();
+        assertEq({"good": ({"id": "1"},)}, ex.execute("{ good { id } }").data);
+        assertEq(("search",) + (other ? (other,) : ()) + ("good",), getQueryFields(schema));
+        assertRegex("type sourceRecordChildGood \\{\n  id: String\n\\}", schema.getSdl());
+        if (!other) {
+            list<auto> known = map $1.name, ex.execute("{ __schema { types { name } } }").data."__schema".types;
+            assertEq(("sourceRecordChildGood",), (select known, $1 =~ /Child/));
+        }
+        return schema;
+    }
+
+    private DataProviderGraphQLSchema getSchema(SourceProvider provider) {
+        return new DataProviderGraphQLSchema(provider);
+    }
+
+    # returns the names of the fields for queries
+    private list<string> getQueryFields(DataProviderGraphQLSchema schema) {
+        string query = (schema.getSdl() =~ x/type Query \{\n([^}]*)\}/)[0];
+        return map (($1 =~ x/^ *(\w+)/)[0]), query.split("\n"), $1.val();
+    }
+
+    private TableProvider getTable(string name, list<string> fields = ("id",)) {
+        return new TableProvider(name, getRecord(fields));
+    }
+
+    # returns a record with an object that has one field
+    private hash<string, AbstractDataField> getObjectRecord(string name, string field) {
+        HashDataType type("object");
+        type.addField(new QoreDataField(field, field, AbstractDataProviderTypeMap."*string"));
+        hash<string, AbstractDataField> rv = {};
+        rv{name} = new QoreDataField(name, name, type);
+        return rv;
+    }
+
+    private hash<string, AbstractDataField> getRecord(list<string> fields) {
+        hash<string, AbstractDataField> rv = {};
+        foreach string name in (fields) {
+            rv{name} = new QoreDataField(name, name, AbstractDataProviderTypeMap."*string");
+        }
+        return rv;
+    }
+}

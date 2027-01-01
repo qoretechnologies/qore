@@ -36,16 +36,20 @@ public namespace HttpClientStreamingIo {
 
     @par Example: Observing SSE events
     @code{.py}
+%requires DataProvider
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 
 HttpClientIo::HttpClientConnectionManager mgr();
 SseObservable obs(mgr, "https://api.example.com", "GET", "/events");
-obs.registerObserver(sub (string event_type, auto data) {
-    if (event_type == EVENT_SSE_DATA) {
-        printf("SSE event: %y\n", data);
+class SsePrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> data) {
+        if (event_type == EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", data);
+        }
     }
-});
+}
+obs.registerObserver(new SsePrinter());
 obs.observersReady();
 # ... events delivered via observer callbacks ...
 obs.stopEvents();
@@ -53,6 +57,7 @@ obs.stopEvents();
 
     @par Example: POST with JSON body
     @code{.py}
+%requires json
 SseObservable obs(mgr, "https://api.example.com", "POST", "/stream",
     {"Content-Type": "application/json"},
     make_json({"prompt": "Hello"}),
@@ -710,7 +715,9 @@ public class SseObservable inherits DataProvider::DelayedObservable, HttpClientI
         @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" and
         @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()"), the observers are not called
         before this method returns, but in a thread of the application; an error is then reported to them as with
-        @ref startupFailed()
+        @ref startupFailed().  A startup operation can call this method there with its cancellation deferred (see
+        @ref Qore::defer_thread_cancel() "defer_thread_cancel()"), as the stream must not end with the code that
+        started it, so a subclass that overrides this method must not wait in it
     */
     activateStartedStream(HttpClientIo::HttpClientStreamHandle started_stream,
             Queue started_queue, EventNotifier started_notifier, *int id) {

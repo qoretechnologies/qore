@@ -1169,6 +1169,8 @@ object complete and eligible for normal destruction.
 
 A copy is released in the same way until all `copy()` methods have ended (`qore_class_private::execCopyImpl()`): its
 members are those of the source until then, so its destructors would release what belongs to the source.
+The copy is marked (`beginCopyMethods()`) before the first `copy()` method, as that method can give it to other code that
+deletes it while the methods run, and the mark is taken away when the last one has ended (`endCopyMethods()`).
 `evalCopy()` returns whether the method ran to its end, as `evalConstructor()` does, so an exception in the release of
 its parameter leaves the copy complete.
 
@@ -1499,7 +1501,30 @@ Holding a raw `QoreObject*` or `AbstractPrivateData*` without a ref is safe when
 
 If you rely on Pattern A's invariant, verify that the internal-member slot is actually populated by the QPP constructor. A raw pointer *without* a corresponding `setValueIntern` call is the shape of a cycle leak.
 
-The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor or its `copy()` failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object.
+An object can also be deleted while it is still constructed or copied, as a constructor or a `copy()` method of a class
+inherited before can give it to other code.  `qore_object_private::setPrivate()` therefore takes the object's lock, and
+private data that is given to an object already marked deleted stays in the object's list until the last reference is
+released (`customDerefSlow()`), and no reader finds it, as each one looks at the status first.  An object that is deleted
+right after `setPrivate()` can release the private data at once, so a constructor connects the private data to the object
+before the call (scan counts, a pointer to the object), or keeps a reference of its own for what it does afterwards.
+References handed over to members (Pattern A) are released with the members if the object is deleted before the call: the
+constructor holds references of its own until the call has returned, and `setPrivate()` tells the private data of a
+deleted object at once (`AbstractDestructorPrivateData::objectReleased()`), so that it takes its references back while
+they still exist. `qore_program_private::setScanHolder()` looks again whether the object still has the Program.
+`setPrivateUnlocked()` is only for an object that no other code has yet, such as the one that the `QoreObject`
+constructor with private data makes.
+
+The object can be deleted while a method of the class still runs in another thread, which holds a reference to the private data only.  The private data therefore takes over the references of the raw pointers when the object is deleted: in the class's `destructor()`, and in `AbstractDestructorPrivateData::objectReleased()` (`include/qore/AbstractPrivateData.h`), which the core calls in its place for an object whose destructor is not run (its constructor or its `copy()` failed, it could not be deserialized, or the call of its destructor was refused).  The same interface serves private data that holds what only the destructor releases, such as a reference to its own object, and private data that other threads wait on.
+
+The classes that threads wait on (`Counter`, `Semaphore`, `WaitGroup`, `Mutex`, `RWLock`, `Gate`, `Queue`, `Channel` and `FutureImpl`) wake the waiting threads there as their `destructor()` does, so each waiting call ends with the exception that it raises when the object is deleted; a second call of either finds the work done.  `Counter`, `SmartMutex`, `RWLock`, `Queue` and `QoreFuture` are types of the public API and keep their layout: the objects made by the library use a derived type (`QoreObjectPrivateData<T>`, `QoreObjectQueue` and `qore_future_private::ObjectFuture`).  An object that a module makes itself with one of the public types has no such type; its destructor does the work, as before.
+
+The classes that hold something from their constructor on give it back there: `AutoLock`, `AutoReadLock`, `AutoWriteLock` and `AutoSemaphore` (a lock only in the thread that holds it), `ThreadCapabilityScope` and `SqlMutationDeclaration`.  `Promise` rejects its future if it has no value; the objects of the class use a type of their own (`QoreObjectPromise`), as modules create `QorePromise`.  `AbstractThreadResource` is removed from the resources of its thread without a call of `cleanup()`, as no method of the object can be called any more.  `Datasource` and `DatasourcePool` roll an open transaction back and raise the exception for it.
+
+`ThreadPool` stops its threads there (`ThreadPool::objectEnded()`), as releasing its private data alone would wait for them: without an end in a task of the pool, which would wait for itself, and in a child process created with `fork()`, which has no threads of the pool.  In a task, the manager thread stops the pool; in a child process, the pool is kept.
+
+A poll operation that an async I/O controller continues is canceled when its object is deleted, as the controller holds references to the object and to the operation, and an operation without a timeout would wait on.  `SocketPollOperationBase` is a type of the public API and has no such interface, so the core does this itself for an object whose destructor is not run (`KeyList::releaseWithoutDestructor()` in `lib/QoreObject.cpp`): for each C++ operation it releases the socket and the goal kept with it (`qore_poll_op_release_members()`) and reports the deletion to the controller (`qore_socket_poll_op_object_deleted()`), and for an operation implemented in Qore it does the latter by the object (`qore_poll_op_qore_object_deleted()`).  Only the entry that owns the private data is used, never the alias that a virtual base class has: an alias can be left of an operation that the destructor of another class released.  The work is done before the reference of the entry is released, with no lock held.  `EventNotifier` closes its descriptor and `Http1Connection` its connection in `objectReleased()`.
+
+The private data of `Socket` and `HTTPClient` are public types too: the core closes them in the same function, by the class ID of the entry that owns them (`qore_socket_object_ended()`, which the destructor of `Socket` calls as well, and `qore_http_client_object_ops::cleanup()`), so a thread that uses the socket ends with the exception that it gets when the object is deleted, and the alias of a server's connection socket gives up its reference to that socket.  `FtpClient` disconnects in `objectReleased()`.
 
 ## Deleting long chains
 

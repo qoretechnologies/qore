@@ -59,8 +59,13 @@ class RestSchemaRecordWriteCondition {
             DP_EXPR_TEMPLATE: True,
         };
 
-        # the operators and functions that have a result for an operand without a value
+        # the operators and functions that have a result for an operand without a value: the ones that ask for it, and
+        # the ones that pass over it
         const MissingOps = {
+            DP_FUNC_CONCAT: True,
+            DP_FUNC_GREATEST: True,
+            DP_FUNC_LEAST: True,
+            DP_FUNC_FORMAT: True,
             DP_FUNC_COALESCE: True,
             DP_FUNC_NULLIF: True,
             DP_FUNC_IS_BLANK: True,
@@ -257,7 +262,7 @@ class RestSchemaRecordWriteCondition {
             return unknown ? NOTHING : !decides;
         }
         if (!node.exp || MissingOps{node.op}) {
-            return node.matcher.matches(record);
+            return node.matcher.getResult(record);
         }
         bool in_list = node.op == DP_SEARCH_OP_IN || node.op == DP_OP_NOT_IN;
         list<auto> args = node.exp.args;
@@ -275,14 +280,14 @@ class RestSchemaRecordWriteCondition {
             missing = True;
         }
         if (unset && (node.op == DP_SEARCH_OP_EQ || node.op == DP_SEARCH_OP_NE)) {
-            # 0 and False are values here, while the search takes them as equal to a missing value
+            # 0 and False are values
             bool none = (map True, args, !RestSchemaRecordWriteCondition::isUnset(
-                AbstractDataProvider::evalGenericExpressionValue(record, $1))) ? False : True;
+                AbstractDataProvider::evalGenericConditionOperand(record, $1))) ? False : True;
             return none == (node.op == DP_SEARCH_OP_EQ);
         }
-        bool rv = node.matcher.matches(record);
+        *bool rv = node.matcher.getResult(record);
         # an element without a value in the list of "in": only a match with another one is known
-        return missing && rv == (node.op == DP_OP_NOT_IN) ? NOTHING : rv;
+        return missing && rv === (node.op == DP_OP_NOT_IN) ? NOTHING : rv;
     }
 
     # returns True if an operand has no value for a record
@@ -291,9 +296,8 @@ class RestSchemaRecordWriteCondition {
     # not missing
     private:internal static bool isMissing(auto arg, hash<auto> record, bool unset) {
         if (arg instanceof hash<DataProviderFieldReference>) {
-            string key = (arg.field_path ?? AbstractDataProvider::getFieldPath(arg.field))[0];
-            return !record.hasKey(key) || RestSchemaRecordWriteCondition::isUnset(
-                AbstractDataProvider::evalGenericExpressionValue(record, arg));
+            return RestSchemaRecordWriteCondition::isUnset(
+                AbstractDataProvider::evalGenericConditionOperand(record, arg));
         }
         if (arg.typeCode() == NT_LIST) {
             foreach auto elem in (arg) {
@@ -308,7 +312,7 @@ class RestSchemaRecordWriteCondition {
         }
         if (MissingOps{OperatorAliasMap{arg.exp} ?? arg.exp}) {
             return !unset && RestSchemaRecordWriteCondition::isUnset(
-                AbstractDataProvider::evalGenericExpressionValue(record, arg));
+                AbstractDataProvider::evalGenericConditionOperand(record, arg));
         }
         hash<DataProviderExpression> exp = cast<hash<DataProviderExpression>>(arg);
         foreach auto elem in (exp.args) {

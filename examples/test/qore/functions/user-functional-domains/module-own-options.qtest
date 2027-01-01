@@ -23,9 +23,10 @@
     also the code that runs when it is loaded and the code of the modules that it requires or re-exports, uses the
     domain for its own work.  The restricted Program's own calls of a member that declares the domain are refused in
     either order, when they are parsed and when they are resolved at run time, and a call reference that it gives a
-    library module is called with the module's own options, in either order.  A module loaded by its path is not
-    library code and keeps the restrictions of the Program that loads it.  Each case runs in a child process of its
-    own, in the AST, IR, JIT and tiered execution modes, from source and from AOT images.
+    library module is called with the module's own options, in either order.  A module loaded by a path
+    outside the module path is not library code and keeps the restrictions of the Program that loads it; a path to the
+    module that the search for its name loads gives the same module as its name.  Each case runs in a child process of
+    its own, in the AST, IR, JIT and tiered execution modes, from source and from AOT images.
 */
 class ModuleOwnOptionsTest inherits QUnit::Test {
     private {
@@ -65,6 +66,11 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
         addTestCase("a library module requiring a module by its path", \testDependencyByPath());
         addTestCase("the AOT images of library modules", \testAot());
         addTestCase("a module loaded by its path keeps the restrictions of its loader", \testByPath());
+        addTestCase("the module that the search loads, given by its path", \testSearchedPath());
+        addTestCase("a separated module that the search loads, given by its path", \testSeparatedPath());
+        addTestCase("another file of the module path, given by its path", \testOtherPath());
+        addTestCase("another file of the module path with a name of its own", \testOwnChoice());
+        addTestCase("the AOT module that the search loads, given by its path", \testSearchedAotPath());
         addTestCase("a library module in a restricted Program container", \testContainer());
         addTestCase("QUnit's injected test refuses code restricted from the file system", \testQUnitInjected());
         addTestCase("a library module calls the call references of its callers with its own options", \testDispatch());
@@ -242,13 +248,130 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
             "restricted-after: wait=waited own loaded=1 " + Refused + "\n";
         check(fixture_dir + "/Q6874ByPath.qm", "Q6874ByPath", "Q6874ByPath", lib_dir, exp, "by path",
             ("restricted-first",));
-        # a file in a directory of the module path that the restricted Program's own code names by its path: the
-        # module search did not find it, so it is not parsed with its own options for that code, which could
-        # otherwise name any file beneath such a directory; named by its name, the module search finds it there and it
-        # has its own options
-        check(lib_dir + "/Q6874Sleep.qm", "Q6874Sleep", "-", lib_dir, "code-load: PARSE-EXCEPTION\n",
+        # the file that the module search loads for the name is the same module when restricted code names it by its
+        # path: it has its own options in both cases
+        check(lib_dir + "/Q6874Sleep.qm", "Q6874Sleep", "-", lib_dir, "code-load: waited own\n",
             "by path in the module path by restricted code", ("code-load",));
         check("Q6874Sleep", "Q6874Sleep", "-", lib_dir, "code-load: waited own\n", "by name by restricted code",
             ("code-load",));
+    }
+
+    #! the module path with files that the module search does not load: another file with the name of a library module
+    private string makeModulePath() {
+        string dir = tmp.path + "/path";
+        if (!is_dir(dir)) {
+            mkdir(dir);
+            mkdir(dir + "/beside");
+            string src = ReadOnlyFile::readTextFile(lib_dir + "/Q6874Sleep.qm");
+            writeFile(dir + "/Q6874Sleep.qm", src);
+            writeFile(dir + "/beside/Q6874Sleep.qm", src);
+            symlink(dir + "/Q6874Sleep.qm", tmp.path + "/Q6874Sleep.qm");
+            symlink(dir + "/beside", tmp.path + "/linked");
+        }
+        return dir;
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+
+    testSearchedPath() {
+        # by its name and by every path that leads to the file that the module search loads, for every loader
+        string dir = makeModulePath();
+        hash<string, string> paths = {
+            "name": "Q6874Sleep",
+            "path": dir + "/Q6874Sleep.qm",
+            "dots": dir + "/beside/../Q6874Sleep.qm",
+            "link": tmp.path + "/Q6874Sleep.qm",
+        };
+        foreach hash<auto> i in (paths.pairIterator()) {
+            check(i.value, "Q6874Sleep", "Q6874Sleep", dir, "load: own\nhost: own\n", "searched file by " + i.key,
+                i.key == "path" ? ("path-sandboxed-code", "path-sandboxed-directive", "path-governed-code",
+                    "path-options-code", "path-options-directive") : ("path-sandboxed-code",));
+        }
+    }
+
+    testSeparatedPath() {
+        # a separated module by its name, its directory and its entry source, which are the same module for code that
+        # is allowed no access to files, as the module is read as library code
+        string dir = tmp.path + "/path-sep";
+        mkdir(dir);
+        mkdir(dir + "/Q6874Sleep");
+        writeFile(dir + "/Q6874Sleep/Q6874Sleep.qm", "%modern\nmodule Q6874Sleep { version = \"1.0\"; "
+            "desc = \"test module\"; author = \"Qore Technologies, s.r.o.\"; license = \"MIT\"; }\n");
+        writeFile(dir + "/Q6874Sleep/View.qc", "public namespace Q6874Sleep { public string sub view() {\n"
+            "%ifdef PO_NO_PROCESS_CONTROL\nreturn \"restricted\";\n%else\nreturn \"own\";\n%endif\n} }\n");
+        foreach string path in ("Q6874Sleep", dir + "/Q6874Sleep", dir + "/Q6874Sleep/Q6874Sleep.qm") {
+            check(path, "Q6874Sleep", "Q6874Sleep", dir, "load: own\nhost: own\n", "separated module: " + path,
+                ("path-closed-code", "path-closed-directive", "path-options-code"));
+        }
+    }
+
+    testOtherPath() {
+        # a file beside the module that the search loads, by its path, with ".." and through a link
+        string dir = makeModulePath();
+        foreach string sub_dir in (dir + "/beside", dir + "/beside/../beside", tmp.path + "/linked") {
+            # sandboxed code: the name of a library module is refused, and the library module stays usable
+            check(sub_dir + "/Q6874Sleep.qm", "Q6874Sleep", "Q6874Sleep", dir,
+                "load: LOAD-MODULE-ERROR with advice\nhost: own\n", "other file with a library name: " + sub_dir,
+                ("path-sandboxed-code",));
+        }
+        # any other file given in a parse directive of the sandboxed Program is refused as that Program's own choice
+        # (qore#7908)
+        check(dir + "/beside/Q6874Sleep.qm", "Q6874Sleep", "Q6874Sleep", dir, "load: LOAD-MODULE-ERROR\nhost: own\n",
+            "other file with a library name in a directive", ("path-sandboxed-directive",));
+        # code that a trusting sandbox governs or that only parse options restrict is not refused the file, nor is the
+        # host that loads it into a sandboxed Program; the file inherits the restrictions of the Program that it is
+        # loaded into, as before, and the first failed load leaves the name free
+        check(dir + "/beside/Q6874Sleep.qm", "Q6874Sleep", "Q6874Sleep", dir,
+            "load: PARSE-EXCEPTION\nhost: own\n", "other file, not chosen by sandboxed code",
+            ("path-governed-code", "path-options-code", "path-sandboxed-host"));
+    }
+
+    testOwnChoice() {
+        # a file with a name that no library module has is the sandboxed code's own module: with the restrictions of
+        # its loader, and refused to other code; if other code chose it, it has the restrictions of the Program that it
+        # is loaded into, and all code can use it
+        string dir = makeModulePath();
+        string file = dir + "/beside/Q6874Own.qm";
+        writeFile(file, "%modern\nmodule Q6874Own { version = \"1.0\"; desc = \"test module\"; "
+            "author = \"Qore Technologies, s.r.o.\"; license = \"MIT\"; }\n"
+            "public namespace Q6874Own { public string sub view() {\n%ifdef PO_NO_PROCESS_CONTROL\n"
+            "return \"restricted\";\n%else\nreturn \"own\";\n%endif\n} }\n");
+        check(file, "Q6874Own", "Q6874Own", dir, "load: restricted\nhost: LOAD-MODULE-ERROR\n",
+            "sandboxed code's own module", ("path-sandboxed-code", "path-sandboxed-directive"));
+        check(file, "Q6874Own", "Q6874Own", dir, "load: restricted\nhost: restricted\n",
+            "module not chosen by sandboxed code", ("path-governed-code", "path-options-code", "path-sandboxed-host"));
+        # loaded by the host into a Program that only parse options restrict: with its own options
+        check(file, "Q6874Own", "Q6874Own", dir, "load: own\nhost: own\n", "module loaded by the host",
+            ("path-options-host",));
+    }
+
+    testSearchedAotPath() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        # the search loads the AOT module; its source beside it, which the search loads when the AOT module cannot be
+        # used, is the same module
+        string dir = tmp.path + "/path-aot";
+        mkdir(dir);
+        writeFile(dir + "/Q6874Sleep.qm", ReadOnlyFile::readTextFile(lib_dir + "/Q6874Sleep.qm"));
+        compileIn(qcc_bin, dir, dir, "Q6874Sleep");
+        map check($1, "Q6874Sleep", "Q6874Sleep", dir, "load: own\nhost: own\n", "searched AOT module: " + $1,
+            ("path-sandboxed-code", "path-options-code")),
+            (dir + "/Q6874Sleep.qmod", dir + "/Q6874Sleep.qm");
+
+        # the module's source in another directory of the module path is another file, also when the AOT module has no
+        # source beside it
+        string other = tmp.path + "/path-source";
+        mkdir(other);
+        rename(dir + "/Q6874Sleep.qm", other + "/Q6874Sleep.qm");
+        check(other + "/Q6874Sleep.qm", "Q6874Sleep", "Q6874Sleep", dir + ":" + other,
+            "load: LOAD-MODULE-ERROR with advice\nhost: own\n", "source in another directory than the AOT module",
+            ("path-sandboxed-code",));
     }
 }

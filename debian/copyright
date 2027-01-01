@@ -90,9 +90,20 @@ Files: qlib/AzureDocumentIntelligenceDataProvider/azure-document-intelligence-sw
 Copyright: 2017 Microsoft
 License: MIT
 
+Files: examples/test/qlib/Charts/vega-lite-v6.json
+       examples/test/qlib/Charts/LICENSE.vega-lite
+Copyright: 2015 University of Washington Interactive Data Lab
+License: BSD-3-Clause
+
 Files: qlib/BflRestClient/bfl-vendor-comfy*
 Copyright: 2024 black-forest-labs
 License: MIT
+
+Files: examples/test/modules/json/toon-spec-fixtures/*
+Copyright: 2025-2026 Johann Schopplich
+License: MIT
+Comment: TOON 4.4 conformance fixtures copied from https://github.com/toon-format/spec
+ (commit 2a4e00291ff7e99d0343d7ba54a977f8c83bf227).
 
 License: LGPL-2.1+
  This library is free software; you can redistribute it and/or modify it under

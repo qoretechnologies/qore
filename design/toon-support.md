@@ -6,20 +6,31 @@
 serialization to the json module as a regular supported feature, alongside
 `make_json()`/`parse_json()` and `make_cbor()`/`parse_cbor()`.
 
-Implementation target: **TOON specification version 3.0** (Working Draft,
-2025-11-24, https://github.com/toon-format/spec), TOON Core Profile (§19) plus
-tabular arrays. Source: `src/ql_toon.qpp`, `src/ql_toon.h`.
+Implementation target: **TOON specification versions 3.0** (Working Draft,
+2025-11-24; default for both `make_toon()` and `parse_toon()`) and **4.4**
+(Working Draft, 2026-10-08, https://github.com/toon-format/spec, opt-in via
+`{"spec_version": "4.4"}`). Source: `modules/json/src/ql_toon.qpp`,
+`modules/json/src/ql_toon.h`.
 
 ## Resolved design decisions
 
-1. **Grammar revision**: TOON v3.0. The hand-written recursive-descent parser
-   implements §§5–14 (root form, header syntax, strings/keys, objects, arrays,
-   objects-as-list-items, delimiters, indentation, strict mode).
+1. **Grammar revisions**: TOON v3.0 (default for both `make_toon()` and
+   `parse_toon()`, preserving full backwards compatibility with earlier 3.0
+   output including unquoted `#` lines) and TOON v4.4 (`spec_version: "4.4"`).
+   `make_toon()` in default `"3.0"` mode always quotes `#`-leading strings,
+   leading-`+` numeric-like strings, and root U+FEFF strings so newly emitted
+   output is safe for 4.4 parsers. Under `"4.4"`, lines whose first non-space
+   character is `#` are full-line comments (§5.1), headers support nested field
+   groups (capped at 32 levels) and keyed tabular objects (`[N:]{...}:`),
+   empty arrays use `key: []` / `[]`, control characters use `\uXXXX`, and
+   `parse_toon(..., {"spec_version": "4.4"})` accepts 3.0 keyless list-item
+   tabular headers (`- [N]{...}:`) and depth+2 keyless list-item arrays as a
+   documented compatibility extension.
 
-2. **Duplicate object keys**: last-value-wins, consistent with `parse_json()`
-   (the spec does not reject duplicate keys for plain objects; only the
-   optional path-expansion feature defines conflicts, and path expansion is not
-   enabled here).
+2. **Duplicate object keys**: under default `"3.0"`, last-value-wins
+   (consistent with `parse_json()`). Under `"4.4"`, duplicate sibling keys
+   raise `TOON-PARSE-ERROR` in strict mode and follow last-value-wins
+   (preserving first-occurrence key position) in non-strict mode (§14.4).
 
 3. **Non-JSON Qore types**: normalized exactly as `make_json()` does so that
    `parse_toon(make_toon(x))` equals `parse_json(make_json(x))`:
@@ -74,13 +85,27 @@ making dataframe a required dependency of this module.
 ## Options
 
 `make_toon(data, *options)`:
+- `spec_version` (string, default `"3.0"`: `"3.0"` or `"4.4"`)
 - `indent` (int, default 2, range 1–32)
+- `delimiter` (string, default `","`: `","`, `"\t"`, or `"|"`)
 - `tabular_arrays` (bool, default True)
 - `sort_keys` (bool, default False)
 
 `parse_toon(toon_str, *options)`:
+- `spec_version` (string, default `"3.0"`: `"3.0"` or `"4.4"`)
 - `strict` (bool, default True) — enforces TOON §14 strict-mode validation
 - `indent` (int, default 2, range 1–32) — indentation width for depth
+- `max_depth` (int, default 256) — maximum nesting depth counting indentation
+  and nested header field groups together (capped at 256 in a sandbox);
+  headers have a fixed cap of 32 nested field group levels (`TOON_MAX_HEADER_GROUP_DEPTH`)
+- `max_table_bytes` (int, default 256 MB or 16 times the size of the document, whichever is more; 0 = no limit) —
+  the highest number of bytes that the rows of all tables make of their headers (both versions). A row counts before
+  its hashes are made (`ToonTableLimit`): the size of each name, 256 for the hash of each nested field group, and 128
+  for each cell that a row does not have (non-strict `"3.0"` only). In a sandbox the default is the highest limit
+
+In `ToonParser44`, blank lines are not stored in `lines`; `buildLines()` folds
+the 1-based line number of the first blank line preceding each content line
+into `ToonLine44::first_blank_before` so `peekNonBlank()` is O(1).
 
 ## Exceptions
 
@@ -133,7 +158,16 @@ cancel).
 
 ## Tests
 
-`test/json.qtest` (QUnit): scalar/hash/list round trips, tabular arrays,
-optional DataFrame row-list interchange, determinism, options, data-model
-normalization, error handling, upstream-spec example fixtures, full round-trip
-fixtures, and sandbox depth/interrupt parity with the JSON functions.
+`examples/test/modules/json/json.qtest` (QUnit): scalar/hash/list round trips,
+tabular arrays, optional DataFrame row-list interchange, determinism, options,
+data-model normalization, error handling, upstream-spec example fixtures, full
+round-trip fixtures, and sandbox depth/interrupt parity with the JSON
+functions.
+
+`examples/test/modules/json/ToonSpec44.qtest` (QUnit): official TOON 4.4
+conformance fixture suite (`examples/test/modules/json/toon-spec-fixtures/`,
+404 decode + 160 encode cases from `toon-format/spec` commit `2a4e0029`),
+option validation, 3.0 default backwards compatibility (including unquoted `#`
+lines), 32-level header group cap, combined `max_depth`, O(1) blank-line
+look-ahead, non-preallocation of `[N]`, NUL key rejection, and non-strict key
+order.

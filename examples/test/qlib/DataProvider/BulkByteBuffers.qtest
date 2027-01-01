@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%exec-class BulkByteBuffers
+
+class TypedSource inherits AbstractDataProviderBulkRecordInterface {
+    private { *auto block; }
+
+    constructor(auto block) : AbstractDataProviderBulkRecordInterface(8, True) {
+        self.block = block;
+    }
+
+    private *hash<auto> getValueImpl() {}
+
+    private auto getShapedValueImpl() {
+        return remove block;
+    }
+}
+
+class BulkByteBuffers inherits QUnit::Test {
+    constructor() : Test("BulkByteBuffers", "1.0") {
+        addTestCase("typed buffer views", sub () { views(False); });
+        addTestCase("columnar result views", sub () { views(True); });
+        set_return_value(main());
+    }
+
+    views(bool result) {
+        buffer<string> names = new buffer<string>(("outside", "abc", "é", "a", "123456", "tail"));
+        hash<auto> columns = {"id": new buffer<int64>((1, 2, 3, 4)), "name": names.view(1, 4)};
+        TypedSource reader(result ? ColumnarResult::fromColumnHash(columns) : columns);
+        reader.setMaxBlockBytes(4);
+        foreach list<auto> ids in (((1,), (2, 3), (4,))) {
+            auto block = reader.getShapedValue();
+            assertEq(ids, result ? block.getColumn("id").toList() : block.id.toList());
+        }
+        assertFalse(reader.valid());
+        assertEq(4, reader.getRecordCount());
+    }
+}

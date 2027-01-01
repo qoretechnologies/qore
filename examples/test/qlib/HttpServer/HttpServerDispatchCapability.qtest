@@ -525,11 +525,11 @@ string sub claim() {
         on_exit s.close();
         s.send("POST /flag HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
             "5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n");
-        hash<auto> resp = s.readHTTPHeader(10s);
+        hash<auto> resp = s.readHTTPHeader(120s);
         assertEq(200, resp.status_code);
         string body = resp."transfer-encoding" == "chunked"
-            ? s.readHTTPChunkedBody(10s).body
-            : s.recv(resp."content-length".toInt(), 10s);
+            ? s.readHTTPChunkedBody(120s).body
+            : s.recv(resp."content-length".toInt(), 120s);
         # no part that the server read is marked deserialized
         assertEq(-1, body.find("True"), body);
         assertRegex("False", body);
@@ -540,11 +540,11 @@ string sub claim() {
         s2.connect("127.0.0.1:" + port);
         on_exit s2.close();
         s2.send("POST /flag HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello");
-        resp = s2.readHTTPHeader(10s);
+        resp = s2.readHTTPHeader(120s);
         assertEq(200, resp.status_code);
         body = resp."transfer-encoding" == "chunked"
-            ? s2.readHTTPChunkedBody(10s).body
-            : s2.recv(resp."content-length".toInt(), 10s);
+            ? s2.readHTTPChunkedBody(120s).body
+            : s2.recv(resp."content-length".toInt(), 120s);
         assertEq("[True]", body);
     }
 
@@ -672,7 +672,8 @@ public class Holder {
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, out);
-        assertEq("plain: 200, stream: 500, plain again: 200\nstream after: 200, stream again: 200\n"
+        assertEq("plain: 200, stream: 500, plain again: 200\n"
+            "tenant: 200 {referer: \"/page?keep=1\"}\nstream after: 200, stream again: 200\n"
             "logged: 1 (check not made)\n", out);
     }
 

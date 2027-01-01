@@ -33,14 +33,14 @@
 %requires(reexport) DataProvider >= 3.77
 %requires GoogleRestClient >= 1.3.0
 %requires FileLocationHandler >= 3.10
-%requires RestClientIo >= 1.44
+%requires RestClientIo >= 1.45
 %requires json
 
 module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -695,6 +695,13 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_13 GoogleDriveDataProvider v1.13
+    - @ref GoogleDriveDataProvider::GoogleDriveFileLocationHandler "GoogleDriveFileLocationHandler" streams file
+      downloads incrementally through @ref RestClientIo::RestClientIo::restDoRawRequestInputStream()
+      "restDoRawRequestInputStream()"; a transfer cut after the response headers are received is raised to the reader
+      and is not automatically retried, \c max_response_body_size does not apply to streamed downloads, and an open
+      stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
 
     @subsection googledrivedataprovider_v1_12 GoogleDriveDataProvider v1.12
     - a new trigger starts at the time of the service, if its answers give it; before, it

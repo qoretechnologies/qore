@@ -33,11 +33,17 @@
 
 #define _QORE_QOREQUEUEINTERN_H
 
+#include <qore/Qore.h>
+#include <qore/AbstractPrivateData.h>
+#include <qore/QoreQueue.h>
 #include "qore/intern/QoreConsumeHook.h"
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
 
 #include <atomic>
+#ifdef DEBUG
+#include <functional>
+#endif
 #include <string>
 
 // see QoreForkHandlers.h
@@ -126,8 +132,8 @@ private:
 
     //! the process in which the waiting threads were counted (see qore_fork_get_generation())
     /** The threads that wait in a parent process do not exist in a child of fork(), and the thread that calls fork()
-        waits for no queue then, so counts of another process are of no thread of this one (qore#9941).  Written with
-        the lock held before the first thread of this process is counted, and read without it like the counts
+        waits for no queue then, so counts of another process are of no thread of this one (qore#9941).  Written last by
+        the first use of the queue in this process (see enter()), and read without the lock like the counts
     */
     std::atomic<unsigned> waiting_generation{qore_fork_get_generation()};
 
@@ -149,6 +155,38 @@ private:
         reference is released after the queue's lock (see ScanHolderRelease).
     */
     qore_object_private* scan_holder = nullptr;
+
+    //! Makes the queue one of this process; called before each time that the lock is taken (see Locker)
+    /** In a child process created with fork(), a thread of the parent that held the lock at the moment of fork() does not
+        exist, so the lock would never be free.  No thread of this process can hold it before the first one comes here
+    */
+    DLLLOCAL void enter() const {
+        if (waiting_generation.load(std::memory_order_acquire) != qore_fork_get_generation()) [[unlikely]] {
+            const_cast<qore_queue_private*>(this)->renew();
+        }
+    }
+
+    //! The first use of the queue in a child process created with fork(): drops the threads that waited for it
+    /** If a thread of the parent held the lock, the queue can be half changed.  It is then given up without being read:
+        its values are not released, and the queue is empty and in an error state, which has no description
+        (raiseErrorIntern()) and which clearError() ends
+
+        @return true if the queue was given up
+    */
+    DLLLOCAL bool renew();
+
+    //! Holds the queue's lock, which is taken only in this way or by scanMembers()
+    class Locker : public SafeLocker {
+    public:
+        DLLLOCAL explicit Locker(const qore_queue_private& q) : SafeLocker(prepare(q)) {
+        }
+
+    private:
+        DLLLOCAL static QoreThreadLock* prepare(const qore_queue_private& q) {
+            q.enter();
+            return &q.l;
+        }
+    };
 
     DLLLOCAL int waitReadIntern(ExceptionSink *xsink, int timeout_ms);
     DLLLOCAL int waitWriteIntern(ExceptionSink *xsink, int timeout_ms, const QoreWaitDeadline& deadline);
@@ -238,12 +276,7 @@ private:
 
     //! Counts the current thread as waiting; called with the lock held
     DLLLOCAL void incWaitingIntern(std::atomic<unsigned>& waiting) {
-        if (waiting_generation.load(std::memory_order_relaxed) != qore_fork_get_generation()) [[unlikely]] {
-            read_waiting.store(0, std::memory_order_relaxed);
-            write_waiting.store(0, std::memory_order_relaxed);
-            // released after the counts, so that a reader without the lock that sees it sees them too
-            waiting_generation.store(qore_fork_get_generation(), std::memory_order_release);
-        }
+        assert(waiting_generation.load(std::memory_order_relaxed) == qore_fork_get_generation());
         waiting.store(waiting.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
@@ -288,9 +321,14 @@ public:
         //printd(5, "qore_queue_private::qore_queue_private() this: %p max: %d\n", this, max);
     }
 
-    DLLLOCAL qore_queue_private(const qore_queue_private &orig) : head(0), tail(0), err(orig.err), desc(orig.desc ? orig.desc->stringRefSelf() : 0), err_pgm_id(orig.err_pgm_id),
-        err_sandboxed(orig.err_sandboxed), err_host_origin(orig.err_host_origin), len(0), max(orig.max), read_waiting(0), write_waiting(0) {
-        AutoLocker al(orig.l);
+    DLLLOCAL qore_queue_private(const qore_queue_private &orig) : head(0), tail(0), desc(0), len(0), max(orig.max), read_waiting(0), write_waiting(0) {
+        // the error is copied with the lock held, too: another thread can set or clear it
+        Locker al(orig);
+        err = orig.err;
+        desc = orig.desc ? orig.desc->stringRefSelf() : nullptr;
+        err_pgm_id = orig.err_pgm_id;
+        err_sandboxed = orig.err_sandboxed;
+        err_host_origin = orig.err_host_origin;
         if (orig.getLenIntern() == Queue_Deleted) {
             return;
         }
@@ -307,6 +345,8 @@ public:
     // queues should not be deleted when other threads might
     // be accessing them
     DLLLOCAL ~qore_queue_private() {
+        // the lock must not be destroyed while a thread that does not exist in this process holds it
+        enter();
         //QORE_TRACE("qore_queue_private::~qore_queue_private()");
         //printd(5, "qore_queue_private::~qore_queue_private() this=%p head=%p tail=%p len=%d\n", this, head, tail, len);
         assert(!head);
@@ -453,6 +493,13 @@ public:
         q.priv->destructor(xsink);
     }
 
+#ifdef DEBUG
+    //! runs \a f with the queue's lock held; with \a changing, the queue looks as if a thread were changing it
+    /** see dbg_call_while_internal_lock_held()
+    */
+    DLLLOCAL void dbgHold(bool changing, const std::function<void ()>& f);
+#endif
+
     //! Makes the child copy of an output queue safe to release (qore#9418).
     DLLLOCAL void fixupOutputAfterFork();
 
@@ -469,7 +516,7 @@ public:
     /** The vector's capacity is reserved first, so that no value is referenced that cannot be stored
     */
     DLLLOCAL void copyValues(std::vector<QoreValue>& vals) const {
-        AutoLocker al(&l);
+        Locker al(*this);
         int n = len.load(std::memory_order_relaxed);
         if (n <= 0) {
             return;
@@ -478,6 +525,25 @@ public:
         for (QoreQueueNode* i = head; i; i = i->next) {
             vals.push_back(i->node.refSelf());
         }
+    }
+};
+
+//! The private data of a Queue object: wakes the waiting threads also if the destructor of the object is not run
+/** Queue is a type of the public API and keeps its layout, so what it does for an object whose destructor is not run
+    (its constructor or its \c copy() failed, for example) is here.
+
+    @see AbstractDestructorPrivateData
+*/
+class QoreObjectQueue final : public Queue, public AbstractDestructorPrivateData {
+public:
+    DLLLOCAL explicit QoreObjectQueue(int max = -1) : Queue(max) {
+    }
+
+    DLLLOCAL explicit QoreObjectQueue(const Queue& old) : Queue(old) {
+    }
+
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        qore_queue_private::destructor(*this, xsink);
     }
 };
 

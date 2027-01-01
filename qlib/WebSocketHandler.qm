@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.29";
+    version = "2.30";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_30 Version 2.30
+    - the close frame of an HTTP/2 or HTTP/3 connection whose received messages no thread can process has the reason
+      "the received messages could not be processed", as over HTTP/1.1; it had no reason before
 
     @section websockethandler_v2_29 Version 2.29
     - WebSocket frame processing on HTTP/1.1, HTTP/2, and HTTP/3 now enters the handler's per-frame thread-local
@@ -332,17 +336,17 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section websockethandler_v2_10 Version 2.10
-    - the owner ID that @ref WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
+    - the owner ID that @ref WebSocketHandler::WebSocketConnection::getOwnerId() "WebSocketConnection::getOwnerId()" gives for async I/O
       operations is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the connection: a subclass that
       declares \c uniqueHash() cannot change it
       (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section websockethandler_v2_9 Version 2.9
-    - the wait of @ref WebSocketHandler::waitForConnectionsClosed() is bounded once, on the monotonic clock, for all
-      the connections together, also for a deadline that @ref WebSocketHandler::startClosingConnections() did not
+    - the wait of @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "WebSocketHandler::waitForConnectionsClosed()" is bounded once, on the monotonic clock, for all
+      the connections together, also for a deadline that @ref WebSocketHandler::WebSocketHandler::startClosingConnections() "WebSocketHandler::startClosingConnections()" did not
       return: a step of the system clock no longer shortens it or lengthens it by the size of the step; new
-      @ref WebSocketHandler::waitForConnectionsClosedMonotonic() and
-      @ref WebSocketHandler::waitForConnectionsClosedFor() take a time of the monotonic clock and a relative timeout
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedMonotonic() "WebSocketHandler::waitForConnectionsClosedMonotonic()" and
+      @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "WebSocketHandler::waitForConnectionsClosedFor()" take a time of the monotonic clock and a relative timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
     - an exception of an incoming extension transform other than \c WEBSOCKET-INVALID-PAYLOAD and
       \c WEBSOCKET-MESSAGE-TOO-BIG closes the connection on the server (\c WEBSOCKET-EXTENSION-ERROR with 1007, any
@@ -2175,14 +2179,15 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         before the connection was ready are discarded, as a send can call them.
 
         @param code the close code; the one of a @ref stop() called before takes precedence, as does its reason
+        @param reason the close reason
 
         @note Internal API — not intended for use by subclasses.
 
         @since WebSocketHandler 2.25
     */
-    startStreamCloseShared(int code) {
+    startStreamCloseShared(int code, string reason) {
         no_handler_log = True;
-        startStreamCloseNow(code, "");
+        startStreamCloseNow(code, reason);
     }
 
     #! Returns @ref True if @ref startStreamCloseNow() was called
@@ -2976,6 +2981,9 @@ class WebSocketStreamProcessor {
     private:internal {
         #! The reason in the close frame for an exception of the code that processes a message
         const MessageFailedReason = "a message could not be processed";
+
+        #! The reason in the close frame if no thread could process the received messages, as over HTTP/1.1
+        const MessagesNotProcessedReason = "the received messages could not be processed";
     }
 
     private {
@@ -3577,9 +3585,9 @@ class WebSocketStreamProcessor {
             if (wsc) {
                 try {
                     if (log) {
-                        wsc.startStreamCloseNow(WSCC_InternalServerError, "");
+                        wsc.startStreamCloseNow(WSCC_InternalServerError, MessagesNotProcessedReason);
                     } else {
-                        wsc.startStreamCloseShared(WSCC_InternalServerError);
+                        wsc.startStreamCloseShared(WSCC_InternalServerError, MessagesNotProcessedReason);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # the stream ends in any case
@@ -4338,7 +4346,7 @@ class WebSocketStreamProcessor {
         only reads a long message slowly is not taken for gone.  Neither end waits for a send in progress.
 
         @param generation the timer's number; a timer that was replaced does nothing
-        @param entered set to @ref True: an error from here on is not that of a processor deleted before the call
+        @param entered set to @ref True "True": an error from here on is not that of a processor deleted before the call
     */
     private handleHeartbeatTimer(int generation, reference<bool> entered) {
         entered = True;
@@ -6146,19 +6154,6 @@ handler.setCloseTimeout(2s);
     #! Gives the poll operation of an HTTP/1.1 connection the handler's settings and the connection, for startImpl()
     private:internal setupPollOp(HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, *WebSocketConnection wsc,
             string cid, bool server_started) {
-        # test hook: deterministically widen the setup window (between connection registration
-        # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
-        # of release builds
-        @debug {
-            # a live test hook: read only for code that may read external information, as the environment is
-            # (qore#9153)
-            *string delay_ms = SandboxManager::callerMayReadExternalInfo()
-                ? getenv("QORE_WS_SETUP_DELAY_MS")
-                : NOTHING;
-            if (delay_ms) {
-                usleep(delay_ms.toInt() * 1000);
-            }
-        }
         # the settings are read with the handler's methods, which a subclass can override
         ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
         ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
@@ -7355,7 +7350,7 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
     /** The wait is measured on the monotonic clock, so that a step of the system clock does not shorten it or
         lengthen it by the size of the step.  The deadline is converted to a time of the monotonic clock once, when the
         method is entered, and that time bounds the wait for all the connections together.  A deadline that
-        @ref startClosingConnections() returned (the case of @ref HttpServer::stop()) is taken relative to the time
+        @ref startClosingConnections() returned (the case of @ref HttpServer::HttpServer::stop() "HttpServer::stop()") is taken relative to the time
         of the monotonic clock at which it was returned, so that a step between the two does not change it; any other
         deadline is a time of the system clock and is converted with the system clock as it is on entry.  A caller
         that can measure its deadline on the monotonic clock uses @ref waitForConnectionsClosedMonotonic() or

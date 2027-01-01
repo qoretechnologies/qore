@@ -199,6 +199,12 @@ public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
     or startup (\c 57P03). A disabled database (\c 55000), a missing database, and authentication and access
     failures require intervention. The driver must provide the server's SQLSTATE in \c alterr.
 
+    With every driver, an exception with the key \c transaction_lost set in its argument allows a restart: the
+    connection was lost in the transaction.  A driver can set it, and the @ref Qore::SQL::Datasource "Datasource" and
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" classes set it in the \c DATASOURCE-TRANSACTION-LOST exceptions
+    with which they refuse to go on with such a transaction.  The transaction must be rolled back before it is
+    executed again.
+
     @note An exception before \a ex in the chain is not seen here; call @ref is_commit_outcome_unknown() with the
         exception that was caught, as @ref RestartableTransaction does.
 
@@ -206,11 +212,16 @@ public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
     - SqlUtil 3.2
     - SqlUtil 3.25 added the \a restart_unknown_commit parameter, and has no diagnostic for an unknown outcome of a
       commit without it
+    - SqlUtil 3.45 added the diagnostic for a transaction that was lost with its connection
 */
 public *string sub get_restart_transaction_reason(string driver,
         hash<ExceptionInfo> ex, bool restart_unknown_commit = False) {
     if (!restart_unknown_commit && is_commit_outcome_unknown(ex)) {
         return NOTHING;
+    }
+    # the argument can have any type (qore#9047)
+    if (get_exception_arg_hash(ex.arg).transaction_lost.toBool()) {
+        return sprintf("the connection was lost in the transaction; it must be restarted: %s: %s", ex.err, ex.desc);
     }
     switch (driver) {
         case "oracle": {

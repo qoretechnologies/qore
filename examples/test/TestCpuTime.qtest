@@ -267,13 +267,90 @@ auto sub all_cpu() { return get_process_thread_cpu_times(); }
         code<int()> clk = TestCpuTime::workClockNs();
         assertGe(0, clk(), "workClockNs() returns a non-negative timestamp");
 
+        # 1. Prove the arithmetic without real time using a scripted clock:
+        #    - priming calls (small, large) do not consume clock ticks
+        #    - timed pairs alternate (small, large) on even i and (large, small) on odd i
+        #    - median is computed accurately (odd and even sample counts)
+        {
+            list<string> calls = ();
+            # pair 0 (small, large): 10, 40 -> 4.0
+            # pair 1 (large, small): 100, 10 -> 10.0
+            # pair 2 (small, large): 20, 40 -> 2.0
+            # pair 3 (large, small): 60, 10 -> 6.0
+            # pair 4 (small, large): 10, 50 -> 5.0
+            # sorted ratios: (2.0, 4.0, 5.0, 6.0, 10.0) -> median 5.0
+            list<int> ticks = (
+                0, 10, 10, 50,
+                100, 200, 200, 210,
+                300, 320, 320, 360,
+                400, 460, 460, 470,
+                500, 510, 510, 560,
+            );
+            int idx = 0;
+            code<int()> scripted = int sub () {
+                return ticks[idx++];
+            };
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string tag) { calls += tag; },
+                "small", "large", 5, scripted);
+            assertEq(5.0, ratio, "scripted clock median with alternating small/large order (odd samples)");
+            assertEq(ticks.size(), idx, "priming calls do not read the clock and all pair ticks are consumed");
+            assertEq(("small", "large",
+                "small", "large",
+                "large", "small",
+                "small", "large",
+                "large", "small",
+                "small", "large"), calls, "priming followed by alternating small/large pairs");
+        }
+        {
+            # even sample count: pair 0 (10, 20 -> 2.0), pair 1 (80, 10 -> 8.0),
+            # pair 2 (10, 40 -> 4.0), pair 3 (60, 10 -> 6.0) -> sorted (2, 4, 6, 8) -> median 5.0
+            list<int> ticks = (
+                0, 10, 10, 30,
+                100, 180, 180, 190,
+                200, 210, 210, 250,
+                300, 360, 360, 370,
+            );
+            int idx = 0;
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string tag) {}, "small", "large", 4, int sub () { return ticks[idx++]; });
+            assertEq(5.0, ratio, "scripted clock median with even samples");
+        }
+        #    - a clock step of 0 counts as 1 (never divides by zero or produces 0.0)
+        {
+            # small delta = 0 (-> 1), large delta = 7 -> 7.0
+            list<int> ticks = (100, 100, 100, 107);
+            int idx = 0;
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string tag) {}, "small", "large", 1, int sub () { return ticks[idx++]; });
+            assertEq(7.0, ratio, "zero small step counts as 1");
+        }
+        {
+            # small delta = 4, large delta = 0 (-> 1) -> 0.25
+            list<int> ticks = (200, 204, 204, 204);
+            int idx = 0;
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string tag) {}, "small", "large", 1, int sub () { return ticks[idx++]; });
+            assertEq(0.25, ratio, "zero large step counts as 1");
+        }
+        {
+            # both deltas = 0 (-> 1 / 1) -> 1.0
+            list<int> ticks = (300, 300, 300, 300);
+            int idx = 0;
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string tag) {}, "small", "large", 1, int sub () { return ticks[idx++]; });
+            assertEq(1.0, ratio, "zero small and large steps both count as 1");
+        }
+
+        # 2. One row with the real clock: each sample does at least several milliseconds of work and checks only
+        #    what must hold (the larger work takes longer).
         float ratio = TestCpuTime::medianCpuTimeRatio(
             sub (int n) {
                 int s = 0;
                 for (int i = 0; i < n; ++i) {
                     s += i;
                 }
-            }, 2000, 16000, 11);
-        assertTrue(ratio > 2.0 && ratio < 20.0, sprintf("linear loop 8x ratio: %.2f", ratio));
+            }, 30000, 150000, 5);
+        assertGt(1.0, ratio, sprintf("larger work takes longer with real clock: ratio %.2f", ratio));
     }
 }

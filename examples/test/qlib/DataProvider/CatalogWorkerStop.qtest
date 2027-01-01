@@ -51,6 +51,8 @@ public class CatalogWorkerStopTest inherits QUnit::Test {
             \workerCancelTest());
         addTestCase("a worker that is cancelled when it starts: the job queued for it runs on another worker",
             \workerStartCancelTest());
+        addTestCase("a worker that is cancelled in the retry of a callback: the reader gets the failure before it",
+            \workerRetryCancelTest());
         set_return_value(main());
     }
 
@@ -192,6 +194,61 @@ public class CatalogWorkerStopTest inherits QUnit::Test {
         assertEq({"desc": "built 2"}, res[2], "the job queued behind runs on another worker");
         assertEq(2, runs, "the callback ran again for the second reader");
         assertEq(1, runs2, "the callback of the queued job ran once");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! The worker is cancelled while it calls a callback that failed before again: the reader gets the retained
+    #! failure, as before the retry was due, and not the error of the stopped worker; the next reader's retry runs on
+    #! another worker
+    workerRetryCancelTest() {
+%ifdef QoreDebug
+        string app = newApp();
+        int runs = 0;
+        Queue entered();
+        Queue gate();
+        int worker;
+        registerOptions(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            switch (++runs) {
+                case 1:
+                    throw "RETRY-TEST-ERROR", "the first call fails";
+                case 2:
+                    worker = gettid();
+                    entered.push(True);
+                    # the test cancels this thread here, which ends the wait with THREAD-CANCELLED (QUEUE-TIMEOUT
+                    # only if it does not, which fails the test)
+                    gate.get(StopWait);
+                    break;
+            }
+            info.desc = "built";
+        });
+        int now_us = 0;
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return now_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+
+        assertEq({"err": "RETRY-TEST-ERROR"}, reader().callFunction("readOptions", app, "opts"));
+        assertEq({"err": "DATA-PROVIDER-INITIALIZATION-FAILED"}, reader().callFunction("readOptions", app, "opts"),
+            "the retry is not due");
+        assertEq(1, runs);
+
+        # the retry is due
+        now_us += 1000000;
+        Counter done(1);
+        hash<auto> res;
+        Program r = reader();
+        background sub () {
+            on_exit done.dec();
+            res = r.callFunction("readOptions", app, "opts");
+        }();
+        assertTrue(entered.get(StopWait));
+        cancel_thread(worker);
+        assertEq(0, done.waitForZero(StopWait), "the reader gets a result");
+        assertEq({"err": "DATA-PROVIDER-INITIALIZATION-FAILED"}, res, "the reader gets the retained failure");
+
+        # the stop is no failure of the callback: the retry is still due
+        assertEq({"desc": "built"}, reader().callFunction("readOptions", app, "opts"));
+        assertEq(3, runs);
 %else
         testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
 %endif

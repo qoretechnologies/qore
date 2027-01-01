@@ -760,7 +760,7 @@ public class SharedResourceCopiesTest inherits QUnit::Test {
         on_exit ds.close();
         DbSelectRecordIterator i(ds, NOTHING, Select);
         assertTrue(i.next());
-        checkCopies(p.callFunction("copies", i), "COPY-ERROR");
+        checkCopies(p, i, "COPY-ERROR");
         assertTrue(ds.currentThreadInTransaction(), "the transaction of the search is open");
         assertEq(1, i.getValue().id);
         delete i;
@@ -768,7 +768,27 @@ public class SharedResourceCopiesTest inherits QUnit::Test {
     }
 
     #! Checks the errors of the copies made in the restricted Program
-    private checkCopies(hash<string, int> errs, string err) {
+    private checkCopies(Program p, object o, string err) {
+        # The tenant tries a copy at each level as the recursion unwinds. Keep the number
+        # of copies independent of the stack limit of the shell that started the test.
+        hash<string, int> errs;
+        *hash<ExceptionInfo> failure;
+        {
+            int old_size = get_default_thread_stack_size();
+            on_exit set_default_thread_stack_size(old_size);
+            set_default_thread_stack_size(1024 * 1024);
+            int tid = background sub () {
+                try {
+                    errs = p.callFunction("copies", o);
+                } catch (hash<ExceptionInfo> ex) {
+                    failure = ex;
+                }
+            }();
+            thread_join(tid);
+        }
+        if (failure) {
+            throw failure.err, failure.desc, failure.arg;
+        }
         assertEq(NOTHING, errs.none, "no copy was made");
         assertGt(1, errs{err});
         # at least one copy ended before the class could refuse it
@@ -781,7 +801,7 @@ public class SharedResourceCopiesTest inherits QUnit::Test {
         log.addAppender(a);
         a.open();
         log.info("first");
-        checkCopies(p.callFunction("copies", a), err);
+        checkCopies(p, a, err);
         assertRegex("first", rest.batches.get(Guard));
         log.info("second");
         string batch = rest.batches.get(Guard);

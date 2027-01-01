@@ -432,8 +432,10 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
             }
         }
         assertEq("DBG-RECONNECT-CHECK-FAULT", err, "the exception of the check is raised");
-        assertFalse(ds.inTransaction(), "the refused reconnect ended the transaction");
         assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+        assertTrue(ds.inTransaction(), "the transaction is lost with the connection");
+        ds.rollback();
+        assertFalse(ds.inTransaction(), "the thread ended the transaction");
         assertEq(1, DriverReconnectSandboxTest::reconnect(ds), "the next use reopened the connection");
     }
 

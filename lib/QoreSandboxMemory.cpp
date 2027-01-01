@@ -64,8 +64,10 @@ QoreSandboxMemoryAccount* QoreSandboxCharge::add(int64_t n) {
     state.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
     QoreSandboxMemoryAccount* over = nullptr;
     for (QoreSandboxMemoryAccount* account : accounts) {
-        int64_t used = account->used.fetch_add(n, std::memory_order_relaxed) + n;
-        int64_t limit = account->limit.load(std::memory_order_relaxed);
+        // in one order with a change of the limit (QoreSandboxManager::setMemoryLimit()): this thread sees the new
+        // limit, or the thread that sets it sees this use
+        int64_t used = account->used.fetch_add(n, std::memory_order_seq_cst) + n;
+        int64_t limit = account->limit.load(std::memory_order_seq_cst);
         if (!over && limit > 0 && used > limit) {
             over = account;
         }
@@ -82,6 +84,11 @@ void QoreSandboxCharge::sub(int64_t n) {
     if (state.fetch_sub(static_cast<uint64_t>(n), std::memory_order_acq_rel) == static_cast<uint64_t>(n)) {
         delete this;
     }
+}
+
+uint64_t QoreSandboxMemoryAccount::nextMask() {
+    static std::atomic<unsigned> count{0};
+    return 1ull << (count.fetch_add(1, std::memory_order_relaxed) & 63);
 }
 
 QoreSandboxMemoryAccount* QoreSandboxCharge::findOverLimit() const {
@@ -111,6 +118,18 @@ bool QoreSandboxCharge::cleanupAllows(int64_t n) {
     return n <= most - bytes;
 }
 
+bool QoreSandboxCharge::takePassOn() {
+    bool rv = false;
+    for (QoreSandboxMemoryAccount* account : accounts) {
+        if (!account->isOverLimit()) {
+            account->resetPassOn();
+        } else if (account->takePassOn()) {
+            rv = true;
+        }
+    }
+    return rv;
+}
+
 int64_t QoreSandboxCharge::remaining() const {
     int64_t rv = INT64_MAX;
     for (const QoreSandboxMemoryAccount* account : accounts) {
@@ -125,11 +144,10 @@ int64_t QoreSandboxCharge::remaining() const {
     return rv;
 }
 
-//! Marks the current thread as over a memory limit: its next cancellation point raises SANDBOX-MEMORY-LIMIT
 /** Without a lock: the charge is made by an allocation, which can happen while the thread holds the thread list's
     lock (qore#9440)
 */
-static void qore_sb_flag_over_limit() {
+void qore_sb_flag_over_limit() {
     int tid = q_gettid();
     if (tid > 0 && tid < MAX_QORE_THREADS) {
         thread_list.requestSandboxLimitSelf(tid);
@@ -187,6 +205,8 @@ QoreSandboxCharge* qore_sb_set_charge(QoreSandboxCharge* charge) {
     }
     t.balance = 0;
     t.charge = charge;
+    // for the threads that find a limit exceeded (qore_sb_pass_on_over_limit())
+    thread_list.setSandboxAccounts(q_gettid(), charge ? charge->getMask() : 0);
     return prev;
 }
 
@@ -210,7 +230,42 @@ QoreSandboxMemoryAccount* qore_sb_find_over_limit() {
 bool qore_sb_cleanup_allows() {
     QoreSandboxMemTls& t = qore_sb_mem;
     assert(t.charge);
-    return t.charge->cleanupAllows(-t.balance);
+    if (!t.charge->cleanupAllows(-t.balance)) {
+        // the limit is reported or noted now, which passes it on
+        return false;
+    }
+    qore_sb_pass_on_new_over_limit();
+    return true;
+}
+
+void qore_sb_pass_on_new_over_limit() {
+    if (qore_sb_mem.charge && qore_sb_mem.charge->takePassOn()) {
+        qore_sb_pass_on_over_limit();
+    }
+}
+
+void qore_sb_pass_on_over_limit() {
+    QoreSandboxMemTls& t = qore_sb_mem;
+    const QoreSandboxCharge* charge = t.charge;
+    if (!charge) {
+        return;
+    }
+    // the bytes the thread has borrowed but not used are not in use
+    if (t.balance) {
+        t.charge->sub(t.balance);
+        t.balance = 0;
+    }
+    // noted before the threads are told, so that the next call does not tell them again
+    t.charge->takePassOn();
+    uint64_t mask = 0;
+    for (const QoreSandboxMemoryAccount* account : charge->accounts) {
+        if (account->isOverLimit()) {
+            mask |= account->getMask();
+        }
+    }
+    if (mask) {
+        thread_list.requestSandboxMemoryLimit(mask);
+    }
 }
 
 void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,

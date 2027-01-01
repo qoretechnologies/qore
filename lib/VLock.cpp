@@ -31,14 +31,19 @@
 #include <qore/Qore.h>
 #include <qore/AutoVLock.h>
 #include <qore/intern/QoreLibIntern.h>
+#include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/VLock.h"
 #ifdef DEBUG
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <iterator>
+#include <limits>
 #include <new>
 #include <string>
 #include <vector>
@@ -291,12 +296,30 @@ VLock::VLock(int tid) : waiting_on(nullptr), tid(tid) {
 
 }
 
+// its TID is not one of a thread
+VLock::VLock(UnknownHolder) : waiting_on(nullptr), tid(std::numeric_limits<int>::max()), fork_generation(NoGeneration) {
+}
+
+// never destroyed: a lock can refer to it for as long as it exists.  Not a static object of the function, whose
+// initialization another thread could have been making at the moment of fork()
+static QoreNeverDestroyed<VLock> qore_unknown_lock_holder{VLock::UnknownHolder()};
+
+VLock* VLock::unknownHolder() {
+    return &qore_unknown_lock_holder.value;
+}
+
 int VLock::condWait(QoreCondition& cond, AbstractSmartLock* asl, int64 timeout_ms) {
     if (!cancel_op) {
         return timeout_ms ? cond.wait2(&asl->asl_lock, timeout_ms) : cond.wait(&asl->asl_lock);
     }
+    uint64_t gen = cond.getSignalGen();
     int rc = cond.waitWithInterrupt(&asl->asl_lock, timeout_ms ? timeout_ms : -1);
     if (rc == QORE_COND_RESULT_INTERRUPTED) {
+        // a signal can have woken this thread before the request came, and the caller does not act on it: another
+        // waiter gets it.  At worst that is one wake-up too many, which every waiter must expect
+        if (cond.getSignalGen() != gen) {
+            cond.signal();
+        }
         return QORE_VLOCK_WAIT_CANCELLED;
     }
     return rc == QORE_COND_RESULT_TIMEOUT ? ETIMEDOUT : 0;
@@ -313,6 +336,12 @@ int VLock::waitIntern(QoreCondition& cond, AbstractSmartLock* asl, ExceptionSink
 }
 
 int VLock::raiseVanished(const AbstractSmartLock* asl, const VLock* holder, ExceptionSink* xsink) const {
+    if (holder->isUnknownHolder()) {
+        xsink->raiseException("LOCK-ERROR", "TID %d cannot use the %s object: another thread was changing it when this "
+            "process was created with fork(), so the threads that hold it are not known, and it is never released",
+            tid, asl->getName());
+        return -1;
+    }
     xsink->raiseException("LOCK-ERROR", "TID %d cannot acquire the %s object: it was held by TID %d when this process "
         "was created with fork(); this thread does not exist in this process and can never release it", tid,
         asl->getName(), holder->tid);
@@ -455,6 +484,16 @@ void VLock::show(class VLock* vl) const {
 
 void VLock::push(AbstractSmartLock* g) {
     //printd(5, "VLock::push() this=%p asl=%p size=%d\n", this, g, size());
+    purge();
+    if (size() == room) [[unlikely]] {
+        size_t n = room ? room * 2 : 4;
+        {
+            AutoLocker al(deleted_lck);
+            deleted.reserve(n);
+        }
+        reserve(n);
+        room = n;
+    }
     push_back(g);
 }
 
@@ -463,25 +502,50 @@ int VLock::pop(AbstractSmartLock* g) {
     if (isVanished()) [[unlikely]] {
         return 0;
     }
-    assert(begin() != end());
-
-    if (g == back()) {
+    purge();
+    if (!empty() && g == back()) {
         pop_back();
         return 0;
     }
 
-    abstract_lock_list_t::iterator i = end();
-    --i;
-    --i;
-    while (*i != g) {
-        --i;
+    // the lock is missing only if a thread of the parent process was deleting it at the moment of fork()
+    for (auto i = rbegin(), e = rend(); i != e; ++i) {
+        if (*i == g) {
+            erase(std::next(i).base());
+            break;
+        }
     }
-
-    erase(i);
     return -1;
 }
 
-AbstractSmartLock* VLock::find(AbstractSmartLock* g) const {
+void VLock::removeDeleted(AbstractSmartLock* g) {
+    if (isVanished()) {
+        return;
+    }
+    if (this == getVLock()) {
+        pop(g);
+        return;
+    }
+    AutoLocker al(deleted_lck);
+    assert(deleted.size() < deleted.capacity());
+    deleted.push_back(g);
+    has_deleted.store(true, std::memory_order_release);
+}
+
+void VLock::purgeIntern() {
+    AutoLocker al(deleted_lck);
+    for (AbstractSmartLock* g : deleted) {
+        auto i = std::find(begin(), end(), g);
+        if (i != end()) {
+            erase(i);
+        }
+    }
+    deleted.clear();
+    has_deleted.store(false, std::memory_order_relaxed);
+}
+
+AbstractSmartLock* VLock::find(AbstractSmartLock* g) {
+    purge();
     for (auto& i : *this) {
         if (i == g) {
             return g;

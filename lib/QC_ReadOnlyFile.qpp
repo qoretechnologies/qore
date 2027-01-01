@@ -1292,6 +1292,48 @@ hash<StatInfo> ReadOnlyFile::hstat() {
    return f->hstat(xsink);
 }
 
+//! Returns @ref True "True" if the open file has a non-trivial access control list inspected on this platform
+/** @par Example:
+    @code{.py}
+bool acl = file.hasAcl();
+    @endcode
+
+    @return @ref True "True" if a non-trivial access control list is found; @ref False "False" if no access control
+    list was found that this platform's call inspects
+
+    @par Platform Behavior:
+    - @ref False "False" means "no access control list was found that this platform's call inspects", not "the POSIX
+      mode bits represent all effective rights".
+    - <b>Linux</b>: inspects the \c system.posix_acl_access extended attribute on the open file descriptor (and
+      \c system.posix_acl_default if the descriptor refers to a directory). Linux NFSv4 ACLs (\c system.nfs4_acl)
+      are not inspected. Returns @ref False "False" when no inspected ACL attribute is present or the filesystem
+      does not support extended attributes or POSIX ACLs (\c ENOTSUP / \c EOPNOTSUPP). Descriptor inspection errors
+      propagate as \c FILE-ACL-ERROR, including valid Linux \c O_PATH descriptors (which pass \c fstat() while
+      \c fgetxattr() fails with \c EBADF).
+    - <b>macOS</b>: inspects extended ACLs (\c ACL_TYPE_EXTENDED) via \c acl_get_fd_np(). Filesystems without
+      extended ACL support return @ref False "False".
+    - <b>Other platforms</b> (including FreeBSD and Windows): verifies the open descriptor via \c fstat(), then
+      returns @ref False "False".
+
+    @throw FILE-ACL-ERROR inspecting the file descriptor failed (for example \c EBADF on a Linux \c O_PATH
+    descriptor or an I/O error)
+    @throw FILE-NON-BLOCK-ERROR a non-blocking operation is currently in progress
+    @throw FILE-READ-ERROR the file is not open
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @see
+    - @ref Qore::has_acl() "has_acl()"
+    - @ref Qore::ReadOnlyFile::hstat() "ReadOnlyFile::hstat()"
+
+    @since %Qore 3.0
+ */
+bool ReadOnlyFile::hasAcl() {
+   if (check_terminal_io(self, "ReadOnlyFile::hasAcl", xsink))
+      return QoreValue();
+
+   return f->hasAcl(xsink);
+}
+
 //! Returns a @ref FilesystemInfo hash about the file's filesystem status or throws an exception if any errors occur
 /** If any errors occur, a \c FILE-STATVFS-ERROR exception is thrown
 

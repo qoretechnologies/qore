@@ -45,12 +45,6 @@ client.close();
 public class YamlRpcClientIo {
 
     private:internal {
-        #! the identity of the object that the connections belong to
-        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
-            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
-        */
-        *string holder_id;
-
         #! the proof that the code that created the client passed the caller check of a connection manager
         /** The constructor creates the first manager, and close() creates it again: the code that created the client
             decides, so a client that the host creates and lends to restricted code keeps working for it, only for the
@@ -156,7 +150,6 @@ YamlRpcClientIo client("http://localhost:8080/YAML", {"timeout": 30000});
         @endcode
     */
     constructor(string url, *hash<auto> opts) {
-        holder_id = get_object_unique_hash(self);
         # the TLS client options of the caller, checked (qore#9124)
         hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
@@ -218,7 +211,6 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
         @endcode
     */
     constructor(hash<auto> opts, softbool no_connect = False) {
-        holder_id = get_object_unique_hash(self);
         # the TLS client options of the caller, checked (qore#9124)
         hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
@@ -281,10 +273,6 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
 
     #! Destroys the client and cleans up resources
     destructor() {
-        # only for the object that the constructor created
-        if (holder_id != get_object_unique_hash(self)) {
-            return;
-        }
         try {
             # without a new manager, which a destroyed client does not need
             mgr.closeAll();

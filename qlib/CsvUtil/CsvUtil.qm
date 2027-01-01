@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires ValueMask
 
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.79
 %requires(reexport) FileLocationHandler >= 3.27
 
 %requires yaml
@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.23";
+    version = "1.24";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -235,6 +235,12 @@ module CsvUtil {
 */
 /** @page csvutil_relnotes Release Notes
 
+
+    @section csvutil_v1_24 Version 1.24
+    - a search accepts an expression that an application registers as its whole condition; it was accepted only as an
+      argument of another expression (see
+      @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @section csvutil_v1_23 Version 1.23
     - removed the unusable \c stream option from the \c write action (where \c path is required);

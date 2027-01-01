@@ -1151,19 +1151,27 @@ public:
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
     }
 
-    //! Releases the private data that the destructors have not taken, when the object is deleted
+    //! Releases the private data that the destructors have not taken, when the object \a obj is deleted
     /** The list is empty at the ordinary deletion, as the default destructor of a builtin class takes the private data
         too (except for QoreClass::setReleasePrivateDataAfterDestructors()).  The list is searched, instead of a flag
         for a destructor that was not run, as a constructor can still set private data while another thread deletes the
         object and the turn of the class's destructor has passed.
     */
-    DLLLOCAL void derefAll(ExceptionSink* xsink) const {
+    DLLLOCAL void derefAll(QoreObject* obj, ExceptionSink* xsink) const {
         for (const auto& i : keymap) {
             if (!i.second.second && i.second.first) {
-                releaseWithoutDestructor(xsink);
+                releaseWithoutDestructor(obj, xsink);
                 break;
             }
         }
+        derefTold(xsink);
+    }
+
+    //! Releases the private data that knows already that the object is deleted
+    /** Private data that is set after the object was marked deleted is in a list of its own: it is told when it is set,
+        and released here with the last reference to the object (see qore_object_private::setPrivate())
+    */
+    DLLLOCAL void derefTold(ExceptionSink* xsink) const {
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i) {
             if (!i->second.second && i->second.first) {
                 qore_object_private_data_released(i->first, i->second.first);
@@ -1175,7 +1183,15 @@ public:
     //! Calls AbstractDestructorPrivateData::objectReleased() for each private data that has it; the destructor of a
     //! builtin class takes the private data of the class from the list, so what is still there was not told: no
     //! destructor was run (the constructor failed), or the call of the destructor was refused
-    DLLLOCAL void releaseWithoutDestructor(ExceptionSink* xsink) const;
+    /** Does the same for the classes whose private data has a public type without this interface: a controller that
+        continues a poll operation cancels it, and a Socket or an HTTPClient is closed, as after the destructor
+
+        @param obj the object, which is marked as deleted; no lock of it is held
+        @param xsink for the exceptions of the values that are released
+        @param only if not nullptr, only the private data of this class is told
+    */
+    DLLLOCAL void releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink,
+        const qore_classid_t* only = nullptr) const;
 
     DLLLOCAL AbstractPrivateData* getAndClearPtr(qore_classid_t key) {
         keymap_t::iterator i = keymap.find(key);
@@ -1456,8 +1472,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
-    //! A constructor or a copy method failed. Even if it published self, deletion must skip the whole destructor chain
-    //! (#9100): a copy has the members of its source until its copy methods have ended
+    //! A constructor failed, or the copy methods run or did not end. Even if self was published, deletion must skip the
+    //! whole destructor chain (#9100): a copy has the members of its source until its copy methods have ended
     std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
@@ -3334,6 +3350,13 @@ public:
     */
     typedef void (*dbg_cleanup_t)(QoreObject& obj);
     DLLLOCAL static std::atomic<dbg_cleanup_t> dbg_cleanup_hook;
+
+    //! Test hook run by setPrivate() before it takes the object's lock
+    /** Tests hold a construction here to delete the object from another thread; see dbg_hold_object_private_data().
+    */
+    DLLLOCAL static std::atomic<dbg_cleanup_t> dbg_set_private_hook;
+    //! called when an object has been given private data, after its lock; for tests
+    DLLLOCAL static std::atomic<dbg_cleanup_t> dbg_private_set_hook;
 #endif
 
     //! Invalidate an incomplete object while its owner keeps its reference alive.
@@ -3375,6 +3398,20 @@ public:
         // in force for the object then too (qore#9701)
         finishMemberRulesAfterFailure(xsink);
         obj->deref(xsink);
+    }
+
+    //! Marks a copy whose copy methods are about to run: its deletion skips the destructors, as in obliterate()
+    /** No other code has the copy yet, so that nobody can see it without the mark before endCopyMethods() */
+    DLLLOCAL void beginCopyMethods() {
+        construction_failed.store(true, std::memory_order_relaxed);
+    }
+
+    //! The copy methods ended well: the copy has what its destructors release
+    /** A deletion in another thread at the same time runs the destructors or not, depending on what it reads (once, in
+        doDeleteIntern())
+    */
+    DLLLOCAL void endCopyMethods() {
+        construction_failed.store(false, std::memory_order_release);
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {
@@ -3457,22 +3494,62 @@ public:
     //! the object's lock for writing already (the lvalue of the merge is a member of this object; qore#7107)
     DLLLOCAL void mergeDataToHashHeld(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink) const;
 
-    DLLLOCAL bool checkData(qore_classid_t key) {
-        if (!privateData) {
-            return false;
-        }
-        return privateData->checkData(key);
+    //! returns true if the object has private data of the class \a key
+    /** with the lock, as other code can have an object whose constructors still run, and can delete it (setPrivate())
+    */
+    DLLLOCAL bool checkData(qore_classid_t key) const {
+        QoreSafeVarRWReadLocker sl(rml);
+        return privateData && privateData->checkData(key);
     }
 
+    //! Gives the object the private data of the class \a key; the object takes the reference
+    /** Other code can have the object already, as a constructor of a class inherited before can publish it, and can
+        delete it at any time.  The private data given to an object that is already deleted stays with it until its last
+        reference is released (customDerefSlow()); nobody else gets it, as every reader looks at the status first.  It
+        is told here that the object is deleted (AbstractDestructorPrivateData::objectReleased()), while the caller
+        still holds what it gave to the private data and to the members, which were released with the object.  If the
+        object is deleted after this call, the private data can be released at once: a caller that goes on using it
+        needs a reference of its own, taken before the call.
+    */
     DLLLOCAL void setPrivate(qore_classid_t key, AbstractPrivateData* pd) {
+#ifdef DEBUG
+        if (dbg_cleanup_t hook = dbg_set_private_hook.load(std::memory_order_acquire)) {
+            hook(*obj);
+        }
+#endif
+        bool late;
+        {
+            QoreSafeVarRWWriteLocker sl(rml);
+            setPrivateUnlocked(key, pd);
+            late = status == OS_DELETED;
+        }
+        if (late) [[unlikely]] {
+            tellLatePrivateData(key);
+        }
+#ifdef DEBUG
+        if (dbg_cleanup_t hook = dbg_private_set_hook.load(std::memory_order_acquire)) {
+            hook(*obj);
+        }
+#endif
+    }
+
+    //! The same without the lock: only for an object that no other code has yet, or with the object's lock held
+    DLLLOCAL void setPrivateUnlocked(qore_classid_t key, AbstractPrivateData* pd) {
         if (!privateData) {
             privateData = new KeyList;
         }
-        printd(5, "qore_object_private::setPrivate() this: %p 2:privateData: %p (%s) key: %d pd: %p\n", this,
+        printd(5, "qore_object_private::setPrivateUnlocked() this: %p 2:privateData: %p (%s) key: %d pd: %p\n", this,
             privateData, theclass->getName(), key, pd);
         privateData->insert(key, pd);
         addVirtualPrivateData(key, pd);
     }
+
+    //! Tells the private data of the class \a key, given to an object that was deleted, that the object is deleted
+    /** Only the thread that constructs or copies the object uses the list of an object that is marked deleted, and it
+        holds a reference to the object, so the list is read without the lock.  An exception that the release of a value
+        raises goes to the default handler and not to the caller, whose constructor or copy method has not failed
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void tellLatePrivateData(qore_classid_t key);
 
     // add virtual IDs for private data to class list
     DLLLOCAL void addVirtualPrivateData(qore_classid_t key, AbstractPrivateData* apd);

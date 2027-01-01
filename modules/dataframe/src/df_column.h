@@ -315,6 +315,11 @@ struct ColumnData {
     //! Returns the count of null values
     int64_t countNull() const;
 
+    //! Returns true if the column has a null value; the search ends with the first one
+    /** @return false also if the operation was canceled (an exception is raised in xsink)
+    */
+    DLLLOCAL bool hasNull(ExceptionSink* xsink) const;
+
     //! Get a value as QoreValue at index i
     QoreValue getValueAt(int64_t i, ExceptionSink* xsink) const;
 

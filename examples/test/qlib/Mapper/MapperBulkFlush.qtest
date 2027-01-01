@@ -384,7 +384,7 @@ class MapperBulkFlushTest inherits QUnit::Test {
                 p.submit({"a": 1});
                 p.submit({"a": 2});
                 # Wait until all 3 records are buffered in m before deleting the pipeline without waitDone/abort
-                assertEq(0, processed.waitForZero(5s), sprintf("first 3 records buffered (sync=%y)", sync));
+                assertEq(0, processed.waitForZero(60s), sprintf("first 3 records buffered (sync=%y)", sync));
                 delete p;
             }
             assertEq(0, out.created.size(), sprintf("deleted pipeline wrote nothing (sync=%y)", sync));

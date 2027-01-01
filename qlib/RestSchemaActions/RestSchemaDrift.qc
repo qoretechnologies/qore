@@ -745,7 +745,7 @@ class RestSchemaTypeComparison {
             if (!values) {
                 return RestSchemaTypeComparison::getTypedValues(type);
             }
-            map rv{$1.toString()} = $1, values;
+            map rv{AbstractDataProviderType::getEnumValueKey($1) ?? $1.toString()} = $1, values;
         }
         return rv ? rv.values() : RestSchemaTypeComparison::getTypedValues(type);
     }

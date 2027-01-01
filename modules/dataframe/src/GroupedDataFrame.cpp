@@ -77,6 +77,10 @@ bool QoreGroupedDataFrame::scanValues(QorePrivateDataScanner& scanner) {
 
 void setGroupedDataFramePrivate(QoreObject& obj, QoreGroupedDataFrame* gdf) {
     assert(gdf);
+    // a reference for this function: other code that has the object already can delete it at any time
+    ExceptionSink xsink;
+    gdf->ref();
+    ReferenceHolder<QoreGroupedDataFrame> ref(gdf, &xsink);
     obj.setPrivate(CID_GROUPEDDATAFRAME, gdf);
     gdf->attach(obj);
 }

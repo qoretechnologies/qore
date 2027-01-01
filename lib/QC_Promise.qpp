@@ -43,6 +43,17 @@ DLLLOCAL extern constinit thread_local ResolvedCallReferenceNode* qore_dbg_promi
 #endif
 
 namespace {
+//! The private data of a Promise object made by Qore code
+/** The future is rejected also if the constructor of a derived class raises an exception, as the destructor is not run
+    then.  QorePromise itself, which modules create, keeps its layout
+*/
+class QoreObjectPromise : public QorePromise, public AbstractDestructorPrivateData {
+public:
+    virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+};
+
 // resolves or rejects the shared state of a Promise with a value checked and marked for the Promise and its Future,
 // either of which a process-wide registration can have accepted (qore#6948): the Future and the Promise share their
 // state, and a value stored through the Promise is handed out by a registered Future as a value of that Future, so it
@@ -173,7 +184,7 @@ Promise<int> p();
     @endcode
  */
 Promise::constructor() {
-    QorePromise* np = new QorePromise();
+    QorePromise* np = new QoreObjectPromise();
     // the stores that the library and the modules make in the background are checked against the Promise object too
     // (qore#6948)
     qore_future_private::getFromPromise(np)->setPromiseObject(self);
@@ -263,12 +274,12 @@ Future<int> f = p.getFuture();
     @throw PROMISE-ERROR Future has already been retrieved from this Promise
  */
 Future<T> Promise::getFuture() {
+    // before the Future is created, as the lookup can allocate memory
+    const QoreParameterizedClassTypeInfo* promise_type = qore_get_object_base_type(self, QC_PROMISE);
     QoreFuture* future = p->getFuture(xsink);
     if (!future) {
         return QoreValue();
     }
-    const QoreParameterizedClassTypeInfo* promise_type
-        = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo());
     // the future is created for the code that calls this method (qore#9565)
     // the stores of the Promise are checked against the Future too: qore_new_future_impl_object() records it (qore#6948)
     QoreReceiverCallerCreationScope creation_scope(self);

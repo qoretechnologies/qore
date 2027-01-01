@@ -66,6 +66,11 @@ good: 1
         addTestCase("an AOT module that fails after loading a module leaves no registration", \testAotModule());
         addTestCase("a failed reload of a module keeps the registration of the module it replaces",
             \testFailedReload());
+        addTestCase("a new version whose initialization fails does not replace a module", \testFailedReplacement());
+        addTestCase("a new version whose initialization fails does not replace an AOT module",
+            \testFailedAotReplacement());
+        addTestCase("a private module whose initialization fails does not take the name of the module",
+            \testFailedPrivate());
         addTestCase("a directory module that fails after loading a module leaves no registration (#5953)",
             \testDirectoryModule());
         addTestCase("compiling a directory module that fails to parse leaves no registration (#5953)",
@@ -203,6 +208,258 @@ print(\"reload 2: ok\\n\");
             assertEq(0, r.rc, sprintf("reload, %s: exit status; output: %s", mode, r.out));
             assertEq("reload 1: LOAD-MODULE-ERROR: missing\nreload 2: ok\n", r.stdout,
                 sprintf("reload, %s: output", mode));
+        }
+    }
+
+    #! a version of the module ReplaceF, whose init closure raises an exception if \a fail is set
+    private static string replacementCode(string version, bool fail) {
+        return sprintf("%%modern
+module ReplaceF {
+    version = \"%s\";
+    desc = \"module replacement test module\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { ReplaceF::start(); };
+    del = sub () { ReplaceF::stop(); };
+}
+
+public namespace ReplaceF {
+    public string sub get() { return \"%s\"; }
+    sub start() { %s }
+    sub stop() { print(\"del %s\\n\"); }
+}
+", version, version, fail ? "throw \"REPLACE-INIT\", \"no start\", {\"code\": 7};" : "", version);
+    }
+
+    #! the script that replaces ReplaceF 1.0 twice with 2.0, which fails, and then with 3.0
+    private static string replacementScript() {
+        return "%modern
+%no-child-restrictions
+%allow-injection
+
+const Dir = get_script_dir();
+
+sub replace_module() {
+    if (ARGV[0] == \"reload\") {
+        reload_module(\"ReplaceF\");
+    } else {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadApplyToUserModule(\"ReplaceF\", True);
+    }
+}
+
+# an AOT module cannot be loaded into a Program container
+sub load(string name) {
+    if (ARGV[0] == \"reinject-aot\") {
+        load_module(name);
+    } else {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadApplyToUserModule(name);
+    }
+}
+
+sub show() {
+    Program p(PO_NEW_STYLE);
+    p.loadModule(\"ReplaceF\");
+    p.parse(\"string sub t() { return ReplaceF::get(); }\", \"user\");
+    printf(\"in use: %s\\n\", p.callFunction(\"t\"));
+    # the names under which a version that is not in use can be kept
+    foreach string name in (\"!!failed-ReplaceF-1\", \"!!failed-ReplaceF-2\", \"!!private-ReplaceF-1\",
+            \"!!orig--ReplaceF-1\") {
+        try {
+            load_module(name);
+            printf(\"loaded: %s\\n\", name);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.desc =~ /not the name of a module that can be loaded/) {
+                printf(\"%s: %s\\n\", ex.err, name);
+            }
+        }
+    }
+}
+
+load(\"ReplaceF\");
+load(\"ReplaceUser\");
+printf(\"loaded: %s\\n\", get_module_hash().ReplaceF.filename =~ /qmod$/ ? \"AOT\" : \"source\");
+rename(Dir + \"/2.0\", Dir + \"/ReplaceF.qm\");
+for (int i = 0; i < 2; ++i) {
+    try {
+        replace_module();
+        print(\"no exception\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s|%s|%y|%s\\n\", ex.err, ex.desc, ex.arg, exists ex.next ? \"chained\" : \"alone\");
+    }
+}
+printf(\"listed: %y\\n\", (map $1.name + \" \" + $1.version, get_module_hash().iterator(), $1.name =~ /ReplaceF/));
+show();
+rename(Dir + \"/3.0\", Dir + \"/ReplaceF.qm\");
+replace_module();
+show();
+print(\"end\\n\");
+";
+    }
+
+    #! a new version of a loaded module whose initialization raises an exception does not replace the module
+    /** reload_module() and a reinjection: the caller gets the exception of the init closure as it was raised, the
+        previous version is loaded by the module's name and is the listed one, a version that is not in use is not
+        loaded by a name of its own, and the del closure of each version runs once at the end of the process.  A module
+        that requires the first version keeps using it.  The first version is a source module, or an AOT module (which
+        only a reinjection replaces)
+    */
+    testFailedReplacement() {
+        map checkReplacement($1), ("reload", "reinject");
+    }
+
+    testFailedAotReplacement() {
+        checkReplacement("reinject-aot");
+    }
+
+    private checkReplacement(string how) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string dir = sprintf("%s/replace-%s-%s", tmp.path, how, mode);
+            mkdir(dir);
+            writeFile(dir + "/ReplaceF.qm", replacementCode("1.0", False));
+            writeFile(dir + "/ReplaceUser.qm", "%modern\n%requires ReplaceF\nmodule ReplaceUser {\n"
+                "    version = \"1.0\";\n    desc = \"module replacement test module\";\n    author = \"Qore\";\n"
+                "    license = \"MIT\";\n    del = sub () { ReplaceUser::stop(); };\n}\n"
+                "public namespace ReplaceUser {\n"
+                "    sub stop() { printf(\"del user of %s\\n\", ReplaceF::get()); }\n}\n");
+            if (how == "reinject-aot") {
+                string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+                    "QORE_MODULE_DIR='%s' %s -b --compile-module --output %s %s 2>&1", libqore_dir, libqore_dir,
+                    libqore_dir, dir, qore_bin, dir + "/ReplaceF.qmod", dir + "/ReplaceF.qm"));
+                if (!is_file(dir + "/ReplaceF.qmod")) {
+                    testSkip("AOT module compilation is not available: " + out);
+                }
+            }
+            writeFile(dir + "/2.0", replacementCode("2.0", True));
+            writeFile(dir + "/3.0", replacementCode("3.0", False));
+            string replace_script = writeFile(dir + "/replace.q", replacementScript());
+
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b "
+                "--enable-debug --exec-mode=%s %s %s", libqore_dir, libqore_dir, libqore_dir, dir, qore_bin, mode,
+                replace_script, how), True);
+            string label = sprintf("%s, %s: ", how, mode);
+            assertEq(0, r.rc, label + "exit status; output: " + r.out);
+
+            string failed = "LOAD-MODULE-ERROR: !!failed-ReplaceF-1\nLOAD-MODULE-ERROR: !!failed-ReplaceF-2\n";
+            string init_error = "REPLACE-INIT|no start|{code: 7}|alone\n";
+            string expected = sprintf("loaded: %s\n", how == "reinject-aot" ? "AOT" : "source") + init_error
+                + init_error + "listed: [\"ReplaceF 1.0\"]\nin use: 1.0\n" + failed
+                + "in use: 3.0\n" + failed + "LOAD-MODULE-ERROR: "
+                + (how == "reload" ? "!!private-ReplaceF-1" : "!!orig--ReplaceF-1") + "\nend\n";
+            int end = r.stdout.find("end\n");
+            assertEq(expected, end == -1 ? r.stdout : r.stdout.substr(0, end + 4), label + "output");
+            list<string> dels = map $1, r.stdout.substr(end + 4).split("\n"), $1 != "";
+            # the order in which the versions are ended is not fixed
+            assertEq(("del 1.0", "del 2.0", "del 2.0", "del 3.0", "del user of 1.0"), sort(dels),
+                label + "del closures");
+        }
+    }
+
+    #! a library module whose init closure raises an exception if the define PRIVATE_FAIL is set in its Program
+    private static string privateCode() {
+        return "module PrivateF {
+    version = \"1.0\";
+    desc = \"private module test module\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { PrivateF::start(); };
+    del = sub () { PrivateF::stop(); };
+}
+
+public namespace PrivateF {
+%ifdef PRIVATE_FAIL
+    public const Kind = \"failed\";
+%else
+    public const Kind = \"good\";
+%endif
+    public string sub get() { return Kind; }
+    sub start() {
+        if (Kind == \"failed\") {
+            throw \"PRIVATE-INIT\", \"no start\";
+        }
+    }
+    sub stop() { printf(\"del %s\\n\", Kind); }
+}
+";
+    }
+
+    #! the script that loads PrivateF privately, first with a failing initialization, and then by its name
+    private static string privateScript() {
+        return "%no-child-restrictions
+
+# the code that makes the private loads, in a sandbox or not
+Program loader(PO_NEW_STYLE);
+if (ARGV[0] == \"sandboxed\") {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(False);
+    loader.setSandboxManager(sm);
+}
+loader.parse(\"string sub private_load(bool fail) {
+    Program c(PO_NEW_STYLE);
+    if (fail) {
+        c.define('PRIVATE_FAIL', True);
+    }
+    try {
+        c.loadApplyToPrivateUserModule('PrivateF');
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}\", \"loader\");
+printf(\"private: %s\\n\", loader.callFunction(\"private_load\", True));
+printf(\"registered: %y\\n\", exists get_module_hash().PrivateF);
+printf(\"private: %s\\n\", loader.callFunction(\"private_load\", False));
+
+# the host loads the library module by its name
+Program user(PO_NEW_STYLE);
+user.loadModule(\"PrivateF\");
+user.parse(\"string sub t() { return PrivateF::get(); }\", \"user\");
+printf(\"in use: %s\\n\", user.callFunction(\"t\"));
+printf(\"file: %s\\n\", basename(get_module_hash().PrivateF.filename));
+foreach string name in (\"!!private-PrivateF-1\", \"!!private-PrivateF-2\") {
+    try {
+        load_module(name);
+        printf(\"loaded: %s\\n\", name);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", ex.err, ex.desc =~ /not the name of a module that can be loaded/ ? name : ex.desc);
+    }
+}
+print(\"end\\n\");
+";
+    }
+
+    #! a private module whose init closure raises an exception is kept under a name of its own
+    /** The caller gets the exception, and the name of the module stays free: a second private load works, the host gets
+        the library module by its name, and the del closure of each version runs once
+    */
+    testFailedPrivate() {
+        map checkFailedPrivate($1), ("host", "sandboxed");
+    }
+
+    private checkFailedPrivate(string how) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string dir = sprintf("%s/private-%s-%s", tmp.path, how, mode);
+            mkdir(dir);
+            writeFile(dir + "/PrivateF.qm", privateCode());
+            string private_script = writeFile(dir + "/private.qr", privateScript());
+
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b "
+                "--enable-debug --exec-mode=%s %s %s", libqore_dir, libqore_dir, libqore_dir, dir, qore_bin, mode,
+                private_script, how), True);
+            string label = sprintf("private, %s, %s: ", how, mode);
+            assertEq(0, r.rc, label + "exit status; output: " + r.out);
+
+            string expected = "private: PRIVATE-INIT: no start\nregistered: False\nprivate: loaded\nin use: good\n"
+                "file: PrivateF.qm\nLOAD-MODULE-ERROR: !!private-PrivateF-1\nLOAD-MODULE-ERROR: !!private-PrivateF-2\n"
+                "end\n";
+            int end = r.stdout.find("end\n");
+            assertEq(expected, end == -1 ? r.stdout : r.stdout.substr(0, end + 4), label + "output");
+            list<string> dels = map $1, r.stdout.substr(end + 4).split("\n"), $1 != "";
+            # the order in which the versions are ended is not fixed
+            assertEq(("del failed", "del good", "del good"), sort(dels), label + "del closures");
         }
     }
 

@@ -34,6 +34,7 @@
 #ifndef _QORE_INTERN_QORESANDBOXMEMORY_H
 #define _QORE_INTERN_QORESANDBOXMEMORY_H
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -57,6 +58,8 @@ enum QoreAsyncQueueKind : unsigned {
 constexpr uint32_t QORE_ASYNC_QUEUE_LIMIT_DEFAULT = 10000;
 
 class QoreSandboxCallBudget;
+
+struct QoreSandboxInterruptRests;
 
 //! The memory in bytes that the cleanups of trusted code may use in a call that exceeds a memory limit, beyond what the
 //! call uses when the first of them runs (see QORE_SANDBOX_CLEANUP_TIME_US)
@@ -108,6 +111,29 @@ public:
         return l > 0 && used.load(std::memory_order_relaxed) > l;
     }
 
+    //! Returns true if the threads charged to the account have not been told that its limit is exceeded; notes it
+    DLLLOCAL bool takePassOn() {
+        return !passed_on.load(std::memory_order_relaxed) && !passed_on.exchange(true, std::memory_order_relaxed);
+    }
+
+    //! The limit is not exceeded any more: the next time is passed on again
+    DLLLOCAL void resetPassOn() {
+        if (passed_on.load(std::memory_order_relaxed)) {
+            passed_on.store(false, std::memory_order_relaxed);
+        }
+    }
+
+    //! Returns true if the use exceeds the limit by more than cleanup code needs: an eighth, or 1 MB if that is more
+    DLLLOCAL bool isFarOverLimit() const {
+        int64_t l = limit.load(std::memory_order_relaxed);
+        return l > 0 && used.load(std::memory_order_relaxed) - l > std::max<int64_t>(l / 8, 1024 * 1024);
+    }
+
+    //! Returns the bit of the account in the masks of the accounts that threads are charged to; accounts can share one
+    DLLLOCAL uint64_t getMask() const {
+        return mask;
+    }
+
     //! the bytes charged to the account
     std::atomic<int64_t> used{0};
     //! the limit in bytes, 0 for none
@@ -150,7 +176,22 @@ public:
     */
     std::vector<QoreSandboxMemoryAccount*> creators;
 
+    //! what the threads that have found an interrupt requested of the sandbox have left, or nullptr before the first
+    /** Kept here as a module can create a QoreSandboxManager, whose size is therefore part of the module API.  The
+        manager deletes it; guarded by the lock of the rests in QoreSandboxManager.cpp
+    */
+    QoreSandboxInterruptRests* interrupt_rests = nullptr;
+    //! the serial of the last interrupt requested of the sandbox, for the threads that started after it (see
+    //! qore_sandbox_manager_ops::startInterruptRest())
+    std::atomic<uint64_t> interrupt_serial{0};
+
 private:
+    //! see takePassOn()
+    std::atomic<bool> passed_on{false};
+
+    //! Returns the bit of a new account
+    DLLLOCAL static uint64_t nextMask();
+
     std::atomic<int> refs{1};
     //! the number of waiting tasks and timers (lower half), with the fork generation that counted them (upper half)
     /** A child process has none of the tasks and timers of its parent: a count of another generation is 0
@@ -158,6 +199,9 @@ private:
     std::atomic<uint64_t> async_counts[2]{};
 
     DLLLOCAL ~QoreSandboxMemoryAccount();
+
+    //! see getMask()
+    const uint64_t mask = nextMask();
 };
 
 //! A list of accounts with a reference to each
@@ -261,6 +305,9 @@ public:
     //! Creates a charge with one reference; takes over the references of the accounts (innermost first)
     DLLLOCAL QoreSandboxCharge(std::vector<QoreSandboxMemoryAccount*>&& accounts)
             : accounts(std::move(accounts)) {
+        for (const QoreSandboxMemoryAccount* account : this->accounts) {
+            mask |= account->getMask();
+        }
     }
 
     DLLLOCAL QoreSandboxCharge(const QoreSandboxCharge&) = delete;
@@ -291,20 +338,35 @@ public:
     */
     DLLLOCAL bool cleanupAllows(int64_t n);
 
-    //! Ends what cleanupAllows() started: no limit is exceeded any more
+    //! Returns true if a limit is exceeded that the other threads charged to it have not been told of; notes it
+    /** For code that goes on after the limit: once for each account and each time that its limit is exceeded
+    */
+    DLLLOCAL bool takePassOn();
+
+    //! Ends what cleanupAllows() and takePassOn() started: no limit is exceeded any more
     DLLLOCAL void endCleanup() {
         if (cleanup_limit.load(std::memory_order_relaxed)) {
             cleanup_limit.store(0, std::memory_order_relaxed);
+        }
+        for (QoreSandboxMemoryAccount* account : accounts) {
+            account->resetPassOn();
         }
     }
 
     //! Returns the smallest number of bytes that any account with a limit has left (INT64_MAX if none has a limit)
     DLLLOCAL int64_t remaining() const;
 
+    //! Returns the bits of the accounts charged (see QoreSandboxMemoryAccount::getMask())
+    DLLLOCAL uint64_t getMask() const {
+        return mask;
+    }
+
     //! the accounts charged, referenced, innermost first
     const std::vector<QoreSandboxMemoryAccount*> accounts;
 
 private:
+    //! see getMask()
+    uint64_t mask = 0;
     //! references (in units of REF_UNIT) and charged bytes
     std::atomic<uint64_t> state{REF_UNIT};
     //! the most bytes that can be charged while cleanups of trusted code run over a limit, 0 if none has run
@@ -476,8 +538,26 @@ DLLLOCAL QoreSandboxCharge* qore_sb_set_charge(QoreSandboxCharge* charge);
 */
 DLLLOCAL QoreSandboxMemoryAccount* qore_sb_find_over_limit();
 
+//! Marks the current thread as over a memory limit: its next cancellation point raises \c SANDBOX-MEMORY-LIMIT
+DLLLOCAL void qore_sb_flag_over_limit();
+
+//! Makes the other threads that are charged to an exceeded memory limit of the current thread look for it
+/** An allocation flags only the thread that makes it, without a lock; the threads that allocate nothing would not find
+    the limit.  Called where the thread finds or reports a limit and where it leaves a call, never by an allocation;
+    acquires the thread list's lock if a limit is exceeded; never throws
+*/
+DLLLOCAL void qore_sb_pass_on_over_limit();
+
+//! As qore_sb_pass_on_over_limit(), but only if the other threads have not been told since the limit was exceeded
+/** For a thread that goes on after it found a limit and can find a memory limit later; called after
+    qore_sb_find_over_limit()
+*/
+DLLLOCAL void qore_sb_pass_on_new_over_limit();
+
 //! Returns true if the cleanup of trusted code on this thread can go on although a memory limit is exceeded
-/** Called after qore_sb_find_over_limit() returned an account; see QoreSandboxCharge::cleanupAllows()
+/** Called after qore_sb_find_over_limit() returned an account; see QoreSandboxCharge::cleanupAllows().  The limit ends
+    the code of the other threads of the call meanwhile: the first call after it was exceeded makes them look for it
+    (see qore_sb_pass_on_over_limit())
 */
 DLLLOCAL bool qore_sb_cleanup_allows();
 

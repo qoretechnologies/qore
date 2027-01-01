@@ -359,7 +359,7 @@ public const OptionInteractionsKey = "interactions";
 /** Says what input text that is not valid in its @ref character_encoding "character encoding" gives; the value is
     passed to the text reader (ex: @ref Qore::StreamReader "StreamReader" or
     @ref Qore::InputStreamLineIterator "InputStreamLineIterator"), which checks it; one of the
-    @ref encoding_errors_constants:
+    @ref encoding_errors_constants "encoding error constants" below.
     - \c "raise" (the default): raises an \c INVALID-ENCODING exception
     - \c "latin1": the text that is not valid (a whole line, for data read by line) is read as \c ISO-8859-1, with
       its bytes
@@ -1953,11 +1953,17 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
             registerExpressionImplementation() (qore#9497)
         */
         static hash<auto> extra_expression_implementations = {};
+
+        #! The operators of evalPlainComparison(), by the names that it takes
+        const PlainComparisonOps = {
+            DP_SEARCH_OP_EQ: DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE: DP_SEARCH_OP_NE, DP_SEARCH_OP_LT: DP_SEARCH_OP_LT,
+            DP_SEARCH_OP_LE: DP_SEARCH_OP_LE, DP_SEARCH_OP_GT: DP_SEARCH_OP_GT, DP_SEARCH_OP_GE: DP_SEARCH_OP_GE,
+        };
     }
 
     public {
         #! Generic expression implementations for data providers without native search functionality
-        const GenericExpressionImplementations = ExtendedExpressionImplementations + {
+        const GenericExpressionImplementations = dp_add_value_args(ExtendedExpressionImplementations + {
             DP_OP_AND: {
                 "exp": <DataProviderExpressionInfo>{
                     "type": DET_Operator,
@@ -1980,12 +1986,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    foreach auto arg in (exp.args) {
-                        if (!AbstractDataProvider::evalGenericExpressionValue(rec, arg, template_context)) {
-                            return False;
-                        }
-                    }
-                    return True;
+                    return AbstractDataProvider::evalLogic(False, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return AbstractDataProvider::evalLogic(False, rec, exp, template_context);
                 },
             },
             DP_OP_OR: {
@@ -2010,12 +2015,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    foreach auto arg in (exp.args) {
-                        if (AbstractDataProvider::evalGenericExpressionValue(rec, arg, template_context)) {
-                            return True;
-                        }
-                    }
-                    return False;
+                    return AbstractDataProvider::evalLogic(True, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return AbstractDataProvider::evalLogic(True, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_NOT: {
@@ -2039,7 +2043,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return (!AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context));
+                    return dp_cond_not(rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_not(rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_EQ: {
@@ -2072,11 +2080,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    auto arg0 = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
-                    auto arg1 = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context);
-                    # for backwards compatibility, if the first argument is a field reference, and the second is a
-                    # hash
-                    return dp_eq(arg0, arg1);
+                    return dp_cond_eq(rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_eq(rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_NE: {
@@ -2107,8 +2115,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return !dp_eq(AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context));
+                    return dp_not3(dp_cond_eq(rec, exp, template_context)) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_not3(dp_cond_eq(rec, exp, template_context));
                 },
             },
             DP_SEARCH_OP_LT: {
@@ -2140,8 +2151,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return dp_lt(AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context));
+                    return dp_cond_order(DP_SEARCH_OP_LT, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_order(DP_SEARCH_OP_LT, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_LE: {
@@ -2173,8 +2187,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return dp_le(AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context));
+                    return dp_cond_order(DP_SEARCH_OP_LE, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_order(DP_SEARCH_OP_LE, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_GT: {
@@ -2206,8 +2223,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return dp_gt(AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context));
+                    return dp_cond_order(DP_SEARCH_OP_GT, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_order(DP_SEARCH_OP_GT, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_GE: {
@@ -2239,8 +2259,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return dp_ge(AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context));
+                    return dp_cond_order(DP_SEARCH_OP_GE, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_order(DP_SEARCH_OP_GE, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_BETWEEN: {
@@ -2283,11 +2306,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    auto arg0 = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
-                    return dp_ge(arg0,
-                            AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context))
-                        && dp_le(arg0,
-                            AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[2], template_context));
+                    return dp_cond_range(DP_SEARCH_OP_LE, rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_range(DP_SEARCH_OP_LE, rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_IN: {
@@ -2323,21 +2346,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    # evaluate each haystack argument, then expand a single trailing list result so
-                    # that each value is compared individually; this keeps the generic (in-memory)
-                    # implementation consistent with both the varargs form and the SqlUtil "in" SQL
-                    # generation.  The expansion must happen after evaluation, because the canonical
-                    # "(field, list)" form may be supplied as a single argument that only resolves to
-                    # a list at evaluation time (for example a template reference)
-                    softlist<auto> needles = map
-                        AbstractDataProvider::evalGenericExpressionValue(rec, $1, template_context),
-                        exp.args[1..];
-                    if (needles.lsize() == 1 && needles[0].typeCode() == NT_LIST) {
-                        needles = needles[0];
-                    }
-                    return dp_inlist(
-                        AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context),
-                        needles);
+                    return dp_cond_in(rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_in(rec, exp, template_context);
                 },
             },
             DP_SEARCH_OP_REGEX: {
@@ -2359,13 +2372,11 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    string str = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
-                    string pattern = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], template_context);
-                    int opts;
-                    if (*list<auto> options = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[2], template_context)) {
-                        opts = foldl $1 | $2, (map RegexOpts{$1}, options);
-                    }
-                    return regex(str, dp_optimize_like_regex(pattern, opts), opts);
+                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context) ?? False;
+                },
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
+                        *hash<auto> template_context) {
+                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context);
                 },
             },
             DP_EXPR_VALUE: {
@@ -2383,6 +2394,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
                     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
                 },
+                "stands_for_argument": True,
             },
             DP_EXPR_TEMPLATE: {
                 "exp": <DataProviderExpressionInfo>{
@@ -2399,6 +2411,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
                     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
                 },
+                "stands_for_argument": True,
             },
             DP_FUNC_INDEX: {
                 "exp": <DataProviderExpressionInfo>{
@@ -2504,7 +2517,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     return AbstractDataProvider::applyKeyAccessorImpl(value, key_list);
                 },
             },
-        };
+        });
 
         #! Generic search operator expressions
         /** The following are generic search operator expressions implemented for all data providers that do not
@@ -2983,7 +2996,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Creates the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_create_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; the records may have different fields: they are aligned, so that a field that a record does not have
         is @ref nothing in its row; a record with no fields is created as createRecord() creates it, also by a data
         provider that supports bulk creation (see @ref dataprovider_bulk_empty_records)
@@ -3170,7 +3184,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Upserts the given records in the data provider
-    /** @param recs a list of hashes representing input records, where the keys are field names and values are field
+    /** @anchor dataprovider_upsert_records_bulk_list
+        @param recs a list of hashes representing input records, where the keys are field names and values are field
         values; records with different fields are split into neighbouring groups with the same set of fields in order,
         so that a field omitted from a record is not written as @ref nothing (which would overwrite stored data); a
         record with no fields is upserted as upsertRecord() upserts it, also by a data provider that supports bulk
@@ -3518,7 +3533,11 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     }
 
     #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
+    /** Text that is a number is compared with a number as that number, so a record with the text \c "5" in \c n is
+        found by <tt>\@n == 5</tt> and by <tt>\@n == "5"</tt>, while searchQuery() finds it only by the second one; a
+        condition that a database evaluates follows the rules of the database.
+
+        @param where_cond the search criteria; will be processed by processSearchParameters(); if there is no condition
         after this, getSearchExpression() is called without one, as a provider that overrides it can limit the records
         @param search_options the search options; will be processed by validateSearchOptions()
 
@@ -3594,6 +3613,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Executes a @ref DataProviderQuery using the exact plan produced by @ref planQuery()
     /** If the plan is not executable, throws \c QUERY-NOT-EXECUTABLE before reading any records from the source.
+
+        A comparison of text with a number is unknown, also with \c \<, \c \>, \c in and \c between and also if the
+        source evaluates it, so a record with the text \c "5" in \c n is found by <tt>\@n == "5"</tt> and not by
+        <tt>\@n == 5</tt>, while searchRecords() finds it by both.
 
         @param query the typed query specification
         @param query_opts optional execution options (local work is off by default)
@@ -7540,6 +7563,10 @@ if (provider.supportsRequestObservation()) {
                 auto new_rv = rv{field};
                 # only throw exceptions on the top-level key
                 if (!$# && !exists new_rv && !rv.hasKey(field)) {
+                    # in a condition on a record, a field that the record does not have is a missing value
+                    if (template_context{DpConditionKey} === DpConditionRecord) {
+                        return;
+                    }
                     throw "INVALID-OPERATION", sprintf("expression references invalid key %y in field reference "
                         "%y; valid keys: %y", field, val.field, keys rv);
                 }
@@ -7553,7 +7580,7 @@ if (provider.supportsRequestObservation()) {
                     sprintf("template reference %y cannot be resolved: no template callback registered", val.raw);
             }
             return call_function_args(cb_expand_template,
-                (val.tmpl_context, val.tmpl_value, template_context));
+                (val.tmpl_context, val.tmpl_value, dp_callback_context(template_context)));
         }
         if (val instanceof hash<DataProviderExpression>) {
             return AbstractDataProvider::evalGenericExpression(rec, val, template_context);
@@ -7569,10 +7596,36 @@ if (provider.supportsRequestObservation()) {
 
         @param name the name of the expression
         @param impl the implementation: a hash with the keys \c exp (a @ref DataProviderExpressionInfo hash) and
-        \c impl (the code that evaluates it), as in @ref GenericExpressionImplementations
+        \c impl (the code that evaluates it), as in @ref GenericExpressionImplementations, and optionally
+        \c condition: code that takes the same arguments as \c impl and returns @ref True, @ref False or
+        @ref nothing "NOTHING" for unknown (see evalGenericCondition()); \c impl then returns @ref False for unknown
+
+        The code gets the record, the expression and the template context.  It evaluates an argument at most once with
+        <tt>AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[n], template_context)</tt>, with the
+        template context as it was given.  In a condition, the result is @ref nothing "NOTHING" for a field that the
+        record does not have; @ref nothing "NOTHING" and @ref null are missing values.  The result is data: it is not
+        evaluated again, also if it looks like an expression.
+
+        An implementation that an application has for an operator of this module, or for its definition under another
+        name, follows the rules of evalGenericCondition() for missing values without code of its own.  Under another
+        name, all arguments are evaluated and the result is unknown if one is missing, except for an option of a text
+        operator (for \c contains-any, only one that is written without a value); otherwise the registered code
+        decides, as its meaning can be another one.  With \c condition,
+        another name has only the rules of that code.  A default value in the definition of an
+        argument is for an argument that is left out: one that is written and has no value is missing.
+
+        The definitions of \c value and \c template stand for their argument under any name: in a condition, an
+        expression given as the argument is evaluated by this module without calling the registered code, unless that
+        has \c condition, and a list with elements or a hash that is not an expression is refused.  As an operand of
+        another operator, such as the list of \c in, any other argument is a value, which \c impl gives.
+
+        In a condition, the code gets an option without a value, such as the separators of \c format_number or the last
+        argument of \c starts-with, as @ref nothing "NOTHING", also if it is @ref null.  The code of the ternary
+        operator gets its first argument as @ref True or @ref False, and @ref False if the condition is unknown; it
+        evaluates the other two arguments itself.
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR \a impl has no @ref DataProviderExpressionInfo hash under \c exp named
-        \a name or no code under \c impl
+        \a name, no code under \c impl, or a value that is not code under \c condition
         @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code, or the
         implementation holds code or objects that sandboxed code created
 
@@ -7591,6 +7644,15 @@ if (provider.supportsRequestObservation()) {
         if (!(impl.impl instanceof code)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has no code under "
                 "\"impl\"", name);
+        }
+        if (exists impl.condition && !(impl.condition instanceof code)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has a value that is "
+                "not code under \"condition\"", name);
+        }
+        # one that replaces a function of this module, such as make_json, needs the same values in a condition
+        *hash<auto> own = extra_expression_implementations{name};
+        if (own.value_args && !impl.condition && !impl.hasKey("value_args")) {
+            impl = dp_replace_implementation(own, impl, False);
         }
         extra_expression_implementations{name} = impl;
     }
@@ -7692,7 +7754,8 @@ if (provider.supportsRequestObservation()) {
 
         @throw any error that evaluating the expression raises, with its own description; a result that the
         expression's return type does not accept raises the type's error with
-        <tt>error in return value type &quot;<type>&quot; for &quot;<expression>&quot; expression: </tt> before its description
+        <tt>error in return value type &quot;&lt;type&gt;&quot; for &quot;&lt;expression&gt;&quot; expression: </tt>
+        before its description
 
         @since DataProvider 2.3
         @since DataProvider 3.11 an error that evaluating the expression raises is not described as an error in the
@@ -7700,13 +7763,49 @@ if (provider.supportsRequestObservation()) {
     */
     static auto evalGenericExpression(hash<auto> rec, hash<DataProviderExpression> exp,
             *hash<auto> template_context) {
+        return AbstractDataProvider::getExpressionResult(AbstractDataProvider::getExpressionImplementation(exp), rec,
+            exp, template_context);
+    }
+
+    #! Calls the implementation of an expression and returns its result with the type of the expression
+    private static auto getExpressionResult(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
+            *hash<auto> template_context) {
+        # in a condition, a function or an operator without a value that it needs has no result
+        if (template_context{DpConditionKey}
+            && (expinfo.value_args || expinfo.has_source || expinfo.option_args || expinfo.ternary)) {
+            *hash<auto> fields;
+            *list<auto> args = dp_eval_value_args(expinfo, rec, exp, template_context, \fields);
+            if (!exists args) {
+                return;
+            }
+            if (fields) {
+                rec = dp_add_fields(rec, fields);
+            }
+            exp = <DataProviderExpression>{"exp": exp.exp, "args": args};
+        }
+        # an error that evaluating the expression raises keeps its own description; only a result that the return
+        # type does not accept is an error in the return value type
+        auto rv = expinfo.custom ? (dp_eval_replaced(expinfo, rec, exp, template_context) ?? False)
+            : expinfo.impl(rec, exp, template_context);
+        try {
+            return expinfo.exp.return_type.acceptsValue(rv);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow ex.err, dp_result_type_error(expinfo.exp, ex.desc), ex.arg;
+        }
+    }
+
+    #! Returns the implementation of an expression; one of the application comes before the module's own
+    private static hash<auto> getExpressionImplementation(hash<DataProviderExpression> exp) {
         # Check the application registry first; custom expressions override built-in ones
         *hash<auto> expinfo;
         # a name that is not valid in its encoding is no operator; looking it up would raise
         # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
-        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+        if (exp.exp.typeCode() != NT_STRING || exp.exp.isEncodingValid()) {
             if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
                 expinfo = custom_map{exp.exp};
+                if (expinfo) {
+                    return AbstractDataProvider::getCustomImplementation(exp.exp, expinfo);
+                }
             }
             if (!expinfo) {
                 expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
@@ -7723,15 +7822,243 @@ if (provider.supportsRequestObservation()) {
                 "operators: %y", DataProvider::AbstractDataProvider::getErrorName(exp.exp), keys GenericExpressionImplementations
                     + (extra_expression_implementations ? keys extra_expression_implementations : ()));
         }
-        # an error that evaluating the expression raises keeps its own description; only a result that the return
-        # type does not accept is an error in the return value type
-        auto rv = expinfo.impl(rec, exp, template_context);
-        try {
-            return expinfo.exp.return_type.acceptsValue(rv);
-        } catch (hash<ExceptionInfo> ex) {
-            rethrow ex.err, sprintf("error in return value type %y for %y expression: %s",
-                expinfo.exp.return_type.getName(), expinfo.exp.name, ex.desc), ex.arg;
+        return expinfo;
+    }
+
+    #! Returns an implementation of the application with the rules of this module for missing values
+    /** They apply to an operator of this module that the application replaces, by its name or an alias, and to one
+        whose definition it registers under a name of its own, as long as this takes the same number of arguments and
+        says nothing about unknown results itself.
+    */
+    private static hash<auto> getCustomImplementation(string name, hash<auto> custom) {
+        *string alias = OperatorAliasMap{name};
+        *hash<auto> own = AbstractDataProvider::GenericExpressionImplementations{name}
+            ?? AbstractDataProvider::GenericExpressionImplementations{alias}
+            ?? extra_expression_implementations{name} ?? extra_expression_implementations{alias};
+        *hash<auto> defined = AbstractDataProvider::GenericExpressionImplementations{custom."exp".name};
+        # under another name, only with as many arguments as the definition of this module has
+        bool same_args = own || defined."exp".args.size() == custom."exp".args.size();
+        hash<auto> impl = same_args && (own ?? defined).stands_for_argument
+            ? custom + {"stands_for_argument": True, "registered": True}
+            : custom;
+        if (own) {
+            return dp_replace_implementation(own, impl, False);
         }
+        # an operator with a source can take its arguments in another order under another name
+        return defined && !defined.has_source && !custom.condition && !custom.hasKey("value_args")
+            && same_args
+            ? dp_replace_implementation(defined, impl, True)
+            : impl;
+    }
+
+    #! Evaluates an expression that is a part of a condition; this is internal to the module
+    /** @param rec the record hash to evaluate against
+        @param exp the expression
+        @param tc the evaluation context, with @ref DpConditionKey
+
+        @return the value of the expression; for one that is a condition, see evalGenericCondition()
+    */
+    static auto evalExpressionInCondition(hash<auto> rec, hash<DataProviderExpression> exp, hash<auto> tc) {
+        # a comparison is a condition, without any other step unless the application replaces it
+        if (exp.exp.typeCode() == NT_STRING && exp.exp.isEncodingValid() && PlainComparisonOps{exp.exp}
+            && !get_app_registry("dp-custom-expressions"){exp.exp}) {
+            return AbstractDataProvider::evalConditionPart(rec, exp, tc);
+        }
+        hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
+        # "value" and "template" stand for their argument: they are a condition only if that is an expression
+        return exists expinfo.condition
+            && (!expinfo.stands_for_argument || exp.args[0] instanceof hash<DataProviderExpression>)
+            ? AbstractDataProvider::evalConditionPart(rec, exp, tc)
+            : AbstractDataProvider::getExpressionResult(expinfo, rec, exp, tc);
+    }
+
+    #! Evaluates a condition on a record; the result is unknown where a missing value decides, as in SQL
+    /** @param rec the record hash to evaluate against
+        @param cond the condition: an expression, a field reference, a template reference or a value.  Its
+        levels are not counted, as this method is called for each record:
+        an expression that code makes itself, or reads from a saved form, must be prepared
+        (@ref prepareExpression()) or verified (@ref verifyGenericExpression()) before, which checks them (see
+        @ref dpql_levels)
+        @param template_context optional context hash passed through to template callbacks
+
+        @return @ref True or @ref False, or @ref nothing "NOTHING" if the result is unknown; only @ref True means that
+        the record fits the condition
+
+        A value is missing if it is @ref nothing or @ref null, or if the record does not have the field; an empty
+        string, \c 0 and @ref False are values.
+        - a comparison with a missing value is unknown, also of two missing values
+        - "no value" that is written in the condition for \c == or \c != (<tt>\@n == null</tt>) asks if the other value
+          is missing, so its result is never unknown; a template reference without a value does the same
+        - \c === and \c !== have the rules of \c == and \c != and compare the type as well: @ref nothing and @ref null
+          have different types, so <tt>\@n == null</tt> is the form that finds both
+        - \c ! of unknown is unknown
+        - \c && evaluates its arguments from left to right until one is false; if none is false and one is unknown, the
+          result is unknown
+        - \c || evaluates its arguments from left to right until one is true; if none is true and one is unknown, the
+          result is unknown
+        - \c +, \c -, \c * and \c / with a missing operand have no value in a condition, also for text and dates
+        - a function or an accessor without a value that it needs has no value in a condition, instead of an error;
+          this applies to the functions of this module, not to those of registerExpressionImplementation().  An
+          operator on the elements of a list, such as \c any, still raises its error if "no value" is written in the
+          condition for the list
+        - each argument is evaluated at most once, and an error that it raises is not changed
+
+        An unknown argument does not end the evaluation of \c && and \c ||, as an argument after it can decide the
+        result.
+
+        evalGenericExpression() and @ref AbstractDataProviderRecordIterator::matchGeneric() "matchGeneric()" return
+        @ref False for an unknown condition; evalGenericExpression() raises \c INVALID-OPERATION for a field that the
+        record does not have.  An expression that is registered with the key \c condition (see
+        registerExpressionImplementation()) is evaluated with that code; without it, the value of the expression is
+        taken, and only a missing value is unknown.
+
+        An application can register its own code for an operator of this module.  In a condition, the rules above
+        apply to it as well: \c !, \c && and \c || are always evaluated by this module, and the other
+        operators that give a condition get their arguments as values that are already evaluated.  The registered
+        code is not called if a missing value is involved or if the value of a range is less than its lower bound.
+        See registerExpressionImplementation() for the code of such an operator.
+
+        @throw INVALID-OPERATION an operator is not known, or \a cond or a part of it is a hash that is not one of the
+        types above, such as a where hash, or a list with elements; this applies to the argument of the operators
+        \c value and \c template too, also if an application has registered its own code for them, by these names or
+        with their definition under another name
+
+        @note The result must be compared with @ref True or tested with \c exists before it is negated: @ref nothing is
+        false for the operators of %Qore, so <tt>!evalGenericCondition(...)</tt> takes unknown for false.
+
+        @since %DataProvider 3.79
+    */
+    static *bool evalGenericCondition(hash<auto> rec, auto cond, *hash<auto> template_context) {
+        return AbstractDataProvider::evalConditionPart(rec, cond,
+            (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
+    }
+
+    #! Returns the value of an operand of a condition, as evalGenericCondition() takes it
+    /** For code that compares the operands of a condition itself, such as a data provider that reads the values of its
+        records as other types.
+
+        @param rec the record hash to evaluate against
+        @param val the operand: a field reference, a template reference, an expression or a value.  Its
+        levels are not counted, as this method is called for each record:
+        an expression that code makes itself, or reads from a saved form, must be prepared
+        (@ref prepareExpression()) or verified (@ref verifyGenericExpression()) before, which checks them (see
+        @ref dpql_levels)
+        @param template_context optional context hash passed through to template callbacks
+
+        @return the value; @ref nothing "NOTHING" or @ref null is a missing value.  A field that the record does not
+        have is missing, a calculation or a function without a value that it needs has no value, and a condition that
+        is unknown gives @ref nothing "NOTHING"
+
+        @throw INVALID-OPERATION an operator is not known
+
+        @since %DataProvider 3.79
+    */
+    static auto evalGenericConditionOperand(hash<auto> rec, auto val, *hash<auto> template_context) {
+        return dp_eval_in_condition(rec, val, (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
+    }
+
+    #! Evaluates a condition or a part of one; this is internal to the module
+    /** @param rec the record hash to evaluate against
+        @param cond the condition
+        @param tc the evaluation context, which says if the record can be without a key that the condition has
+
+        @return see evalGenericCondition()
+    */
+    static *bool evalConditionPart(hash<auto> rec, auto cond, *hash<auto> tc) {
+        # most conditions compare a field with a constant or with another field: they need no other step, unless the
+        # application replaces the operator
+        if (cond instanceof hash<DataProviderExpression> && cond.args.size() == 2
+            && cond.exp.typeCode() == NT_STRING && cond.exp.isEncodingValid()) {
+            *string op = PlainComparisonOps{cond.exp};
+            if (op) {
+                auto arg0 = cond.args[0];
+                auto arg1 = cond.args[1];
+                if ((arg0.typeCode() != NT_HASH || arg0 instanceof hash<DataProviderFieldReference>)
+                    && (arg1.typeCode() != NT_HASH || arg1 instanceof hash<DataProviderFieldReference>)
+                    && !get_app_registry("dp-custom-expressions"){cond.exp}) {
+                    return AbstractDataProvider::evalPlainComparison(op, rec, arg0, arg1, tc);
+                }
+            }
+        }
+        if (!tc{DpConditionKey}) {
+            tc = dp_condition_context(tc);
+        }
+        if (!(cond instanceof hash<DataProviderExpression>)) {
+            dp_check_condition(cond);
+        } else {
+            hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(cond);
+            # "value" and "template" stand for their argument: what is not a condition is refused in them as well, also
+            # before the code that an application has registered for them is called
+            if (expinfo.stands_for_argument) {
+                dp_check_condition(cond.args[0]);
+            }
+            if (expinfo.condition) {
+                return expinfo.custom ? dp_cond_replaced(expinfo, rec, cond, tc) : expinfo.condition(rec, cond, tc);
+            }
+            # a condition that is given as a value stays a condition; the registered code gets any other value
+            if (expinfo.stands_for_argument && cond.args.size() == 1
+                && (cond.args[0] instanceof hash<DataProviderExpression> || !expinfo.registered)) {
+                return AbstractDataProvider::evalConditionPart(rec, cond.args[0], tc);
+            }
+        }
+        auto rv = AbstractDataProvider::evalGenericExpressionValue(rec, cond, tc);
+        if (dp_is_missing(rv)) {
+            return;
+        }
+        return rv ? True : False;
+    }
+
+    #! Evaluates a comparison whose operands are fields or constants as a condition
+    /** The result is the one of dp_cond_eq() and dp_cond_order(), which evaluate every other comparison.
+
+        @param op one of the operators in PlainComparisonOps
+        @param rec the record
+        @param arg0 the first operand: a field reference, or a value that is not a hash
+        @param arg1 the second operand, as \a arg0
+        @param tc the evaluation context
+
+        @return see evalGenericCondition()
+    */
+    private static *bool evalPlainComparison(string op, hash<auto> rec, auto arg0, auto arg1, *hash<auto> tc) {
+        auto a = arg0.typeCode() == NT_HASH ? AbstractDataProvider::evalGenericExpressionValue(rec, arg0, tc) : arg0;
+        auto b = arg1.typeCode() == NT_HASH ? AbstractDataProvider::evalGenericExpressionValue(rec, arg1, tc) : arg1;
+        if (!exists a || !exists b || a === NULL || b === NULL) {
+            switch (op) {
+                # "no value" that is written asks if the other value is missing
+                case DP_SEARCH_OP_EQ: return dp_eq3(a, b, dp_is_missing(arg0) || dp_is_missing(arg1));
+                case DP_SEARCH_OP_NE: return dp_not3(dp_eq3(a, b, dp_is_missing(arg0) || dp_is_missing(arg1)));
+            }
+            return;
+        }
+        if (tc{DpTextNumbersKey}) {
+            a = dp_known_number(a, b, tc);
+            b = dp_known_number(b, a, tc);
+        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ: return dp_eq(a, b);
+            case DP_SEARCH_OP_NE: return !dp_eq(a, b);
+            case DP_SEARCH_OP_LT: return dp_lt(a, b);
+            case DP_SEARCH_OP_LE: return dp_le(a, b);
+            case DP_SEARCH_OP_GT: return dp_gt(a, b);
+        }
+        return dp_ge(a, b);
+    }
+
+    #! Evaluates "and" and "or": the first argument with the deciding result ends the evaluation, not an unknown one
+    /** @param decides the result that decides: @ref False for "and", @ref True for "or"
+    */
+    private static *bool evalLogic(bool decides, hash<auto> rec, hash<DataProviderExpression> exp,
+            *hash<auto> template_context) {
+        bool unknown;
+        foreach auto arg in (exp.args) {
+            *bool rv = AbstractDataProvider::evalConditionPart(rec, arg, template_context);
+            if (!exists rv) {
+                unknown = True;
+            } else if (rv == decides) {
+                return decides;
+            }
+        }
+        return unknown ? NOTHING : !decides;
     }
 
     #! Splits an expression tree into pushdownable and client-side parts
@@ -7755,6 +8082,8 @@ if (provider.supportsRequestObservation()) {
 
         Each part is an expression: a field reference or a value that is the only conjunct of a part is kept in an
         \c "and" expression of one argument, so that a part is never read as a provider's own where hash.
+        A value is never left out: a missing value is in the pushdown part, as no record fits it, and a list stays one
+        argument, which a provider refuses if it cannot evaluate it as a condition.
 
         @par Example:
         @code{.py}
@@ -7810,14 +8139,16 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
                         ? {"pushdown": provider_ref, "client": NOTHING}
                         : {"pushdown": NOTHING, "client": arg};
                 } else {
-                    # non-expression conjunct (e.g. literal True): treat as pushdownable
-                    sub_split = {"pushdown": arg, "client": NOTHING};
+                    # a value (e.g. literal True) is given to the provider as it is written, also a list, which stays
+                    # one condition, and a missing value: the other conditions alone would find more records
+                    push push_args, arg;
+                    continue;
                 }
                 if (exists sub_split.pushdown) {
-                    push_args += sub_split.pushdown;
+                    push push_args, sub_split.pushdown;
                 }
                 if (exists sub_split.client) {
-                    client_args += sub_split.client;
+                    push client_args, sub_split.client;
                 }
             }
             return {
@@ -8554,7 +8885,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @since DataProvider 3.9 the nested expressions and field references in the arguments are verified against
         the type of their argument position, and the \a fields parameter was added; the types are those of the
-        expression type rules (@ref ExpressionTypes), so literal values and template references are verified too
+        expression type rules (@ref DataProvider::ExpressionTypes "ExpressionTypes"), so
+        literal values and template references are verified too
     */
     static verifyExpression(int role, *hash<string, hash<DataProviderExpressionInfo>> expmap, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp,
@@ -8562,11 +8894,48 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyExpressionTree(role, expmap, caps, exp,
             fields);
-        AbstractDataProviderType type = CheckedExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type;
+        AbstractDataProvider::checkExpressionType(expected_type,
+            CheckedExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type, expinfo.name);
+    }
+
+    #! Verifies a search condition that is an expression of the application, as a nested one is verified
+    private static verifyRegisteredCondition(hash<DataProviderExpression> exp) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        *hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyGenericExpressionTree(exp);
+        # an expression that is registered without a definition says nothing about its role or type
+        if (!expinfo) {
+            return;
+        }
+        if (!(expinfo.role & ER_Search)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is invalid in role %y", exp.exp,
+                RoleCodeMap{ER_Search});
+        }
+        AbstractDataProvider::checkExpressionType(AbstractDataProviderTypeMap."bool",
+            CheckedExpressionTypes::getType(exp) ?? expinfo.return_type, expinfo.name);
+    }
+
+    #! Returns True if an expression is not in the given map, but is registered for generic evaluation
+    private static bool isRegisteredExpression(string name,
+            *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        # a name that is not valid in its encoding cannot be looked up
+        if (AbstractDataProvider::isEncodingInvalid(name)) {
+            return False;
+        }
+        *string alias = OperatorAliasMap{name};
+        if (expmap{name} || (alias && expmap{alias})) {
+            return False;
+        }
+        return get_app_registry("dp-custom-expressions"){name} || extra_expression_implementations{name}
+            || (alias && extra_expression_implementations{alias}) ? True : False;
+    }
+
+    #! Raises an exception if a value of the given type cannot be used where the expected type is needed
+    private static checkExpressionType(AbstractDataProviderType expected_type, AbstractDataProviderType type,
+            string name) {
         if (!AbstractDataProvider::isArgTypeCompatible(expected_type, type)) {
             # the message is a sentence of its own here
             string msg = AbstractDataProvider::getTypeMismatchMessage(expected_type, type,
-                sprintf("expression %y", expinfo.name));
+                sprintf("expression %y", name));
             throw "DATA-PROVIDER-EXPRESSION-ERROR", msg[0].upr() + msg.substr(1);
         }
     }
@@ -8751,10 +9120,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         AbstractDataProviderType type = field.getType();
         string level = replace(first, ".", "\\.");
         for (int i = 1; i < path.size(); ++i) {
-            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists); note isList() can return True for
-            # non-list or-nothing types (e.g. *hash<T>) because NOTHING is compatible with *list<auto>, so check the
-            # base type code directly
-            while (type.getBaseTypeCode() == NT_LIST) {
+            # unwrap list types (list<T>, *list<T>, softlist<T>, nested lists)
+            while (type.isList()) {
                 *AbstractDataProviderType elem = type.getElementType();
                 if (!elem || elem == type) {
                     return;
@@ -8861,6 +9228,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references; the fields in an argument that is evaluated for each item of a list
         (see @ref DpqlParser::isItemScopedArg()) are those of the item, and their types are not verified
+        @param closed @ref True if a record can have no other fields than \a fields: an expression that reads another
+        field from the record is then refused.  The type of a record is closed if it is a @ref HashDataType whose
+        @ref HashDataType::getDefaultOtherFieldType() "getDefaultOtherFieldType()" returns @ref nothing
 
         An argument that the expression requires to be written as a literal must be one: the format string of
         @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
@@ -8869,13 +9239,50 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
         argument of a type that its argument position does not accept, or has an argument that must be written as a
         literal and is not, or is not valid; or the expression has more than @ref DpqlMaxExpressionLevels levels
+        @throw INVALID-FIELD \a closed is @ref True and the expression reads a field that is not in \a fields
 
         @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.51 the
-        limit for the levels
+        limit for the levels; %DataProvider 3.79 the \a closed parameter
     */
-    static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
+    static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields,
+            bool closed = False) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        if (closed && fields && exists (*string field = AbstractDataProvider::getUnknownField(exp, fields))) {
+            throw "INVALID-FIELD", sprintf("field %y is not a defined field; valid fields: %y", field, keys fields);
+        }
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
+    }
+
+    #! Returns the first field that an expression reads from the record and that is not one of the given fields
+    /** Only the first key of a field reference is looked up; the fields of the items of a list or a hash, in the parts
+        of an expression that are evaluated for each item, are not fields of the record.
+
+        @param exp the expression
+        @param fields the fields of the record
+        @param accepted optional code that returns @ref True for a field path that is accepted although its first key is
+        not one of \a fields
+
+        @return the name of the first such field, or @ref nothing "NOTHING" if there is none
+
+        @since %DataProvider 3.79
+    */
+    static *string getUnknownField(hash<DataProviderExpression> exp, hash<string, AbstractDataField> fields,
+            *code<bool (list<string>)> accepted) {
+        foreach auto arg in (exp.args) {
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                list<string> path = arg.field_path ?? AbstractDataProvider::getFieldPath(arg.field);
+                # an empty name has a path without a key
+                string name = path[0] ?? "";
+                if (!fields{name} && !DpqlParser::isItemScopedArg(exp, $#)
+                    && !(accepted && path && accepted(path))) {
+                    return name;
+                }
+            } else if (arg instanceof hash<DataProviderExpression> && !DpqlParser::isItemScopedArg(exp, $#)
+                && exists (*string field = AbstractDataProvider::getUnknownField(
+                    cast<hash<DataProviderExpression>>(arg), fields, accepted))) {
+                return field;
+            }
+        }
     }
 
     #! Verifies an expression and its nested expressions for generic evaluation and returns its definition, if any
@@ -9553,6 +9960,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param search_options the search options after processing by validateSearchOptions()
 
         @return the processed expression
+
+        @throw INVALID-FIELD the record type of the data provider is known and the expression reads a field that it does
+        not have (see searchAcceptsForeignPath())
     */
     *hash<DataProviderExpression> processSearchParameters(*hash<DataProviderExpression> exp,
             *hash<auto> search_options) {
@@ -9561,8 +9971,18 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
         checkSearchExpressions();
         hash<DataProviderInfo> info = getInfo();
-        verifyExpression(ER_Search, info.expressions, info.search_logic_capabilities,
-            AbstractDataProviderTypeMap."bool", exp);
+        if (evaluatesSearchConditions() && AbstractDataProvider::isRegisteredExpression(exp.exp, info.expressions)) {
+            AbstractDataProvider::verifyRegisteredCondition(exp);
+        } else {
+            verifyExpression(ER_Search, info.expressions, info.search_logic_capabilities,
+                AbstractDataProviderTypeMap."bool", exp);
+        }
+        # a field that no record has is refused before anything is read, as for a where hash
+        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        if (rec && exists (*string field = AbstractDataProvider::getUnknownField(exp, rec,
+            bool sub (list<string> path) { return searchAcceptsForeignPath(path); }))) {
+            error("INVALID-FIELD", "field %y is not a defined field; valid fields: %y", field, keys rec);
+        }
         return exp;
     }
 
@@ -9646,6 +10066,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<auto> getMutationSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
         if (where_cond instanceof hash<DataProviderExpression>) {
+            checkMutationOperator(where_cond.exp);
             # the expression is verified first
             *hash<auto> rv = getSearchExpression(where_cond, search_options);
             checkMutationExpression(cast<hash<DataProviderExpression>>(where_cond), search_options);
@@ -9667,11 +10088,23 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<DataProviderExpression> getMutationSearchParameters(*hash<DataProviderExpression> exp,
             *hash<auto> search_options) {
+        if (exp) {
+            checkMutationOperator(exp.exp);
+        }
         *hash<DataProviderExpression> rv = processSearchParameters(exp, search_options);
         if (exp) {
             checkMutationExpression(exp, search_options);
         }
         return rv;
+    }
+
+    #! Refuses an update or delete whose whole condition is an expression that the provider does not list
+    /** A search accepts it from a provider that evaluates conditions itself (see evaluatesSearchConditions())
+    */
+    private checkMutationOperator(string name) {
+        if (evaluatesSearchConditions()) {
+            AbstractDataProvider::getExpression(ER_Search, name, getInfo().expressions);
+        }
     }
 
     #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
@@ -10048,9 +10481,36 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
     }
 
+    #! Returns True if the provider evaluates the whole condition of a search itself, with the generic expressions
+    /** A search then also accepts an expression of the application (see registerExpressionImplementation()) as the
+        whole condition, as it does for an expression in an argument.  Otherwise the whole condition must be one of the
+        expressions in the provider's info, and that is always so for updates and deletes.
+
+        Data providers that give the condition to @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator" or
+        @ref DataProvider::AbstractDataProviderRecordIterator::matchGeneric() "matchGeneric()", and none of it to
+        another system, can reimplement this method to return @ref True.
+
+        @since %DataProvider 3.79
+    */
+    private bool evaluatesSearchConditions() {
+        return False;
+    }
+
     #! Allows data providers to accept foreign or virtual field names
     bool searchAcceptsForeignField(string field) {
         return False;
+    }
+
+    #! Allows data providers to accept field paths in search expressions whose first key is not in the record type
+    /** @param path the keys of the field path
+
+        @return the result of searchAcceptsForeignField() for the first key; a data provider whose service reads a path
+        of more than one key as a field of a related object returns @ref True for it
+
+        @since %DataProvider 3.79
+    */
+    bool searchAcceptsForeignPath(list<string> path) {
+        return searchAcceptsForeignField(path[0]);
     }
 
     #! Returns the description of the record type, if any

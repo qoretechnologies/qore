@@ -283,6 +283,14 @@ public class DeepSeekDataProviderTest inherits QUnit::Test {
         assertEq(NT_DATE, resp.created.typeCode());
         assertEq("Hello!", resp.choices[0].message.content);
         assertEq(15, resp.usage.total_tokens);
+
+        # DeepSeekChatCompletionResponseDataType accepts responses with and without usage
+        AbstractDataProviderType rtype = prov.getResponseType();
+        hash<auto> validated = rtype.acceptsValue(resp);
+        assertEq(15, validated.usage.total_tokens);
+        assertEq(NT_HASH, validated.usage.typeCode());
+        hash<auto> validated_no_usage = rtype.acceptsValue(resp - "usage");
+        assertFalse(validated_no_usage.hasKey("usage"));
     }
 
     private requestSchemaTest() {

@@ -1144,6 +1144,65 @@ if (!rc) {
 DLLEXPORT int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeout_ms, ExceptionSink* xsink,
         const char* operation = "poll");
 
+#ifndef _Q_WINDOWS
+//! returned by qore_cancellable_openat() when an exception has been raised on the exception sink
+/** @since %Qore 3.0
+*/
+#define QORE_OPEN_CANCELLED -2
+
+//! Opens a file like openat(2); the wait for the partner of a named pipe ends when the current thread is cancelled
+/** An open of a named pipe (FIFO) without \c O_NONBLOCK waits until another process or thread opens its other end.  A
+    cancellation request (@ref qore_cancel_thread()), a program interrupt (\c SandboxManager::requestInterrupt()) or a
+    sandbox limit ends this wait at once, also when it is made just before it starts; no file is created then.  Any
+    other open is that of openat(2): a request that is pending does not refuse it.  A request that is made in the
+    instant of such an open can end it with the exception if an exception sink is given; without one, the file is
+    opened.
+
+    @param dirfd the directory that a relative \a path starts from (ex: that of a pinned path), or \c AT_FDCWD
+    @param path the file
+    @param flags the flags of open(2); \c O_CLOEXEC is added
+    @param mode the mode of a file created
+    @param xsink the exception sink for the cancellation exception; with nullptr, a request makes the open of a
+    named pipe fail with \c errno set to \c ECANCELED, and the next cancellation point of the thread raises the
+    exception
+    @param operation the operation named in the cancellation exception
+
+    @return
+    - >= 0: the descriptor
+    - -1: the open failed; \c errno is set and no exception has been raised (\c EINTR is handled internally)
+    - @ref QORE_OPEN_CANCELLED "QORE_OPEN_CANCELLED": an exception has been raised (\c THREAD-CANCELLED,
+      \c PROGRAM-INTERRUPTED or that of the limit)
+
+    The wait cannot be ended while cancellation is deferred (@ref qore_push_cancel_deferral()), on a thread that is not
+    registered with %Qore, and in a process where the signal used for it is not available: if signal handling is
+    disabled (@ref QLO_DISABLE_SIGNAL_HANDLING) and the application has not called
+    @ref qore_enable_open_cancellation().
+
+    @note \c EINTR can be reported by a network or FUSE file system after a file has been created; with \c O_CREAT and
+    \c O_EXCL the call can then fail with \c EEXIST
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+        const char* operation = "open");
+#endif
+
+//! Allows the library to use one signal to end a blocked open of a named pipe, if its signal handling is disabled
+/** Only for applications that initialize the library with @ref QLO_DISABLE_SIGNAL_HANDLING: without this call, neither
+    a cancellation nor a time limit ends the wait of a thread that opens a named pipe without a partner.  With signal
+    handling enabled, the library does this itself.
+
+    To be called once after \c qore_init().  A handler is set for one signal that has its default disposition: on Linux
+    the first real-time signal from \c SIGRTMIN + 2 on, on other platforms \c SIGURG.  The signal is sent only to a
+    thread that is opening a file; the thread's signal mask is only changed for the time of the open.  The handler is
+    removed by \c qore_cleanup().
+
+    @return true if the signal is available
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_enable_open_cancellation();
+
 //! returned by qore_cancel_wakeup_register() when there is no wakeup descriptor to watch
 /** The current thread is not registered with %Qore, so it cannot be cancelled, or the platform has no wakeup
     channel; the caller waits without the descriptor.
@@ -1172,6 +1231,14 @@ DLLEXPORT int qore_cancellable_poll(struct pollfd* fds, unsigned nfds, int timeo
     called while one is active.  While cancellation is deferred the descriptor can become readable, but
     @ref qore_cancel_wakeup_check() then returns 0.
 
+    In a child process created with \c fork() while a registration is active, the registration of the forking thread
+    goes on with a wakeup channel of the child's own on the same descriptor number, which is readable once, so that
+    the child checks; a request in one process never wakes the other.  An \c epoll set inherited from the parent
+    still watches the parent's channel: a child that goes on waiting must create a set of its own.  If the channel
+    cannot be created, the next call for the registration in the child tries again and raises \c THREAD-ERROR if that
+    fails; until then no request wakes a wait on the descriptor, so a loop that goes on in the child must call
+    @ref qore_cancel_wakeup_check() once after the \c fork().
+
     @param xsink the exception sink for the cancellation exception
     @param operation the operation named in the cancellation exception
 
@@ -1191,8 +1258,8 @@ DLLEXPORT int qore_cancel_wakeup_register(ExceptionSink* xsink, const char* oper
     @param xsink the exception sink for the cancellation exception
     @param operation the operation named in the cancellation exception
 
-    @return -1 if \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED has been raised (end the wait), 0 if there is
-    nothing to deliver (continue waiting)
+    @return -1 if \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED has been raised, or \c THREAD-ERROR in a child
+    process that has no wakeup channel of its own (end the wait), 0 if there is nothing to deliver (continue waiting)
 
     @since %Qore 3.0
 */

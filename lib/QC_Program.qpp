@@ -1980,6 +1980,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 
+    // a reference for this constructor: other code that has the object already can delete it at any time
+    pgm->ref();
+    ReferenceHolder<QoreProgram> pgm_ref(pgm, xsink);
     self->setPrivate(CID_PROGRAM, pgm);
     // the object reports the Program's code to the garbage collector (issue #5590)
     qore_program_private::setScanHolder(*pgm, *self);
@@ -2075,6 +2078,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 
+    // a reference for this constructor: other code that has the object already can delete it at any time
+    pgm->ref();
+    ReferenceHolder<QoreProgram> pgm_ref(pgm, xsink);
     self->setPrivate(CID_PROGRAM, pgm);
     // the object reports the Program's code to the garbage collector (issue #5590)
     qore_program_private::setScanHolder(*pgm, *self);
@@ -3175,6 +3181,13 @@ pgm.importClass("MyNamespace::MyClass");
     a lent call, when code restricted from external information calls the importing Program through its Program
     object, unless it is a module's class, whose methods act for that caller there as any module code does (see
     @ref sandbox_lent_program_information)
+
+    @note The constants of the parent classes of an imported class can be used through it for as long as the importing
+    Program has the class, also after the Program that declares them is deleted (since %Qore 3.0).  An imported class
+    has its own @ref static_class_variables "static variables", which the importing Program keeps; those of its parent
+    classes, and those of a class that a child Program inherits instead, end with the Program that declares them: a
+    later access raises a \c PROGRAM-ERROR exception.  A Program that has a class with a constant whose value holds that
+    same Program is not deleted with the last reference to it that other code holds: delete it explicitly
 
     @param reexport if @ref True "True", the imported class is marked for re-export to child Programs created when modules are required transitively from this Program — i.e. when this Program is the parent in a module-loader child-Program creation, qore_program_private::inheritParseImports() will propagate the imported class so the child's parse can resolve unqualified references to it.  Default is @ref False "False" (no re-export), which preserves the historical "imports stay local" semantic and avoids diamond conflicts with namespace-merged public classes that the host never opted to expose.
 

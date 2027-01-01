@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.35
+%requires HttpServerUtil >= 1.36
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) Logger >= 1.12
 %requires reflection
 
 module RestHandler {
-    version = "1.33";
+    version = "1.35";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -168,6 +168,27 @@ module RestHandler {
     A handler that gets messages in a format that others define, in which \c "action" can be a field like any other,
     reimplements @ref RestHandler::RestHandler::usesActionArgument() "RestHandler::usesActionArgument()" to return
     @ref False "False".  The HTTP method and the URI path alone then give the method that is called.
+
+    @subsection resthandler_static_target The Target of a Request Without Serving It
+
+    @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()" gives the REST class and
+    the method for an HTTP method and the target of a request, from the classes registered with
+    @ref RestHandler::AbstractRestClass::addClass() "addClass()", for example to decide about a request before it is
+    dispatched:
+    @code{.py}
+hash<RestStaticTarget> target = handler.resolveStaticTarget("GET", "/obj/status?verbose=1");
+if (target.state == RestTargetKnown) {
+    printf("%s::%s()\n", target.rest_class.name(), target.method);
+}
+    @endcode
+    No REST class is called.  If only the code of a class can decide, for example in
+    @ref RestHandler::AbstractRestClass::subClassImpl() "subClassImpl()", or if the handler has a schema validator that
+    gives the path, the state is @ref RestHandler::RestTargetNotKnown "RestTargetNotKnown".  An \c action in the body
+    of the request is not known either: @ref RestHandler::RestStaticTarget::body_action "body_action" tells if it could
+    name another method, also for a path whose last name is found nowhere: with the action \c "log",
+    <tt>POST /obj/in</tt> calls \c postLogIn().
+
+    @subsection resthandler_method_signature The Signature of the Methods
 
     In all cases, the signature for these methods looks like:
     @code{.py}
@@ -362,7 +383,8 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     the arguments also when it has a declared name, with the value of the body where the query parameter of that
     name was withheld (an argument of the path of that name is not given then).  A schema validator of a restricted
     %Program is hosted code as the REST classes are: it parses the request without its credentials.
-    A body that is read late is checked with the same values as other bodies.
+    A body that is read late is checked with the same values as other bodies, and the trailer fields after it are
+    filtered as those of other bodies: they are header fields (see @ref httpserverutil_request_credentials).
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -382,7 +404,8 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     request is handed to a REST class or a stream handler of a restricted Program, the socket sends no response while
     the server has a response filter (see
     @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as for a handler of such a
-    Program.  The handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
+    Program, and gives the trailer fields of the request without the credentials that the class does not get.  The
+    handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
     the object; a method of the host that runs code of a restricted Program with the request before it returns prepares
     the socket itself with
     @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
@@ -570,7 +593,7 @@ Content-Length: 16
         }
 
         hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
-            return {
+            return <HttpHandlerResponseInfo>{
                 "code": 200,
                 "body": cx.body,
                 "hdr": {"Content-Type": "application/octet-stream"},
@@ -581,6 +604,24 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_35 RestHandler v1.35
+    - a method or class name in a log message about the dispatch of a request, which can come from the request, is
+      logged as with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": masked, and at most its
+      first 100 characters
+    - added @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()", which tells the
+      REST class and the method that a request is for without serving it (see @ref resthandler_static_target)
+
+    @section rh_1_34 RestHandler v1.34
+    - a REST class that gets the request filtered gets the trailer fields of a body that is read after the dispatch
+      filtered as those of any other body (see @ref rest_request_credentials)
+    - the socket of a request that a REST class of a restricted %Program gets gives the trailer fields of the request
+      without the credentials that the class does not get
+    - a REST class that gets the request filtered gets neither the header fields nor the trailer fields that the
+      handler withholds with @ref HttpServer::AbstractHttpRequestHandler::getDispatchWithheldHeaders()
+      "AbstractHttpRequestHandler::getDispatchWithheldHeaders()", and gets the plain data of the request context under
+      the keys that the handler names with @ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys()
+      "AbstractHttpRequestHandler::getDispatchContextKeys()"
 
     @section rh_1_33 RestHandler v1.33
     - the dispatch and \c DISPATCH-ERROR log messages give the names of the arguments, without values and types at any
@@ -943,9 +984,32 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     values of the schema validator (\c parsed_hdr), and the path that it parsed (\c parsed_path) of the raw request
     target (\c raw_path); RestHandler::getRestClassContext() adds the names of the header fields and of the query
     parameters that it withheld from a REST class (\c withheld), and the header fields that it did not give as they
-    were with the values that it gave (\c changed).  They are for RestHandler::processRequestBody()
+    were with the values that it gave (\c changed).  They are for RestHandler::processRequestBody().
+    It also records that it gave a REST class the request filtered (\c filtered), for rest_get_late_trailers()
 */
 thread_local *list<hash<auto>> rest_query_args;
+
+#! Returns the trailer fields that a REST class gets of a body that is read after the dispatch
+/** Not public: by the rule for the trailer fields of a body that is read before the dispatch: filtered by the handler
+    if the request is filtered for the class, or was for a class on the way to it, and otherwise as received
+
+    @param rh the handler that dispatches the request on the thread
+    @param cls the REST class
+    @param cx the request context that the class got
+    @param trailers the trailer fields as received
+*/
+hash<auto> sub rest_get_late_trailers(RestHandler rh, AbstractRestClass cls, hash<auto> cx, hash<auto> trailers) {
+    bool filtered = rh.filtersRequestsFor(cls);
+    for (int i = rest_query_args.size() - 1; !filtered && i >= 0; --i) {
+        if (rest_query_args[i].handler === rh) {
+            filtered = rest_query_args[i].filtered ?? False;
+            break;
+        }
+    }
+    # with the ID of the request, by which the handler finds what its dispatch recorded for it; the names of withheld
+    # trailer fields are recorded too, and make no difference, as only header fields that were received are given back
+    return filtered ? rh.getRestClassContext({"id": cx.id, "trailers": trailers}).trailers : trailers;
+}
 
 #! Whether the listener of each request that REST handlers dispatch on the thread allows received request-body
 #! text in logs (\c log_recv_body), the innermost last
@@ -1044,6 +1108,16 @@ string sub rest_get_session_name(string name) {
     return "/" + name.toHex();
 }
 
+/** Not public: returns the name of the method for the last name in the path of a request if it is the name of no class
+
+    @param mn the name of the method without the name in the path
+    @param name the name in the path
+    @param in_class True if a REST class looks for the name, False if the handler does as the first one
+*/
+string sub rest_get_path_method(string mn, string name, bool in_class = False) {
+    return in_class && mn == "options" ? mn : sprintf("%s%s%s", mn, name[0].upr(), name[1..]);
+}
+
 /** Not public: the methods of one class whose names have the form of a REST action; see RestActions */
 hashdecl RestClassActionInfo {
     #! method name -> True for a REST action, False for a method that is none
@@ -1055,6 +1129,8 @@ hashdecl RestClassActionInfo {
     #! name of a method that counts as an action as the code that examined the class could not read the default values
     #! of its parameters, which tell if it is one -> a variant with such values
     hash<string, object> undecided();
+    #! names of the methods in RestActions::TargetMethods that the class or a base class outside the library declares
+    hash<string, bool> overridden();
 }
 
 /** Not public: tells which methods of a class are meant as REST actions (see @ref resthandler_actions).
@@ -1072,6 +1148,17 @@ class RestActions {
             "logger_bin": True,
             "RestHandler": True,
             "RestSchemaValidator": True,
+        };
+
+        #! the methods of a REST class that can give a request another target than the registered classes do; see
+        #! RestHandler::resolveStaticTarget()
+        const TargetMethods = {
+            "dispatch": True,
+            "dispatchStream": True,
+            "handleRequest": True,
+            "methodGate": True,
+            "subClass": True,
+            "subClassImpl": True,
         };
 
         #! the most classes to remember; classes of deleted Program objects are not removed one by one
@@ -1107,6 +1194,11 @@ class RestActions {
             throw "METHOD-DOES-NOT-EXIST", sprintf("class %s has no REST action method %s()", get_class_name(obj),
                 name);
         }
+    }
+
+    #! returns True if a class outside the library declares the given method of TargetMethods for the object
+    static bool overrides(object obj, string name) {
+        return RestActions::getInfo(obj).overridden{name} ?? False;
     }
 
     #! returns the information for the class of the object
@@ -1151,11 +1243,15 @@ class RestActions {
         hash<string, list<auto>> variants();
         # name -> the full name of the method in the most derived class
         hash<string, string> full_names();
+        hash<RestClassActionInfo> info();
         foreach Reflection::Class c in (cls.getClassHierarchy()) {
             # not c.isBuiltin(): also classes in Python and other languages are builtin classes
             bool library = LibraryModules{c.getModuleName() ?? ""} ?? False;
             foreach Reflection::AbstractMethod method in (c.getMethods()) {
                 string name = method.getName();
+                if (!library && TargetMethods{name} && RestActions::declaresTargetMethod(name, method)) {
+                    info.overridden{name} = True;
+                }
                 if (!RestActions::hasActionName(name, plain)) {
                     continue;
                 }
@@ -1173,7 +1269,6 @@ class RestActions {
             }
         }
 
-        hash<RestClassActionInfo> info();
         foreach hash<auto> i in (variants.pairIterator()) {
             bool action = False;
             if (!library_names{i.key}) {
@@ -1215,6 +1310,20 @@ class RestActions {
         }
         info.own = map $1.getName(), cls.getMethods(), info.actions{$1.getName()} ?? False;
         return info;
+    }
+
+    #! returns True if the method has a variant that takes part in the choice of the target of a request
+    /** A handler has two methods handleRequest(): that of the HTTP server's interface with five parameters, which calls
+        the dispatch, and that of a REST class, which is a part of it.  A private:internal method overrides none.
+    */
+    private:internal static bool declaresTargetMethod(string name, Reflection::AbstractMethod method) {
+        foreach Reflection::AbstractMethodVariant v in (method.getVariants()) {
+            if (v.getAccessModifierString() != "private:internal"
+                && (name != "handleRequest" || v.getParamTypes().size() > 5)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! returns True if a request can give the method name
@@ -1405,6 +1514,63 @@ public namespace RestHandler {
     */
     public const RestHandlerContextKeys = ("aih", "body", "encoding", "max-decoded-body-size", "orig_method",
         "orig-request-body", "rest_action_method", "rest_api_path", "rest_method", "stream-body");
+
+    #! What is known about the target of a request without serving it
+    /** @see @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()"
+
+        @since RestHandler 1.35
+    */
+    public enum RestStaticTargetState {
+        #! Only code can decide, for example a REST class that returns its subclasses with a method
+        RestTargetNotKnown = 0,
+
+        #! The registered REST classes serve the request
+        RestTargetKnown = 1,
+
+        #! A name in the path is the name of no REST class and of no method
+        /** The request is answered with status 404 unless @ref RestStaticTarget::body_action "body_action" is set
+        */
+        RestTargetNoClass = 2,
+
+        #! The target, the HTTP method, the query or its action cannot be used; the request is answered with an error
+        RestTargetInvalid = 3,
+    }
+
+    #! The REST class and method that a request is for
+    /** @see @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()"
+
+        @since RestHandler 1.35
+    */
+    public hashdecl RestStaticTarget {
+        #! What is known; \a body_action is set only with @ref RestTargetKnown and @ref RestTargetNoClass, and the
+        #! other members only with @ref RestTargetKnown
+        RestStaticTargetState state = RestTargetNotKnown;
+
+        #! The object that serves the request: a registered REST class, or the handler itself
+        *AbstractRestClass rest_class;
+
+        #! The name of the method, for example \c "get" or \c "postStatus"
+        *string method;
+
+        #! @ref True "True" if the class has the stream form of the method, which is called in its place
+        bool stream = False;
+
+        #! @ref False "False" if the class has no such method
+        /** The request is answered with status 405 or 501 unless an \c action in its body names a method that exists
+            (see \a body_action)
+        */
+        bool implemented = False;
+
+        #! @ref True "True" if the argument \c action in the query names the method
+        bool query_action = False;
+
+        #! @ref True "True" if an \c action in the body of the request would name another method
+        /** The name of the method is made from the action, and from the last name of the path if that is the name of no
+            REST class.  For this reason this member is also set with @ref RestTargetNoClass if only the last name is
+            not found.
+        */
+        bool body_action = False;
+    }
 
     #! the base abstract class for REST stream request handlers
     /**
@@ -1892,10 +2058,11 @@ public namespace RestHandler {
 
         @param obj the object, before any code of it gets the request
         @param s the socket that it gets
+        @param rh the handler: what it withholds from the request is withheld from the trailer fields of the socket too
 
         @return the response that refuses the request; @ref nothing if the object can get it
     */
-    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s) {
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_prepare_socket(object obj, Socket s, RestHandler rh) {
         if (!SandboxManager::isFromRestrictedProgram(obj)) {
             return;
         }
@@ -1904,7 +2071,7 @@ public namespace RestHandler {
             return s.isOpen() ? rest_refuse_connection_socket(obj) : NOTHING;
         }
         try {
-            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s);
+            HttpServer::AbstractHttpRequestHandler::restrictRequestSocket(s, rh);
         } catch (hash<ExceptionInfo> ex) {
             # fails closed
             return <HttpServer::HttpHandlerResponseInfo>{
@@ -2289,7 +2456,7 @@ public namespace RestHandler {
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
             # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
-            # change here must be made there too
+            # change here must be made there too, and in RestHandler::findStaticTarget()
             *AbstractRestClass cls = rest_classes{name};
             return cls && class_hash{name} === cls ? cls : subClassImpl(name, cx, args);
         }
@@ -2333,6 +2500,8 @@ public namespace RestHandler {
         */
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+            # NOTE: RestHandler::findStaticTarget() follows the names of the path in the same way: a change here must be
+            # made there too
             if (!args && cx.body.typeCode() == NT_HASH) {
                 args = rh.usesActionArgument() ? cx.body - "action" : cx.body;
             }
@@ -2341,7 +2510,7 @@ public namespace RestHandler {
             bool request_socket = HttpServer::AbstractHttpRequestHandler::isRequestSocket(s);
             if (request_socket) {
                 if (SandboxManager::isFromRestrictedProgram(self)) {
-                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(self, s, rh)) {
                         return refused;
                     }
                 }
@@ -2367,7 +2536,7 @@ public namespace RestHandler {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
                     if (!cl && (!args.action || !rh.usesActionArgument())) {
-                        string mname = (mn == "options" ? mn : sprintf("%s%s%s", mn, cname[0].upr(), cname[1..]));
+                        string mname = rest_get_path_method(mn, cname, True);
                         if (RestActions::isAction(self, mname, rh)) {
                             if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
                                 return refused;
@@ -2377,7 +2546,9 @@ public namespace RestHandler {
                     }
 
                     if (rh.isLogDebugEnabled()) {
-                        rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s", name(), cname, mn,
+                        rh.logDebug("REST DBG: class %y: unknown subclass %y: method %y args: %s",
+                            AbstractRestClass::getMaskedNameForLog(name()),
+                            AbstractRestClass::getMaskedNameForLog(cname), AbstractRestClass::getMaskedNameForLog(mn),
                             AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                     }
                     return unknownSubClassError(cname, cx, args);
@@ -2391,13 +2562,15 @@ public namespace RestHandler {
 
                 # INVARIANT: only argument names are logged, never their values or types
                 if (rh.isLogDebugEnabled()) {
-                    rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s", name(), cname,
-                        mn, AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
+                    rh.logDebug("REST DBG: class %y: dispatching to subclass %y: method %y args: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(cname),
+                        AbstractRestClass::getMaskedNameForLog(mn),
+                        AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
                 }
 
                 # decided when the class is handed the request, whatever the handler hosted when the request started
                 if (SandboxManager::isFromRestrictedProgram(cls)) {
-                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s)) {
+                    if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(cls, s, rh)) {
                         return refused;
                     }
                 }
@@ -2406,7 +2579,8 @@ public namespace RestHandler {
                     filtered ? rh.getRestClassArgs(cx, args) : args);
             }
             if (rh.isLogDebugEnabled()) {
-                rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
+                rh.logDebug("REST DBG: class %y: dispatching method %y args: %s",
+                    AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(mn),
                     AbstractRestClass::getMaskedArgNamesLogString(rh, cx, args));
             }
             if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_code()) {
@@ -2497,7 +2671,7 @@ public namespace RestHandler {
                     rethrow;
                 }
                 if (*hash<auto> trailers = s.getQuicStreamTrailers(session_id, sid)) {
-                    cx.trailers = trailers;
+                    cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                 }
             } else {
                 Queue body_queue;
@@ -2539,7 +2713,7 @@ public namespace RestHandler {
                 }
                 if (h2_complete) {
                     if (*hash<auto> trailers = s.getHttp2StreamTrailers(sid)) {
-                        cx.trailers = trailers;
+                        cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                     }
                 }
             }
@@ -2592,7 +2766,7 @@ public namespace RestHandler {
                             *data body = rh.getMessageBody(s, cx.hdr, NOTHING, True, listener, \trailers);
                             # trailers received after the chunked request body
                             if (trailers) {
-                                cx.trailers = trailers;
+                                cx.trailers = rest_get_late_trailers(rh, self, cx, trailers);
                             }
                             # the body is read after the request was dispatched; it is deserialized and validated
                             # here as a body read before dispatching is
@@ -2635,7 +2809,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: stream method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(sn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2645,7 +2821,7 @@ public namespace RestHandler {
             }
             # the same for the stream handler that a class returned, before streamError() can be called
             if (SandboxManager::isFromRestrictedProgram(rsh)) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rsh, s, rh)) {
                     return refused;
                 }
             }
@@ -2687,7 +2863,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: stream method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(sn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2715,9 +2893,12 @@ public namespace RestHandler {
                     # the message is always given to logError(), which a subclass can reimplement;
                     # log only argument names, never their values
                     bool log = rh.isLogErrorEnabled();
+                    string log_mn = AbstractRestClass::getMaskedNameForLog(mn);
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
-                        mn, name(), log ? AbstractRestClass::getMaskedArgNamesLogString(rh, cx, ah) : "<omitted>",
-                        log ? rh.maskData(get_exception_string(ex)) : log_get_masked_exception_code(ex));
+                        log_mn, AbstractRestClass::getMaskedNameForLog(name()),
+                        log ? AbstractRestClass::getMaskedArgNamesLogString(rh, cx, ah) : "<omitted>",
+                        log ? AbstractRestClass::getMissingMethodText(rh, ex, mn, log_mn)
+                            : log_get_masked_exception_code(ex));
                     # see if alternate methods would work
                     list<string> hl = ();
                     # break flag
@@ -2754,7 +2935,9 @@ public namespace RestHandler {
                     string desc = !cx.debug
                         ? sprintf("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex))
                         : log_get_masked_exception_string(ex);
-                    rh.logDebug("REST DBG: class %y: method %y: %s", name(), mn, rh.maskData(desc));
+                    rh.logDebug("REST DBG: class %y: method %y: %s",
+                        AbstractRestClass::getMaskedNameForLog(name()), AbstractRestClass::getMaskedNameForLog(mn),
+                        rh.maskData(desc));
                 }
                 rethrow;
             }
@@ -2774,6 +2957,26 @@ public namespace RestHandler {
                     == HttpServer::HttpQueryLogMasking::MaskAll;
             } catch () {
                 return True;
+            }
+        }
+
+        #! returns the name of a method or class for a log message: masked and at most its first 100 characters
+        /** The name can come from the request: the \c action argument or an element of the path
+        */
+        private:internal static string getMaskedNameForLog(string name) {
+            return http_get_masked_excerpt(name);
+        }
+
+        #! returns the masked text of an exception for the call of a missing method for the log
+        /** The text has the name of the method as well, which is replaced with the one for the log
+        */
+        private:internal static string getMissingMethodText(RestHandler rh, hash<ExceptionInfo> ex, string mn,
+                string log_mn) {
+            try {
+                return rh.maskData(replace(get_exception_string(ex), mn, log_mn));
+            } catch () {
+                # a name that cannot be converted to the encoding of the text
+                return log_get_masked_exception_code(ex);
             }
         }
 
@@ -2941,6 +3144,9 @@ public namespace RestHandler {
         }
 
         private:internal {
+            #! The path of the class of a validator that takes the path and the query from the request as they are
+            const NullValidatorPath = "RestSchemaValidator::NullRestSchemaValidator";
+
             #! log method -> whether the class of the handler reimplements it; see logsByItself()
             hash<string, bool> logs_by_itself();
             #! more keys of the request context that the REST classes get; see setRestContextKeys()
@@ -3286,17 +3492,8 @@ public namespace RestHandler {
 
             rcx.rest_action_method = mn;
 
-            # remove leading slash from method name
-            if (ah.method =~ /^\//)
-                splice ah.method, 0, 1;
-
             # get class chain
-            *list<string> cl;
-            if (ah.method.val()) {
-                # combine continuous "/" chars into a single one
-                ah.method =~ s/\/\/+/\//g;
-                cl = map decode_url($1), ah.method.split("/");
-            }
+            *list<string> cl = RestHandler::getClassPath(RestHandler::normalizeClassPath(ah.method), True);
 
             # get initial class
             *string cls = shift cl;
@@ -3314,7 +3511,7 @@ public namespace RestHandler {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
                     if (!cl && (!args.action || !action_arg)) {
-                        string mname = sprintf("%s%s%s", mn, cls[0].upr(), cls[1..]);
+                        string mname = rest_get_path_method(mn, cls);
                         if (RestActions::isAction(self, mname, self)) {
                             c = self;
                             mn = mname;
@@ -3482,33 +3679,15 @@ public namespace RestHandler {
                     hdr.method, RestHandler::pathWithoutQuery(path));
             }
 
-            bool action_arg = usesActionArgument();
-            if (action_arg && hdr.method == "OPTIONS") {
-                remove args.action;
-                remove body.action;
-            }
-
             # make method name
             string mn;
-            if (action_arg && (args.action || body.action)) {
-                *hash<HttpResponseInfo> err_rv = resolveActionMethod(hdr.method, path, \cx, \args, body, \mn);
-                if (err_rv) {
-                    return err_rv;
-                }
-            } else {
-                mn = Methods.(hdr.method);
+            if (*hash<HttpResponseInfo> err_rv = getMethodName(hdr.method, path, \cx, \args, \body, \mn)) {
+                return err_rv;
             }
 
             cx.rest_action_method = mn;
 
-            # remove leading slash from method name
-            if (ah.method =~ /^\//)
-                splice ah.method, 0, 1;
-
-            # combine continuous "/" chars into a single one
-            if (ah.method.val()) {
-                ah.method =~ s/\/\/+/\//g;
-            }
+            ah.method = RestHandler::normalizeClassPath(ah.method);
 
             # get class chain
             *list<string> cl = RestHandler::getClassPath(ah.method, encoded_path);
@@ -3623,7 +3802,7 @@ public namespace RestHandler {
             @param ex the parse exception
             @param hdr the request header hash (for the \c Content-Type)
             @param body the request body as received (for its size)
-            @param withheld_names the names of the fields put back for a getWholeRequest() re-parse; when set, the
+            @param withheld_names the names of what was withheld, for a getWholeRequest() re-parse; when set, the
             error is logged with the code and these names only, never body text, even when \c log_recv_body is set
         */
         private:internal logRequestBodyParseError(hash<ExceptionInfo> ex, hash<auto> hdr, *data body,
@@ -3678,7 +3857,7 @@ public namespace RestHandler {
         #! Logs a request parsing exception and builds an HTTP 400/405 response if applicable, or NOTHING to rethrow
         private:internal *hash<HttpResponseInfo> makeRequestParseErrorResponse(hash<auto> cx, auto http_method,
                 string path, hash<ExceptionInfo> ex, *data body) {
-            logRequestBodyParseError(ex, cx.hdr, body);
+            logRequestBodyParseError(ex, cx.hdr ?? {}, body);
             # return a 400 Bad Request response to encoding, serialization, or validation errors
             if (isRequestBodyError(ex.err)) {
                 return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
@@ -3803,6 +3982,24 @@ public namespace RestHandler {
             return cast<hash<HttpResponseInfo>>(rv);
         }
 
+        #! Gives the name of the REST method for the HTTP method and the action of a request
+        /** For handleRequest() and resolveStaticTarget(); the HTTP method must be a key of Methods
+
+            @return the answer to a request whose action cannot be used
+        */
+        private:internal *hash<HttpResponseInfo> getMethodName(string http_method, string path,
+                reference<hash<auto>> cx, reference<*hash<auto>> args, reference<auto> body, reference<string> mn) {
+            bool action_arg = usesActionArgument();
+            if (action_arg && http_method == "OPTIONS") {
+                remove args.action;
+                remove body.action;
+            }
+            if (action_arg && (args.action || body.action)) {
+                return resolveActionMethod(http_method, path, \cx, \args, body, \mn);
+            }
+            mn = Methods{http_method};
+        }
+
         #! Resolves the REST method name from the "action" argument or body key
         private:internal *hash<HttpResponseInfo> resolveActionMethod(string http_method, string path,
                 reference<hash<auto>> cx, reference<*hash<auto>> args, auto body, reference<string> mn) {
@@ -3913,7 +4110,13 @@ public namespace RestHandler {
             @since RestHandler 1.6.8
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
-            hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
+            hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, cx.hdr ?? {});
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    rest_query_args[i].filtered = True;
+                    break;
+                }
+            }
             noteWithheld(filtered.withheld, cx.hdr ?? {}, filtered.hdr);
             hash<auto> rcx = filtered.cx;
             # the handler's keys and the keys that the handler names: plain data only, never the server's objects or a
@@ -4045,6 +4248,8 @@ public namespace RestHandler {
         */
         private hash<HttpHandlerResponseInfo> dispatchRequest(HttpListenerInterface listener, Socket s,
                 *list<string> class_list, string method_name, string path, hash<auto> cx, *hash<auto> args) {
+            # NOTE: findStaticTarget() follows the names of the path in the same way: a change here must be
+            # made there too
             if (!rest_ready) {
                 return RestHandler::makeResponse(503, NotReadyText);
             }
@@ -4066,7 +4271,7 @@ public namespace RestHandler {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
                     if (!class_list && (!args.action || !usesActionArgument())) {
-                        string mname = sprintf("%s%s%s", method_name, cls[0].upr(), cls[1..]);
+                        string mname = rest_get_path_method(method_name, cls);
                         if (RestActions::isAction(self, mname, self)) {
                             rcls = self;
                             method_name = mname;
@@ -4089,7 +4294,7 @@ public namespace RestHandler {
 
             # decided when the class is handed the request, whatever the handler hosted when the request started
             if (SandboxManager::isFromRestrictedProgram(rcls)) {
-                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s)) {
+                if (*hash<HttpHandlerResponseInfo> refused = rest_prepare_socket(rcls, s, self)) {
                     return refused;
                 }
             }
@@ -4146,6 +4351,183 @@ public namespace RestHandler {
         */
         bool usesActionArgument() {
             return True;
+        }
+
+        #! Returns the REST class and the method that a request is for, without serving the request
+        /** The answer comes from the same code as the dispatch of handleRequest(), and from the REST classes registered
+            with addClass() only.  No code of a REST class runs: a target that only code can decide is given as
+            @ref RestTargetNotKnown and never guessed.
+
+            @par Example
+            @code{.py}
+hash<RestStaticTarget> target = handler.resolveStaticTarget(hdr.method, cx.raw_path);
+bool is_login = target.state == RestTargetKnown && target.rest_class.name() == "login" && target.method == "post"
+    && !target.body_action;
+# in any other case an action in the body, or the code of a class, can lead to another method
+bool is_certain = target.state != RestTargetNotKnown && !target.body_action;
+            @endcode
+
+            @param http_method the HTTP method of the request, such as \c "GET"
+            @param target the target of the request with its query as it was received, percent-encoded: \c raw_path of
+            the call context hash
+
+            @return the target; see @ref RestStaticTarget
+
+            @throw REST-ERROR the class list of a REST class of a restricted %Program cannot be read
+
+            @note
+            - The body of the request is not known here.  If @ref RestStaticTarget::body_action "body_action" is
+              @ref True "True", an \c action in a body that is a hash can name another method of the same class, also
+              with @ref RestTargetNoClass.
+            - Tells what this class does with a request.  A subclass that overrides handleRequest() of the HTTP
+              server's interface, dispatchRequest(), checkAccess() or unknownSubClassError(), and an authenticator, can
+              treat the request in another way; their code is not asked.  removeRootPath() and usesActionArgument() are
+              called as in the dispatch.
+            - A class or method can still refuse the request, for example because of its arguments.
+
+            @since RestHandler 1.35
+        */
+        hash<RestStaticTarget> resolveStaticTarget(string http_method, string target) {
+            # any other validator can give the dispatch another path and an action in the path
+            if (!rest_ready || Reflection::Class::getClass(validator).getPathName() != NullValidatorPath
+                || AbstractHttpRequestHandler::objectIsRestricted(validator)) {
+                return <RestStaticTarget>{};
+            }
+
+            if (!RestHandler::isValidTarget(target)) {
+                return <RestStaticTarget>{"state": RestTargetInvalid};
+            }
+
+            hash<auto> cx = {"raw_path": target};
+            string path = getRequestPath(cx);
+            hash<RestRequestServerInfo> req;
+            try {
+                hash<auto> hdr = {};
+                req = runInValidatorView(hash<RestRequestServerInfo> sub () {
+                    return parseRequestWithValidator(cx, http_method, path, NOTHING, \hdr);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                if (RestHandler::isRequestBodyError(ex.err)) {
+                    return <RestStaticTarget>{"state": RestTargetInvalid};
+                }
+                rethrow;
+            }
+
+            if (!Methods{http_method} || (path.val() && req.query && req.query.typeCode() != NT_HASH)) {
+                return <RestStaticTarget>{"state": RestTargetInvalid};
+            }
+            *hash<auto> args = path.val() ? req.query : NOTHING;
+            auto body;
+            string mn;
+            if (getMethodName(http_method, path, \cx, \args, \body, \mn)) {
+                return <RestStaticTarget>{"state": RestTargetInvalid};
+            }
+
+            *list<string> names = RestHandler::getClassPath(
+                RestHandler::normalizeClassPath(path.val() ? req.path : NOTHING), True);
+            hash<RestStaticTarget> rv = findStaticTarget(names, mn);
+            bool query_action = exists cx.rest_method;
+            if (rv.state == RestTargetKnown) {
+                rv.query_action = query_action;
+            }
+            rv.body_action = rv.body_action && !query_action && http_method != "OPTIONS" && usesActionArgument();
+            return rv;
+        }
+
+        #! Returns @ref False "False" for the target of a request that the HTTP server refuses before it calls a handler
+        /** That is a target that is not valid text, also when decoded, one with a \c "#", and one whose path has an
+            escaped NUL character
+        */
+        private:internal static bool isValidTarget(string target) {
+            if (!target.isEncodingValid() || target.find("#") != -1) {
+                return False;
+            }
+            try {
+                int i = target.find("?");
+                if (i != -1) {
+                    # raises an exception if the query cannot be decoded
+                    string decoded_query = decode_url(target.substr(i));
+                    target = target.substr(0, i);
+                }
+                return !decode_url(target).contains(chr(0));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "URL-ENCODING-ERROR" || ex.err == "INVALID-ENCODING"
+                    || ex.err == "ENCODING-CONVERSION-ERROR") {
+                    return False;
+                }
+                rethrow;
+            }
+        }
+
+        #! Follows the names in the path of a request through the registered REST classes as the dispatch does
+        /** \c body_action is set in the answer if the result depends on the name of the method
+        */
+        private:internal hash<RestStaticTarget> findStaticTarget(*list<string> names, string mn) {
+            AbstractRestClass cls = self;
+            # see dispatchRequest(): the handler looks for the first name; it serves an empty one as a REST class
+            bool in_class = !names[0].val();
+            if (in_class) {
+                shift names;
+            }
+            while (True) {
+                if (in_class && RestActions::overrides(cls, "handleRequest")) {
+                    return <RestStaticTarget>{};
+                }
+                if (!names) {
+                    break;
+                }
+                string name = shift names;
+                if (RestActions::overrides(cls, "subClass")) {
+                    return <RestStaticTarget>{};
+                }
+                *AbstractRestClass next = RestHandler::getRegisteredClass(cls, name);
+                if (next) {
+                    cls = next;
+                    in_class = True;
+                    continue;
+                }
+                if (RestActions::overrides(cls, "subClassImpl")) {
+                    return <RestStaticTarget>{};
+                }
+                if (!names) {
+                    string mname = rest_get_path_method(mn, name, in_class);
+                    if (RestActions::isAction(cls, mname)) {
+                        if (in_class) {
+                            # a REST class calls the method itself
+                            return RestActions::overrides(cls, "dispatch")
+                                ? <RestStaticTarget>{}
+                                : <RestStaticTarget>{
+                                    "state": RestTargetKnown,
+                                    "rest_class": cls,
+                                    "method": mname,
+                                    "implemented": True,
+                                    "body_action": True,
+                                };
+                        }
+                        mn = mname;
+                        in_class = True;
+                        continue;
+                    }
+                }
+                # with another name of the method, the last name of the path can be a part of the name of an action
+                return <RestStaticTarget>{"state": RestTargetNoClass, "body_action": !names};
+            }
+
+            # see dispatchStream(): the stream form of the method comes first
+            bool stream = RestActions::isAction(cls, rest_get_path_method("stream", mn));
+            if (RestActions::overrides(cls, "dispatchStream")
+                || (!stream && (RestActions::overrides(cls, "dispatch")
+                    || RestActions::overrides(cls, "methodGate")))) {
+                return <RestStaticTarget>{};
+            }
+            return <RestStaticTarget>{
+                "state": RestTargetKnown,
+                "rest_class": cls,
+                "method": mn,
+                "stream": stream,
+                "implemented": stream || RestActions::isAction(cls, mn),
+                "body_action": True,
+            };
         }
 
         #! Deserializes and validates a request body that was read after the request was dispatched
@@ -4439,6 +4821,19 @@ public namespace RestHandler {
         private:internal static string pathWithoutQuery(string path) {
             int i = path.find("?");
             return i == -1 ? path : path.substr(0, i);
+        }
+
+        #! Returns the path of the classes in the form that the dispatch splits: without a leading or a repeated "/"
+        /** Only one leading \c "/" is removed: see getClassPath()
+        */
+        private:internal static *string normalizeClassPath(*string path) {
+            if (path =~ /^\//) {
+                splice path, 0, 1;
+            }
+            if (path.val()) {
+                path =~ s/\/\/+/\//g;
+            }
+            return path;
         }
 
         #! Returns the names of the classes in the path of a request, for its dispatch and for servesSessionOwners()

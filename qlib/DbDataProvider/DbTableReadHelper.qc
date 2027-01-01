@@ -162,42 +162,6 @@ class DbTableReadHelper {
         return value;
     }
 
-    # Generic arithmetic can turn a null date plus a duration into a duration. Check the operands
-    # at the comparison, inside any surrounding OR or NOT. Functions such as coalesce handle null
-    # themselves, so do not look through them.
-    # Remove this guard when the missing-value comparison series lands (Refs #10184).
-    static auto sqlitePredicate(auto arg, hash<string, int> fields) {
-        if (!(arg instanceof hash<DataProviderExpression>)) {
-            return arg;
-        }
-        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
-        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
-            arg.args = map DbTableReadHelper::sqlitePredicate($1, fields), arg.args;
-        } else if (NumberCompareOps{op}) {
-            # NULL plus a nonzero duration can give that duration. Equality to null also succeeds
-            # when any required operand is missing. Inequality still needs every operand.
-            bool eq_null = op == DP_SEARCH_OP_EQ && (!exists arg.args[0] || !exists arg.args[1]
-                || arg.args[0].typeCode() == NT_NULL || arg.args[1].typeCode() == NT_NULL);
-            list<auto!> pending = arg.args;
-            list<auto!> tests = ();
-            while (pending) {
-                auto value = pop pending;
-                if (value instanceof hash<DataProviderFieldReference> && exists fields{value.field}) {
-                    push tests, <DataProviderExpression>{"exp": eq_null ? DP_OP_IS_NULL : DP_OP_IS_NOT_NULL,
-                        "args": (value,)};
-                } else if (value instanceof hash<DataProviderExpression>
-                        && (value.exp == DP_OP_PLUS || value.exp == DP_OP_MINUS)) {
-                    pending += value.args;
-                }
-            }
-            if (tests) {
-                push tests, arg;
-                return <DataProviderExpression>{"exp": eq_null ? DP_OP_OR : DP_OP_AND, "args": tests};
-            }
-        }
-        return arg;
-    }
-
     static *hash<string, list<auto>> sqliteColumns(hash<string, list<auto>> block, *hash<string, int> fields) {
         # An empty hash would be counted as one row with no fields by the shape detector.
         if (!block) {
@@ -735,6 +699,18 @@ class DbTableReadHelper {
         return rv;
     }
 
+    #! A residual predicate must never substitute the client clock for the database clock
+    private static nothing checkClientClock(hash<DataProviderExpression> cond) {
+        if (cond.exp == DP_FUNC_STATEMENT_TIME) {
+            throw "SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", "statement_time() requires database evaluation";
+        }
+        foreach auto arg in (cond.args) {
+            if (arg instanceof hash<DataProviderExpression>) {
+                checkClientClock(cast<hash<DataProviderExpression>>(arg));
+            }
+        }
+    }
+
     #! Splits a read predicate into native SQL and optional client-side portions
     /** @throw CLIENT-SIDE-FILTER-DISABLED the predicate has a part that the database cannot evaluate and the
         \c allow_client_side_filter search option is not set
@@ -749,6 +725,9 @@ class DbTableReadHelper {
         hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
             cast<hash<DataProviderExpression>>(where_cond), table.getExpressionMap(),
             \DbTableDataProvider::getColumnReference());
+        if (exists split.client) {
+            checkClientClock(split.client);
+        }
         if (exists split.client && !search_options.allow_client_side_filter) {
             throw "CLIENT-SIDE-FILTER-DISABLED", sprintf(
                 "operator(s) in the search predicate have no native SQL implementation for database driver %y; "

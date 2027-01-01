@@ -144,7 +144,7 @@ public class TogetherChatCompletionResponseDataType inherits HashDataType {
             "usage": {
                 "display_name": "Usage",
                 "desc": "Token usage information for this request.",
-                "type": new TogetherUsageDataType(),
+                "type": (new TogetherUsageDataType()).getOrNothingType(),
             },
         };
     }

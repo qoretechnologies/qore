@@ -1699,6 +1699,10 @@ private:
     //! true once the operation has sent a response (see enterIdle()): a draining server closes the connection if no
     //! request has arrived after it; the first request of a new connection is served
     bool responded = false;
+
+    //! true while the response that the operation was created for has not been sent completely; false while the
+    //! response of a fast route is sent (see getStateImpl())
+    bool own_response = false;
     int64 send_bytes = 0;
 
     DLLLOCAL virtual bool abortNeedsClose() const override {
@@ -2150,6 +2154,9 @@ private:
 
     // Idle + ReadHeader phases
     bool fused;
+    //! true once the response has been sent and the operation waits for the next request (see enterIdle()): an error
+    //! after that is one of the connection or of the next request
+    bool responded = false;
 
     //! Waits for the next request after a response, or ends (Phase::Closed) if the server drains the connection
     DLLLOCAL QoreHashNode* enterIdle(ExceptionSink* xsink);

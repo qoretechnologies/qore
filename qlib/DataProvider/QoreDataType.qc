@@ -348,16 +348,18 @@ public class QoreDataType inherits AbstractDataProviderType {
         \c INVALID-FUNCTION-ACCESS in a %Program with @ref Qore::PO_NO_REFLECTION
     */
     auto acceptsValue(auto value) {
-        if (blacklist_type_hash && blacklist_type_hash{value.typeCode()}) {
+        # the methods of an object are not called to find out what it is
+        if (blacklist_type_hash
+                && blacklist_type_hash{Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()}) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", getName(),
-                value.type());
+                Qore::type(value));
         }
         # Only use default value when value is truly missing, not when NULL is explicitly passed
         if (!exists value && exists default_value) {
             return default_value;
         }
         # the language's conversion turns text that is no number or date into a zero value
-        if (soft_type && value.typeCode() == NT_STRING && value.val()) {
+        if (soft_type && value instanceof string && value.val()) {
             switch ((own_class ? Priv::get_callable_type(type, "getBaseTypeCode") : type).getBaseTypeCode()) {
                 case NT_INT:
                 case NT_FLOAT:
@@ -377,6 +379,10 @@ public class QoreDataType inherits AbstractDataProviderType {
                     break;
             }
         }
+        if (constraints || allowed_values || element_allowed_values) {
+            return acceptsValueCheck(value, value);
+        }
+        # a value of a type without restrictions is only converted: this is done for each element of a list
         try {
             # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
             # restrictions are read here and not in a function, as every conversion comes here
@@ -391,29 +397,82 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
             rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
         }
+        checkConstraints(value);
+        return value;
+    }
+
+    #! Performs type conversion and constraint/allowed-value checks preserving the original pre-conversion input
+    private auto acceptsValueCheck(auto value, auto orig, *string number_format) {
+        int pre_tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (blacklist_type_hash && blacklist_type_hash{pre_tc}) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept values of type %y", getName(),
+                Qore::type(value));
+        }
+        # Only use default value when value is truly missing, not when NULL is explicitly passed
+        if (!exists value && exists default_value) {
+            return default_value;
+        }
+        try {
+            # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
+            # restrictions are read here and not in a function, as every conversion comes here
+            value = get_parse_options() & PO_NO_REFLECTION
+                ? Priv::assign_type_value(type, value, own_class)
+                : type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            # the only thing checked here is the value given by the caller, so this is a refused value and not a type
+            # error in the code; see AbstractDataProviderType::getValueErrorCode()
+            if (ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+            rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
+        }
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        # only a number can differ from the value that was given
+        auto check_value = (value instanceof int || value instanceof number)
+                && ((allowed_values && !allowed_values_creatable) || constraints)
+            ? DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format)
+            : value;
         # no value, or null, which an optional type accepts, is not one of its choices
-        if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
-            if (!DataProviderAllowedValueKeys::contains(allowed_values_map, value)) {
-                throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed values: %y",
-                    getQoreTypeName(), value, (map $1.value, allowed_values));
+        if (allowed_values && !allowed_values_creatable && exists value
+                && !(vtc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))) {
+            if (!DataProviderAllowedValueKeys::contains(allowed_values_map, check_value)) {
+                throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %s; allowed values: %s",
+                    getQoreTypeName(),
+                    formatConstraintValue(check_value != value ? orig : value),
+                    formatConstraintValue(map $1.value, allowed_values));
             }
         }
         if (element_allowed_values_map) {
+            *AbstractDataProviderType etype = getElementType();
+            *string elem_fmt = etype ? etype.getOptionValue("number.format") : NOTHING;
+            int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+            bool pair_list = otc == NT_LIST && vtc == NT_LIST
+                && orig.size() == value.size();
+            bool pair_scalar = otc != NT_LIST && vtc == NT_LIST && value.size() == 1;
             foreach auto v in (value) {
-                if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, v)) {
-                    throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed "
-                        "values for elements: %y", getQoreTypeName(), v, (map $1.value, element_allowed_values));
+                bool paired = pair_list || pair_scalar;
+                auto orig_elem = pair_list ? orig[$#] : (pair_scalar ? orig : v);
+                auto check_elem = paired
+                    ? DataProviderAllowedValueKeys::getCheckValue(orig_elem, v, elem_fmt)
+                    : v;
+                if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, check_elem)) {
+                    throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %s; allowed "
+                        "values for elements: %s", getQoreTypeName(),
+                        formatConstraintValue((paired && check_elem != v) ? orig_elem : v),
+                        formatConstraintValue(map $1.value, element_allowed_values));
                 }
             }
         } else if (element_allowed_values && !element_allowed_values_creatable) {
             foreach auto v in (value) {
                 if (!inlist(v, element_allowed_values)) {
-                    throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed "
-                        "values for elements: %y", getQoreTypeName(), v, (map $1.value, element_allowed_values));
+                    throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %s; allowed "
+                        "values for elements: %s", getQoreTypeName(),
+                        formatConstraintValue(v),
+                        formatConstraintValue(map $1.value, element_allowed_values));
                 }
             }
         }
-        checkConstraints(value);
+        checkConstraints(check_value);
         return value;
     }
 
@@ -657,14 +716,14 @@ public class QoreDataType inherits AbstractDataProviderType {
         if (info.allowed_values && !info.allowed_values_creatable) {
             # NOTE: requires values that can be converted to a string hash key to simulate a set
             DataProviderAllowedValueKeys::check(allowed_values);
-            allowed_values_map = map {$1.value: True}, allowed_values;
+            allowed_values_map = DataProviderAllowedValueKeys::buildMap(allowed_values);
         }
         element_allowed_values = info.element_allowed_values;
         element_allowed_values_creatable = info.element_allowed_values_creatable;
         if (info.element_allowed_values && !info.element_allowed_values_creatable) {
             # NOTE: requires values that can be converted to a string hash key to simulate a set
             DataProviderAllowedValueKeys::check(element_allowed_values);
-            element_allowed_values_map = map {$1.value: True}, element_allowed_values;
+            element_allowed_values_map = DataProviderAllowedValueKeys::buildMap(element_allowed_values);
         }
     }
 
@@ -673,7 +732,7 @@ public class QoreDataType inherits AbstractDataProviderType {
         # the transient members of AbstractDataProviderType are never taken from the data: a type that is read is new,
         # and has the shared_object flag that a type created by the same code gets; tenant_owned is not in the list, as
         # it is private:internal in the base class, and an assignment here does not reach it
-        self += members - ("shared_object", "frozen", "decimal_limits", "pattern_cache");
+        self += members - ("shared_object", "frozen", "decimal_limits", "enum_cache", "pattern_cache");
         frozen = False;
         setOwnClass();
         # for type objects serialized before the accept_type_hash_simple attribute was added

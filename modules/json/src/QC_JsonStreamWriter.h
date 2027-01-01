@@ -40,8 +40,10 @@ public:
     /** @param stream the object of the stream, which the writer's internal member "stream" keeps
         @param os the private data of the stream; the writer takes the reference
         @param format formatting option (JGF_NONE or JGF_ADD_FORMATTING)
+        @param max_depth how many levels deep objects and arrays may be nested; in a sandbox, at most
+        JSON_MAX_NESTING_DEPTH
     */
-    DLLLOCAL JsonStreamWriter(QoreObject* stream, OutputStream* os, int format);
+    DLLLOCAL JsonStreamWriter(QoreObject* stream, OutputStream* os, int format, int max_depth);
 
     DLLLOCAL virtual ~JsonStreamWriter();
 
@@ -122,8 +124,19 @@ private:
     //! Write a JSON-escaped string (with quotes)
     DLLLOCAL int writeJsonString(const QoreStringNode* str, ExceptionSink* xsink);
 
-    //! Check sandbox limits
+    //! Check for an interrupt in a sandbox
     DLLLOCAL bool checkSandboxLimits(ExceptionSink* xsink);
+
+    //! Check that an object or array can be opened with the given number of others around it
+    /** Called before anything is written; returns 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int checkDepth(int level, ExceptionSink* xsink);
+
+    //! Check the depth of a whole value with the given number of objects and arrays around it
+    DLLLOCAL int checkValueDepth(QoreValue v, int level, ExceptionSink* xsink);
+
+    //! Write any Qore value as JSON; its depth has been checked
+    DLLLOCAL int valueIntern(QoreValue v, ExceptionSink* xsink);
 
     //! Ensure key/value sequencing is valid
     DLLLOCAL bool ensureKeyAllowed(ExceptionSink* xsink);
@@ -135,6 +148,9 @@ private:
 
     //! Iteration counter for interrupt checks
     int iteration;
+
+    //! How many levels deep objects and arrays may be nested, if no sandbox lowers it
+    int max_depth;
 
     //! Cached sandbox manager
     //! the governing sandbox, for its nesting and interrupt limits; not a policy check

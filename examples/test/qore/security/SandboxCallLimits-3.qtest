@@ -1,0 +1,30 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - runs in-process sandbox call limit tests and shares SandboxCallLimits.qc
+
+%modern
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ExecModeHarness
+%requires TestInterpreter
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%include SandboxCallLimits.qc
+
+# no %exec-class: the Program objects of the test would inherit its restriction on top-level statements
+SandboxCallLimitsPart3 test();
+return test.main();
+
+#! runs part 3 of 3 of the cases of SandboxCallLimitsBase
+class SandboxCallLimitsPart3 inherits SandboxCallLimitsBase {
+    constructor() : SandboxCallLimitsBase("SandboxCallLimits3", 3) {
+    }
+}

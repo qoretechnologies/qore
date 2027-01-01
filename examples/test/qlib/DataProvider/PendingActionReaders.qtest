@@ -1,0 +1,329 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ./LazyAppActionsHooks.qm
+
+%exec-class PendingActionReadersTest
+
+#! Readers of an app while another thread runs its pending action registrations (qore#10132)
+/** An action is neither pending nor registered while its registration runs.  In each case, a thread runs the
+    registration of the action "held", which waits until the test lets it go on, and another thread reads the app
+*/
+public class PendingActionReadersTest inherits QUnit::Test {
+    private {
+        #! the bound of the wait of a check
+        const Limit = 60s;
+
+        #! the bound of the time that a registration is held, longer than the bound of a check
+        const HoldLimit = 120s;
+
+        #! the error of a registration that fails
+        const Failure = "PENDING-READER-ERROR";
+    }
+
+    constructor() : Test("DataProvider readers of pending actions", "1.0") {
+        foreach bool sandboxed in (False, True) {
+            string who = sandboxed ? "a sandboxed reader" : "a reader";
+            addTestCase(who + " of one action waits for the thread that registers all", \oneOfAllTest(), sandboxed);
+            addTestCase(who + " of one action whose registration fails", \failedTest(), sandboxed);
+            addTestCase(who + " of all actions waits for the thread that registers one", \allOfOneTest(),
+                (sandboxed, False));
+            addTestCase(who + " of all actions waits for the last one", \allOfOneTest(), (sandboxed, True));
+            addTestCase(who + " of a registered action does not wait for the others", \registeredTest(), sandboxed);
+        }
+        addTestCase("sandboxed code that loads a module gets an error for all actions", \moduleLoadTest());
+        addTestCase("a caller that needs only the app does not wait", \appOnlyTest());
+        set_return_value(main());
+    }
+
+    #! One thread registers all actions; the reader asks for the one that is being registered
+    oneOfAllTest(bool sandboxed) {
+%ifdef QoreDebug
+        hash<auto> held = hold(("first", "held", "last"), NOTHING);
+        on_exit held.cleanup();
+        hash<auto> reader = startReader(held.app, "held", sandboxed);
+        on_error cancel(reader);
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
+        held.go.push();
+        assertEq("held", getResult(reader), "the reader");
+        assertEq(("first", "held", "last"), getResult(held.thread), "the thread that registers the actions");
+        assertEq(1, held.runs.size(), "the registration ran once");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! The reader waits, and gets the same error as after the registration
+    failedTest(bool sandboxed) {
+%ifdef QoreDebug
+        hash<auto> held = hold(("first", "held"), NOTHING, {"fail": True});
+        on_exit held.cleanup();
+        hash<auto> reader = startReader(held.app, "held", sandboxed);
+        on_error cancel(reader);
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
+        held.go.push();
+        assertEq("ACTION-ERROR", getResult(reader), "the reader");
+        assertEq(("first",), getResult(held.thread), "the thread that registers the actions");
+        assertEq((Failure,),
+            map $1.error, DataProviderActionCatalog::getInitializationFailures((held.app,)));
+        assertEq(1, held.runs.size(), "the registration ran once");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! One thread registers one action; the reader asks for all
+    /** @param last if @ref True, no other action is pending, and the app has no entry for pending actions any more: the
+        registration reads the actions itself first, which removes the empty entry
+    */
+    allOfOneTest(bool sandboxed, bool last) {
+%ifdef QoreDebug
+        Queue removed();
+        DataProviderActionCatalog::dbgSetPendingActionsHook(sub (string name, *string action) {
+            if (!action) {
+                removed.push(name);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPendingActionsHook();
+        list<string> names = last ? ("held",) : ("held", "other");
+        hash<auto> held = hold(names, "held", {"read": last});
+        on_exit held.cleanup();
+        assertEq(last ? 1 : 0, removed.size(), "premise: whether the empty entry was removed");
+        hash<auto> reader = startReader(held.app, NOTHING, sandboxed);
+        on_error cancel(reader);
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
+        held.go.push();
+        assertEq(names, getResult(reader), "the reader");
+        assertEq("held", getResult(held.thread), "the thread that registers the action");
+        assertEq(1, held.runs.size(), "the registration ran once");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! The registration that runs goes on only after the reader has its action
+    registeredTest(bool sandboxed) {
+        hash<auto> held = hold(("first", "held"), NOTHING);
+        on_exit held.cleanup();
+        hash<auto> reader = startReader(held.app, "first", sandboxed);
+        on_error cancel(reader);
+        assertEq("first", getResult(reader), "the reader has the action while the other one is registered");
+        held.go.push();
+        assertEq(("first", "held"), getResult(held.thread), "the thread that registers the actions");
+    }
+
+    #! A reader that must not wait gets an error, and not a list without the action that is being registered
+    /** The initialization of the module reads the actions under the sandbox of the Program that loads it
+    */
+    moduleLoadTest() {
+        hash<auto> held = hold(("held",), "held", {"read": True});
+        on_exit held.cleanup();
+        string module = "LazyAppActionsSandboxedLoad";
+        auto result = "not run";
+        LazyAppActionsHooks::Hooks::set(module, sub () {
+            result = PendingActionReadersTest::read(held.app);
+        });
+        on_exit LazyAppActionsHooks::Hooks::set(module);
+        string path = get_script_dir() + "/" + module + ".qm";
+        Program loader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        loader.parse("sub load(string path) { load_module(path); }\n", "pending-action-loader");
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(path, QSEC_READ);
+        loader.setSandboxManager(sm);
+        loader.callFunction("load", path);
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result);
+        held.go.push();
+        assertEq("held", getResult(held.thread), "the thread that registers the action");
+        assertEq(("held",), PendingActionReadersTest::read(held.app), "a later reader");
+    }
+
+    #! The registration of another action, of an app that is registered and of one that is not
+    appOnlyTest() {
+        foreach bool registered in (True, False) {
+            hash<auto> held = hold(("held",), "held", {"no_app": !registered});
+            on_exit held.cleanup();
+            hash<auto> caller = start(auto sub () {
+                PendingActionReadersTest::registerAction(held.app, "own");
+                return "registered";
+            });
+            on_error cancel(caller);
+            auto result = getResult(caller);
+            if (registered) {
+                assertEq("registered", result);
+            } else {
+                assertRegex("^ACTION-ERROR: .* not registered", result, "the app is not registered");
+            }
+            held.go.push();
+            auto thread_result = getResult(held.thread);
+            if (registered) {
+                assertEq("held", thread_result);
+            }
+        }
+    }
+
+    #! Registers actions of a new app for later, and starts a thread that runs them and is held in the one named "held"
+    /** @param names the actions, in the order of their registrations
+        @param action the action that the thread reads; if not given, it reads all
+        @param opts \c read: the held registration reads the actions of the app first; \c fail: it fails; \c no_app: the
+        app is not registered
+
+        @return \c app; \c thread: the thread; \c go: lets the registration go on; \c runs: an entry for each run of the
+        held registration; \c cleanup: ends the thread and removes the app
+    */
+    private hash<auto> hold(list<string> names, *string action, *hash<auto> opts) {
+        string app = "PendingReaders_" + get_random_string(8);
+        if (!opts.no_app) {
+            registerApp(app);
+        }
+        Queue entered();
+        Queue go();
+        Queue runs();
+        foreach string i in (names) {
+            # the variable of the loop is one for all closures: each closure needs a variable of its own
+            string name = i;
+            DataProviderActionCatalog::registerPendingAppAction(app, name, sub () {
+                if (name == "held") {
+                    runs.push(True);
+                    if (opts.read) {
+                        DataProviderActionCatalog::getActions(app, False);
+                    }
+                    entered.push(gettid());
+                    go.get(HoldLimit);
+                    if (opts.fail) {
+                        throw Failure, "the registration fails";
+                    }
+                }
+                PendingActionReadersTest::registerAction(app, name);
+            });
+        }
+        hash<auto> thread = start(auto sub () { return PendingActionReadersTest::read(app, action); });
+        code cleanup = sub () {
+            go.push();
+            cancel(thread);
+            if (!opts.no_app) {
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+            }
+        };
+        on_error cleanup();
+        assertEq(thread.tid, entered.get(Limit), "premise: the thread runs the registration");
+        return {
+            "app": app,
+            "thread": thread,
+            "go": go,
+            "runs": runs,
+            "cleanup": cleanup,
+        };
+    }
+
+%ifdef QoreDebug
+    #! Returns if the reader waits for the thread that runs the held registration
+    /** Also a sandboxed reader waits on its own thread, without a catalog worker
+    */
+    private bool waitsForThread(hash<auto> reader, string app) {
+        return DataProviderActionCatalog::waitForInitWait(reader.tid, app, Limit);
+    }
+%endif
+
+    #! Starts a thread that reads one action, or all if none is given
+    private hash<auto> startReader(string app, *string action, bool sandboxed) {
+        if (!sandboxed) {
+            return start(auto sub () { return PendingActionReadersTest::read(app, action); });
+        }
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+auto sub read(string app, *string action) {
+    try {
+        if (action) {
+            return DataProviderActionCatalog::getAppActionEx(app, action, False).action;
+        }
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app, False));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "pending-action-reader");
+        p.setSandboxManager(new SandboxManager());
+        return start(auto sub () { return p.callFunction("read", app, action); });
+    }
+
+    #! Returns the name of the action, or the names of all, or the error
+    static auto read(string app, *string action) {
+        try {
+            if (action) {
+                return DataProviderActionCatalog::getAppActionEx(app, action, False).action;
+            }
+            return sort(map $1.action, DataProviderActionCatalog::getActions(app, False));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Runs code in a thread
+    private hash<auto> start(code c) {
+        Queue result();
+        Counter running(1);
+        int tid = background sub () {
+            on_exit running.dec();
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return {"tid": tid, "result": result, "running": running};
+    }
+
+    #! Returns the result of the thread, or a text if it does not end in time
+    private auto getResult(hash<auto> thread) {
+        try {
+            return thread.result.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": the thread has not ended";
+        }
+    }
+
+    #! Cancels a thread that has not ended; the TID of one that has can be used again
+    private static cancel(hash<auto> thread) {
+        if (!thread.running.getCount()) {
+            return;
+        }
+        try {
+            cancel_thread(thread.tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+        }
+    }
+
+    private static registerApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "readers of pending actions",
+            "desc": "readers of pending actions",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+    }
+
+    static registerAction(string app, string action) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": "readers of pending actions",
+            "desc": "readers of pending actions",
+            "action_code": DPAT_API,
+        });
+    }
+}

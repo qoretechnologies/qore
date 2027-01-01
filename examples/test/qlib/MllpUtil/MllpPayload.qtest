@@ -1,0 +1,61 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback socket reads of framed payloads
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires MllpUtil
+%exec-class MllpPayloadTest
+
+class MllpPayloadTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MllpPayload", "1.0", \ARGV) {
+        addTestCase("one payload per read at the byte limit", \payloadTest());
+        addTestCase("frame size refusals", \sizeTest());
+        addTestCase("wrong start and trailer", \framingTest());
+        set_return_value(main());
+    }
+
+    # Send the complete input before reading. No worker thread or external listener is needed.
+    private Socket feed(string wire) {
+        Socket server();
+        on_exit server.close();
+        assertEq(0, server.bind("127.0.0.1:0", True));
+        assertEq(0, server.listen(1));
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + server.getSocketInfo().port, 2s);
+        Socket peer = server.accept(2s);
+        client.send(wire.toBinary(), 2s);
+        return peer;
+    }
+
+    payloadTest() {
+        Socket peer = feed("\x0bPID|1\r\x1c\r\x0b\x1c\r");
+        on_exit peer.close();
+        assertEq("PID|1\r".toBinary(), MllpUtil::mllp_read_payload(peer, 2s, 6));
+        assertEq("".toBinary(), MllpUtil::mllp_read_payload(peer, 2s));
+    }
+
+    sizeTest() {
+        Socket peer = feed("\x0bABC\x1c\r");
+        on_exit peer.close();
+        assertThrows("MLLP-OPTION-ERROR", sub () {
+            MllpUtil::mllp_read_payload(peer, 2s, 0);
+        });
+        assertThrows("MLLP-FRAME-TOO-LARGE", sub () {
+            MllpUtil::mllp_read_payload(peer, 2s, 2);
+        });
+    }
+
+    framingTest() {
+        foreach string wire in (("PID\x1c\r", "\x0bPID\x1c\n")) {
+            Socket peer = feed(wire);
+            on_exit peer.close();
+            assertThrows("MLLP-FRAME-ERROR", sub () {
+                MllpUtil::mllp_read_payload(peer, 2s);
+            });
+        }
+    }
+}

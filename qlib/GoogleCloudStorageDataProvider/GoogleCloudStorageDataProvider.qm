@@ -33,15 +33,16 @@
 %requires(reexport) DataProvider >= 3.71
 %requires GoogleCloudStorageRestClient >= 1.5
 %requires GcpAuth >= 1.7
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.45
 %requires FileLocationHandler
 
 %requires json
 
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "PROCESS_CONTROL";
-    version = "1.9";
+    # the module's own code defers thread cancellation while an upload is cleaned up (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    version = "1.10";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -472,6 +473,7 @@ module GoogleCloudStorageDataProvider {
     through a Google Cloud Storage connection:
 
     @code{.py}
+%requires FileLocationHandler
 # read an object
 string text = FileLocationHandler::getTextFileFromLocation("conn://gcs/reports/2026/q1.csv"
     "{container=my-bucket}");
@@ -489,6 +491,15 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_10 GoogleCloudStorageDataProvider v1.10
+    - added @ref GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler
+      "GoogleCloudStorageFileLocationHandler" for streaming \c conn:// downloads (via
+      @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()") and
+      256 KiB-aligned resumable uploads (refusing cross-origin session redirects); a transfer cut after the response headers are
+      received is raised to the reader rather than retried, \c max_response_body_size does not apply to streamed
+      downloads, and an open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when
+      exhausted)
 
     @subsection googlecloudstoragedataproviderv1_9 GoogleCloudStorageDataProvider v1.9
     - the errors of a resumable upload do not give the ID of the upload (\c upload_id)

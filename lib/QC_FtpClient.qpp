@@ -191,11 +191,8 @@ delete ftp;
     @endcode
 */
 FtpClient::destructor() {
-   // disconnect to clean up async control op and sockets
-   f->disconnect();
-   // have to clear callbacks before destroying
-   qore_ftp_client_ops(f).cleanup(xsink);
-   f->deref(xsink);
+    f->objectReleased(xsink);
+    f->deref(xsink);
 }
 
 //! Connects to the FTP server and attempts a login; if any errors occur, an exception is thrown

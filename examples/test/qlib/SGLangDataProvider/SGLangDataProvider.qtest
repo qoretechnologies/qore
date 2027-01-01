@@ -19,6 +19,7 @@ public class SGLangDataProviderTest inherits QUnit::Test {
     constructor() : Test("SGLangDataProvider Test", "1.0") {
         addTestCase("factory, app and actions are registered", \registrationTest());
         addTestCase("read-only actions declare that they change nothing", \readOnlyActionsTest());
+        addTestCase("chat completion response type allows optional usage", \chatResponseTypeTest());
         set_return_value(main());
     }
 
@@ -48,5 +49,27 @@ public class SGLangDataProviderTest inherits QUnit::Test {
         hash<DataProviderActionInfo> action =
             DataProviderActionCatalog::getAppActionEx(SGLangDataProvider::AppName, "flush-cache");
         assertTrue(DataProviderActionCatalog::actionMutatesState(action));
+    }
+
+    private chatResponseTypeTest() {
+        SGLangDataProvider::SGLangChatCompletionResponseDataType rtype();
+        hash<auto> base_resp = {
+            "id": "sgl-1",
+            "object": "chat.completion",
+            "created": 1711000000,
+            "model": "test-model",
+            "choices": ({
+                "index": 0,
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop",
+            },),
+        };
+        hash<auto> no_usage = rtype.acceptsValue(base_resp);
+        assertFalse(no_usage.hasKey("usage"));
+        hash<auto> with_usage = rtype.acceptsValue(base_resp + {
+            "usage": {"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9},
+        });
+        assertEq(9, with_usage.usage.total_tokens);
+        assertEq(NT_HASH, with_usage.usage.typeCode());
     }
 }

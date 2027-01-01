@@ -35,7 +35,7 @@
 %requires MailMessage >= 1.5.1
 
 %requires Util >= 3.13
-%requires(reexport) ConnectionProvider >= 3.10
+%requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.3
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,10 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_11 SmtpClient 2.11
+    - the connection class checks a sandboxed caller with
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
 
     @subsection smtpclient_v2_10 SmtpClient 2.10
     - the polling methods of a connection make the same checks as \c get()
@@ -2518,7 +2522,8 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @see supportsPollingApi()
 
@@ -2527,7 +2532,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
@@ -2543,14 +2548,15 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @since SmtpClient 2.2
     */
     Qore::AbstractPollOperation startPollSend(MailMessage::Message message) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)

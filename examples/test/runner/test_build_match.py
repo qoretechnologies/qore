@@ -713,8 +713,8 @@ class BuildMatchTest(BuildMatchFixture):
         self.assert_runs(self.run_runner())
 
     def test_objects_of_helper_targets_are_not_compared(self):
-        # a helper target that compiles libqore's sources once more (built once, and not by a normal build) keeps an
-        # old object: libqore's file is compared with libqore only
+        # a helper target that compiled libqore's sources itself (as in a build tree configured by an older source tree)
+        # keeps an old object: libqore's file is compared with libqore only
         for target, when in (("qore-ir-phase0-smoke.dir", BUILD_TIME), ("libqore.dir", LATER + 10)):
             obj = self.build / "CMakeFiles" / target / "lib/a.cpp.o"
             obj.parent.mkdir(parents=True)

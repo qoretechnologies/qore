@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# optional objects in the GraphQL schema of a data provider
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires GraphQLDataProvider
+
+%exec-class GraphQLOptionalObjectsTest
+
+#! a provider that stores records with optional objects, lists and hashes
+class OptionalProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        hash<string, AbstractDataField> record = {};
+        list<hash<auto>> data = ();
+    }
+
+    constructor() {
+        HashDataType inner("inner");
+        inner.addField(new QoreDataField("full-name", "full-name", AbstractDataProviderTypeMap."*string"));
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("inner", "inner", inner.getOrNothingType()));
+        outer.addField(new QoreDataField("list", "list", new ListDataType(inner, True)));
+        record.id = new QoreDataField("id", "id", AbstractDataProviderTypeMap."int");
+        record.outer = new QoreDataField("outer", "outer", outer.getOrNothingType());
+        record.free = new QoreDataField("free", "free", AbstractDataProviderTypeMap."*hash");
+        record.tags = new QoreDataField("tags", "tags",
+            new ListDataType(AbstractDataProviderTypeMap."string", True));
+        record.soft = new QoreDataField("soft", "soft", AbstractDataProviderTypeMap."*softstring");
+    }
+
+    string getName() {
+        return "thing";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return record;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultRecordIterator(data.iterator(), where_cond, search_options, record);
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push data, rec;
+        return rec;
+    }
+}
+
+class GraphQLOptionalObjectsTest inherits QUnit::Test {
+    constructor() : Test("GraphQLOptionalObjects", "1.0") {
+        addTestCase("the types in the schema", \schemaTest());
+        addTestCase("values are written and read", \valueTest());
+        addTestCase("a record without them", \absentTest());
+        set_return_value(main());
+    }
+
+    private schemaTest() {
+        string sdl = (new DataProviderGraphQLSchema(new OptionalProvider())).getSdl();
+        assertRegex("type thingRecord \\{\n  id: Int!\n  outer: thingRecordOuter\n  free: JSON\n  tags: \\[String!\\]\n"
+            "  soft: String\n\\}", sdl);
+        assertRegex("type thingRecordOuter \\{\n  inner: thingRecordOuterInner\n"
+            "  list: \\[thingRecordOuterListItem!\\]\n\\}", sdl);
+        assertRegex("input thingRecordOuterInput \\{\n  inner: thingRecordOuterInputInnerInput\n"
+            "  list: \\[thingRecordOuterInputListItemInput!\\]\n\\}", sdl);
+    }
+
+    private valueTest() {
+        OptionalProvider provider();
+        GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(provider);
+        hash<auto> r = ex.execute("mutation ($free: JSON) { create(id: 1, outer: {inner: {full_name: \"a\"}, "
+            "list: [{full_name: \"b\"}]}, free: $free, tags: [\"t\"], soft: \"s\") { id } }", {"free": {"x-y": 1}});
+        assertNothing(r.errors);
+        assertEq({"id": 1, "outer": {"inner": {"full-name": "a"}, "list": ({"full-name": "b"},)}, "free": {"x-y": 1},
+            "tags": ("t",), "soft": "s"}, provider.data[0]);
+        r = ex.execute("{ search { outer { inner { full_name } list { full_name } } free tags soft } }");
+        assertNothing(r.errors);
+        assertEq({"outer": {"inner": {"full_name": "a"}, "list": ({"full_name": "b"},)}, "free": {"x-y": 1},
+            "tags": ("t",), "soft": "s"}, r.data.search[0]);
+    }
+
+    private absentTest() {
+        OptionalProvider provider();
+        GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(provider);
+        hash<auto> r = ex.execute("mutation { create(id: 1) { id outer { inner { full_name } } free } }");
+        assertNothing(r.errors);
+        assertEq({"id": 1}, provider.data[0]);
+        assertNothing(r.data.create.outer);
+        assertNothing(r.data.create.free);
+    }
+}

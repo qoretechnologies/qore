@@ -44,6 +44,8 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("rescanning without the registry lock while another thread reads", \rescanPlainReadersTest());
         addTestCase("rescanning that reaches a registered class through out-of-date lists", \rescanDeepTest());
         addTestCase("import and subclass in another Program in the gap", \gapProgramTest());
+        addTestCase("a type that is kept after its class got later ancestors", \lateParentTypeKeptTest());
+        addTestCase("a later ancestor that is replaced by its import copy", \lateParentReplacedTest());
         addTestCase("a failed import copy of a user class", \copyFaultTest());
         addTestCase("a failed injected import copy of a user class", \copyFaultInjectTest());
         addTestCase("a failed import copy of a builtin class in the gap", \copyFaultGapTest());
@@ -386,9 +388,12 @@ bool sub cycle_intact() {
     }
 
     #! checks that a successful import copy references the classes of the list of ancestors of its source class
+    /** One reference is that of the list of ancestors of the copy; the other one is that of the entry of the copy in
+        the class list of the Program, which keeps the constants and static variables of the parent classes
+    */
     checkCopyBaseRefs(hash<auto> h) {
         assertGt(0, h.base_refs_before.size());
-        assertEq((map $1 + 1, h.base_refs_before), h.base_refs_after);
+        assertEq((map $1 + 2, h.base_refs_before), h.base_refs_after);
     }
 
     copyFaultTest() {
@@ -1606,5 +1611,139 @@ object sub make_sub() { return new GapSub(); }", "gap-program");
             assertEq(42, c.late_parent_data, f);
             assertEq(42, c.late_value, f);
         }
+%ifdef QoreDebug
+        # the import copy references the data of the ancestors that it got after the Program had taken it, and gives the
+        # references back with its own end
+        Program p2(PO_NEW_STYLE);
+        p2.importClass(h.b_path, "GapB2");
+        foreach string late in ((h.late_name, h.late_parent_name)) {
+            hash<auto> refs = dbg_class_data_refs(p, "GapB", late);
+            assertEq(refs, dbg_class_data_refs(p2, "GapB2", late), late);
+            h.refs{late} = refs;
+        }
+        # the object of the loop above is gone
+        delete p;
+        foreach hash<auto> i in (h.refs.pairIterator()) {
+            hash<auto> refs = dbg_class_data_refs(p2, "GapB2", i.key);
+            assertEq((i.value.consts - 1, i.value.data - 1), (refs.consts, refs.data), i.key);
+        }
+%endif
+    }
+
+    #! a value keeps the type of an import copy that got later ancestors, after the end of the Program of the copy
+    /** The copy references the constants and static variables of the later ancestors, and gives these references back
+        when it is retired; its list of ancestors keeps the classes until the type is freed
+    */
+    lateParentTypeKeptTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the references to the classes are counted");
+        }
+%ifdef QoreDebug
+        # the references that the later ancestors have without an import copy
+        Program src0 = getGapSource();
+        hash<auto> h0 = src0.callFunction("run", NOTHING);
+        assertTrue(h0.b_late);
+        hash<auto> late0 = dbg_class_data_refs(src0, h0.b_path, h0.late_name);
+        hash<auto> parent0 = dbg_class_data_refs(src0, h0.b_path, h0.late_parent_name);
+
+        foreach bool source_first in ((False, True)) {
+            string label = source_first ? "the source Program ends first" : "the value ends first";
+            dbg_type_retirement_free();
+            int retired = dbg_retired_type_declarations();
+
+            Program src = getGapSource();
+            Program p(PO_NEW_STYLE);
+            hash<auto> h = src.callFunction("run", p);
+            assertTrue(h.b_late, label);
+            hash<auto> refs = dbg_class_data_refs(src, h.b_path, h.late_name);
+            assertEq((late0.consts + 1, late0.data + 1), (refs.consts, refs.data), label);
+
+            # an empty list has no object: only its type keeps the class
+            auto value = p.callFunction("make_list");
+            assertEq(0, value.size(), label);
+            delete p;
+            assertGt(retired, dbg_retired_type_declarations(), label);
+            # the retired class has given back the data of the later ancestors, but not these
+            refs = dbg_class_data_refs(src, h.b_path, h.late_name);
+            assertEq((late0.consts, late0.data), (refs.consts, refs.data), label);
+            assertGe(late0.refs, refs.refs, label);
+
+            if (!source_first) {
+                remove value;
+                dbg_type_retirement_free();
+                assertEq(late0, dbg_class_data_refs(src, h.b_path, h.late_name), label);
+                assertEq(parent0, dbg_class_data_refs(src, h.b_path, h.late_parent_name), label);
+            }
+            # the last other holder of the later ancestors
+            delete src;
+            remove value;
+            dbg_type_retirement_free();
+            assertEq(retired, dbg_retired_type_declarations(), label);
+        }
+%endif
+    }
+
+    #! a class gets a later ancestor, and then an import copy of it in its place: the class gives back the references
+    #! to the data of the first one, which its list of ancestors does not keep any more, and references the copy's
+    lateParentReplacedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the references to the classes are counted");
+        }
+%ifdef QoreDebug
+        foreach bool source_first in ((False, True)) {
+            string label = source_first ? "the source Program ends first" : "the Program of the copy ends first";
+            dbg_type_retirement_free();
+            int retired = dbg_retired_type_declarations();
+
+            Program src(PO_NEW_STYLE);
+            src.parse("%requires ancestryprobe
+hash<auto> sub run(Program p, code cb) {
+    return AncestryProbe::lateReplaced(p, sub (string stage, string path) {
+        if (stage == 'import') {
+            p.importClass(path, 'LateCopy');
+        }
+        cb(stage, path);
+    });
+}", "late-replaced");
+            Program p(PO_NEW_STYLE);
+            hash<string, hash<auto>> late();
+            hash<string, hash<auto>> copy();
+            hash<auto> h = src.callFunction("run", p, sub (string stage, string path) {
+                late{stage} = dbg_class_data_refs(src, path);
+                copy{stage} = dbg_class_data_refs(p, "LateCopy");
+            });
+            assertEq({"copy_same_id": True, "first_late": True, "second_copy": True}, h, label);
+            assertEq((late."import".consts + 1, late."import".data + 1), (late.first.consts, late.first.data), label);
+            assertEq((late.b.consts - 1, late.b.data - 1), (late.second.consts, late.second.data), label);
+            assertEq((copy.b.consts + 1, copy.b.data + 1), (copy.second.consts, copy.second.data), label);
+
+            if (source_first) {
+                delete src;
+                delete p;
+            } else {
+                delete p;
+                delete src;
+            }
+            dbg_type_retirement_free();
+            assertEq(retired, dbg_retired_type_declarations(), label);
+        }
+%endif
+    }
+
+    #! returns a Program that makes the classes of AncestryProbe::gapProgram() in its own namespace
+    /** Its function run() imports the class B into the given Program, if any, before B gets the later ancestors
+    */
+    private static Program getGapSource() {
+        Program src(PO_NEW_STYLE);
+        src.parse("%requires ancestryprobe
+hash<auto> sub run(*Program p) {
+    return AncestryProbe::gapProgram(sub (string path) {
+        if (p) {
+            p.importClass(path, 'GapB');
+            p.parse('list<GapB> sub make_list() { list<GapB> l = (); return l; }', 'gap-keeper');
+        }
+    });
+}", "gap-source");
+        return src;
     }
 }

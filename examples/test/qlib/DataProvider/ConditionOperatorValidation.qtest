@@ -315,14 +315,15 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
                 assertEq(orig, p.rows, pfx + " / deleteRecords: rows unchanged");
             }
 
-            # Searches stay as today: empty regex finds every text (both hash and expression forms)
+            # Searches: an empty regex finds every text (both hash and expression forms)
             if (with_exprs) {
                 p.rows = p.rows[0..1];
                 list<hash<auto>> found = map $1, p.searchRecords(rx_exp);
                 assertEq((1, 2), (map $1.id, found), "expr search with empty regex finds every text");
             } else {
                 list<hash<auto>> found = map $1, p.searchRecords({"s": dp_op_regex("")});
-                assertEq((1, 2, 3, 4), (map $1.id, found), "hash search with empty regex stays unchanged");
+                # a pattern is unknown for a record without a value
+                assertEq((1, 2), (map $1.id, found), "hash search with empty regex finds every text");
             }
 
             # F3: Provider without a record type still refuses empty regex in updates and deletes (hash & expression)
@@ -352,11 +353,6 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
     validEdgeCasesTest() {
         foreach bool with_exprs in (False, True) {
             InMemoryTestProvider p(with_exprs);
-            if (with_exprs) {
-                # Search expressions on this base require top-level referenced keys to exist in each record
-                p.rows[3] += {"s": NOTHING, "typed_op": NOTHING};
-            }
-
             # 1. Known operator with "arg" without a value (NOTHING)
             list<hash<auto>> null_rows = map $1, p.searchRecords({"s": {"op": "==", "arg": NOTHING}});
             assertEq((3, 4), (map $1.id, null_rows), p.getName() + ": == NOTHING matches missing/NOTHING");
@@ -387,7 +383,8 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
                 list<hash<auto>> eq_rows = map $1, p.searchRecords({"s": {"op": "eq", "arg": "alpha"}});
                 assertEq((1,), (map $1.id, eq_rows), p.getName() + ": generic alias eq with arg matches");
                 list<hash<auto>> neq_rows = map $1, p.searchRecords({"s": dp_op_not({"op": "eq", "arg": "alpha"})});
-                assertEq((2, 3, 4), (map $1.id, neq_rows), p.getName() + ": not + generic alias eq matches");
+                # a record without a value is not found, also not by the negation
+                assertEq((2,), (map $1.id, neq_rows), p.getName() + ": not + generic alias eq matches");
                 assertRefusedWithFieldAndOp(sub () {
                     p.searchRecords({"s": {"op": "eq"}});
                 }, "s", "eq", p.getName() + ": generic alias eq without arg refused");

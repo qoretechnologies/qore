@@ -884,8 +884,8 @@
           "message": "필드 값별로 레코드를 그룹화하고 그룹별 집계를 계산합니다"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "하나 이상의 필드 값을 기준으로 레코드를 그룹화하고 그룹별로 집계 함수를 계산합니다. 플러시 시 그룹 필드 값 및 계산된 집계와 함께 그룹당 하나의 출력 레코드를 발행합니다.\n\n지원되는 집계 함수: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "하나 이상의 필드 값을 기준으로 레코드를 그룹화하고 그룹별로 집계 함수를 계산합니다. 플러시 시 그룹 필드 값 및 계산된 집계와 함께 그룹당 하나의 출력 레코드를 발행합니다.\n\n지원되는 집계 함수: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` 및 `last`에는 `exact=False`가 필요합니다. `count_values(field)` 및 `count_distinct(field)`에는 `exact=True`가 필요합니다"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "그룹별로 계산할 집계 표현식"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "`name=op(field)` 또는 `op(field)` 형식의 쉼표로 구분된 집계 표현식입니다.\n\n지원되는 연산: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\n출력 필드 이름의 기본값은 `op_field`(또는 `count()`의 경우 `count`)입니다. 예: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "`name=op(field)` 또는 `op(field)` 형식의 쉼표로 구분된 집계 표현식입니다.\n\n지원되는 연산: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` 및 `last`에는 `exact=False`가 필요합니다. `count_values(field)` 및 `count_distinct(field)`에는 `exact=True`가 필요합니다.\n\n출력 필드 이름의 기본값은 `op_field`(또는 `count()`의 경우 `count`)입니다. 예: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "레코드를 그룹화할 필드 이름 목록입니다. 이 필드들에 대해 동일한 값을 가진 레코드들이 함께 그룹화됩니다. 지정하지 않으면 모든 레코드가 단일 그룹으로 집계됩니다. 중첩 필드에 대한 점 표기법(예: `address.city`)을 지원합니다."
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "정확한 쿼리 연산"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "쿼리에서 십진수를 정확하게 집계합니다"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "`True`이면 `DataProviderQueryAccumulator`가 `number` 합계를 정확하게 계산하고 평균을 유효 숫자 20자리로 반올림합니다. 값이 없으면 `sum`/`avg`/`min`/`max`는 `NULL`을 반환합니다. 그룹화하지 않은 빈 입력도 한 행을 출력합니다. `count_values` 및 `count_distinct`도 사용할 수 있습니다. 기본값은 `False`(기존 동작)입니다."
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "null 그룹 포함"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "키가 없거나 null인 레코드를 한 그룹으로 묶습니다"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "`True`이면 키가 없거나 `NULL`인 레코드를 키가 `NULL`인 그룹으로 묶습니다. 기본값(`False`)에서는 이 레코드를 건너뜁니다."
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
@@ -2036,8 +2060,8 @@
           "message": "문자열이 주어진 부분 문자열 중 하나라도 포함하면 True를 반환합니다."
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "주어진 문자열이 주어진 문자열 중 하나라도 포함하면 `True`를 반환합니다."
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "주어진 문자열이 주어진 문자열 중 하나라도 포함하면 `True`를 반환합니다. 조건에서 마지막 인수를 값 없이(`null`) 쓰면 옵션이 설정되지 않습니다. 이 위치의 필드나 다른 표현식에 값이 없으면 결과는 알 수 없음입니다"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4064,8 @@
           "message": "식에 기록된 형식 문자열로 값을 포맷합니다."
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "형식 문자열과 Qore의 `sprintf()` 규칙으로 값을 포맷합니다. 모든 값에 대해 `%y`를 포함합니다. 결과는 `sprintf()`와 동일합니다. 포맷 문자열은 반드시 `format(\"%s: %y\", @id, @data)`과 같은 문자열 리터럴로 표현식에 기록되어야 한다. 필드, 템플릿 참조 또는 다른 표현식에서 가져온 포맷 문자열은 표현식이 검증될 때 오류가 된다. 주어진 값의 수는 포맷 문자열이 가져가는 값의 수여야 한다 (`%%`은 백분율 기호이고 아무것도 가지지 않는다); 필드 너비 또는 정밀도는 최대 1024일 수 있다"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "형식 문자열과 Qore의 `sprintf()` 규칙으로 값을 포맷합니다. 모든 값에 대해 `%y`를 포함합니다. 결과는 `sprintf()`와 동일합니다. 포맷 문자열은 반드시 `format(\"%s: %y\", @id, @data)`과 같은 문자열 리터럴로 표현식에 기록되어야 한다. 필드, 템플릿 참조 또는 다른 표현식에서 가져온 포맷 문자열은 표현식이 검증될 때 오류가 된다. 주어진 값의 수는 포맷 문자열이 가져가는 값의 수여야 한다 (`%%`은 백분율 기호이고 아무것도 가지지 않는다); 필드 너비 또는 정밀도는 최대 1024일 수 있다. 값이 없는 경우에는 조건에서도 값이 없는 것으로 포맷됩니다"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",
@@ -4076,8 +4100,20 @@
           "message": "현재 날짜/시간을 마이크로초 정확도로 반환합니다."
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "현재 날짜/시간을 마이크로초 정확도로 반환합니다."
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "현재 시각을 반환합니다. 데이터베이스에서는 트랜잭션 시작 시각일 수 있습니다."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "명령문 시각"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "명령문 시각을 반환합니다."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "명령문 시작 시점 또는 그 이후에 시각을 읽습니다. 메모리에서는 평가할 때마다 읽습니다."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

@@ -531,6 +531,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         #! Decimal comparison bounds, rebuilt on first use after deserialization
         transient *hash<string, number> decimal_limits;
 
+        #! Enum lookup sets (exact strings and canonical numeric keys), rebuilt on first use after deserialization
+        transient *hash<auto> enum_cache;
+
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
 
@@ -751,10 +754,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (!constraints) {
             return;
         }
-        if (constraints.enum_values && exists value && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH
-                && !inlist(value.toString(), constraints.enum_values)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %y", getName(),
-                value, constraints.enum_values);
+        if (constraints.enum_values && exists value) {
+            checkEnumConstraint(value);
         }
         switch (value.typeCode()) {
             case NT_INT:
@@ -788,10 +789,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
                 if (constraints.unique_items) {
                     hash<string, bool> seen;
                     foreach auto element in (value) {
-                        string key = sprintf("%s:%y", element.type(), element);
+                        int etc = element.typeCode();
+                        string key = (etc == NT_INT || etc == NT_FLOAT || etc == NT_NUMBER)
+                            ? "num:" + (getNumericEnumKey(element) ?? sprintf("%y", element))
+                            : sprintf("%s:%y", element.type(), element);
                         if (seen{key}) {
-                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %y is repeated",
-                                getName(), element);
+                            throw "TYPE-VALUE-ERROR", sprintf("type %y requires unique elements; %s is repeated",
+                                getName(), formatConstraintValue(element));
                         }
                         seen{key} = True;
                     }
@@ -814,6 +818,183 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
         constraints = data;
         decimal_limits = makeDecimalLimits(data);
+        enum_cache = makeEnumCache(data);
+    }
+
+    private:internal {
+        #! Magnitude limits for plain decimal enum keys; beyond this scientific notation keeps keys bounded
+        const EnumKeyHugeNumber = 1e400n;
+        const EnumKeyTinyNumber = 1e-400n;
+    }
+
+    #! Returns the canonical decimal key for a numeric value, comparing all digits without 9-digit float truncation
+    /** Integers, floats, and arbitrary-precision numbers with the same decimal value map to the same key
+        (for example, @c 1, @c 1.0, and @c 1n all map to @c "1", @c -0.0 maps to @c "0", and
+        @c 1.23456789012 maps to @c "1.23456789012").  @c NaN and non-numeric values return @ref nothing.
+
+        @param value the value to canonicalize
+
+        @return the canonical decimal string, or @ref nothing for @c NaN or non-numeric values
+
+        @since DataProvider 3.78
+    */
+    static *string getNumericEnumKey(auto value) {
+        switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+            case NT_NUMBER: {
+                if (value.nanp() || value.infp()) {
+                    return NOTHING;
+                }
+                number n = decimalOperand(value);
+                if (!n) {
+                    return "0";
+                }
+                number a = abs(n);
+                return (a >= EnumKeyHugeNumber || a < EnumKeyTinyNumber)
+                    ? n.toStringRoundTrip(True)
+                    : n.toStringRoundTrip();
+            }
+        }
+    }
+
+    #! Returns the canonical lookup key for a scalar enum or allowed value
+    /** Strings are returned verbatim so distinct texts such as @c "01", @c "1.0", and @c "1" never collide;
+        numeric values use @ref getNumericEnumKey(); other stringifiable scalar values use @c toString().
+
+        @param value the scalar value to key
+
+        @return the canonical key string, or @ref nothing for @ref nothing, @c NaN, or non-stringifiable values
+
+        @since DataProvider 3.78
+    */
+    static *string getEnumValueKey(auto value) {
+        if (!exists value || Qore::type(value) == Type::Object) {
+            return NOTHING;
+        }
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return value;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return getNumericEnumKey(value);
+        }
+        return value.strp() ? value.toString() : NOTHING;
+    }
+
+    #! Formats a value for constraint error messages without truncating high-precision floats or numbers
+    /** @param value the value to format
+
+        @return a string representation preserving full precision for finite floats and numbers
+
+        @since DataProvider 3.78
+    */
+    static string formatConstraintValue(auto value) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (tc == NT_FLOAT || tc == NT_NUMBER) {
+            return getNumericEnumKey(value) ?? sprintf("%y", value);
+        }
+        if (tc == NT_INT) {
+            return value.toString();
+        }
+        if (tc == NT_LIST) {
+            return "[" + (map formatConstraintValue($1), value).join(", ") + "]";
+        }
+        if (tc == NT_HASH) {
+            return "{" + (map sprintf("%y: %s", $1.key, formatConstraintValue($1.value)),
+                value.pairIterator()).join(", ") + "}";
+        }
+        return sprintf("%y", value);
+    }
+
+    private static hash<auto> makeEnumCache(*hash<DataTypeConstraintInfo> data) {
+        if (!data.enum_values) {
+            return {};
+        }
+        hash<string, bool> strings = {};
+        hash<string, bool> numbers = {};
+        bool has_nul = False;
+        foreach string s in (data.enum_values) {
+            if (s.contains(chr(0))) {
+                has_nul = True;
+            } else {
+                strings{s} = True;
+            }
+            if (s =~ /^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/) {
+                try {
+                    number n = number(s);
+                    # Reject overflow to INF or underflow of a non-zero literal to 0
+                    if (!n.infp() && !n.nanp()
+                            && (n || s =~ /^[+-]?0(?:\.0+)?(?:[eE][+-]?[0-9]+)?\z/)) {
+                        *string nk = getNumericEnumKey(n);
+                        if (exists nk) {
+                            numbers{nk} = True;
+                        }
+                    }
+                } catch () {
+                    # ignore unparseable out-of-range exponents
+                }
+            }
+        }
+        return {
+            "strings": strings,
+            "numbers": numbers,
+            "has_nul": has_nul,
+        };
+    }
+
+    #! Checks type constraints using the pre-widening numeric or wire-string input when applicable
+    private checkConstraintsForInput(auto orig, auto value, *string number_format) {
+        if (!constraints) {
+            return;
+        }
+        int otc = Qore::type(orig) == Type::Object ? NT_OBJECT : orig.typeCode();
+        int vtc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (otc == NT_STRING && (vtc == NT_DATE || vtc == NT_BINARY)) {
+            checkConstraints(orig);
+            return;
+        }
+        checkConstraints(DataProviderAllowedValueKeys::getCheckValue(orig, value, number_format));
+    }
+
+    #! Checks a value against the accepted values; a list, a hash and an accepted @ref null are not checked
+    private:internal checkEnumConstraint(auto value) {
+        int tc = Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode();
+        if (tc == NT_LIST || tc == NT_HASH
+                || (tc == NT_NULL && (isOrNothingType() || getAcceptTypeHash()."null"))) {
+            return;
+        }
+        *hash<auto> cache = enum_cache;
+        if (!exists cache) {
+            cache = makeEnumCache(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { enum_cache = cache; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { enum_cache = cache; });
+            }
+        }
+        if (tc == NT_NULL) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %y; accepted values: %s", getName(),
+                value, formatConstraintValue(constraints.enum_values));
+        }
+        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+            *string num_key = getNumericEnumKey(value);
+            if (!exists num_key || !cache.numbers{num_key}) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                    formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
+            }
+            return;
+        }
+        string str = value.toString();
+        bool ok = (cache.has_nul || str.contains(chr(0)))
+            ? inlist(str, constraints.enum_values)
+            : (cache.strings{str} ?? False);
+        if (!ok) {
+            throw "TYPE-VALUE-ERROR", sprintf("type %y does not accept value %s; accepted values: %s", getName(),
+                formatConstraintValue(value), formatConstraintValue(constraints.enum_values));
+        }
     }
 
     private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
@@ -841,26 +1022,30 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         if (limits) {
             number n = decimalOperand(value);
+            if (n.nanp() || n.infp()) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a finite numeric value; got %s", getName(),
+                    formatConstraintValue(value));
+            }
             if (exists limits.minimum && n < limits.minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                    constraints.minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.minimum), formatConstraintValue(n));
             }
             if (exists limits.maximum && n > limits.maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                    constraints.maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.maximum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                    constraints.exclusive_minimum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_minimum), formatConstraintValue(n));
             }
             if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                    constraints.exclusive_maximum.toString(), n.toString());
+                    formatConstraintValue(constraints.exclusive_maximum), formatConstraintValue(n));
             }
         }
         if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                constraints.multiple_of.toString(), decimalOperand(value).toString());
+                formatConstraintValue(constraints.multiple_of), formatConstraintValue(decimalOperand(value)));
         }
     }
 
@@ -1091,7 +1276,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - A type that refers to itself, directly or through other types, is described with its fields once on each path;
           below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
-          \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
+          <tt>hash&lt;Node&gt;</tt> and <tt>*hash&lt;Node&gt;</tt> are described once each
+          if \c Node has a member of the type <tt>*hash&lt;Node&gt;</tt>
 
         - Types that refer to each other are described again on each path to them, so the number of type descriptions to
           be made can grow exponentially with the number of such types, as in a large REST schema whose records refer
@@ -1414,13 +1600,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type is a list
+    /** @return @ref True if the values of the type are always lists, also if the type is optional; a union of a list with
+        other types is no list, and neither is a type that takes any value.  The type of the value counts, not what is
+        converted to it: \c softint takes a list and is no list, and \c softlist takes a single value and is a list
+    */
     bool isList() {
-        *Type value_type = getValueType();
-        if (!value_type) {
-            return False;
-        }
-        Type thistype = value_type;
-        return AutoListOrNothingType.isOutputCompatible(thistype);
+        return getBaseTypeCode() == NT_LIST;
     }
 
     #! Returns True if the type must have a value
@@ -1660,19 +1845,6 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         tags.dynamic = True;
     }
 
-    #! Raises an exception if sandboxed code changes a type that code that no sandbox governs created
-    /** A type that trusted code creates (Qore::SandboxManager::createsSharedObjects(): also code that a trusted,
-        governed, sandbox governs) may be shared by every Program of the process, so it cannot be changed by code that
-        is restricted or acts for restricted code; trusted code changes it, and a type that restricted code creates
-        can be changed by it (qore#6843, qore#7737, qore#7879)
-
-        @param what what is changed, for the error message
-
-        @throw SANDBOX-REGISTRATION-ERROR the type is shared, and code that is restricted or acts for restricted code
-        changes it
-
-        @since DataProvider 3.12
-    */
     #! Marks the type, and the types and fields that it holds, as shared by every Program of the process
     /** For a type that a module builds in a call that a sandbox governs and then keeps for every caller, such as in a
         process-wide cache: sandboxed code cannot change it afterwards, as if code that no sandbox governs had created
@@ -3212,6 +3384,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         \c Unit.Price is the value <tt>Unit\\.Price</tt>).  The display name is the names of the path joined with
         dots, as they are written (\c Unit.Price).
 
+        A type that more than one field refers to is listed again below each of them.  At most 10,000 fields are
+        listed: the fields of \a type are always listed, and the fields of the types below it are listed level by
+        level, as long as all the fields of a level are within the limit, and at most 64 levels with that of the fields
+        of \a type.  The fields of the levels after that are not in the list, which does not say that there are any.
+
         @param type the data provider type to enumerate fields from
         @param prefix the field path of the type in the record (empty for top-level)
         @param visited a set of type unique IDs already visited (to guard against circular types)
@@ -3224,10 +3401,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     static list<hash<AllowedValueInfo>> getFieldNamesAsAllowedValues(AbstractDataProviderType type,
             string prefix = "", *hash<string, bool> visited, string display_prefix = "") {
-        list<hash<AllowedValueInfo>> result = ();
         *hash<string, AbstractDataField> fields = type.getFields();
         if (!fields) {
-            return result;
+            return ();
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -3236,32 +3412,155 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         string uid = Priv::get_described_identity(type);
         if (visited{uid}) {
-            return result;
+            return ();
         }
         visited{uid} = True;
-        foreach hash<auto> i in (fields.pairIterator()) {
-            string key = AbstractDataProvider::escapeFieldPathKey(i.key);
-            string full_name = prefix != "" ? prefix + "." + key : key;
-            string display_name = display_prefix != "" ? display_prefix + "." + i.key : i.key;
-            AbstractDataProviderType field_type = i.value.getType();
-            string type_name = field_type.getName();
-            push result, <AllowedValueInfo>{
-                "value": full_name,
-                "display_name": display_name,
-                "desc": sprintf("field '%s' (%s)", display_name, type_name),
-            };
-            # recurse into hash-type fields for dot-notation access
-            if (field_type.getBaseTypeCode() == NT_HASH) {
-                result += AbstractDataProviderType::getFieldNamesAsAllowedValues(field_type, full_name, visited,
-                    display_name);
+        # the fields are read level by level, to find the levels that are within the limit, and listed afterwards with
+        # the fields of a type directly after the field that has the type
+        list<hash<Priv::FieldNameGroup>> level = (<Priv::FieldNameGroup>{
+            "fields": fields,
+            "visited": visited,
+            "path": prefix,
+            "display_path": display_prefix,
+        },);
+        list<list<hash<Priv::FieldNameEntry>>> groups = ();
+        int count = fields.size();
+        for (int levels = 0; level && levels < Priv::MaxFieldNameLevels; ++levels) {
+            list<hash<Priv::FieldNameGroup>> next_level = ();
+            # the index of the first group of the next level
+            int first = groups.size() + level.size();
+            foreach hash<Priv::FieldNameGroup> group in (level) {
+                hash<Priv::FieldNameEntries> h = Priv::get_field_name_entries(group, first + next_level.size(),
+                    count);
+                push groups, h.entries;
+                next_level += h.next_level;
+                count = h.count;
             }
+            if (count > Priv::MaxFieldNames) {
+                # the next level is over the limit
+                break;
+            }
+            level = next_level;
         }
-        return result;
+        return Priv::get_field_names(groups, 0);
     }
 }
 }
 
 namespace Priv {
+#! The greatest number of fields that getFieldNamesAsAllowedValues() lists
+/** The fields of the type itself are counted, and they are listed also if there are more of them
+*/
+const int MaxFieldNames = 10000;
+
+#! The greatest number of levels of fields that getFieldNamesAsAllowedValues() lists, with the fields of the type itself
+/** It limits the length of the paths and the number of the types on a path, which are kept for each type
+*/
+const int MaxFieldNameLevels = 64;
+
+#! The fields of a type on one path to it, for getFieldNamesAsAllowedValues()
+hashdecl FieldNameGroup {
+    #! The fields
+    hash<string, AbstractDataField> fields;
+
+    #! The identities of the type and of the types on the path to it
+    hash<string, bool> visited;
+
+    #! The field path of the type; empty for the outermost type without a prefix
+    string path;
+
+    #! The display name of the type
+    string display_path;
+}
+
+#! A field listed by getFieldNamesAsAllowedValues()
+hashdecl FieldNameEntry {
+    #! The entry of the list
+    hash<AllowedValueInfo> info;
+
+    #! The index of the group with the fields of the type of the field, if it has any that are not on the path to it
+    *int group;
+}
+
+#! What get_field_name_entries() returns
+hashdecl FieldNameEntries {
+    #! The entries of the fields
+    list<hash<FieldNameEntry>> entries;
+
+    #! The groups of the next level: the fields of the types of the fields
+    list<hash<FieldNameGroup>> next_level;
+
+    #! The number of fields listed, with those of the next level
+    int count;
+}
+
+#! Returns the entries of the fields of a type and the groups that they add to the next level
+/** @param group the fields
+    @param first the index that the first group added to the next level will have
+    @param count the number of fields listed, with those of the next level that were counted before
+
+    @return the entries, the groups and the new number of fields, which is over the limit if the next level is; no more
+    fields are counted and no more groups are made then
+*/
+hash<FieldNameEntries> sub get_field_name_entries(hash<FieldNameGroup> group, int first, int count) {
+    list<hash<FieldNameEntry>> entries = ();
+    list<hash<FieldNameGroup>> next_level = ();
+    foreach hash<auto> i in (group.fields.pairIterator()) {
+        string key = AbstractDataProvider::escapeFieldPathKey(i.key);
+        string full_name = group.path != "" ? group.path + "." + key : key;
+        string display_name = group.display_path != "" ? group.display_path + "." + i.key : i.key;
+        AbstractDataProviderType field_type = i.value.getType();
+        hash<FieldNameEntry> entry = <FieldNameEntry>{
+            "info": <AllowedValueInfo>{
+                "value": full_name,
+                "display_name": display_name,
+                "desc": sprintf("field '%s' (%s)", display_name, field_type.getName()),
+            },
+        };
+        # the fields of hash types are listed for dot-notation access
+        if (count <= MaxFieldNames && field_type.getBaseTypeCode() == NT_HASH) {
+            if (*hash<string, AbstractDataField> fields = field_type.getFields()) {
+                string uid = get_described_identity(field_type);
+                if (!group.visited{uid}) {
+                    count += fields.size();
+                    if (count <= MaxFieldNames) {
+                        entry.group = first + next_level.size();
+                        hash<string, bool> visited = group.visited;
+                        visited{uid} = True;
+                        push next_level, <FieldNameGroup>{
+                            "fields": fields,
+                            "visited": visited,
+                            "path": full_name,
+                            "display_path": display_name,
+                        };
+                    }
+                }
+            }
+        }
+        push entries, entry;
+    }
+    return <FieldNameEntries>{
+        "entries": entries,
+        "next_level": next_level,
+        "count": count,
+    };
+}
+
+#! Returns the list for a group: each entry is followed by the entries of the type of the field
+/** @param groups the groups of all levels that are listed; a field can have the index of a group after them
+    @param index the index of the group
+*/
+list<hash<AllowedValueInfo>> sub get_field_names(list<list<hash<FieldNameEntry>>> groups, int index) {
+    list<hash<AllowedValueInfo>> rv = ();
+    foreach hash<FieldNameEntry> entry in (groups[index]) {
+        push rv, entry.info;
+        if (exists entry.group && entry.group < groups.size()) {
+            rv += get_field_names(groups, entry.group);
+        }
+    }
+    return rv;
+}
+
 #! The longest text of a type that is read, in bytes
 /** The type of a value can have 64 levels of lists and hashes, which need 832 bytes as
     <tt>hash\<string, ...\></tt>

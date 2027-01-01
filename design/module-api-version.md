@@ -212,6 +212,11 @@ qore/qore_thread.h) adds an exported function under API 2.4: logger_bin makes th
 appender with it.  No existing declaration or layout changes, and a module built with the
 previous headers does not use it.
 
+`qore_cancellable_openat()` and `qore_enable_open_cancellation()` (with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
+qore/qore_thread.h) add two exported functions under API 2.4: an open of a named pipe that a cancellation ends, and
+the signal for it in an application that disables the library's signal handling.  No existing declaration or layout
+changes, and a module built with the previous headers does not use them.
+
 `QoreCallerCodeMark` (with the feature macro `QORE_HAVE_CALLER_CODE_MARK`, qore/QoreSandboxManager.h) and
 `qore_get_location_for_caller_and_receiver()` (with the feature macro `_QORE_HAS_CALLER_AND_RECEIVER_LOCATION_VIEW`,
 qore/qore_thread.h) add an exported class and an exported function under API 2.4 (#9613): library code marks the code
@@ -384,6 +389,17 @@ struct larger.  The header record is updated without an API increment, because n
 module of the qoretechnologies repositories uses it or the functions that take it (`q_format_bounded()`,
 `q_get_format_bounds()` and the bounded `sprintf()` functions).  A module that uses them and was built with earlier 2.4
 headers must be rebuilt together with the library.
+
+`QoreFile::hasAcl()` adds an exported nonvirtual member function under API 2.4 (#10326).
+
+The functions of `AbstractSmartLock` and `RWLock` that take the internal mutex (`get_tid()`, `cond_count()`, the lock
+owner queries and the destructor of `AbstractSmartLock`) are exported instead of inline under API 2.4 (#9941).  The
+layout and the virtual functions are unchanged.  A module built with the earlier headers keeps its own copies of the
+previous code and works as before; it uses a lock that a thread of the parent held at a `fork()` in the child only
+after it is rebuilt.
+
+`qore_cancellable_openat()` and `qore_enable_open_cancellation()`, with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
+add exported functions under API 2.4.
 
 ## Guard
 

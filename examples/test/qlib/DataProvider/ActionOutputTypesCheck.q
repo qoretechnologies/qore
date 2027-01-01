@@ -22,6 +22,37 @@
 
 %exec-class ActionOutputTypesCheck
 
+class ActionOutputTypesPlantedProvider inherits AbstractDataProvider {
+    public {
+        static HashDataType ActualResponseType = ActionOutputTypesPlantedProvider::makeActualType();
+    }
+
+    static HashDataType makeActualType() {
+        HashDataType t("PlantedActualResponse");
+        t.addField(new QoreDataField("choice", "single choice", StringType));
+        return t;
+    }
+
+    string getName() {
+        return "planted";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "planted",
+            "supports_request": True,
+        };
+    }
+
+    private *AbstractDataProviderType getResponseTypeImpl() {
+        return ActualResponseType;
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        return {"choice": "ok"};
+    }
+}
+
 class ActionOutputTypesCheck {
     public {
         const CredentialOptions = (
@@ -75,6 +106,11 @@ class ActionOutputTypesCheck {
             sub (hash<auto> info) {}
         );
 
+        if (ARGV.size() == 1 && ARGV[0] == "--planted") {
+            runPlantedCheck();
+            return;
+        }
+
         hash<string, bool> done = map {$1.name: True}, DataProviderActionCatalog::getAllApps() ?? ();
         load_module("RestClientDataProvider");
         hash<string, string> app_mod = {};
@@ -97,6 +133,49 @@ class ActionOutputTypesCheck {
     private static connectTest() {
         Socket sock();
         sock.connect(NoServer, 1s);
+    }
+
+    private runPlantedCheck() {
+        HashDataType wrong_type("PlantedWrongResponse");
+        wrong_type.addField(new QoreDataField("choices", "wrong list field", StringType));
+        ActionOutputTypesPlantedProvider prov();
+        list<hash<DataProviderActionInfo>> acts = (
+            <DataProviderActionInfo>{
+                "app": "__ActionOutputTypesPlantedTest",
+                "action": "ok-action",
+                "display_name": "OK action",
+                "short_desc": "Matches provider",
+                "desc": "Matches provider",
+                "path": "/planted",
+                "action_code": DPAT_API,
+                "output_type": ActionOutputTypesPlantedProvider::ActualResponseType,
+            },
+            <DataProviderActionInfo>{
+                "app": "__ActionOutputTypesPlantedTest",
+                "action": "bad-action",
+                "display_name": "Bad action",
+                "short_desc": "Wrong output type",
+                "desc": "Wrong output type",
+                "path": "/planted",
+                "action_code": DPAT_API,
+                "output_type": wrong_type,
+            },
+        );
+        list<hash<auto>> results = ();
+        foreach hash<DataProviderActionInfo> act in (acts) {
+            hash<auto> row = {} + {
+                "app": act.app,
+                "action": act.action,
+                "reg_type": act.output_type.getName(),
+                "reg_class": act.output_type.className(),
+            };
+            row += compareActionWithProvider(act, prov);
+            push results, row;
+        }
+        printf("%s\n", make_json({
+            "app": "__ActionOutputTypesPlantedTest",
+            "results": results,
+        }));
     }
 
     private checkApp(string mod, hash<DataProviderAppInfo> app) {
@@ -328,15 +407,21 @@ class ActionOutputTypesCheck {
             hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values) {
         AbstractDataProvider prov;
         if (app.scheme) {
-            AbstractConnection conn = createConnection(app.scheme, credentials);
-            if (!ConnectionSchemeCache::getSchemeEx(app.scheme).schemes{conn.getType()}) {
-                throw "WRONG-CONNECTION-TYPE", sprintf("a connection made for %y has type %y", app.scheme,
-                    conn.getType());
+            if (app.scheme == "ftp" && action.action_code != DPAT_EVENT) {
+                # FtpConnection::getDataProvider() connects immediately; construct FtpClientDataProvider with an
+                # unconnected FtpClient so FTP API actions can be checked offline
+                prov = Class::forName("FtpClientDataProvider").newObject(new FtpClient("ftp://" + NoServer));
+            } else {
+                AbstractConnection conn = createConnection(app.scheme, credentials);
+                if (!ConnectionSchemeCache::getSchemeEx(app.scheme).schemes{conn.getType()}) {
+                    throw "WRONG-CONNECTION-TYPE", sprintf("a connection made for %y has type %y", app.scheme,
+                        conn.getType());
+                }
+                if (!conn.hasDataProvider()) {
+                    throw "NO-DATA-PROVIDER", sprintf("connections of type %y have no data provider", conn.getType());
+                }
+                prov = conn.getDataProvider(action.subtype, getSubtypeOptions(conn, action, values));
             }
-            if (!conn.hasDataProvider()) {
-                throw "NO-DATA-PROVIDER", sprintf("connections of type %y have no data provider", conn.getType());
-            }
-            prov = conn.getDataProvider(action.subtype, getSubtypeOptions(conn, action, values));
         } else {
             if (action.cls_mod) {
                 load_module(action.cls_mod);

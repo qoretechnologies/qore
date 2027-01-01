@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%include FoldReleaseOrderTestBase.qc
+
+%exec-class FoldReleaseOrderTestPart1
+
+class FoldReleaseOrderTestPart1 inherits FoldReleaseOrderTestBase {
+    constructor() : FoldReleaseOrderTestBase(1) {
+    }
+}

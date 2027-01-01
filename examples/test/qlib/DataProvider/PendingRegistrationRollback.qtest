@@ -30,6 +30,10 @@ class PendingRegistrationRollbackTest inherits QUnit::Test {
     constructor() : Test("PendingRegistrationRollback", "1.0") {
         addTestCase("a pending app is dropped when it is asked for", \pendingAppTest());
         addTestCase("a pending app does not hold its name", \nameTest());
+        addTestCase("a dropped pending app does not make its module an owner", \droppedOwnerTest());
+        addTestCase("a module whose load fails does not stay an owner of its pending app", \ownerRollbackTest());
+        addTestCase("the failed load of another module does not end the ownership", \otherLoadTest());
+        addTestCase("a stopped registration leaves no app without its module", \stoppedRegistrationTest());
         addTestCase("a pending action is dropped without its app", \pendingActionTest());
         addTestCase("a pending app of another module or of no module stays", \otherPendingAppTest());
         addTestCase("a module can ask for its pending app while it is loaded", \loadedTest());
@@ -81,6 +85,147 @@ class PendingRegistrationRollbackTest inherits QUnit::Test {
         DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { regAction(app, "action"); });
         assertEq(app, DataProviderActionCatalog::getApp(app).name);
         assertEq(("action",), actions(app));
+    }
+
+    droppedOwnerTest() {
+        foreach bool fail in ((False, True)) {
+            string app = newName("App");
+            string first = makeModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () { throw "WRONG", "wrong app"; });
+                if (fail) {
+                    throw "INIT-FAILED", "after the registration";
+                }
+            });
+            assertEq(fail ? "INIT-FAILED" : NOTHING, loadModule(first));
+            # a registration that belongs to no module
+            regApp(app, {"external_io": True});
+            assertEq(fail ? () : (first + ".qm",),
+                (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? ());
+            assertEq(fail ? NOTHING : "APP-SANDBOX-ACCESS-DENIED", moduleAccess(first));
+        }
+    }
+
+    ownerRollbackTest() {
+        string app = newName("App");
+        Counter done(1);
+        int waited = -1;
+        list<string> owners = ();
+        *string access;
+        string first;
+        first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { throw "WRONG", "wrong app"; });
+            # a registration that belongs to no module: it is not removed when the load of the module fails
+            background sub () {
+                on_exit done.dec();
+                regApp(app, {"external_io": True});
+            }();
+            waited = done.waitForZero(WaitLimit);
+            owners = (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? ();
+            access = moduleAccess(first);
+            throw "INIT-FAILED", "after the registration of the app";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertEq(0, waited);
+        assertEq((first + ".qm",), owners, "the module owns the app while it is loaded");
+        assertEq("APP-SANDBOX-ACCESS-DENIED", access);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the app stays");
+        assertEq((), DataProviderActionCatalog::getModulePathsForApp(app) ?? ());
+        assertNothing(moduleAccess(first));
+    }
+
+    stoppedRegistrationTest() {
+%ifdef QoreDebug
+        foreach bool external_io in ((True, False)) {
+            string label = external_io ? "uncontrolled I/O" : "no uncontrolled I/O";
+            string app = newName("App");
+            hash<auto> attributes = external_io ? {"external_io": True} : {};
+            int runs = 0;
+            string first = makeModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    ++runs;
+                    regApp(app, attributes);
+                    regAction(app, "first");
+                });
+            });
+            assertNothing(loadModule(first), label);
+
+            # a reader of the app is stopped after the publication, before the app is stored: the stop is raised at the
+            # next cancellation point, which is in the registration of the action, as the app is stored with its module
+            # and its declarations without one; the initialization of a module cannot be stopped itself, as the
+            # cancellation of its thread is deferred
+            Queue result();
+            background sub () {
+                int tid = gettid();
+                bool stopped = False;
+                DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING,
+                    sub (list<string> apps, *list<string> reserved) {
+                        if (stopped || gettid() != tid || !inlist(app, apps)) {
+                            return;
+                        }
+                        stopped = True;
+                        # a thread cannot cancel itself; the hook runs with the cancellation deferred, so the wait for
+                        # the other thread ends normally, and this one is stopped at the next cancellation point
+                        Counter cancelled(1);
+                        background sub () {
+                            on_exit cancelled.dec();
+                            cancel_thread(tid);
+                        }();
+                        cancelled.waitForZero(WaitLimit);
+                    });
+                *string err;
+                try {
+                    DataProviderActionCatalog::getApp(app);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                clear_thread_cancel();
+                # before the result is given: the next round sets its own hook then
+                DataProviderActionCatalog::dbgSetPublicationHooks();
+                result.push(err ?? "no error");
+            }();
+            assertEq("THREAD-CANCELLED", result.get(WaitLimit), label);
+            assertEq(1, runs, label + ": the initialization was stopped");
+
+            # the app is registered, with its module and its declarations
+            assertEq(app, DataProviderActionCatalog::getApp(app).name, label);
+            assertEq((first + ".qm",),
+                (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? (), label);
+            assertEq(external_io ? "APP-SANDBOX-ACCESS-DENIED" : NOTHING, moduleAccess(first), label);
+            assertEq(1, runs, label + ": the initialization did not run again");
+        }
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    otherLoadTest() {
+        foreach string way in ("direct", "getApp", "action") {
+            string app = newName("App");
+            string first = makeModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app, {"external_io": True}); });
+                DataProviderActionCatalog::registerPendingAppAction(app, "first", sub () { regAction(app, "first"); });
+            });
+            assertNothing(loadModule(first), way);
+            string second;
+            *string access;
+            second = makeModule(sub () {
+                switch (way) {
+                    case "direct": regApp(app, {"external_io": True}); break;
+                    case "getApp": DataProviderActionCatalog::getApp(app); break;
+                    case "action": DataProviderActionCatalog::getAppAction(app, "first"); break;
+                }
+                access = moduleAccess(second);
+                throw "INIT-FAILED", "after the registration of the app";
+            });
+            assertEq("INIT-FAILED", loadModule(second), way);
+            assertEq(way == "direct" ? "APP-SANDBOX-ACCESS-DENIED" : NOTHING, access, way);
+            assertEq("APP-SANDBOX-ACCESS-DENIED", moduleAccess(first), way + ": the module that is in use");
+            assertNothing(moduleAccess(second), way + ": the module whose load failed");
+            assertEq(app, DataProviderActionCatalog::getApp(app).name, way);
+            assertEq((first + ".qm",),
+                (map basename($1), DataProviderActionCatalog::getModulePathsForApp(app)) ?? (), way);
+            assertEq(("first",), actions(app), way);
+        }
     }
 
     pendingActionTest() {
@@ -274,6 +419,16 @@ class PendingRegistrationRollbackTest inherits QUnit::Test {
             return ex.err;
         }
         ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! returns the error that a sandboxed caller of an object of the module gets, if any
+    private *string moduleAccess(string module_name) {
+        try {
+            DataProviderActionCatalog::checkModuleSandboxAccess("object", "test", module_name, True);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
         return NOTHING;
     }
 

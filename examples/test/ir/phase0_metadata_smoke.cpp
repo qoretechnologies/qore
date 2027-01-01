@@ -21,7 +21,7 @@
 #include <qore/intern/ParseReferenceNode.h>
 #include <qore/intern/VarRefNode.h>
 
-// This smoke test builds the runtime and calls the inline TypeProfile::record() directly.
+// This smoke test is linked from the runtime's objects and calls the inline TypeProfile::record() directly.
 #include "../../../lib/QoreIRTypeProfile.h"
 
 static bool checkOpcodeRegistry() {

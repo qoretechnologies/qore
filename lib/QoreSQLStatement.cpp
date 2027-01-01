@@ -71,9 +71,15 @@ public:
         transaction lock is held for the action, as for an open datasource), and a pool does not give the thread a
         connection if it holds none; the helper is then invalid with no exception raised, which noConnection()
         reports, and the statement's lock is held until the helper is destroyed
+        @param ends_tx the action ends the transaction: any other action that uses the connection is refused if the
+        transaction of the thread was lost
     */
     DLLLOCAL DBActionHelper(QoreSQLStatement& n_stmt, ExceptionSink* n_xsink, char n_cmd = DAH_NOCHANGE,
-            bool connect = true) : stmt(n_stmt), xsink(n_xsink), cmd(n_cmd) {
+            bool connect = true, bool ends_tx = false) : stmt(n_stmt), xsink(n_xsink), cmd(n_cmd) {
+        if (connect && !ends_tx && stmt.dsh->helperHasLostTransaction()) {
+            qore_ds_private::raiseLostTransaction("SQLStatement", xsink);
+            return;
+        }
         bool connected = true;
         Datasource* newds = connect
             ? stmt.dsh->helperStartAction(xsink, nt)
@@ -1023,6 +1029,10 @@ bool QoreSQLStatement::active() const {
 }
 
 bool QoreSQLStatement::currentThreadInTransaction(ExceptionSink* xsink) {
+    // a transaction that was lost with its connection must still be ended
+    if (dsh->helperHasLostTransaction()) {
+        return true;
+    }
     // no connection is made to answer: with a closed datasource, or in a thread that holds no connection of a pool,
     // the thread is in no transaction
     DBActionHelper dba(*this, xsink, DAH_NOCHANGE, false);
@@ -1064,7 +1074,12 @@ int QoreSQLStatement::close(ExceptionSink* xsink) {
 }
 
 int QoreSQLStatement::commit(ExceptionSink* xsink) {
-   DBActionHelper dba(*this, xsink, DAH_RELEASE);
+   // the statement was closed when the connection was lost
+   if (dsh->helperEndsLostTransaction()) {
+      qore_thread_clear_lost_transaction(dsh->helperGetIdentity());
+      return qore_ds_private::raiseLostTransaction("commit", xsink);
+   }
+   DBActionHelper dba(*this, xsink, DAH_RELEASE, true, true);
    if (!dba)
       return -1;
    if (qore_ds_private::get(*priv->ds)->checkNotInObserver("commit", xsink)) {
@@ -1074,6 +1089,11 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
    }
 
    int rc = closeIntern(xsink);
+   if (qore_ds_private::get(*priv->ds)->hasLostTransaction()) {
+      // the driver connected again: the transaction goes on there without the work that was lost
+      qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
+      return qore_ds_private::raiseLostTransaction("commit", xsink);
+   }
    if (qore_ds_private::get(*priv->ds)->checkRepeatedCommit(xsink)) {
       return -1;
    }
@@ -1083,7 +1103,12 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
 }
 
 int QoreSQLStatement::rollback(ExceptionSink* xsink) {
-   DBActionHelper dba(*this, xsink, DAH_RELEASE);
+   // the statement was closed when the connection was lost
+   if (dsh->helperEndsLostTransaction()) {
+      qore_thread_clear_lost_transaction(dsh->helperGetIdentity());
+      return 0;
+   }
+   DBActionHelper dba(*this, xsink, DAH_RELEASE, true, true);
    if (!dba)
       return -1;
    if (qore_ds_private::get(*priv->ds)->checkNotInObserver("rollback", xsink)) {

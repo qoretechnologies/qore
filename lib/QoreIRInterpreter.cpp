@@ -606,11 +606,13 @@ public:
 
     //! the node type of these nodes, which no other node has
     DLLLOCAL static qore_type_t getNodeType() {
-        static const qore_type_t type = get_next_type_id();
-        return type;
+        return node_type;
     }
 
 protected:
+    //! assigned when the library is loaded (see "One-time initialization" in design/fork-handlers.md)
+    DLLLOCAL inline static const qore_type_t node_type = get_next_type_id();
+
     QoreValue ref;
 
     //! the reference itself, borrowed from the node
@@ -7540,6 +7542,14 @@ static bool qore_ir_opcode_is_call(QoreIROpcode op) {
     }
 }
 
+// The names of the frames of calls of closures and of code without a name.  Never destroyed: code run by static
+// destructors and atexit handlers can still use them (qore#8424); not function-local statics, see "One-time
+// initialization" in design/fork-handlers.md
+static const QoreNeverDestroyed<std::string> ir_closure_call_name_storage("<anonymous closure>");
+static const std::string& ir_closure_call_name = ir_closure_call_name_storage.value;
+static const QoreNeverDestroyed<std::string> ir_unknown_call_name_storage;
+static const std::string& ir_unknown_call_name = ir_unknown_call_name_storage.value;
+
 class QoreIRInlineCallStackLocation : public QoreInternalStackLocation {
 public:
     //! \a uvb must outlive the location: it supplies both the variant's call name (UserVariantBase::getCallName(),
@@ -7561,15 +7571,12 @@ public:
 
     DLLLOCAL const std::string& getCallName() const override {
         if (is_closure) {
-            // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-            static const std::string& closure_call_name = *new std::string("<anonymous closure>");
-            return closure_call_name;
+            return ir_closure_call_name;
         }
         if (uvb) {
             return uvb->getCallName();
         }
-        static const std::string& unknown_call_name = *new std::string;
-        return unknown_call_name;
+        return ir_unknown_call_name;
     }
 
     DLLLOCAL qore_call_t getCallType() const override {
@@ -15122,11 +15129,15 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
         const LocalVar* excluded_selfid, const StatementBlock* statements, QoreProgram* pgm,
         const IRDirectParams* direct_params, std::vector<QoreValue>* parent_slot_cache, bool handler_frame) {
+    // an exit handler run out of line is no call: it runs also when no more calls can be made (check_user_call())
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(xsink)) {
+    const bool refused = handler_frame ? check_stack(xsink) : check_user_call(xsink);
+#else
+    const bool refused = !handler_frame && check_user_call(xsink);
+#endif
+    if (refused) {
         return false;
     }
-#endif
     // Grab a pooled call frame from the thread-local pool.  After warm-up, this
     // reuses an existing frame (clear+resize only, no heap allocation) — critical
     // for recursive functions like fibonacci where millions of calls would otherwise

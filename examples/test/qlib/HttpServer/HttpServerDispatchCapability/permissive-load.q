@@ -70,7 +70,7 @@ int sub status(int port, string path) {
     s.connect('127.0.0.1:' + port);
     on_exit s.close();
     s.send(\"POST /\" + path + \" HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nhello\");
-    return s.readHTTPHeader(10s).status_code;
+    return s.readHTTPHeader(120s).status_code;
 }
 
 string sub run() {

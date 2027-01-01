@@ -353,6 +353,7 @@ no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runPollableExtraFdClose 
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runRefusedExtraFd 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runSharedDescriptor 2 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runSharedRegistration 8 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runWakeWithoutMemory 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runWorkerStepExtraFd 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::submitExtraFdOp 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::submitReadyOp 1 # a debug-build test hook of a builtin function

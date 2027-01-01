@@ -75,7 +75,7 @@ struct Http1SslConfig {
 
     @since %Qore 3.0
 */
-class DLLLOCAL Http1ClientConnection : public HttpClientConnectionBase {
+class DLLLOCAL Http1ClientConnection : public HttpClientConnectionBase, public AbstractDestructorPrivateData {
 public:
     //! Creates a new HTTP/1.1 client connection (direct, no proxy)
     /** Creates a socket, a @ref SocketConnectPollOperation, and a
@@ -306,6 +306,11 @@ public:
     DLLEXPORT bool cancelRequest(int64_t stream_id, ExceptionSink* xsink) override;
 
     DLLEXPORT void closeConnection(ExceptionSink* xsink) override;
+
+    //! Does what the destructor does for an object whose destructor could not be called
+    DLLLOCAL void objectReleased(ExceptionSink* xsink) override {
+        closeConnection(xsink);
+    }
 
     //! Extracts the socket from this connection for protocol escalation.
     /** Disarms the poll op, cancels it from the controller, and transfers

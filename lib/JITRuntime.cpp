@@ -203,6 +203,20 @@ static inline __attribute__((always_inline)) auto qore_rt_string_fast_path(Excep
 }
 
 
+// Constants that calls use, in every unit that compiles this file.  They are never destroyed: code run by static
+// destructors and atexit handlers can still use them (qore#8424).  They are not function-local statics, whose first
+// use is made under a guard of the C++ runtime: a child process created with fork() while another thread is in that
+// first use would wait for ever at its first call (see "One-time initialization" in design/fork-handlers.md)
+//! the name of the frame of a closure call, as an AST call of a closure names it
+[[maybe_unused]] static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
+[[maybe_unused]] static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
+//! the name of the frame of a call whose callee is not known
+[[maybe_unused]] static const QoreNeverDestroyed<std::string> qore_rt_unknown_call_name_storage;
+[[maybe_unused]] static const std::string& qore_rt_unknown_call_name = qore_rt_unknown_call_name_storage.value;
+//! the body locals of a function that has neither AOT code nor IR
+[[maybe_unused]] static const QoreNeverDestroyed<std::vector<LocalVar*>> qore_rt_no_body_locals_storage;
+[[maybe_unused]] static const std::vector<LocalVar*>& qore_rt_no_body_locals = qore_rt_no_body_locals_storage.value;
+
 // JITRuntimeGivenArgs.cpp compiles this file with QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT defined, outside the single
 // compilation unit, for the code of the calls that give the references of their temporary arguments to the callee
 // (the CONSUME instantiations of the fast call executors, issue #5882): it leaves out what that code does not use,
@@ -985,16 +999,13 @@ extern "C" DLLEXPORT int64_t qore_rt_outline_take_return() {
 
 // --- Exported check_stack wrapper for LLVM-generated code ---
 extern "C" DLLEXPORT int qore_rt_check_stack(ExceptionSink* xsink) {
-#ifdef QORE_MANAGE_STACK
-    return check_stack(xsink);
-#else
-    return 0;
-#endif
+    // the entry of each compiled function
+    return check_user_call(xsink);
 }
 
 extern "C" DLLEXPORT int qore_rt_check_stack_reserve(ExceptionSink* xsink, int64_t reserve) {
 #ifdef QORE_MANAGE_STACK
-    assert(reserve > 0);
+    assert(reserve >= 0);
     return check_stack_reserve(xsink, static_cast<size_t>(reserve));
 #else
     return 0;
@@ -17548,9 +17559,8 @@ static void qore_rt_push_native_call_frame_aot_impl(void* storage, void* thread_
     const QoreAOTCallTarget& target = ctx->call_targets[target_slot];
     const UserVariantBase* callee = target.uvb ? target.uvb
         : (target.variant ? target.variant->getUserVariantBase() : nullptr);
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& unknown_call_name = *new std::string;
-    new (storage) QoreAOTNativeCallStackLocation(thread_data, callee ? callee->getCallName() : unknown_call_name,
+    new (storage) QoreAOTNativeCallStackLocation(thread_data,
+        callee ? callee->getCallName() : qore_rt_unknown_call_name,
         callee ? QoreFrameCode::fromVariant(callee) : nullptr, call_loc,
         inline_body && callee ? callee->getAOTBodyLocation() : nullptr);
 }
@@ -17616,11 +17626,8 @@ extern "C" DLLEXPORT void qore_rt_push_native_call_frame_aot_named(void* storage
 
 extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) {
     assert(storage);
-    // the name of the frame of a closure call, as an AST call of a closure names it; never destroyed: code run by
-    // static destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& closure_call_name = *new std::string("<anonymous closure>");
     // only the function that makes the closure calls it so (defineAOTClosureNativeDispatch())
-    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), closure_call_name,
+    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), qore_rt_closure_call_name,
         QoreFrameCode::sameAsCaller());
 }
 
@@ -17970,10 +17977,8 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // instantiation.  Skip body_local pre-instantiation in that case.
     bool skip_body_locals = (!has_aot && !has_ir)
         || (!has_aot && uvb->areAllBodyLocalsIROnly());
-    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static const std::vector<LocalVar*>& empty_body_locals = *new std::vector<LocalVar*>;
     const std::vector<LocalVar*>& body_locals = has_aot
-        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
+        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : qore_rt_no_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*runtime_pgm));
     // Closure-use vars must not be pre-instantiated here: doing so creates empty CVVs in the current frame and shadows
@@ -20432,11 +20437,6 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_closure_program_has_module_lifetim
     return true;
 }
 
-//! the name of the frame of a closure call, as an AST call of a closure names it (see
-//! qore_rt_push_native_closure_call_frame())
-static const QoreNeverDestroyed<std::string> qore_rt_closure_call_name_storage("<anonymous closure>");
-static const std::string& qore_rt_closure_call_name = qore_rt_closure_call_name_storage.value;
-
 //! returns true if a closure of the given class has a call path that the call-reference entries can take
 /** Only a closure created outside a method (QoreClosureNode, exactly: an object closure, QoreObjectClosureNode,
     runs with its object and class, which keep their generic call path)
@@ -21257,9 +21257,8 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
         (*static_cast<decltype(release_given)*>(rp))();
     };
 
-    // the name of the frame, as an AST call of a closure names it; never destroyed: code run by static destructors and
-    // atexit handlers can still use it (qore#8424)
-    static const std::string& call_name = *new std::string("<anonymous closure>");
+    // the name of the frame
+    const std::string& call_name = qore_rt_closure_call_name;
     // the closure is kept on the stack through the check of its return value, which can raise after its body ended,
     // as the AST interpreter checks it in the call's frame (qore#7762, as for qore_rt_call_fast_t())
     std::optional<QoreJITStackLocation> frame;
@@ -27919,15 +27918,17 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
                 }
                 QoreValue ast_return_value;
                 StatementBlock* stmts = uvb->getStatementBlock();
-                if (stmts) {
+                if (!stmts) {
+                    // no native code, no IR and no statements (qore#9381)
+                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
+                } else if (!check_user_call(xs)) {
+                    // checked here, as the AST interpreter does not check the limits of the sandbox at the entry of a
+                    // body
                     const QoreTypeInfo* old_rti = saveReturnTypeInfo(qore_rt_get_effective_return_type(sig));
                     // in the AST interpreter, a block local that cannot be instantiated raises
                     // MEMORY-ALLOCATION-ERROR in the call's frame, as in the AST retry of the body (qore#8470)
                     ast_return_value = qore_exec_call_body(stmts, xs);
                     saveReturnTypeInfo(old_rti);
-                } else {
-                    // no native code, no IR and no statements (qore#9381)
-                    qore_raise_aot_unbound_body(call_name.c_str(), xs);
                 }
                 return toBits(ast_return_value);
             }, val, xsink, caller_pgm, nullptr, exec_pgm,
@@ -35189,6 +35190,19 @@ static int qore_background_helper_callee(const QoreIRBackgroundInstruction& inst
     return callee;
 }
 
+//! refuses to start a thread with a helper whose owner was not recorded, which nothing would keep for the thread
+/** @param owner_set QoreIRFunction::helper_variant_set of the helper, or QoreAOTContext::owner_set of its context
+*/
+static int qore_check_background_helper_owner(bool owner_set, ExceptionSink* xsink) {
+    if (owner_set) [[likely]] {
+        return 0;
+    }
+    assert(false);
+    xsink->raiseException("BACKGROUND-HELPER-ERROR", "internal error: the code of a background expression has no "
+        "recorded owner");
+    return -1;
+}
+
 //! starts a background helper thread with the values given by native or interpreted starting code
 static uint64_t qore_background_helper_start(const QoreBackgroundHelperCode& code, LocalVar* const* params,
         const uint64_t* values, int nvalues, QoreBackgroundHelperSelf self_mode, int callee, ExceptionSink* xsink) {
@@ -35208,6 +35222,9 @@ static uint64_t qore_background_helper_start(const QoreBackgroundHelperCode& cod
 QoreValue qore_ir_start_background_helper(const QoreIRBackgroundInstruction& inst, const QoreValue* values,
         ExceptionSink* xsink) {
     assert(inst.kind == QoreIRBackgroundKind::Helper && inst.helper_ir);
+    if (qore_check_background_helper_owner(inst.helper_ir->helper_variant_set, xsink)) {
+        return QoreValue();
+    }
     QoreBackgroundHelperCode code;
     code.ir = inst.helper_ir.get();
     return do_op_background_helper(code, inst.helper_params.data(), values, inst.helper_params.size(),
@@ -35218,6 +35235,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper(const QoreIRBackgroundIn
         uint64_t (*helper_fn)(ExceptionSink*), uint64_t* values, int nvalues, ExceptionSink* xsink) {
     assert(inst && inst->kind == QoreIRBackgroundKind::Helper && helper_fn);
     assert(static_cast<size_t>(nvalues) == inst->helper_params.size());
+    if (qore_check_background_helper_owner(inst->helper_ir->helper_variant_set, xsink)) {
+        return toBits(QoreValue());
+    }
     QoreBackgroundHelperCode code;
     code.ir = inst->helper_ir.get();
     code.jit_fn = helper_fn;
@@ -35229,6 +35249,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper_aot(QoreAOTContext* ctx,
         uint64_t (*helper_fn)(QoreAOTContext*, ExceptionSink*), const int32_t* param_slots, uint64_t* values,
         int nvalues, int uses_self, int callee, ExceptionSink* xsink) {
     assert(ctx && helper_fn);
+    if (qore_check_background_helper_owner(ctx->owner_set, xsink)) {
+        return toBits(QoreValue());
+    }
     // the helper's parameters are local variables of the starting function's context, which the helper shares
     std::vector<LocalVar*> params;
     params.reserve(nvalues);

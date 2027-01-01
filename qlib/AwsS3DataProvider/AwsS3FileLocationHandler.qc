@@ -123,12 +123,19 @@ public class AwsS3FileLocationHandler inherits FileLocationHandler::AbstractFile
         return new StreamReader(getBinaryStreamImpl(scheme, location, opts), opts.encoding, opts.encoding_errors);
     }
 
-    #! Returns an input stream for the object's data at the given location
-    /** @note the read is performed before the stream is returned, so that an error reaches the caller directly
-        rather than silently terminating the stream
+    #! Returns an input stream that reads the object's data incrementally as it is received
+    /** The response headers and status are checked before the stream is returned, so an error response (such as
+        \c NoSuchKey or \c AccessDenied) is raised here rather than on the first read.  The body is read from the
+        network as the stream is read, so an object larger than memory can be read without holding it in memory.
+
+        @note
+        - a network or transfer error occurring after the headers are received is raised while reading the stream
+        - an open stream holds a connection or stream slot in the client's connection pool until it is read to
+          EOF or destroyed (which cancels the transfer)
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new BinaryInputStream(download(location, opts));
+        hash<auto> t = AwsS3FileLocationHandler::split(location, opts);
+        return prov.getStream(t.bucket, t.key, opts.version_id);
     }
 
     #! Writes data to an object at the given location
@@ -278,6 +285,18 @@ public class AwsS3FileTransferProvider inherits AwsS3DataProviderBase {
         *hash<auto> query = version_id.val() ? {"versionId": version_id} : NOTHING;
         hash<auto> resp = doS3Request("GET", bucket, key, query, NOTHING, NOTHING, True);
         return resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body ?? "");
+    }
+
+    #! Returns an input stream that reads the content of an object incrementally
+    /** @param bucket the bucket holding the object
+        @param key the object key
+        @param version_id a specific version to read, if any
+
+        @return an input stream of the object's content
+    */
+    Qore::InputStream getStream(string bucket, string key, *string version_id) {
+        *hash<auto> query = version_id.val() ? {"versionId": version_id} : NOTHING;
+        return doS3RequestStream("GET", bucket, key, query).stream;
     }
 
     #! Returns a poll operation that reads an object with non-blocking I/O

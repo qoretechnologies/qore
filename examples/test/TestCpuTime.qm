@@ -121,16 +121,19 @@ public float sub medianFloat(list<float> values) {
     @param small the smaller input
     @param large the larger input
     @param samples number of paired samples (must be > 0)
+    @param clock_ns optional clock callable returning monotonic or CPU nanoseconds; defaults to @ref workClockNs()
 
     @return the median of \c large_ns / \c small_ns across \a samples interleaved pairs
 
     @throw SAMPLE-ERROR \a samples is <= 0
 */
-public float sub medianCpuTimeRatio(code fn, auto small, auto large, int samples) {
+public float sub medianCpuTimeRatio(code fn, auto small, auto large, int samples, *code<int()> clock_ns) {
     if (samples <= 0) {
         throw "SAMPLE-ERROR", sprintf("medianCpuTimeRatio() requires samples > 0; got %d", samples);
     }
-    code<int()> clock_ns = workClockNs();
+    if (!clock_ns) {
+        clock_ns = workClockNs();
+    }
     # prime allocator and caches once before taking timed pairs
     fn(small);
     fn(large);

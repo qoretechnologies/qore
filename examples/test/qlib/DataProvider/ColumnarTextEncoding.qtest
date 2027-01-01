@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes of its own binary with a default encoding of their own
+
+# A filter compares a column of texts with a number in a process whose default encoding cannot hold the texts: the texts
+# are UTF-8 there, too, and one that is no number raises no error (issue #10434)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class ColumnarTextEncodingTest
+
+class ColumnarTextEncodingTest inherits QUnit::Test {
+    private {
+        #! The rows found in a DataFrame and in a ColumnarResult
+        const Expected = (
+            "numbers == 5: [0, 2] [0, 2]",
+            "numbers > 5: [1] [1]",
+            "pound == 5: [0, 2] [0, 2]",
+            "pound > 5: [3] [3]",
+            "cjk == 5: [0, 3] [0, 3]",
+            "cjk > 5: [2] [2]",
+        );
+    }
+
+    constructor() : Test("ColumnarTextEncoding", "1.0", \ARGV) {
+        foreach string charset in (("ISO-8859-1", "US-ASCII", "UTF-8")) {
+            addTestCase("the default encoding " + charset, \filterTest(), charset);
+        }
+        set_return_value(main());
+    }
+
+    filterTest(string charset) {
+        string helper = get_script_dir() + "columnar-text-encoding" + DirSep + "filter-in-encoding.q";
+        int rc;
+        string output = backquote(sprintf("%s --charset=%s %s 2>&1", TestInterpreter::qore_interpreter(), charset,
+            helper), \rc);
+        assertEq(0, rc, output);
+        list<string> lines = output.split("\n");
+        if (inlist("no dataframe", lines)) {
+            testSkip("no dataframe module");
+        }
+        assertTrue(inlist("default " + charset, lines), output);
+        assertEq(Expected, (select lines, $1 =~ /^(numbers|pound|cjk) /), output);
+    }
+}

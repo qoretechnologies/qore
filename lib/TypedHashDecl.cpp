@@ -1964,39 +1964,17 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
     if (!init && !overrides) {
         needed = true;
     } else {
-        if (!code_init_members_ready.load(std::memory_order_acquire)) {
-            ensureCodeInitMembers();
-        }
-        if (code_init_members_ready.load(std::memory_order_acquire)) {
-            // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
-            size_t member_count = 0;
-            for (const char* key : code_init_members) {
-                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
-                    return -1;
-                }
-                if ((overrides && qore_hash_private::get(*overrides)->existsKey(key))
-                        || (init && qore_hash_private::get(*init)->existsKey(key))) {
-                    continue;
-                }
-                needed = true;
-                break;
+        size_t member_count = 0;
+        for (const char* key : getCodeInitMembers()) {
+            if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
+                return -1;
             }
-        } else {
-            size_t member_count = 0;
-            for (auto& i : members.member_list) {
-                if (++member_count % 100 == 0 && qore_check_cancel(xsink, "typed hash initialization")) {
-                    return -1;
-                }
-                if (!i.second || !i.second->initIsCode()) {
-                    continue;
-                }
-                if ((overrides && qore_hash_private::get(*overrides)->existsKey(i.first))
-                        || (init && qore_hash_private::get(*init)->existsKey(i.first))) {
-                    continue;
-                }
-                needed = true;
-                break;
+            if ((overrides && qore_hash_private::get(*overrides)->existsKey(key))
+                    || (init && qore_hash_private::get(*init)->existsKey(key))) {
+                continue;
             }
+            needed = true;
+            break;
         }
     }
     if (!needed) {
@@ -2024,33 +2002,55 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
     return initHashIntern(h, init, nullptr, xsink, false);
 }
 
+QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink, bool in_call) const {
+    if (!xsink) {
+        return 0;
+    }
+    // all check the stack; a hash whose members are code, its own or a parent's, counts as one call for the limits of
+    // the sandbox, and not also as a container of a nested value, which could refuse what the calls after a limit are
+    // for
+    if (!in_call) {
+        if (hasCodeInit()) {
+            return check_user_call(xsink);
+        }
+        // a parent makes the check of the call
+        if (!parentHasCodeInit()) {
+            return q_check_stack(xsink);
+        }
+    }
+    return check_stack(xsink);
+}
+
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
-        const QoreHashNode* overrides, ExceptionSink* xsink, bool source_programs_entered) const {
-    return initHashInternImpl<false>(h, init, overrides, xsink, {}, source_programs_entered);
+        const QoreHashNode* overrides, ExceptionSink* xsink, bool source_programs_entered,
+        bool in_call) const {
+    return initHashInternImpl<false>(h, init, overrides, xsink, {}, source_programs_entered, in_call);
 }
 
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy,
-        bool source_programs_entered) const {
-    return initHashInternImpl<true>(h, init, overrides, xsink, policy, source_programs_entered);
+        bool source_programs_entered, bool in_call) const {
+    return initHashInternImpl<true>(h, init, overrides, xsink, policy, source_programs_entered, in_call);
 }
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy,
-        bool source_programs_entered) const {
-    // also counts the hash for the limits of the sandbox (see q_check_stack())
-    if (xsink && q_check_stack(xsink)) {
+        bool source_programs_entered, bool in_call) const {
+    if (checkInitCall(xsink, in_call)) {
         return -1;
     }
 
     // Initialize parent members first
     if (parentHashDecl) {
         int rc;
+        bool parent_in_call = in_call || hasCodeInit();
         if constexpr (Lexical) {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy, source_programs_entered);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, policy, source_programs_entered,
+                parent_in_call);
         } else {
-            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, source_programs_entered);
+            rc = get(*parentHashDecl)->initHashIntern(h, init, overrides, xsink, source_programs_entered,
+                parent_in_call);
         }
         if (rc) {
             return -1;
@@ -2074,6 +2074,30 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
     return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
 }
 
+#ifdef DEBUG
+std::atomic<int> qore_dbg_code_init_lists_invalidated{0};
+#endif
+
+QORE_INTERN_NOINLINE const std::vector<const char*>& typed_hash_decl_private::makeCodeInitMembers() const {
+    std::lock_guard<QoreForkSafeMutex> lg(code_init_members_lock);
+    if (const CodeInitMembers* made = code_init_members.load(std::memory_order_relaxed)) {
+        return made->names;
+    }
+    std::unique_ptr<CodeInitMembers> l(new CodeInitMembers{{}, code_init_lists.load(std::memory_order_relaxed)});
+    for (const auto& i : members.member_list) {
+        if (i.second && i.second->initIsCode()) {
+            l->names.push_back(i.first);
+        }
+    }
+#ifdef DEBUG
+    qore_dbg_prepare_point("hashdecl_code_init");
+#endif
+    const CodeInitMembers* rv = l.release();
+    code_init_lists.store(rv, std::memory_order_release);
+    code_init_members.store(rv, std::memory_order_release);
+    return rv->names;
+}
+
 bool typed_hash_decl_private::inSourceProgram() const {
     const QoreProgram* current = runtime_get_program_with_current_options(rc_get_tls_ref());
     return current == src_pgm && current->getProgramId() == src_pgm_id;
@@ -2081,20 +2105,8 @@ bool typed_hash_decl_private::inSourceProgram() const {
 
 template <typename HasMember>
 QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember has_member) const {
-    if (!code_init_members_ready.load(std::memory_order_acquire)) {
-        ensureCodeInitMembers();
-    }
-    if (code_init_members_ready.load(std::memory_order_acquire)) {
-        // Safe without lock: members are frozen after parse (addMemberIntern() invalidates only during parse/init)
-        for (const char* key : code_init_members) {
-            if (!has_member(key)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    for (auto& i : members.member_list) {
-        if (i.second && i.second->initIsCode() && !has_member(i.first)) {
+    for (const char* key : getCodeInitMembers()) {
+        if (!has_member(key)) {
             return true;
         }
     }
@@ -2258,15 +2270,14 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 }
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
-        bool values_prechecked, bool source_programs_entered) const {
-    // also counts the hash for the limits of the sandbox (see q_check_stack())
-    if (xsink && q_check_stack(xsink)) {
+        bool values_prechecked, bool source_programs_entered, bool in_call) const {
+    if (checkInitCall(xsink, in_call)) {
         return -1;
     }
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(
-                h, xsink, values_prechecked, source_programs_entered)) {
+                h, xsink, values_prechecked, source_programs_entered, in_call || hasCodeInit())) {
         return -1;
     }
 

@@ -414,6 +414,10 @@ static int qore_enter_member_default_program(const qore_class_private& cls, Qore
 static QoreValue qore_eval_member_default(const QoreMemberInfoBase* mi, const qore_class_private* cls_ctx,
         ExceptionSink* xsink) {
     assert(mi->initIsCode());
+    // a call of user code: the expression can ask for its own value more than once without any other call
+    if (check_user_call(xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, cls_ctx);
     // the expression is evaluated as a statement of its own, as when an object is created (see
     // qore_class_private::initMember())
@@ -477,6 +481,10 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, const Qo
     // As in initMember(), apply the specialized input filter even to a constant initializer (qore#9271).
     if (!receiver) {
         receiver = cls.getTypeInfo();
+    }
+    // a call of user code, as in qore_eval_member_default()
+    if (check_user_call(xsink)) {
+        return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, eval_cls);
     QoreRtReceiverTypeInfoGuard guard(receiver);

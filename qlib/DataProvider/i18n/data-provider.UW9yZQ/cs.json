@@ -884,8 +884,8 @@
           "message": "Seskupit záznamy podle hodnot polí a vypočítat agregace pro každou skupinu"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "Seskupí záznamy podle jedné nebo více hodnot polí a vypočítá agregační funkce pro každou skupinu; při vyprázdnění (flush) vygeneruje jeden výstupní záznam na skupinu s hodnotami seskupovacích polí a vypočítanými agregacemi.\n\nPodporované agregační funkce: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "Seskupí záznamy podle jedné nebo více hodnot polí a vypočítá agregační funkce pro každou skupinu; při vyprázdnění (flush) vygeneruje jeden výstupní záznam na skupinu s hodnotami seskupovacích polí a vypočítanými agregacemi.\n\nPodporované agregační funkce: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` a `last` vyžadují `exact=False`. `count_values(field)` a `count_distinct(field)` vyžadují `exact=True`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "Agregační výrazy k výpočtu pro každou skupinu"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "Čárkami oddělené agregační výrazy ve formátu `name=op(field)` nebo `op(field)`.\n\nPodporované operace: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nNázev výstupního pole má výchozí hodnotu `op_field` (nebo `count` pro `count()`). Příklad: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "Čárkami oddělené agregační výrazy ve formátu `name=op(field)` nebo `op(field)`.\n\nPodporované operace: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` a `last` vyžadují `exact=False`. `count_values(field)` a `count_distinct(field)` vyžadují `exact=True`.\n\nNázev výstupního pole má výchozí hodnotu `op_field` (nebo `count` pro `count()`). Příklad: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "Seznam názvů polí, podle kterých se mají záznamy seskupit; záznamy se stejnými hodnotami těchto polí jsou seskupeny dohromady; pokud není zadáno, všechny záznamy se agregují do jediné skupiny; podporuje tečkovou notaci pro vnořená pole (např. `address.city`)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "Přesná sémantika dotazu"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "Agregovat desetinná čísla v dotazu přesně"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "Při `True` používá `DataProviderQueryAccumulator` přesné součty typu `number` a průměry zaokrouhluje na 20 platných číslic (poloviny nahoru). Prázdné `sum`/`avg`/`min`/`max` vracejí `NULL`, prázdný vstup bez seskupení dá jeden řádek. Lze použít i `count_values` a `count_distinct`. Výchozí je `False` (původní chování)."
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "Zahrnout skupiny s hodnotou null"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "Seskupit záznamy s chybějícím klíčem nebo hodnotou null"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "Při `True` se chybějící klíče a klíče s hodnotou `NULL` seskupí pod hodnotou `NULL`. Ve výchozím nastavení (`False`) se tyto záznamy přeskočí."
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
@@ -2036,8 +2060,8 @@
           "message": "Vrací True, pokud řetězec obsahuje některý z daných podřetězců"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "Vrací `True`, pokud daný řetězec obsahuje některý z daných řetězců"
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "Vrací `True`, pokud daný řetězec obsahuje některý z daných řetězců. V podmínce poslední argument zapsaný bez hodnoty (`null`) ponechá volbu nenastavenou; pokud pole nebo jiný výraz na tomto místě nemá hodnotu, je výsledek neznámý"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4064,8 @@
           "message": "Formátuje hodnoty pomocí formátovacího řetězce zapsaného ve výrazu."
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "Formátuje hodnoty pomocí formátovacího řetězce a pravidel Qore `sprintf()`, včetně `%y` pro libovolnou hodnotu: výsledek je stejný jako u `sprintf()`. Formátový řetězec musí být ve výrazu zapsán jako řetězcový literál, například `format(\"%s: %y\", @id, @data)`; formátový řetězec převzatý z pole, odkazu na šablonu nebo jiného výrazu je při ověření výrazu chybou. Počet zadaných hodnot musí být počet hodnot, které formátovací řetězec přijme (`%%` je znaménko procenta a nepřijímá žádné); šířka pole nebo přesnost může být maximálně 1024"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "Formátuje hodnoty pomocí formátovacího řetězce a pravidel Qore `sprintf()`, včetně `%y` pro libovolnou hodnotu: výsledek je stejný jako u `sprintf()`. Formátový řetězec musí být ve výrazu zapsán jako řetězcový literál, například `format(\"%s: %y\", @id, @data)`; formátový řetězec převzatý z pole, odkazu na šablonu nebo jiného výrazu je při ověření výrazu chybou. Počet zadaných hodnot musí být počet hodnot, které formátovací řetězec přijme (`%%` je znaménko procenta a nepřijímá žádné); šířka pole nebo přesnost může být maximálně 1024. Chybějící hodnota se formátuje jako chybějící, a to i v podmínce"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",
@@ -4076,8 +4100,20 @@
           "message": "Vrátí aktuální datum a čas s přesností na mikrosekundu."
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Vrátí aktuální datum a čas s přesností na mikrosekundu."
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Vrátí aktuální čas, který může v databázi odpovídat začátku transakce."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Čas příkazu"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Vrátí čas příkazu."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Čte čas nejdříve na začátku příkazu, v paměti při každém vyhodnocení."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

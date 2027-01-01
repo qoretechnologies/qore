@@ -38,8 +38,8 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreDiagnosticOutput.h"
-#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/xxhash.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
@@ -535,7 +535,8 @@ public:
         // sink holds an exception already; they are all passed to the caller's sink
         ExceptionSink parse_sink;
         parse_intern(url, options, strict, xsink ? &parse_sink : nullptr);
-        if (parse_sink) {
+        // it has an exception only if the caller gave a sink; xsink is tested for the compiler (-Wnonnull)
+        if (xsink && parse_sink) {
             xsink->assimilate(parse_sink);
             return -1;
         }
@@ -2488,6 +2489,8 @@ namespace {
 //! The record of the URLs reported in the URL parse mode Warn and the queue that the warnings go to (qore#8827)
 struct UrlParseWarningRecord {
     std::mutex m;
+    //! a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{m, QFLR_SIDE_TABLES, "url_parse_warnings"};
     //! keyed hashes of the URLs reported, no text of them
     std::unordered_set<uint64_t> seen;
     //! the hashes in the order they were added: the oldest is removed when the record is full
@@ -2535,19 +2538,13 @@ struct UrlParseWarningRecord {
     }
 };
 
-UrlParseWarningRecord& url_parse_warning_record() {
-    // never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
-    // (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
-    static QoreNeverDestroyedLocal<UrlParseWarningRecord> record;
-    return record.get();
-}
+// never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
+// (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
+QoreNeverDestroyed<UrlParseWarningRecord> url_parse_warning_record_storage;
 
-// every child process created with fork() that ends its main program takes the lock in qore_cleanup(); the handler also
-// creates the record when the library is loaded, so that no thread can be creating it when the process is copied.  The
-// order in which the files are initialized does not matter: the record and the registry of the handlers are created at
-// their first use
-QoreNeverDestroyed<QoreForkStdMutex> url_parse_warning_fork_handler(url_parse_warning_record().m, QFLR_LEAF,
-    "url_parse_warnings");
+UrlParseWarningRecord& url_parse_warning_record() {
+    return url_parse_warning_record_storage.value;
+}
 }
 
 //! reports the warning; \a xsink takes the exceptions of the queue, which are not the caller's

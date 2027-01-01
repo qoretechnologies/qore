@@ -30,7 +30,7 @@
 
 %requires(reexport) Util >= 3.13
 %requires Logger >= 1.12
-%requires(reexport) DataProvider >= 3.74
+%requires(reexport) DataProvider >= 3.79
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.2
 %requires HttpClientIo >= 1.6
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.40";
+    version = "3.41";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -315,7 +315,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       every scheme
     - the value of the first sensitive parameter of a section is masked (an empty value stays empty) and so is all
       that follows it, as it can be a part of the value: the rest of the section as \c "<masked>" and all the
-      sections, the port and the path after it (ex: <tt>?token=t&page=2#f</tt> gives
+      sections, the port and the path after it (ex: <tt>?token=t&page=2\#f</tt> gives
       <tt>?token=&lt;masked&gt;&&lt;masked&gt;\#&lt;masked&gt;</tt>); the parameters before it are given as they are
     - a section that cannot be split unambiguously is given as \c "<masked>" as a whole, after its separator, and
       all that follows it is masked too: a section with a \c "#" or a \c "?", a query or fragment with a \c ";",
@@ -417,7 +417,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 
     Each presentation field retains its source reference when copied unchanged. Changing defaults or technical
     properties preserves that reference. Changing wording creates an identity in the new producer's catalog.
-    Use @ref connection_option_override() for partial option overrides so flags and references are preserved.
+    Use @ref ConnectionProvider::connection_option_override() "connection_option_override()" for partial option overrides so flags and references are preserved.
     Catalog extraction never constructs a connection or calls dynamic metadata callbacks.
 
     Run @c qore-data-provider-i18n with @c --update-source-tree to extract catalogs, then translate all twelve
@@ -435,6 +435,17 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_41 ConnectionProvider 3.41
+    - added @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+      "AbstractConnection::requireSandboxAccess()", with which the connection classes check a sandboxed caller; a
+      subclass that overrides @ref ConnectionProvider::AbstractConnection::checkSandboxAccess()
+      "AbstractConnection::checkSandboxAccess()" can refuse further callers with it, but no longer allow a caller that
+      the check of the connection refuses
+    - added @ref ConnectionProvider::AbstractConnection::setSandboxAccessApp()
+      "AbstractConnection::setSandboxAccessApp()", with which a connection class gives the app that
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
+      checks for a sandboxed caller, also in every derived class
 
     @section connectionprovider_3_40 ConnectionProvider 3.40
     - deserialized connections: a transient member keeps its default when the serialized data have a value for it
@@ -1668,7 +1679,7 @@ public string sub get_connection_url(string str) {
 #! returns an AbstractConnection object if the identifier is known to a registered connection provider
 /** @par Example:
     @code{.py}
-string connstr = get_connection(str);
+AbstractConnection conn = get_connection("my-connection");
     @endcode
 
     @param conn the connection identifier

@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 
+#include "qore/intern/QoreBufferNodePrivate.h"
 #include "qore/intern/QoreListIterator.h"
 #include "qore/intern/QorePseudoMethods.h"
 
@@ -130,7 +131,7 @@ int <buffer>::size() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-foreach int offset in (range(0, values.lsize() - 1)) {
+foreach int offset in (range(0, values.lsize())) {
     process_value(values[offset]);
 }
     @endcode
@@ -337,6 +338,40 @@ auto <buffer>::view(int start, int count) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
       return xsink->raiseException("BUFFER-RANGE-ERROR", "buffer.view(start: " QLLD ", count: " QLLD
          ") is out of range for buffer length " QLLD, start, count, (int64)b->size());
    return b->view(static_cast<size_t>(start), static_cast<size_t>(count));
+}
+
+//! Returns the size in bytes of the string values in a contiguous range of this buffer
+/**
+    Counts the bytes that the values of a \c buffer<string> take as they are stored (in UTF-8), for example to limit the
+    size of a block of records.  Elements that are @ref nothing count as 0, and so does every element of a buffer with
+    a fixed width per element (numbers, booleans and decimals).  The offsets, keys and other parts of the storage are
+    not counted.
+
+    The values are not read, copied or converted, and device storage is not materialized.
+
+    @param start zero-based first element of the range; in a view it is relative to the view
+    @param count number of elements in the range
+
+    @return the number of bytes; 0 for an empty range, also if @a start is the size of the buffer
+
+    @throw BUFFER-RANGE-ERROR if @a start or @a count is negative, or if the requested range exceeds the buffer size
+
+    @par Example:
+    @code{.py}
+buffer<*string> names = new buffer<*string>(("Alice", NOTHING, "Bob"));
+assertEq(8, names.payloadBytes(start: 0, count: 3));    # 5 + 0 + 3 bytes
+assertEq(3, names.payloadBytes(start: 1, count: 2));
+    @endcode
+
+    @since %Qore 3.0
+*/
+int <buffer>::payloadBytes(int start, int count) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
+   if (start < 0 || count < 0 || start > (int64)b->size() || count > (int64)b->size() - start) {
+      return xsink->raiseException("BUFFER-RANGE-ERROR", "buffer.payloadBytes(start: " QLLD ", count: " QLLD
+         ") is out of range for buffer length " QLLD, start, count, (int64)b->size());
+   }
+   return qore_buffer_node_private::view(b).payloadBytes(static_cast<size_t>(start), static_cast<size_t>(count),
+      xsink);
 }
 
 //! Returns a ListIterator over a boxed copy of the buffer's values

@@ -24,6 +24,8 @@
 
 %modern
 
+# the "cppapiuser" test module is built into the build tree and is not installed
+%requires cppapiuser
 %requires QUnit
 %requires Util
 %requires ../../PendingHttp3Request.qm
@@ -73,16 +75,7 @@ nothing sub end_operation(Http3ServerPollOperation op, string how, Queue ended) 
     }
 }
 
-#! Its construction fails after it was registered: it is released without its destructor, so its value stays in it
-class FailingQueue inherits Queue {
-    constructor(code reg, auto value) {
-        push(value);
-        reg(self);
-        throw "TEST-FAILED-CONSTRUCTION";
-    }
-}
-
-#! The end of a server's poll operation while the sessions hold Queues that applications registered (qore#9742)
+#! The end of a server's poll operation while the sessions hold Queues that C++ code registered (qore#9742)
 /** The thread that ends an operation releases the Queues of its sessions once another thread that ends the operation
     too does not wait for it any more: the release can run a destructor that waits for such a thread
 */
@@ -114,11 +107,9 @@ class RegisteredQuicQueuesAbortTest inherits QUnit::Test {
         on_exit req.end();
         Socket s = req.op.getSocket();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicDatagramQueue(req.session_id, StreamId, q);
-            }, new OperationAbortingValue(req.op, other, released));
-        });
+        # only the session has this Queue
+        cpp_api_register_quic_queue(s, "datagrams", req.session_id, StreamId,
+            new OperationAbortingValue(req.op, other, released));
         assertEq(0, released.size(), "the session has the Queue");
         if (ending == "abort") {
             req.op.abort();

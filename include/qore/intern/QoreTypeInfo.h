@@ -2316,6 +2316,12 @@ protected:
     DLLLOCAL qore_type_result_e parseAccepts(const QoreTypeInfo* typeInfo, bool& may_not_match,
             bool& may_need_filter, qore_type_result_e& max_result, bool known_initial_assignment = false) const;
 
+    //! Returns true if the type matches a call reference of any signature with the result for a closure of any signature
+    /** A soft list type matches its element type with the type "code" for both, so one match gives the result for both.
+        The same is true for a union with a soft list type, unless it takes only one of the two
+    */
+    DLLLOCAL bool matchesCallReferenceAsClosure() const;
+
     // checks that types are near identical at runtime
     /** accept and return types match in the same order and with no match worse than QTI_NEAR
     */
@@ -5964,6 +5970,9 @@ constexpr size_t QORE_MAX_UNION_MEMBERS = 100;
 //! the number of the next union types to be made at an address whose low 16 bits are 0, as the code NT_NOTHING is
 //! (tests)
 DLLLOCAL extern std::atomic<int> qore_dbg_place_union_types;
+
+//! returns the number of matches of one type with another that the current thread has made (tests)
+DLLLOCAL int64 qore_dbg_type_matches();
 #endif
 
 //! Type info for explicitly declared union types (union<T1, T2, ...>)
@@ -6676,6 +6685,21 @@ DLLLOCAL const QoreTypeInfo* qore_substitute_type_params(const QoreTypeInfo* ti,
 
 //! Returns the effective receiver type for class type-parameter substitution
 DLLLOCAL const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self);
+
+//! Returns the type of the given generic class as the object's class inherits it, or nullptr if it has no type arguments
+/** An object of a derived class has the type arguments that its class gives the base class ("class Q inherits
+    Queue<int>"), not those of its own type, which can have none or others ("class P<A, B> inherits Promise<B>")
+
+    @param self the object
+    @param base the class of the object, or a base class of it
+*/
+DLLLOCAL const QoreParameterizedClassTypeInfo* qore_get_object_base_type(const QoreObject* self,
+        const QoreClass* base);
+
+//! Returns the first type argument of the given generic class as the object's class inherits it; auto if it has none
+/** @see qore_get_object_base_type()
+*/
+DLLLOCAL const QoreTypeInfo* qore_get_object_base_type_arg(const QoreObject* self, const QoreClass* base);
 
 //! Returns the current generic receiver type for type-parameter substitution
 DLLLOCAL const QoreTypeInfo* qore_get_current_receiver_type_info();

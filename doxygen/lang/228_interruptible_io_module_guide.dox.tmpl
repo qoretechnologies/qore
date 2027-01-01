@@ -21,6 +21,7 @@
         <tt>qore_cancel_wakeup_register()</tt>
     |inside a library that exposes no descriptor and no event loop, but offers a cancel call|a cancel callback \
         (<tt>QoreSandboxManagerHelper::registerCancelCallback()</tt>)
+    |for the other end of a named pipe that the module opens|<tt>qore_cancellable_openat()</tt>
     |on a <tt>QoreCondition</tt>|<tt>QoreCondition::waitWithInterrupt()</tt>
     |CPU-bound loops|<tt>qore_check_cancel()</tt> every 100 iterations (every 10 for expensive ones)
 
@@ -133,6 +134,51 @@ if (rc == QORE_POLL_CANCELLED) {
 }
     @endcode
 
+    @section interruptible_io_open Opening Files: qore_cancellable_openat()
+
+    A path that the user gives can name a FIFO, whose <tt>open(2)</tt> waits until another process opens its other end.
+    A module opens such paths with:
+
+    @code{.cpp}
+#ifdef _QORE_HAS_CANCELLABLE_OPEN
+int qore_cancellable_openat(int dirfd, const char* path, int flags, int mode, ExceptionSink* xsink,
+    const char* operation = "open");
+#endif
+    @endcode
+
+    \c dirfd is the directory that a relative path starts from, for example that of a path pinned for the sandbox's
+    policy check, or \c AT_FDCWD.  \c O_CLOEXEC is added to the flags.
+
+    |!Return Value|!Meaning
+    |<tt>>= 0</tt>|the descriptor
+    |\c -1|<tt>open(2)</tt> failed: \c errno is set and no exception has been raised (\c EINTR is retried internally)
+    |<tt>QORE_OPEN_CANCELLED</tt>|an exception has been raised: \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED or that \
+        of a sandbox limit
+
+    @code{.cpp}
+int fd = qore_cancellable_openat(AT_FDCWD, path, O_RDONLY, 0, xsink, "opening the model");
+if (fd < 0) {
+    if (fd != QORE_OPEN_CANCELLED) {
+        xsink->raiseErrnoException("MY-OPEN-ERROR", errno, "cannot open the model");
+    }
+    return -1;
+}
+    @endcode
+
+    Without an exception sink, a request makes the call return \c -1 with \c errno set to \c ECANCELED, and the module's
+    next <tt>qore_check_cancel()</tt> raises the exception.  A request that is already pending ends only the open of a
+    FIFO, so that a cancelled thread can still open other files in its cleanup.  The call does not check the sandbox's
+    policy for the path.
+
+    The wait is ended with a signal that the library reserves (see @ref signal_open_reserved "signal handling").  An
+    application that embeds the library with \c QLO_DISABLE_SIGNAL_HANDLING calls
+    <tt>qore_enable_open_cancellation()</tt> once after <tt>qore_init()</tt> to allow this one signal; otherwise the
+    call is a plain <tt>openat(2)</tt>, which no request ends.  This also applies while cancellation is deferred and
+    on a thread that is not registered with %Qore.
+
+    A library that opens the path itself cannot be interrupted: open the file in the module and hand over the
+    descriptor or a stream if the library accepts one.
+
     @section interruptible_io_event_loop A Library's Own Event Loop: the Wakeup Descriptor
 
     @code{.cpp}
@@ -177,6 +223,12 @@ while (true) {
     any time either is raised by the registration or makes the descriptor readable; the check drains the descriptor
     before it checks, so a request made after the drain makes it readable again.  Registrations nest, and
     <tt>qore_cancellable_poll()</tt> can be called while one is active.
+
+    In a child process created with \c fork() while a registration is active, the forking thread's registration goes on
+    with a wakeup channel of the child's own on the same descriptor number, which is readable once.  An \c epoll set
+    inherited from the parent still watches the parent's channel, so a child that goes on waiting creates its own.  It
+    also calls <tt>qore_cancel_wakeup_check()</tt> once after the \c fork(): if the channel could not be created, the
+    call tries again and raises \c THREAD-ERROR if that fails, and without it no request would wake the loop.
 
     @section interruptible_io_transport Libraries that Let the Module Supply the Transport
 

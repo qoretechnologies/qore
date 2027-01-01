@@ -857,7 +857,7 @@ class HttpClientInFlightCalls {
     #! Waits for the count to reach zero
     /** @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when the count is zero, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when the count is zero, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForZero(timeout timeout_ms = 0) {
         return waitForCountAtMost(0, timeout_ms);
@@ -868,7 +868,7 @@ class HttpClientInFlightCalls {
 
         @param timeout_ms the most to wait; zero or negative: no limit
 
-        @return 0 when they have ended, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+        @return 0 when they have ended, or @ref Qore::Err::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
     */
     int waitForOthers(timeout timeout_ms = 0) {
         return waitForCountAtMost(http_client_manager_thread_calls{key} ?? 0, timeout_ms);
@@ -1019,12 +1019,26 @@ class HttpClientInFlightCalls {
     - <b>GOAWAY handling</b>: Graceful connection shutdown
     - <b>Connection migration</b>: QUIC connection migration for HTTP/3
 
+    @par Lifetime
+    The connections of a manager are closed when the manager is deleted, which is when its last holder releases it.
+    Its holders are the code that has a reference to it, the calls that run in it, the
+    @ref HttpClientStreamHandle "stream handles" that it returned and the operations of its requests; a connection does
+    not hold it.  A request that goes on is therefore not ended by the release of the manager: the manager is deleted
+    when the last stream handle or operation is released.@n@n
+    The connections are closed in the thread that releases the last holder, which waits for the calls and callbacks
+    of the manager as @ref closeAll() does.  Code that keeps only an @ref HttpClientConnection and needs it open must
+    keep the manager, or the stream handle, as well.  A connection that other code took over stays open, and that code
+    closes it: one whose socket the caller of an upgrade request took over (see @ref acquireAndStartStreaming()), and,
+    with every protocol, one that code restricted by a sandbox took out of the pool with
+    @ref HttpClientConnection::getSocket() "HttpClientConnection::getSocket()".@n@n
+    When a connection ends after its manager was deleted, the manager's logger gets no message about it.
+
     @par Basic Usage (auto protocol selection)
     @code{.py}
 %requires HttpClientIo
 
 HttpClientConnectionManager manager();
-hash<HttpClientResponseInfo> resp = manager.request(
+hash<auto> resp = manager.request(
     "https://example.com", "GET", "/api/resource");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
     @endcode
@@ -1866,7 +1880,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         return race_call ? race_call(self, step, args) : ownerStep(step, args);
     }
 
-    #! The callback of @ref owner_call: runs a step of a manager; see @ref runStep()
+    #! The callback of @ref owner_call "owner_call": runs a step of a manager; see @ref runStep()
     private:internal static auto runOwnerStep(HttpClientConnectionManager mgr, string step, *list<auto> args) {
         return mgr.runStep(step, args);
     }
@@ -1954,8 +1968,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
     }
 
-    #! Destructor - closes all connections
-    /** An interruption of the thread (the time limit of a sandbox whose code deletes the manager) can end the teardown
+    #! Destructor - closes all connections, except those whose socket was taken over (see @ref closeAll())
+    /** It runs in the thread that releases the last holder of the manager.  A connection whose socket the caller of an
+        upgrade request took over belongs to that caller, and one that code restricted by a sandbox took out of the pool
+        (see @ref HttpClientConnection::isTaken()) to that code.
+
+        An interruption of the thread (the time limit of a sandbox whose code deletes the manager) can end the teardown
         of closeAll() early, in its drain for example: the destructor then completes it with the cancellation of the
         thread deferred, so that, as after a closeAll(), no counted call of another thread is inside the manager
         (unless the drain timed out) and no callback of the manager runs when its members are destroyed.  The drain of
@@ -1966,10 +1984,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     destructor() {
         try {
-            closeAllIntern();
+            closeAllIntern(True);
         } catch () {
             try {
-                defer_thread_cancel(sub () { closeAllIntern(); });
+                defer_thread_cancel(sub () { closeAllIntern(True); });
             } catch () {
                 # Destructors must not propagate exceptions
             }
@@ -2216,6 +2234,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the leased connection
 
+        @note The connection does not hold the manager, whose deletion closes it: keep the manager until the
+        connection was released
+
         @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL (an internal error)
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7570):
         the session of a lease is pinned (see pinConnection()), which such code cannot do
@@ -2281,35 +2302,63 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
     private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
-        if (discard) {
-            # Remove from pool, record close without logging, close, and clear leased state under
-            # defer_thread_cancel before any logging so an always-throwing logger or pending thread
-            # cancellation cannot leave a discarded leased connection wedged in the pool.
-            *hash<auto> close_entry;
+        *hash<auto> close_entry;
+        # nothing is logged before the state is changed, so that a logger that always raises an exception or a pending
+        # cancellation of the thread cannot leave a leased connection wedged in the pool; what the connection logs while
+        # it is closed is passed on after the deferral
+        {
+            HttpClientDeferredLog::enter();
+            on_exit HttpClientDeferredLog::leave();
             defer_thread_cancel(sub () {
-                on_exit conn.setLeased(False);
-                *string key = conn.getPoolKey();
-                if (key) {
-                    removeConnectionFromPool(key, conn);
-                }
-                try {
-                    close_entry = recordClose(conn, "the leased connection was discarded");
-                } catch (hash<ExceptionInfo> ex) {
-                }
-                try {
-                    conn.close();
-                } catch (hash<ExceptionInfo> ex) {
-                }
+                close_entry = releaseConnectionStateIntern(conn, discard);
             });
-            if (close_entry) {
-                logRecordedClose(close_entry);
-            }
+        }
+        logReleasedConnectionIntern(conn, discard, close_entry);
+    }
+
+    #! Releases a leased connection without logging; called with interrupts deferred, in a deferred-log section
+    /** The caller leaves the section and logs the release with logReleasedConnectionIntern() after the deferral, in
+        which the code of a logger would run past an interrupt or a limit of its sandbox
+
+        @param conn the leased connection
+        @param discard @ref True to remove the connection from the pool and close it
+
+        @return the record of the close, if the connection was closed and this could be recorded
+    */
+    private:internal *hash<auto> releaseConnectionStateIntern(HttpClientConnection conn, *bool discard) {
+        on_exit conn.setLeased(False);
+        if (!discard) {
+            return;
+        }
+        *string key = conn.getPoolKey();
+        if (key) {
+            removeConnectionFromPool(key, conn);
+        }
+        *hash<auto> close_entry;
+        try {
+            close_entry = recordClose(conn, "the leased connection was discarded");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        try {
+            conn.close();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return close_entry;
+    }
+
+    #! Logs the release of a leased connection
+    /** @param conn the connection
+        @param discard @ref True if the connection was closed
+        @param close_entry the value returned by releaseConnectionStateIntern()
+    */
+    private:internal logReleasedConnectionIntern(HttpClientConnection conn, *bool discard, *hash<auto> close_entry) {
+        if (close_entry) {
+            logRecordedClose(close_entry);
+        }
+        if (discard) {
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
         } else {
-            defer_thread_cancel(sub () {
-                conn.setLeased(False);
-            });
             log(LoggerLevel::DEBUG, "released leased %s connection %d back to the pool",
                 conn.getProtocol(), conn.getConnectionId());
         }
@@ -2366,7 +2415,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @param conn the leased connection of the session
 
         @return a closure that ends the session of \a conn: it clears the pin and releases the connection, closing it
-        if its argument is @ref True
+        if its argument is @ref True; it raises no exception of the logger
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
 
@@ -2376,9 +2425,45 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         checkPinCaller();
         checkLeaseCaller();
         return sub (*bool discard) {
-            unpinConnectionIntern();
-            releaseConnectionIntern(conn, discard);
+            *hash<auto> close_entry;
+            # logged after the deferral, also what the connection logs while it is closed, so that an interrupt or a
+            # limit of its sandbox stops the code of a logger as anywhere else
+            {
+                HttpClientDeferredLog::enter();
+                on_exit HttpClientDeferredLog::leave();
+                defer_thread_cancel(sub () {
+                    close_entry = endSessionIntern(conn, discard);
+                });
+            }
+            # The session has ended: an exception of the logger is not the result of the call that ends it, and an
+            # interrupt or a limit is raised again at the next cancellation point
+            try {
+                logReleasedConnectionIntern(conn, discard, close_entry);
+            } catch (hash<ExceptionInfo> ex) {
+            }
         };
+    }
+
+    #! Ends the session of a leased connection; called with interrupts deferred, in a deferred-log section
+    /** A cancellation of the thread would be raised again by the first lock, and an interrupt or a limit of its sandbox
+        too, for code that the sandbox governs or once the time for cleanups is used up: the connection would stay
+        pinned and leased, and every later request would be sent on it.  The pin of another connection stays.  The pin
+        is cleared and the connection is released in one deferral: nothing stops the thread between the two
+
+        @param conn the leased connection
+        @param discard @ref True to close the connection
+
+        @return the record of the close; see releaseConnectionStateIntern()
+    */
+    private:internal *hash<auto> endSessionIntern(HttpClientConnection conn, *bool discard) {
+        {
+            Mutex al = HttpClientDeferredLog::lock(pin_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
+            if (pinned_conn === conn) {
+                remove pinned_conn;
+            }
+        }
+        return releaseConnectionStateIntern(conn, discard);
     }
 
     #! Clears the persistent-session connection pin; see unpinConnection(), whose caller check is made by the caller
@@ -2741,6 +2826,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (!unreserved) {
             HttpClientIoSocketAccess::markReservationHeld(stream);
         }
+        # the connection does not hold the manager, whose destructor closes it
+        HttpClientIoSocketAccess::setManager(stream, self);
         # checked again before a request is submitted, whatever connection was found
         HttpClientIoSocketAccess::setTlsRequired(stream, url_info.protocol == "https");
         conn.setAllowGetBody(opts.allow_get_body);
@@ -2902,7 +2989,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         to another request, and the caller takes its socket over with \c getConnection().getSocket() (see
         @ref HttpClientStreamHandle::getConnection() and @ref HttpClientConnection::getSocket()) to use the new
         protocol, as the WebSocketClient module does, and ends it with \c getConnection().close() (see
-        @ref HttpClientConnection::close()), which closes the socket.  A stream handle that is released before its
+        @ref HttpClientConnection::close()), which closes the socket.  The deletion of the manager leaves a connection
+        whose socket was taken over open; @ref closeAll() closes it.  A stream handle that is released before its
         caller took the socket over closes the connection, which the manager then removes from its pool (since
         HttpClientIo 1.0, qore#7500), as does one released before the response to a request that asked for an
         upgrade has arrived.  A request body streamed with \a body_streaming
@@ -5019,7 +5107,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     }
 
     #! Closes all connections; the manager closes its own, whoever's code runs (see closeAll())
-    private:internal closeAllIntern() {
+    /** @param deleted @ref True if the manager is being deleted: a connection whose socket was taken over stays open
+    */
+    private:internal closeAllIntern(bool deleted = False) {
         # the messages are passed on at the end, so that no error of the logger ends the teardown early
         HttpClientDeferredLog::enter();
         on_exit HttpClientDeferredLog::leave();
@@ -5195,6 +5285,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         list<HttpClientConnection> to_close = ();
         foreach string key in (keys pool_copy) {
             to_close += pool_copy{key};
+        }
+        if (deleted) {
+            # the release of the manager leaves a connection whose socket was taken over to the code that took it
+            to_close = select to_close, !$1.isTakenOver();
         }
         closeRecorded(to_close, "the connections of the manager were closed");
 
@@ -8310,7 +8404,7 @@ printf("%d connection(s) migrated\n", migrated);
         the operation's timeout.  Each watch has a sequence number, so that a race is stepped once per watch, by
         whichever of the completion and the timer comes first.
 
-        The watch is counted in @ref in_flight: the count belongs to the step of the watch, or is dropped with it
+        The watch is counted in @ref in_flight "in_flight": the count belongs to the step of the watch, or is dropped with it
         (dropRaceWatches()).  The caller has a count of its own, as it uses the manager also when the next step has
         begun or the watch was dropped.  An exception means that there is no watch, and the caller ends the race.
 
@@ -10933,6 +11027,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     handleConnectionResult(string key, HttpClientConnection conn,
             hash<SocketPollResultInfo> result) {
+        HttpClientIoSocketAccess::setManagerHasResult(conn);
         if (result.canceled) {
             log(LoggerLevel::DEBUG, "connection %d canceled", conn.getConnectionId());
             return;

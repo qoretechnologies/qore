@@ -62,6 +62,7 @@
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/AbstractIteratorHelper.h"
+#include "qore/intern/QoreHashIterator.h"
 #include "qore/QoreIteratorBase.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
@@ -2967,10 +2968,7 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
     // the declarations that the derived types removed from the caches name are not freed while this thread reads
     // them (see qore_type_retire_epoch): the epoch is published before the purge and kept until they are orphaned
     // (issue #8442)
-    std::optional<QoreTypeEpochEntryHelper> epoch_entry;
-    if (orphan) {
-        epoch_entry.emplace();
-    }
+    QoreTypeEpochEntryHelper epoch_entry(orphan);
     std::vector<QoreTypeInfo*> retired;
     qore_purge_derived_types_intern(key, dead, orphan ? &retired : nullptr);
     // the retired derived types are not bound with the pending classes whose specs they copied (qore#7703)
@@ -3062,7 +3060,7 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
         qore_orphan_late_derived_types(late);
     }
     // the types are orphaned
-    epoch_entry.reset();
+    epoch_entry.leave();
     // issue #5765: the generic caches drop the entries made for the destroyed types; what they removed is released
     // after the registry's lock is released, as releasing it can purge types in turn
     if (!dead.empty()) {
@@ -10516,6 +10514,33 @@ const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
     return ti ? ti : self->getClass()->getTypeInfo();
 }
 
+const QoreParameterizedClassTypeInfo* qore_get_object_base_type(const QoreObject* self, const QoreClass* base) {
+    assert(self);
+    assert(base);
+    const QoreTypeInfo* ti;
+    if (const QoreParameterizedClassTypeInfo* self_type
+            = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo())) {
+        const QoreClass* cls = self_type->getBaseClass();
+        if (cls == base) {
+            return self_type;
+        }
+        ti = qore_class_private::get(*cls)->getParameterizedBaseTypeInfo(self_type, base);
+    } else {
+        const QoreClass* cls = self->getClass();
+        if (cls == base) {
+            return nullptr;
+        }
+        ti = qore_class_private::get(*cls)->getConcreteParameterizedBaseTypeInfo(base);
+    }
+    // type arguments that are not known (unbound type parameters of the code that created the object) are no arguments
+    return qore_type_contains_type_parameter(ti) ? nullptr : QoreTypeInfo::getParameterizedClassType(ti);
+}
+
+const QoreTypeInfo* qore_get_object_base_type_arg(const QoreObject* self, const QoreClass* base) {
+    const QoreParameterizedClassTypeInfo* base_type = qore_get_object_base_type(self, base);
+    return base_type && base_type->getArgCount() ? base_type->getTypeArgs()[0] : autoTypeInfo;
+}
+
 const QoreTypeInfo* qore_get_current_receiver_type_info() {
     const QoreTypeInfo* ti = runtime_get_receiver_type_info();
     return ti ? ti : qore_get_object_receiver_type_info(runtime_get_stack_object());
@@ -17093,6 +17118,94 @@ static const QoreTypeInfo* get_known_iterator_element_type(const QoreClass* qc, 
     return nullptr;
 }
 
+//! Returns the variant of getValue() that an iteration calls, or nullptr if it is not known
+/** The method is found as AbstractIteratorHelper finds it.  A class can override getValue(), inherit it from several
+    parent classes, some of them privately, and add variants with parameters.  Code of the class and of its parent
+    classes can call other methods than code outside of them: the variant is not known if an iteration there can call
+    another one.
+*/
+static const MethodVariantBase* get_iterator_value_variant(const QoreClass* qc) {
+    qore_class_private* cls = qore_class_private::get(*const_cast<QoreClass*>(qc));
+    const QoreMethod* m;
+    if (cls->committed) {
+        ClassAccess access = Public;
+        m = cls->runtimeFindCommittedMethod("getValue", access, nullptr);
+        if (access > Public) {
+            return nullptr;
+        }
+    } else {
+        m = cls->parseFindNormalMethodIntern("getValue", nullptr);
+    }
+    if (!m) {
+        return nullptr;
+    }
+    auto finds_another = [&](const qore_class_private* class_ctx) {
+        ClassAccess access = Public;
+        return m != (cls->committed ? cls->runtimeFindCommittedMethod("getValue", access, class_ctx)
+            : cls->parseFindNormalMethodIntern("getValue", class_ctx));
+    };
+    if (finds_another(cls)) {
+        return nullptr;
+    }
+    if (cls->scl) {
+        for (const auto& i : cls->scl->sml.view()) {
+            const qore_class_private* parent = qore_class_private::get(*i.first);
+            // no iteration is compiled in a builtin class
+            if (!parent->sys && finds_another(parent)) {
+                return nullptr;
+            }
+        }
+    }
+    return static_cast<const MethodVariantBase*>(
+        qore_method_private::get(*m)->getFunction()->findVariantWithoutParams(!cls->committed || cls->hasAbstract()));
+}
+
+//! Returns the element type of a class derived from HashPairIterator or HashPairReverseIterator, otherwise nullptr
+/** HashPairIterator<V> is an AbstractIterator<auto>; its elements are hashes with a key and a value.  A class derived
+    from it can override getValue() or inherit it from another class, also from another iterator: the element type is
+    the one that the getValue() method called by the iteration returns, and <auto> if this is not known.
+
+    @param qc the class of the iterator; the check of its base classes is cheap, the lookup of a type is not
+    @param type the type of the iterator with its type arguments, or nullptr if there are none
+    @param get_base returns the type of a base class as the iterator's class inherits it, or nullptr
+*/
+template <typename F>
+static const QoreTypeInfo* get_derived_pair_iterator_element_type(const QoreClass* qc, const QoreTypeInfo* type,
+        F get_base) {
+    // the element types of the builtin iterators are known by their names, and none is derived from one of these
+    if (qore_class_private::get(*qc)->sys) {
+        return nullptr;
+    }
+    assert(QC_HASHPAIRITERATOR && QC_HASHPAIRREVERSEITERATOR);
+    if (!qc->getClass(QC_HASHPAIRITERATOR->getID()) && !qc->getClass(QC_HASHPAIRREVERSEITERATOR->getID())) {
+        return nullptr;
+    }
+    const MethodVariantBase* v = get_iterator_value_variant(qc);
+    if (!v) {
+        return autoTypeInfo;
+    }
+    // the class that declares the variant, also if the class of the iterator got it for an abstract method
+    const QoreClass* owner = v->getClass();
+    for (const QoreClass* base : {QC_HASHPAIRITERATOR, QC_HASHPAIRREVERSEITERATOR}) {
+        if (qore_class_private::sameDeclaration(owner, base)) {
+            const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(get_base(base));
+            return pti && pti->getArgCount() ? QoreTypeInfo::getHashPairType(pti->getTypeArgs()[0]) : autoTypeInfo;
+        }
+    }
+    if (!qore_class_private::get(*owner)->committed) {
+        const_cast<MethodVariantBase*>(v)->parseResolveUserSignature();
+    }
+    const QoreTypeInfo* rt = v->getReturnTypeInfo();
+    if (qore_type_contains_type_parameter(rt)) {
+        const QoreTypeInfo* owner_type = owner == qc ? type : get_base(owner);
+        rt = owner_type ? qore_substitute_type_params(rt, owner_type) : nullptr;
+        if (qore_type_contains_type_parameter(rt)) {
+            return autoTypeInfo;
+        }
+    }
+    return QoreTypeInfo::hasType(rt) ? rt : autoTypeInfo;
+}
+
 const QoreTypeInfo* QoreTypeInfo::getIteratorElementType(const QoreClass* iteratorClass,
         const QoreTypeInfo* sourceTypeInfo) {
     if (!iteratorClass || !sourceTypeInfo) {
@@ -17187,8 +17300,16 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
             return knownType;
         }
 
-        abstract_iterator_type = qore_class_private::get(*pti->getBaseClass())
-            ->getParameterizedBaseTypeInfo(pti, QC_ABSTRACTITERATOR);
+        const qore_class_private* cls = qore_class_private::get(*pti->getBaseClass());
+        abstract_iterator_type = cls->getParameterizedBaseTypeInfo(pti, QC_ABSTRACTITERATOR);
+        if (abstract_iterator_type) {
+            if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(pti->getBaseClass(),
+                    iteratorTypeInfo, [&](const QoreClass* base) {
+                        return cls->getParameterizedBaseTypeInfo(pti, base);
+                    })) {
+                return pair_type;
+            }
+        }
     }
 
     if (!abstract_iterator_type) {
@@ -17199,8 +17320,16 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
                 return knownType;
             }
 
-            abstract_iterator_type = qore_class_private::get(*qc)
-                ->getConcreteParameterizedBaseTypeInfo(QC_ABSTRACTITERATOR);
+            const qore_class_private* cls = qore_class_private::get(*qc);
+            abstract_iterator_type = cls->getConcreteParameterizedBaseTypeInfo(QC_ABSTRACTITERATOR);
+            if (abstract_iterator_type) {
+                if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(qc, nullptr,
+                        [&](const QoreClass* base) {
+                            return cls->getConcreteParameterizedBaseTypeInfo(base);
+                        })) {
+                    return pair_type;
+                }
+            }
         }
     }
 
@@ -17915,9 +18044,71 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* first, const Q
     return first->parseAccepts(second, may_not_match, may_need_filter, max_result, known_initial_assignment);
 }
 
+#ifdef DEBUG
+static thread_local constinit int64 type_matches = 0;
+
+int64 qore_dbg_type_matches() {
+    return type_matches;
+}
+#endif
+
+bool QoreTypeInfo::matchesCallReferenceAsClosure() const {
+    const q_accept_vec_t& specs = getAcceptSpecs();
+    for (size_t i = 0, e = specs.size(); i < e; ++i) {
+        const QoreAcceptSpec& at = specs[i];
+        switch (at.spec.getTypeSpec()) {
+            // matches its element type with the type "code" for both
+            case QTS_COMPLEXSOFTLIST:
+                break;
+            // the match handlers of these kinds compare a plain type only with "auto", a reference and the base type
+            // of their own values, or give one result for every plain type, so they give both the same result
+            case QTS_CLASS:
+            case QTS_HASHDECL:
+            case QTS_HARDREF:
+            case QTS_COMPLEXHASH:
+            case QTS_COMPLEXLIST:
+            case QTS_COMPLEXHARDREF:
+            case QTS_COMPLEXREF:
+            case QTS_ENUM:
+            case QTS_PARAMCLASS:
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_COMPLEXBUFFER:
+                break;
+            case QTS_TYPE: {
+                qore_type_t t = at.spec.getType();
+                if (t == NT_FUNCREF) {
+                    // without a spec for closures before it
+                    return false;
+                }
+                if (t == NT_RUNTIME_CLOSURE) {
+                    // the specs of a code type, which a union copies in the same order: together they take both
+                    if (i + 1 == e) {
+                        return false;
+                    }
+                    const QoreAcceptSpec& next = specs[i + 1];
+                    if (!next.spec.isRuntimeBaseType(NT_FUNCREF) || next.exact != at.exact
+                            || static_cast<bool>(next.map) != static_cast<bool>(at.map)) {
+                        return false;
+                    }
+                    ++i;
+                }
+                break;
+            }
+            // a kind that is not known to give both the same result is matched with each of them
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool& may_not_match,
         bool& may_need_filter, qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeInfo::parseAccepts() '%s' <- '%s'\n", tname.c_str(), typeInfo->tname.c_str());
+#ifdef DEBUG
+    ++type_matches;
+#endif
     // Restore develop's logic: iterate source return_vec components against target accept_vec.
     // For union types (return_vec.size() > 1), all components are checked; return QTI_AMBIGUOUS
     // when ok=true (not QTI_IDENT, which incorrectly signals exact identity for unions and
@@ -17940,7 +18131,19 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
         }
         return QTI_AMBIGUOUS;
     };
+    // true if call references match as closures do, which a code type returns first
+    bool call_ref_as_closure = false;
     for (auto& rt : typeInfo->return_vec) {
+        if (rt.spec.getTypeSpec() == QTS_TYPE) {
+            if (rt.spec.getType() == NT_RUNTIME_CLOSURE) {
+                call_ref_as_closure = matchesCallReferenceAsClosure();
+            } else if (call_ref_as_closure && rt.spec.getType() == NT_FUNCREF) {
+                // the match for closures has set the same result and flags already: the return specs of a type for both
+                // are not exact, so no match of either ends the loop with QTI_IDENT; the match of an exact spec could
+                assert(!rt.exact);
+                continue;
+            }
+        }
         bool t_no_match = true;
         for (auto& at : getAcceptSpecs()) {
             qore_type_result_e t_max_result = QTI_NOT_EQUAL;

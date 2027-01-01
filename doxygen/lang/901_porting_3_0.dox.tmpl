@@ -1024,6 +1024,11 @@
     a %Qore-language handler; valgrind no longer kills or hangs the process at the wake-up (see
     @ref signal_handling; <a href="https://github.com/qoretechnologies/qore/issues/5787">issue 5787</a>).
 
+    @par The Open of a Named Pipe Can Be Cancelled, and a Signal Is Reserved for It
+    A cancellation, a program interrupt or a sandbox limit now ends the open of a named pipe that waits for its other
+    end.  The signal used for it cannot have a %Qore-language handler: \c SIGRTMIN+2 on Linux and
+    @ref Qore::SIGURG "SIGURG" on other platforms (see @ref signal_open_reserved "signal handling").
+
     @par FtpPoller Writes Only Files With Plain Names to local_dir, and Transfers Files of Size 0
     With the \c "local_dir" option, an @ref ftppollerentries "FtpPoller" skips a file whose name is not a plain file
     name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
@@ -1058,6 +1063,11 @@
     before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
     module name a second time with \c LOAD-MODULE-ERROR (see @ref module_teardown_loading;
     <a href="https://github.com/qoretechnologies/qore/issues/5578">issue 5578</a>).
+
+    @par Private and Replaced Modules Cannot Be Loaded by Their Unique Names
+    Loading a private module, or a version of a module that reload_module() or a reinjection replaced, by the unique
+    name under which it is kept (such as \c "!!private-MyModule-1") raises \c LOAD-MODULE-ERROR; load the module by its
+    own name (see @ref user_module_declarations "the initialization of modules").
 
     @par Closures Run in the Program That Compiled Them
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
@@ -1738,10 +1748,10 @@
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
     @par A Statement Whose Bind Failed Is Not Executed
-    After an error of a bind, also of placeholder specifications alone, an
-    @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see
-    @ref sqlstatement_failed_bind "A Bind That Fails".  The output and the rows are those of the last execution:
-    reading the output after a new bind or a failed execution, or anything after a lost connection, raises an error.
+    After an error of a bind, an @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it
+    is bound again.  An error is also raised by reading the output after a new bind or a failed execution, and by
+    reading the output, the rows or @ref Qore::SQL::SQLStatement::affectedRows() "affectedRows()" after a lost
+    connection; see @ref sqlstatement_failed_bind "A Bind That Fails".
 
     @par SQLStatement::prepareRaw() Does Not Parse the Text
     @ref Qore::SQL::SQLStatement::prepareRaw() "SQLStatement::prepareRaw()" now leaves value and placeholder
@@ -1766,6 +1776,22 @@
     transaction that is still open is rolled back, also after a locked database. A second commit() raises an exception,
     as the work is lost: repeat the whole transaction (<a
     href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
+
+    @par A Transaction That Is Lost With Its Connection Must Be Rolled Back
+    @parblock
+    If the connection is lost in a transaction, the later calls of the thread for the same
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" or
+    @ref Qore::SQL::SQLStatement "SQLStatement" raise \c DATASOURCE-TRANSACTION-LOST until the thread calls
+    \c rollback(), so a part of the transaction is never committed alone.
+
+    A \c commit() raises the exception once and ends the transaction as well. \c inTransaction() and
+    \c currentThreadInTransaction() return @ref True until then.
+
+    Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
+    the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
+    argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
+    of its own, so check the key and not the error code.
+    @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error
     From pgsql 3.9, @ref Qore::SQL::Datasource::commit() "Datasource::commit()" raises \c DBI:PGSQL:COMMIT-ERROR, not
@@ -2081,6 +2107,24 @@
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
+    @par Conditions on Missing Values Are Unknown, as in SQL
+    @parblock
+    Where the DataProvider module evaluates a condition, a comparison with a missing value or field is unknown, also
+    with \c != and when it is negated; write <tt>\@n != 5 || \@n == null</tt> to find the records without a value as
+    well (see @ref dpql_missing_values "Missing Values in Conditions";
+    <a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>).
+
+    A list or a hash that is written as a condition is refused, where one with elements was true for every record:
+    write an expression, or combine the conditions with \c && or \c ||.  \c ! without an argument is an error, where
+    it was true.
+    @endparblock
+
+    @par Conditions Compare a Number With Text as Numbers
+    Where the DataProvider module evaluates a condition, a number is compared with a string with a number as the number
+    that the string stands for, not as text: \c 5 finds \c "5.0", and \c 0.3n finds \c "0.30".  A string no longer finds
+    a calculated value that is only near to its number: use a range (see @ref dpql_number_float "Numbers and Floats";
+    <a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>).
+
     @par A Mapper Applies the Limits of Integer Types
     An output field whose type has the option \c number.min or \c number.max, such as a byte type, gets the nearest
     limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see
@@ -2280,6 +2324,12 @@
     @ref Qore::Json::JsonSaxParser "JsonSaxParser" and the text of a @ref Qore::Json::JsonSchema "JsonSchema" refuse
     documents that are nested more deeply; pass the \c max_depth option to the parser to read them, for example
     <tt>parse_json(text, {"max_depth": 400})</tt>.
+
+    @par JSON, TOON and CBOR Data Are Written up to 256 Nesting Levels by Default
+    @ref Qore::Json::make_json() "make_json()", @ref Qore::Json::make_toon() "make_toon()",
+    @ref Qore::Json::make_cbor() "make_cbor()", @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" and the JSON-RPC
+    functions refuse deeper data so default readers can read their output; the first four take \c max_depth, for
+    example <tt>make_json(data, {"max_depth": 400})</tt> or <tt>make_cbor(data, {"max_depth": 400})</tt>.
 
     @anchor porting_3_0_json_numbers
     @par JSON Numbers Must Have the Form That RFC 8259 Defines

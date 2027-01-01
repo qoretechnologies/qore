@@ -17,6 +17,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 static int failures = 0;
 
@@ -159,10 +160,7 @@ int main() {
         ValueHolder bomv(json->parse(bom, &xsink), &xsink);
         check(!xsink && bomv->getType() == NT_HASH, "parse(): skips a UTF-8 BOM");
 
-        // deeply nested but well-formed input round-trips.  NB the
-        // JSON_MAX_NESTING_DEPTH cap is sandbox-only -- QoreSandboxManagerHelper yields
-        // nullptr with no current QoreProgram, so it is not exercised here; that belongs
-        // in the Qore-language suite, which runs inside a Program.
+        // deeply nested but well-formed input round-trips
         const unsigned depth = 200;
         QoreString deep;
         for (unsigned i = 0; i < depth; ++i) {
@@ -177,6 +175,40 @@ int main() {
         QoreStringNodeHolder deep_out(json->generate(*dv, JGF_NONE, nullptr, &xsink));
         check(!xsink && deep_out && !strcmp(deep_out->c_str(), deep.c_str()),
             "generate(): deep round trip is byte-identical");
+
+        // 256 levels are written and one more is refused; the text that the caller's string already has is kept (json 3.0)
+        for (unsigned levels : {256u, 257u}) {
+            const bool ok = levels == 256;
+            ReferenceHolder<QoreListNode> nested(new QoreListNode(autoTypeInfo), &xsink);
+            nested->push(1, &xsink);
+            for (unsigned i = 1; i < levels; ++i) {
+                ReferenceHolder<QoreListNode> outer(new QoreListNode(autoTypeInfo), &xsink);
+                outer->push(nested.release(), &xsink);
+                nested = outer.release();
+            }
+            QoreString expected("{\"key\":");
+            if (ok) {
+                for (unsigned i = 0; i < levels; ++i) {
+                    expected.concat('[');
+                }
+                expected.concat('1');
+                for (unsigned i = 0; i < levels; ++i) {
+                    expected.concat(']');
+                }
+            }
+
+            for (bool list : {false, true}) {
+                QoreString text("{\"key\":");
+                int rc = list
+                    ? json->serialize_list(text, *nested, -1, &xsink, 0)
+                    : json->serialize_value(text, *nested, -1, &xsink);
+                QoreStringMaker name("%s: %u levels: ", list ? "serialize_list()" : "serialize_value()", levels);
+                check(ok ? !rc : rc == -1, (std::string(name.c_str()) + "return value").c_str());
+                check(xsink.isException() != ok, (std::string(name.c_str()) + "exception").c_str());
+                xsink.clear();
+                check(text.equal(expected), (std::string(name.c_str()) + "text").c_str());
+            }
+        }
 
         // unbalanced nesting is a parse error, not a crash
         QoreString unbalanced;

@@ -240,7 +240,10 @@ public class DatasourceTest inherits QUnit::Test {
     }
 
     Datasource getOracleDatasource() {
-        string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_ORACLE ?? "oracle:omquser/omquser@xbox";
+        *string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_ORACLE;
+        if (!connstr.val()) {
+            testSkip("no Oracle DB connection configured (set QORE_DB_CONNSTR_ORACLE or -c)");
+        }
         try {
             Datasource ds(connstr);
             if (ds.getDriverName() != "oracle") {
@@ -264,10 +267,9 @@ public class DatasourceTest inherits QUnit::Test {
         }
     }
 
-    #! the connections of the tests that need one: the configured connections, or a default one if none is
+    #! the connections of the tests that need one: only configured connections (never a hardcoded remote host)
     private list<hash<DbTestConnection>> getConnections() {
-        return DbTestConnections::get(m_options.connstr)
-            ?: (<DbTestConnection>{"label": "default", "connstr": "oracle:omquser/omquser@xbox", "driver": "oracle"},);
+        return DbTestConnections::get(m_options.connstr);
     }
 
     Datasource getAnyDatasource(string connstr) {

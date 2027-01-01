@@ -30,9 +30,16 @@ public class CatalogOwnerRollbackFixture {
     }
 
     #! Runs the code set for a module; called in the initialization of the module
-    static runHook(string module_name) {
+    /** @param module_name the name of the module
+        @param obj an object of the module; if given, the code is called with it
+    */
+    static runHook(string module_name, *object obj) {
         code hook = CatalogOwnerRollbackFixture::getHook(module_name);
-        hook();
+        if (obj) {
+            hook(obj);
+        } else {
+            hook();
+        }
     }
 
     private:internal static code getHook(string module_name) {

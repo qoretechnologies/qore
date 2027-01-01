@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# qore#10143: an I/O thread runs no Qore code, so the last reference to an object is never released on it; the test
+# makes the I/O thread the last holder of an object in each of the ways below with the hooks of a library-debug build,
+# and the object's destructor records the thread that it runs on.  Every wait is for an event; timeouts only end a
+# failing run.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoThreadDestructorTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Number of steps of the operation that waits for another object with each step
+const Steps = 500;
+
+#! Records whether its destructor runs on an I/O thread
+class TrackedNotifier inherits EventNotifier {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(call_function("dbg_on_async_io_thread"));
+    }
+}
+
+#! Records whether its destructor runs on an I/O thread
+class Tracked {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(call_function("dbg_on_async_io_thread"));
+    }
+
+    bool use() {
+        return True;
+    }
+}
+
+#! Waits for an object that only the poll info of its step holds
+class TrackedWaitOp inherits Qore::AbstractPollOperation {
+    private {
+        Queue ended;
+    }
+
+    constructor(Queue ended) {
+        self.ended = ended;
+    }
+
+    string getGoal() {
+        return "never";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": new TrackedNotifier(ended)};
+    }
+
+    abort() {
+    }
+}
+
+#! Waits with each step for another object, which is ready and which only the poll info of the step holds
+class TrackedStepsOp inherits Qore::AbstractPollOperation {
+    private {
+        Queue ended;
+        int steps;
+    }
+
+    constructor(Queue ended, int steps) {
+        self.ended = ended;
+        self.steps = steps;
+    }
+
+    string getGoal() {
+        return "steps";
+    }
+
+    string getState() {
+        return "stepping";
+    }
+
+    bool goalReached() {
+        return !steps;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (!steps) {
+            return;
+        }
+        --steps;
+        TrackedNotifier notifier(ended);
+        notifier.notify();
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+
+    abort() {
+    }
+}
+
+class AsyncIoThreadDestructorTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoThreadDestructorTest", "1.0", \ARGV) {
+        addTestCase("the result of a step whose operation was replaced", \replacedStepTest());
+        addTestCase("the object that an operation waits for when the thread ends", \registeredObjectTest());
+        addTestCase("the result of a step that a thread finds when it ends", \abandonedStepTest());
+        addTestCase("a timer callback that was replaced while it was called", \replacedCallbackTest());
+        addTestCase("the objects of an operation that waits for another one with each step", \stepsTest());
+        set_return_value(main());
+    }
+
+    replacedStepTest() {
+        checkDebug();
+        Queue ended();
+        string owner = submitHeldStep(ended);
+        on_exit endStepHold(owner);
+        # another operation takes the place of this one while its step is in flight, which ends it
+        Queue other_ended();
+        submitOp(other_ended, owner, True);
+        assertTrue(call_function("dbg_async_io_wait_held_step_results", 2, HangTimeout),
+            "the I/O thread has started the other operation");
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(2, call_function("dbg_async_io_release_held_step_results"), "the results of both steps are sent");
+        checkEnded(ended);
+        AsyncIoController::cancelByOwner(owner);
+        checkEnded(other_ended);
+    }
+
+    registeredObjectTest() {
+        checkDebug();
+        Queue ended();
+        string owner = submitHeldStep(ended);
+        on_exit endStepHold(owner);
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the step's result is sent");
+        # processed after the step's result, by which the thread waits for the object
+        int index = getThread(owner);
+        assertEq(0, ended.size(), "the operation waits for the object");
+        call_function("dbg_async_io_quit_io_thread_held", index, True);
+        on_exit call_function("dbg_async_io_release_quit_io_threads");
+        # the ending thread has given up every reference to the object: it holds none that it releases later
+        checkEnded(ended);
+    }
+
+    abandonedStepTest() {
+        checkDebug();
+        Queue ended();
+        string owner = submitHeldStep(ended);
+        on_exit endStepHold(owner);
+        int index = getThread(owner);
+        call_function("dbg_async_io_quit_io_thread_held", index, False);
+        on_exit call_function("dbg_async_io_release_quit_io_threads");
+        call_function("dbg_async_io_hold_step_results", False);
+        assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the step's result is sent");
+        assertEq(0, ended.size(), "the ending thread has the step's result");
+        call_function("dbg_async_io_release_quit_io_threads");
+        checkEnded(ended);
+    }
+
+    replacedCallbackTest() {
+        checkDebug();
+        on_exit AsyncIoController::setTimerCallback();
+        Queue ended();
+        Queue called();
+        AsyncIoController::setTimerCallback(getCallback(ended, called));
+        # the I/O thread waits after it dispatched the callback, with its own reference to it
+        call_function("dbg_async_io_pause_after_delivery", True);
+        on_exit call_function("dbg_async_io_pause_after_delivery", False);
+        AsyncIoController::addTimerDelay(0);
+        assertTrue(called.get(HangTimeout), "the callback is called");
+        # the worker has released the callback, and the controller has another one
+        AsyncIoController::flushCallbacks();
+        AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> info) {});
+        assertEq(0, ended.size(), "the I/O thread holds the last reference to the callback");
+        assertTrue(call_function("dbg_async_io_pause_after_delivery", False), "the I/O thread waited");
+        checkEnded(ended);
+    }
+
+    # the I/O thread gives up its registration of an object while a worker releases the poll info of the step: which one
+    # is the last depends on the threads, so the test makes many steps
+    stepsTest() {
+        checkDebug();
+        Queue ended();
+        string owner = "asyncio-io-thread-destructor-" + ended.uniqueHash();
+        on_exit AsyncIoController::cancelByOwner(owner);
+        *Queue results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": new EventNotifier(),
+            "spop": new TrackedStepsOp(ended, Steps),
+            "owner": owner,
+            "key": owner,
+        });
+        assertEq(NOTHING, results.get(HangTimeout).ex, "all steps are made");
+        int count = 0;
+        int on_io_thread = 0;
+        while (count < Steps) {
+            bool b = ended.get(HangTimeout);
+            ++count;
+            if (b) {
+                ++on_io_thread;
+            }
+        }
+        assertEq(0, on_io_thread, "no destructor runs on an I/O thread");
+    }
+
+    #! Returns a timer callback with the only reference to a new object
+    private static code getCallback(Queue ended, Queue called) {
+        Tracked obj(ended);
+        return sub (hash<TimerEventInfo> info) {
+            called.push(obj.use());
+        };
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs the hooks of a library-debug build");
+        }
+    }
+
+    private submitOp(Queue ended, string owner, *bool replace) {
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": new EventNotifier(),
+            "spop": new TrackedWaitOp(ended),
+            "owner": owner,
+            "key": owner,
+        }, replace);
+    }
+
+    #! Submits an operation whose first step has ended, with its result held; returns the owner
+    private string submitHeldStep(Queue ended) {
+        string owner = "asyncio-io-thread-destructor-" + ended.uniqueHash();
+        call_function("dbg_async_io_hold_step_results", True);
+        submitOp(ended, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout), "the step's result is held");
+        return owner;
+    }
+
+    #! Returns the index of the I/O thread that has the operation
+    private int getThread(string key) {
+        foreach hash<auto> h in (AsyncIoController::getInfo().threads) {
+            if (inlist(key, h.cache_keys)) {
+                return h.index;
+            }
+        }
+        fail("no I/O thread has the operation");
+    }
+
+    #! Leaves nothing behind, also if the test failed
+    private endStepHold(string owner) {
+        call_function("dbg_async_io_hold_step_results", False);
+        call_function("dbg_async_io_release_held_step_results");
+        AsyncIoController::cancelByOwner(owner);
+    }
+
+    private checkEnded(Queue ended) {
+        *bool on_io_thread;
+        try {
+            on_io_thread = ended.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("QUEUE-TIMEOUT", ex.err);
+        }
+        assertEq(False, on_io_thread, "the destructor runs, and not on an I/O thread");
+    }
+}

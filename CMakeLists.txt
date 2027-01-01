@@ -3544,58 +3544,46 @@ endif()
 #add_executable(qr ${QR_CPP_SRC})
 #target_link_libraries(qr libqore)
 
-if (SINGLE_COMPILATION_UNIT)
-    set(QORE_IR_PHASE0_SMOKE_RUNTIME_SRC ${LIBQORE_SCU_SRC} ${LIBQORE_EXTRA_SRC})
-else (SINGLE_COMPILATION_UNIT)
-    set(QORE_IR_PHASE0_SMOKE_RUNTIME_SRC ${LIBQORE_QPP_CPP_SRC} ${LIBQORE_CPP_SRC} ${LIBQORE_ASM_SRC})
-endif (SINGLE_COMPILATION_UNIT)
+# A smoke test of the runtime's internals, which libqore does not export: the program is linked from the objects of
+# libqore, so that the library is not compiled again for it.
+function(qore_add_runtime_smoke_test target source)
+    add_executable(${target} EXCLUDE_FROM_ALL ${source} $<TARGET_OBJECTS:libqore>)
+    # the generated headers and the objects are made by the build of libqore
+    add_dependencies(${target} libqore)
+    qore_compile_race_guard(${target})
+    target_compile_definitions(${target} PRIVATE _QORE_LIB_INTERN HAVE_UNIX_CONFIG_H)
+    if (APPLE)
+        target_compile_definitions(${target} PRIVATE __APPLE_USE_RFC_3542)
+    endif()
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}/include
+        ${BZIP2_INCLUDE_DIR}
+        ${ICONV_INCLUDE_DIR}
+        ${MPFR_INCLUDE_DIRS}
+        ${GMP_INCLUDE_DIRS}
+        ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
+        ${OPENSSL_INCLUDE_DIR}
+        ${PCRE2_INCLUDE_DIRS}
+        ${ZLIB_INCLUDE_DIRS}
+        ${LLVM_INCLUDE_DIRS})
+    target_link_libraries(${target} PRIVATE ${QORE_LIBS} ${QORE_PLUGIN_LLVM_LIBRARY})
+    if (APPLE)
+        # the objects of the runtime include the module signature check
+        target_link_libraries(${target} PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
+    endif()
+    if (WIN32 OR MINGW OR MSYS)
+        target_compile_definitions(${target} PRIVATE BUILDING_DLL)
+        target_link_libraries(${target} PRIVATE ${WINSOCKET_LIBRARIES})
+    endif (WIN32 OR MINGW OR MSYS)
+    if (ADDRESS_SANITIZER)
+        target_compile_options(${target} PRIVATE -fno-omit-frame-pointer -fsanitize=address)
+        target_link_options(${target} PRIVATE -fno-omit-frame-pointer -fsanitize=address)
+    endif()
+endfunction()
 
-add_executable(qore-ir-phase0-smoke EXCLUDE_FROM_ALL
-    examples/test/ir/phase0_metadata_smoke.cpp
-    ${QORE_IR_PHASE0_SMOKE_RUNTIME_SRC})
-add_dependencies(qore-ir-phase0-smoke QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity)
-qore_compile_race_guard(qore-ir-phase0-smoke)
-target_compile_definitions(qore-ir-phase0-smoke PRIVATE
-    _QORE_LIB_INTERN
-    HAVE_UNIX_CONFIG_H
-    MODULE_DIR="${MODULE_DIR}"
-    MODULE_VER_DIR="${MODULE_VER_DIR}"
-    USER_MODULE_DIR="${USER_MODULE_DIR}"
-    USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}"
-    QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
-if (APPLE)
-    target_compile_definitions(qore-ir-phase0-smoke PRIVATE __APPLE_USE_RFC_3542)
-endif()
-target_include_directories(qore-ir-phase0-smoke PRIVATE
-    ${CMAKE_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    ${BZIP2_INCLUDE_DIR}
-    ${ICONV_INCLUDE_DIR}
-    ${MPFR_INCLUDE_DIRS}
-    ${GMP_INCLUDE_DIRS}
-    ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
-    ${OPENSSL_INCLUDE_DIR}
-    ${PCRE2_INCLUDE_DIRS}
-    ${ZLIB_INCLUDE_DIRS}
-    ${LLVM_INCLUDE_DIRS})
-target_link_libraries(qore-ir-phase0-smoke PRIVATE ${QORE_LIBS})
-if (APPLE)
-    # These executables compile the runtime themselves, including the module signature check.
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
-endif()
-if(LLVM_LIBS)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${LLVM_LIBS})
-elseif(TARGET LLVM::LLVM)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE LLVM::LLVM)
-endif()
-if (WIN32 OR MINGW OR MSYS)
-    target_compile_definitions(qore-ir-phase0-smoke PRIVATE BUILDING_DLL)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${WINSOCKET_LIBRARIES})
-endif (WIN32 OR MINGW OR MSYS)
-if (ADDRESS_SANITIZER)
-    target_compile_options(qore-ir-phase0-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-    target_link_options(qore-ir-phase0-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-endif()
+qore_add_runtime_smoke_test(qore-ir-phase0-smoke examples/test/ir/phase0_metadata_smoke.cpp)
+qore_add_runtime_smoke_test(qore-ir-plugin-registry-smoke examples/test/ir/plugin_registry_smoke.cpp)
 
 # JSON C++ API smoke test.  Unlike the IR smoke targets above this deliberately links
 # only libqore and includes only installed public headers -- it resolves the json module's
@@ -3628,52 +3616,6 @@ target_include_directories(qore-xxhash-compat-test PRIVATE ${CMAKE_SOURCE_DIR}/i
 # Sets the checksum of the AOT metadata of a module again after a test patched it (qore#6451).
 add_executable(qore-aot-reseal examples/test/ir/aot_reseal.cpp lib/xxhash.cpp)
 target_include_directories(qore-aot-reseal PRIVATE ${CMAKE_SOURCE_DIR}/include)
-
-add_executable(qore-ir-plugin-registry-smoke EXCLUDE_FROM_ALL
-    examples/test/ir/plugin_registry_smoke.cpp
-    ${QORE_IR_PHASE0_SMOKE_RUNTIME_SRC})
-add_dependencies(qore-ir-plugin-registry-smoke QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity)
-target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE
-    _QORE_LIB_INTERN
-    HAVE_UNIX_CONFIG_H
-    MODULE_DIR="${MODULE_DIR}"
-    MODULE_VER_DIR="${MODULE_VER_DIR}"
-    USER_MODULE_DIR="${USER_MODULE_DIR}"
-    USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}"
-    QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
-if (APPLE)
-    target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE __APPLE_USE_RFC_3542)
-endif()
-target_include_directories(qore-ir-plugin-registry-smoke PRIVATE
-    ${CMAKE_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    ${BZIP2_INCLUDE_DIR}
-    ${ICONV_INCLUDE_DIR}
-    ${MPFR_INCLUDE_DIRS}
-    ${GMP_INCLUDE_DIRS}
-    ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
-    ${OPENSSL_INCLUDE_DIR}
-    ${PCRE2_INCLUDE_DIRS}
-    ${ZLIB_INCLUDE_DIRS}
-    ${LLVM_INCLUDE_DIRS})
-target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${QORE_LIBS})
-if (APPLE)
-    # These executables compile the runtime themselves, including the module signature check.
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
-endif()
-if(LLVM_LIBS)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${LLVM_LIBS})
-elseif(TARGET LLVM::LLVM)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE LLVM::LLVM)
-endif()
-if (WIN32 OR MINGW OR MSYS)
-    target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE BUILDING_DLL)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${WINSOCKET_LIBRARIES})
-endif (WIN32 OR MINGW OR MSYS)
-if (ADDRESS_SANITIZER)
-    target_compile_options(qore-ir-plugin-registry-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-    target_link_options(qore-ir-plugin-registry-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-endif()
 
 add_executable(qore-arrow-c-data-smoke EXCLUDE_FROM_ALL
     examples/test/ir/arrow_c_data_smoke.cpp)
@@ -4619,7 +4561,7 @@ qore_user_module("qlib/SandboxPublication.qm")
 set(QORE_DOC_EXTRA_MODULES_QoreHistory QoreRepl linenoise)
 qore_user_module("qlib/QoreHistory")
 qore_user_module("qlib/QoreRepl")
-set(QORE_DOC_EXTRA_MODULES_Util HttpClientIo)
+set(QORE_DOC_EXTRA_MODULES_Util CommandLineValues HttpClientIo)
 qore_user_module("qlib/Util.qm")
 qore_user_module("qlib/ValueMask.qm")
 set(QORE_DOC_EXTRA_MODULES_WebSocketUtil HttpServer WebSocketClient WebSocketHandler)
@@ -4633,10 +4575,13 @@ qore_user_module("qlib/QLS")
 # base 2 modules
 set(QORE_DOC_EXTRA_MODULES_FileLocationHandler HttpClientIo RestClient RestClientIo)
 qore_user_module("qlib/FileLocationHandler")
+qore_user_module("qlib/Charts.qm")
 qore_user_module("qlib/Diff.qm")
-set(QORE_DOC_EXTRA_MODULES_Logger logger_bin)
+qore_user_module("qlib/WorkCalendar.qm")
+set(QORE_DOC_EXTRA_MODULES_Logger ConnectionProvider RestClient logger_bin)
 qore_user_module("qlib/Logger.qm")
 qore_user_module("qlib/LoggerSemanticSearch")
+set(QORE_DOC_EXTRA_MODULES_ProviderIndexUtil DataProvider ProviderIndex)
 qore_user_module("qlib/ProviderIndexUtil")
 qore_user_module("qlib/Krb5Util")
 qore_user_module("qlib/Mime.qm")
@@ -4651,6 +4596,7 @@ qore_user_module("qlib/MllpUtil")
 # base 3 modules
 set(QORE_DOC_EXTRA_MODULES_DataProvider DpqlWebSocket RestClientIo)
 qore_user_module("qlib/DataProvider" "../../doxygen/DataProvider-Full.svg;Qore-Q-square.svg")
+qore_user_module("qlib/Obligations.qm")
 set(QORE_DOC_EXTRA_MODULES_AvroUtil avro)
 qore_user_module("qlib/AvroUtil.qm")
 qore_user_module("qlib/DataProviderML" "ml-logo.svg")
@@ -4663,6 +4609,7 @@ if (PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
 else()
     message(STATUS "protobuf module not built - QoreOnnxExport, Connect and ConnectDataProvider will not be built")
 endif()
+set(QORE_DOC_EXTRA_MODULES_QoreOnnxTools QoreModelRegistry)
 qore_user_module("qlib/QoreOnnxTools")
 qore_user_module("qlib/QoreMLUtils")
 qore_user_module("qlib/QoreTokenizerUtils")
@@ -4693,7 +4640,13 @@ qore_user_module("qlib/QoreGuardrails")
 qore_user_module("qlib/QoreOcrUtils")
 qore_user_module("qlib/QoreVisionExtraction")
 qore_user_module("qlib/QoreAgentStrategies")
-set(QORE_DOC_EXTRA_MODULES_QoreRagTypes DataProvider QoreLlmTypes QoreRagUtils QoreTokenizerUtils RestClientIo)
+set(QORE_DOC_EXTRA_MODULES_QoreRagTypes
+    DataProvider
+    QoreLlmTypes
+    QoreRagUtils
+    QoreTokenizerUtils
+    RestClientIo
+    VoyageRestClient)
 qore_user_module("qlib/QoreRagTypes.qm")
 set(QORE_DOC_EXTRA_MODULES_QoreRagUtils
     OpenAiRestClient
@@ -4709,11 +4662,21 @@ qore_user_module("qlib/QoreSpeechUtils.qm")
 set(QORE_DOC_EXTRA_MODULES_QoreMediaUtils QoreRagUtils QoreSpeechUtils)
 qore_user_module("qlib/QoreMediaUtils.qm")
 qore_user_module("qlib/DpqlWebSocket")
+set(QORE_DOC_EXTRA_MODULES_DebugProgramControl DebugCmdLine)
 qore_user_module("qlib/DebugProgramControl.qm")
 set(QORE_DOC_EXTRA_MODULES_HttpUtil HttpClientIo HttpServerUtil)
 qore_user_module("qlib/HttpUtil.qm")
 qore_user_module("qlib/LineCoverage.qm")
-set(QORE_DOC_EXTRA_MODULES_HttpServerUtil HttpServer JsonRpcHandler RestHandler WebSocketHandler WebUtil YamlRpcHandler)
+set(QORE_DOC_EXTRA_MODULES_HttpServerUtil
+    DataStreamUtil
+    HttpServer
+    JsonRpcHandler
+    RestClient
+    RestHandler
+    ServerSentEventHandler
+    WebSocketHandler
+    WebUtil
+    YamlRpcHandler)
 qore_user_module("qlib/HttpServerUtil.qm")
 set(QORE_DOC_EXTRA_MODULES_MailMessage Pop3Client SmtpClient)
 qore_user_module("qlib/MailMessage.qm")
@@ -4727,14 +4690,20 @@ qore_user_module("qlib/HttpClientDataProvider")
 set(QORE_DOC_EXTRA_MODULES_ServerSentEventHandler HttpServer)
 qore_user_module("qlib/ServerSentEventHandler")
 set(QORE_DOC_EXTRA_MODULES_SqlUtil
+    BulkSqlUtil
+    ConnectionProvider
+    DbDataProvider
     FreetdsSqlUtil
     MysqlSqlUtil
     OdbcFirebirdSqlUtil
     OracleSqlUtil
     PgsqlSqlUtil
-    Sqlite3SqlUtil)
+    Schema
+    SchemaReverse
+    Sqlite3SqlUtil
+    TableMapper)
 qore_user_module("qlib/SqlUtil" "../../doxygen/SqlUtil-Full.svg")
-set(QORE_DOC_EXTRA_MODULES_ConnectionProvider HttpClientDataProvider)
+set(QORE_DOC_EXTRA_MODULES_ConnectionProvider FileDataProvider HttpClientDataProvider RestClient RestClientIo)
 qore_user_module("qlib/ConnectionProvider")
 set(QORE_DOC_EXTRA_MODULES_CsvUtil ValueMask)
 qore_user_module("qlib/CsvUtil")
@@ -4748,33 +4717,47 @@ qore_user_module("qlib/TerminalFormat")
 set(QORE_DOC_EXTRA_MODULES_DebugCmdLine DebugProgramControl)
 qore_user_module("qlib/DebugCmdLine.qm")
 qore_user_module("qlib/DiscordWebSocketClient.qm")
-set(QORE_DOC_EXTRA_MODULES_HttpServer JsonRpcHandler RestHandler WebSocketHandler WebUtil YamlRpcHandler)
+set(QORE_DOC_EXTRA_MODULES_HttpServer
+    JsonRpcHandler
+    RestHandler
+    ServerSentEventHandler
+    WebSocketHandler
+    WebUtil
+    YamlRpcHandler)
 qore_user_module("qlib/HttpServer.qm")
+set(QORE_DOC_EXTRA_MODULES_HttpServerAsyncIo DataProvider HttpServer ServerSentEventHandler)
 qore_user_module("qlib/HttpServerAsyncIo")
 qore_user_module("qlib/FtpClientIo")
-set(QORE_DOC_EXTRA_MODULES_HttpClientIo HttpClientStreamingIo)
+set(QORE_DOC_EXTRA_MODULES_HttpClientIo ConnectionProvider HttpClientStreamingIo RestClientIo WebSocketClient)
 qore_user_module("qlib/HttpClientIo")
 qore_user_module("qlib/HttpClientStreamingIo")
 qore_user_module("qlib/UrlDownloader")
 qore_user_module("qlib/ImapClient")
 set(QORE_DOC_EXTRA_MODULES_Pop3Client FtpClientIo)
 qore_user_module("qlib/Pop3Client.qm")
+set(QORE_DOC_EXTRA_MODULES_RestSchemaValidator RestClient RestHandler)
 qore_user_module("qlib/RestSchemaValidator.qm")
 qore_user_module("qlib/SewioWebSocketClient.qm")
 qore_user_module("qlib/SmtpClient.qm")
 set(QORE_DOC_EXTRA_MODULES_WebSocketHandler HttpServer)
 qore_user_module("qlib/WebSocketHandler.qm")
+set(QORE_DOC_EXTRA_MODULES_WebUtil HttpServer)
 qore_user_module("qlib/WebUtil.qm")
 
 # base 5 modules
 qore_user_module("qlib/ProviderIndex")
 qore_user_module("qlib/ServerSentEventClient")
+set(QORE_DOC_EXTRA_MODULES_ServiceLifecycle HttpServer)
+qore_user_module("qlib/ServiceLifecycle.qm")
 qore_user_module("qlib/MssqlSqlUtilBase.qm")
 qore_user_module("qlib/MysqlSqlUtil.qm")
+set(QORE_DOC_EXTRA_MODULES_OracleSqlUtilBase OracleSqlUtil)
 qore_user_module("qlib/OracleSqlUtilBase.qm")
+set(QORE_DOC_EXTRA_MODULES_PgsqlSqlUtilBase SchemaReverse)
 qore_user_module("qlib/PgsqlSqlUtilBase.qm")
 qore_user_module("qlib/Sqlite3SqlUtil.qm")
 qore_user_module("qlib/XdbcFirebirdSqlUtilBase.qm")
+set(QORE_DOC_EXTRA_MODULES_WebSocketClient HttpServer RestClientIo)
 qore_user_module("qlib/WebSocketClient.qm")
 qore_user_module("qlib/TableMapper.qm")
 qore_user_module("qlib/DbDataProvider")
@@ -4786,7 +4769,7 @@ qore_user_module("qlib/DebugLinenoiseCmdLine.qm")
 qore_user_module("qlib/AsyncApi.qm" "../doxygen/asyncapi-logo.svg")
 set(QORE_DOC_EXTRA_MODULES_OpenApi3 RestClientIo RestHandler)
 qore_user_module("qlib/OpenApi3.qm" "../doxygen/openapi-logo.svg")
-set(QORE_DOC_EXTRA_MODULES_RestHandler HttpServer json)
+set(QORE_DOC_EXTRA_MODULES_RestHandler DataStreamRequestHandler HttpServer json)
 qore_user_module("qlib/RestHandler.qm")
 set(QORE_DOC_EXTRA_MODULES_Swagger RestClientIo RestHandler)
 qore_user_module("qlib/Swagger.qm")
@@ -4805,7 +4788,7 @@ qore_user_module("qlib/JdbcFirebirdSqlUtil.qm")
 qore_user_module("qlib/OdbcFirebirdSqlUtil.qm")
 set(QORE_DOC_EXTRA_MODULES_RestClient AwsRestClient MewsRestClient RestClientIo SalesforceRestClient)
 qore_user_module("qlib/RestClient.qm")
-set(QORE_DOC_EXTRA_MODULES_RestClientIo SalesforceRestClient)
+set(QORE_DOC_EXTRA_MODULES_RestClientIo AssemblyAiRestClient AwsRestClient DataStreamClientIo SalesforceRestClient)
 qore_user_module("qlib/RestClientIo.qm")
 
 
@@ -4876,9 +4859,11 @@ qore_user_module("qlib/SystemeIoRestClient.qm")
 qore_user_module("qlib/CustomerIoRestClient.qm")
 qore_user_module("qlib/InstantlyRestClient.qm")
 qore_user_module("qlib/ShippoRestClient.qm")
+set(QORE_DOC_EXTRA_MODULES_DeelRestClient DeelDataProvider)
 qore_user_module("qlib/DeelRestClient.qm")
 qore_user_module("qlib/GoHighLevelRestClient.qm")
 qore_user_module("qlib/PdfCoRestClient.qm")
+set(QORE_DOC_EXTRA_MODULES_ConvertApiRestClient ConvertApiDataProvider)
 qore_user_module("qlib/ConvertApiRestClient.qm")
 qore_user_module("qlib/ApolloRestClient.qm")
 qore_user_module("qlib/KeapRestClient.qm")
@@ -4977,6 +4962,7 @@ qore_user_module("qlib/FireworksDataProvider" "fireworks-ai-logo.svg;fireworks-c
 set(QORE_DOC_EXTRA_MODULES_OllamaRestClient OllamaDataProvider)
 qore_user_module("qlib/OllamaRestClient.qm")
 qore_user_module("qlib/OllamaDataProvider" "ollama-logo.svg")
+set(QORE_DOC_EXTRA_MODULES_JinaRestClient JinaDataProvider)
 qore_user_module("qlib/JinaRestClient.qm")
 qore_user_module("qlib/JinaDataProvider" "jina-logo.svg;jina-openapi.json")
 set(QORE_DOC_EXTRA_MODULES_CohereRestClient QoreRagUtils)
@@ -5169,12 +5155,14 @@ qore_user_module("qlib/OneRecordServerHandler")
 
 # Modules migrated from module-yaml; dependencies are derived from %requires.
 if (PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
+    set(QORE_DOC_EXTRA_MODULES_Connect HttpServer)
     qore_user_module("qlib/Connect")
     qore_user_module("qlib/ConnectDataProvider" "connect-logo.svg")
 endif()
 qore_user_module("qlib/DataStreamClient.qm")
 set(QORE_DOC_EXTRA_MODULES_DataStreamClientIo DataStreamClient)
 qore_user_module("qlib/DataStreamClientIo.qm")
+set(QORE_DOC_EXTRA_MODULES_DataStreamRequestHandler HttpServer)
 qore_user_module("qlib/DataStreamRequestHandler.qm")
 set(QORE_DOC_EXTRA_MODULES_DataStreamUtil Connect DataStreamClient DataStreamRequestHandler)
 qore_user_module("qlib/DataStreamUtil.qm")

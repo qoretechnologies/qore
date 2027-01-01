@@ -794,6 +794,11 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                 ? "submitToHandlerPoolOrGiveBack()" : "submitToHandlerPool()", terminal ? "runs once" : "is dropped"),
                 \refusedTaskTest(), terminal);
         }
+        foreach bool terminal in (False, True) {
+            addTestCase(sprintf("a task of %s that an interrupted sandbox submits %s", terminal
+                ? "submitToHandlerPoolOrGiveBack()" : "submitToHandlerPool()", terminal ? "runs once" : "is dropped"),
+                \interruptedSandboxTest(), terminal);
+        }
         addTestCase("h1: a request whose task's runner is never called can stop the controller in the cancel of its "
             "preparation", \refusedDispatchStopTest());
         addTestCase("a task whose runner is never called and whose code must run once can stop the server",
@@ -827,12 +832,14 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # runner of its dispatch task raises again in the pool's thread when it has ended the dispatch (qore#7769):
         # any other one fails, such as an OBJECT-ALREADY-DELETED of a runner that could not call the deleted
         # controller (qore#8088)
-        list<string> lines = err.split("\n");
+        # the lines of an error in a thread that runs for the code of another Program begin with that Program's ID
+        list<string> lines = map regex_subst($1, "^\\[caller Program [0-9]+\\] ", ""), err.split("\n");
         list<string> unhandled = ();
         int abort_req_errors = 0;
         int fail_save_errors = 0;
         int refused_task_errors = 0;
         int cancel_errors = 0;
+        int interrupted_errors = 0;
         for (int i = 0; i < lines.size(); ++i) {
             if (lines[i] =~ /^unhandled QORE/) {
                 string error = lines[i + 1] ?? "";
@@ -844,6 +851,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                     ++refused_task_errors;
                 } else if (error == CancelError) {
                     ++cancel_errors;
+                } else if (error =~ /^PROGRAM-INTERRUPTED: /) {
+                    ++interrupted_errors;
                 } else {
                     unhandled += lines[i] + "\n" + error;
                 }
@@ -860,6 +869,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # the tasks whose runner is never called: one per case, reported once although their work has ended
         assertEq(9, refused_task_errors, "the error of each task whose runner is never called is raised once: " + err);
         assertEq(2, cancel_errors, "each error of the cancel of a preparation is raised once: " + err);
+        # the tasks that code of an interrupted sandbox submits: one per case of interruptedSandboxTest()
+        assertEq(2, interrupted_errors, "the error of each task of an interrupted sandbox is raised once: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
         assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
@@ -2365,6 +2376,60 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq("next", ran.get(HangTimeout), terminal ? "the code runs once" : "the code does not run");
         assertEq(0, destroyed.size(), "the target is destroyed once");
         assertEq(0, ctl.getActive().waitForZero(HangTimeout), "no task counts as active");
+    }
+
+    #! as refusedTaskTest(), with a task that the pool itself refuses: a sandbox is interrupted before code of the host
+    #! that it called submits the task, so that the worker does not call the task's runner
+    /** The work item is ended in the worker by code of the host, and the stop of the server does not wait for it
+    */
+    interruptedSandboxTest(bool terminal) {
+        TestServer srv(<HttpServerOptionInfo>{
+            "drain_timeout": LongDrain,
+        });
+        on_exit stopServer(srv);
+        srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        Queue ran();
+        Queue destroyed();
+
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub run(code c) { return c(); }", "interrupted");
+        p.setSandboxManager(sm);
+        bool submitted = False;
+        # the interrupt is raised at the next cancellation point, if the call has one before it ends
+        try {
+            p.callFunction("run", sub () {
+                sm.requestInterrupt();
+                # as code of the host that must end its work also when the program that called it is interrupted
+                defer_thread_cancel(sub () {
+                    ctl.submitWith(new LifetimeTarget(NOTHING, destroyed), sub () {
+                        ran.push("ran");
+                    }, terminal);
+                    submitted = True;
+                });
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROGRAM-INTERRUPTED", ex.err);
+        }
+        assertTrue(submitted, "the pool takes the task");
+        assertEq(-1, destroyed.get(HangTimeout), "the target of the code is destroyed");
+        if (terminal) {
+            assertEq("ran", ran.get(HangTimeout), "the code runs");
+        }
+        # the pool serves the next task, which the host submits
+        ctl.submitWith(new NoTarget(), sub () { ran.push("next"); }, False);
+        assertEq("next", ran.get(HangTimeout), terminal ? "the code runs once" : "the code does not run");
+        assertEq(0, destroyed.size(), "the target is destroyed once");
+        assertEq(0, ctl.getActive().waitForZero(HangTimeout), "no task counts as active");
+
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            stopServer(srv);
+        }();
+        assertEq(0, stopped.waitForZero(HangTimeout), "the stop of the server returns");
     }
 
     #! as refusedDispatchTest(): the cancel of the request's preparation runs in the pool's worker, which counts as

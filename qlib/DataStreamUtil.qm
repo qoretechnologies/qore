@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.15";
+    version = "1.16";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,11 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_16 DataStreamUtil v1.16
+    - the callbacks from @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" and
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" ignore the header of an authentication challenge
+      that the HTTP client answers, and read the response that follows
+
     @section datastreamutil_v1_15 DataStreamUtil v1.15
     - added the \a content_decoded argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" for data whose
       \c Content-Encoding is already decoded, as @ref Qore::HTTPClient "HTTPClient" gives them to a receive callback
@@ -367,16 +372,16 @@ message: "Hello, Hello, World!!"
     - several compressed streams in one body and several YAML documents in one text are each split in one pass
 
     @section datastreamutil_v1_9 DataStreamUtil v1.9
-    - added the \a max_record_size argument to @ref ds_get_recv() and
+    - added the \a max_record_size argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" and
       @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
-    - added the \a max_decoded_size argument to @ref ds_get_recv(),
+    - added the \a max_decoded_size argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()",
       @ref DataStreamUtil::connect_get_recv() "connect_get_recv()",
       @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()", and
       @ref DataStreamUtil::ds_decode_content_streams() "ds_decode_content_streams()": the maximum size of a decompressed
       message (for the last one, of all messages of a call together), 128 MiB by default
 
     @section datastreamutil_v1_8 DataStreamUtil v1.8
-    - added the \a remote_error_callback argument to @ref ds_get_recv(), which is called with the argument of an error
+    - added the \a remote_error_callback argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()", which is called with the argument of an error
       that the remote end returned before the error is raised
       (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
 
@@ -603,6 +608,7 @@ public namespace DataStreamUtil {
 
         @par Example:
         @code{.py}
+%requires HttpUtil
 bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         @endcode
 
@@ -1231,6 +1237,10 @@ httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False
             # decode data received
             if (h.hasKey("hdr")) {
                 #printf("hp: %y hdr: %y\n", hp, h.hdr);
+                if (h.challenge_answered) {
+                    # the header of an authentication challenge that the client answers: the response follows
+                    return;
+                }
                 if (hp) {
                     if (body_parts) {
                         process_items((binary_to_string(remove body_parts, "utf8"),), True);
@@ -1994,6 +2004,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             }
             # Header delivery
             if (h.hasKey("hdr")) {
+                if (h.challenge_answered) {
+                    # the header of an authentication challenge that the client answers: the response follows
+                    return;
+                }
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
                     # complete (qore#10016); a complete message is left only if an exception ended the reading;

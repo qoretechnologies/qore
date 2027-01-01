@@ -1018,6 +1018,9 @@ const SignalToName = (
     @note Called by the code of a @ref Qore::Program "Program" whose data is being destroyed (a destructor run when
     the Program is deleted, for example), this function has no effect; see @ref signal_handler_program_lifetime
 
+    @note A child of @ref fork() "fork()" that does not execute another program should have its signal handlers set
+    before the fork
+
     @par Example:
     @code{.py}
 set_signal_handler(SIGINT, \signal_handler());

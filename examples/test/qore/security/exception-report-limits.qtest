@@ -24,6 +24,8 @@ class ExceptionReportLimitsTest inherits QUnit::Test {
         const ValueLimit = 1024 * 1024;
         #! the most bytes besides the values and their escaped line breaks: the lines of the error and its place
         const OtherText = 200000;
+        #! the limits that are exceeded, and reported, before the error is raised
+        const NoCallStack = {"time": True, "memory": True};
 
         string child = get_script_dir() + "/exception-report-limits/ReportLimitsChild.q";
     }
@@ -56,13 +58,16 @@ class ExceptionReportLimitsTest inherits QUnit::Test {
                 ExecModeHarness::check_loader_warnings(r);
                 string label = sprintf("%s %s %s", what, kind, mode);
                 bool sandboxed = kind == "sandboxed";
+                # an error that is raised while an exceeded limit ends the code has no call stack (see "Cleanup Code After
+                # an Exceeded Limit" in the sandboxing chapter)
+                bool stack = !(sandboxed && (NoCallStack{what} ?? False));
                 # the first line has the place, and the call stack is there
                 assertRegex("^" + (sandboxed ? "\\[caller Program [0-9]+\\] " : "")
                     + "unhandled QORE User exception thrown in TID [0-9]+ at .*reporter:[0-9]+",
                     r.stderr.substr(0, 300), label);
-                assertTrue(r.stderr.find("call stack:") > 0, label);
+                assertEq(stack, r.stderr.find("call stack:") > 0, label);
                 # the start of the thread is the last entry: one of those that a long call stack leaves out
-                assertEq(what != "stack" || !sandboxed, r.stderr.find("*thread start*") > 0, label);
+                assertEq(stack && (what != "stack" || !sandboxed), r.stderr.find("*thread start*") > 0, label);
                 f(r.stderr, label, sandboxed);
             }
         }

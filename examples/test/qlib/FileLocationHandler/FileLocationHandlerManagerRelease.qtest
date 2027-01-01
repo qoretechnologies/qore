@@ -1,0 +1,297 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the connections that a FileLocationHandler opens for its requests are closed when the handler, or the
+    stream or operation that it returned, is released, and not when their idle time of a minute is over.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+
+%exec-class FileLocationHandlerManagerReleaseTest
+
+#! The requests of a test case
+const Requests = 40;
+
+#! The idle time of a connection of a manager that has no option for it
+const IdleTime = 1m;
+
+#! The time after which a wait has failed
+const Guard = 50s;
+
+#! Answers GET requests and stores what other requests send
+class StoreHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Queue stored();
+        #! a body of many packets
+        const Large = strmul("0123456789abcdef", 65536);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method != "GET") {
+            stored.push(body.typeCode() == NT_BINARY ? body.toString() : body);
+            return makeResponse(200, "stored");
+        }
+        switch (cx.raw_path) {
+            case "/large":
+                return makeResponse(200, Large, {"Content-Type": MimeTypeText});
+            case "/redirect":
+                return makeResponse(302, "", {"Location": "/text"});
+        }
+        return makeResponse(200, "text", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Counts down when it is deleted: a member of a manager, deleted after the manager's destructor
+class EndMarker {
+    private {
+        Counter c;
+    }
+
+    constructor(Counter c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c.dec();
+    }
+}
+
+#! A manager whose end can be waited for
+class MarkedManager inherits HttpClientConnectionManager {
+    private {
+        EndMarker marker;
+    }
+
+    constructor(Counter ended) : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"}) {
+        marker = new EndMarker(ended);
+    }
+}
+
+class FileLocationHandlerManagerReleaseTest inherits QUnit::Test {
+    private {
+        HttpServer server(<HttpServerOptionInfo>{});
+        StoreHandler handler();
+        string url;
+    }
+
+    constructor() : Test("FileLocationHandler connection manager release test", "1.0", \ARGV) {
+        addTestCase("handlers bound to a client", \boundTest());
+        addTestCase("a copied handler", \copyTest());
+        addTestCase("handlers bound to a connection manager", \givenManagerTest());
+        addTestCase("connection managers that only their handlers hold", \onlyHolderTest());
+        addTestCase("handlers without a client", \unboundTest());
+        addTestCase("poll operations", \pollerTest());
+        addTestCase("a stream is read after its handler is gone", \inputStreamTest());
+        addTestCase("a stream is written after its handler is gone", \outputStreamTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server.setDefaultHandler("store", handler);
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0}).port;
+        server.waitForAsyncIo();
+        # what the first request loads and opens for the process is not counted
+        FileLocationHandler::getTextFileFromLocation(url + "/text");
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    #! Returns the number of the open connections of connection managers
+    private static int getConnections() {
+        return (select AsyncIoController::getInfo().cache_keys, $1 =~ /^HttpClientConnectionManager:/).size();
+    }
+
+    #! Returns the number of open descriptors of the process
+    private static int getFiles() {
+        Dir d();
+        d.chdir("/dev/fd");
+        return d.list().size();
+    }
+
+    #! Makes requests and checks that they leave no connection open
+    /** @param request makes one request
+        @param in_thread @ref True if a thread can still end the last requests
+    */
+    private repeat(code<nothing()> request, bool in_thread = False) {
+        int files = FileLocationHandlerManagerReleaseTest::getFiles();
+        int start = clock_get_monotonic_us();
+        for (int i = 0; i < Requests; ++i) {
+            request();
+        }
+        int connections = FileLocationHandlerManagerReleaseTest::getConnections();
+        files = FileLocationHandlerManagerReleaseTest::getFiles() - files;
+        # no connection was closed because it was idle
+        assertLt(IdleTime.durationMicroseconds(), clock_get_monotonic_us() - start, "time");
+        if (!in_thread) {
+            assertEq(0, connections, "open connections");
+        }
+        # the server can still have its end of each connection open, but the client has not
+        assertLt(Requests * 3 / 2, files, "open files");
+    }
+
+    private HTTPClient getClient() {
+        return new HTTPClient({"url": url});
+    }
+
+    private boundTest() {
+        HTTPClient client = getClient();
+        repeat(sub () {
+            assertEq("text", FileLocationHandler::getHttpHandlerForClient(client).getTextFile("http", "/text"));
+        });
+        # the client is still usable
+        assertEq("text", client.get("/text"));
+    }
+
+    private copyTest() {
+        *AbstractFileLocationHandler flh = FileLocationHandler::getHttpHandlerForClient(getClient());
+        assertEq("text", flh.getTextFile("http", "/text"));
+        *AbstractFileLocationHandler other = flh.copy();
+        remove flh;
+        assertEq("text", other.getTextFile("http", "/text"));
+        remove other;
+        assertEq(0, FileLocationHandlerManagerReleaseTest::getConnections());
+    }
+
+    private givenManagerTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        for (int i = 0; i < Requests; ++i) {
+            assertEq("text", FileLocationHandler::getHttpHandlerForClient(mgr, url).getTextFile("http", "/text"));
+        }
+        # the handlers used and left the connection of the manager
+        assertEq(1, mgr.getConnectionInfo().size());
+        assertEq("text", mgr.request(url, "GET", "/text").body);
+        assertEq(1, mgr.getConnectionInfo().size());
+        assertEq(1, FileLocationHandlerManagerReleaseTest::getConnections());
+        delete mgr;
+        assertEq(0, FileLocationHandlerManagerReleaseTest::getConnections());
+    }
+
+    private onlyHolderTest() {
+        # what a handler returns holds the manager until it is released
+        hash<string, code<nothing(AbstractFileLocationHandler)>> uses = {
+            "text": sub (AbstractFileLocationHandler flh) {
+                assertEq("text", flh.getTextFile("http", "/redirect"));
+            },
+            "input stream": sub (AbstractFileLocationHandler flh) {
+                InputStream stream = flh.getBinaryStream("http", "/large");
+                remove flh;
+                assertEq(16, stream.read(16).size());
+            },
+            "output stream": sub (AbstractFileLocationHandler flh) {
+                OutputStreamWrapper stream = flh.getOutputStream("http", "/store");
+                remove flh;
+                stream.write(binary("data"));
+                stream.close();
+                stream.waitForIo();
+                assertEq("data", handler.stored.get(Guard));
+            },
+        };
+        foreach string use in (keys uses) {
+            Counter ended(Requests);
+            int start = clock_get_monotonic_us();
+            for (int i = 0; i < Requests; ++i) {
+                uses{use}(FileLocationHandler::getHttpHandlerForClient(new MarkedManager(ended), url));
+            }
+            # also a thread that ends an upload has released the manager
+            assertEq(0, ended.waitForZero(Guard), use + ": every manager is deleted");
+            assertLt(IdleTime.durationMicroseconds(), clock_get_monotonic_us() - start, use + ": time");
+            assertEq(0, FileLocationHandlerManagerReleaseTest::getConnections(), use + ": open connections");
+        }
+    }
+
+    private unboundTest() {
+        repeat(sub () {
+            assertEq("text", FileLocationHandler::getTextFileFromLocation(url + "/text"));
+        });
+        repeat(sub () {
+            assertEq("text", FileLocationHandler::getResourceFromLocation(url + "/redirect").data.toString());
+        });
+    }
+
+    private pollerTest() {
+        repeat(sub () {
+            AbstractPollOperation op = FileLocationHandler::getIoPollerForLocation(url + "/redirect");
+            FileLocationHandlerManagerReleaseTest::run(op);
+            assertEq("text", op.getOutput().toString());
+        });
+        HTTPClient client = getClient();
+        repeat(sub () {
+            # the operation outlives its handler
+            AbstractPollOperation op = FileLocationHandler::getHttpHandlerForClient(client)
+                .getIoPollerForLocation("http", "/redirect");
+            FileLocationHandlerManagerReleaseTest::run(op);
+            assertEq("text", op.getOutput().toString());
+        });
+    }
+
+    #! Drives a poll operation in the calling thread
+    private static run(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), Guard);
+            }
+        }
+    }
+
+    private inputStreamTest() {
+        HTTPClient client = getClient();
+        repeat(sub () {
+            InputStream stream = FileLocationHandler::getHttpHandlerForClient(client).getBinaryStream("http",
+                "/large");
+            binary body;
+            while (*binary chunk = stream.read(65536)) {
+                body += chunk;
+            }
+            assertEq(StoreHandler::Large.size(), body.size());
+        });
+        # a stream that is dropped before its end
+        repeat(sub () {
+            InputStream stream = FileLocationHandler::getBinaryStreamFromLocation(url + "/large");
+            assertEq(16, stream.read(16).size());
+        });
+    }
+
+    private outputStreamTest() {
+        HTTPClient client = getClient();
+        repeat(sub () {
+            OutputStreamWrapper stream = FileLocationHandler::getHttpHandlerForClient(client).getOutputStream("http",
+                "/store");
+            stream.write(binary("one "));
+            stream.write(binary("two"));
+            stream.close();
+            stream.waitForIo();
+            assertEq("one two", handler.stored.get(Guard));
+        }, True);
+    }
+}

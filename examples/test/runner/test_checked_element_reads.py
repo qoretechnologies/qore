@@ -64,8 +64,9 @@ OWN_DATA = {
         "the type of the element is checked just above"),
     "modules/json/src/QC_JsonSchema.qpp": (2,
         "the hash of errors that the validator makes"),
-    "modules/json/src/ql_toon.qpp": (3,
-        "toon_array_form() reads the type of every element before the tabular form is chosen"),
+    "modules/json/src/ql_toon.qpp": (6,
+        "toon_array_form(), toon_array_form_44() and toon_build_field_tree_44() read the type of every element or "
+        "member before the tabular form is chosen"),
     "modules/krb5/src/krb5-module.cpp": (2,
         "the network configuration hash that the sandbox manager makes"),
     "modules/ml/src/MLPipeline.cpp": (4,

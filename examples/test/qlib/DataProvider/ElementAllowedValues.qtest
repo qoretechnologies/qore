@@ -15,6 +15,9 @@ class ElementAllowedValuesTest inherits QUnit::Test {
         addTestCase("Invalid replacement retains the previous choices", \rollback());
         addTestCase("A choice with a NUL character is refused, and a value with one is outside every set",
             \nulCharacters());
+        addTestCase("The example value of a field with element values is a list only if its type can have one",
+            \examples());
+        addTestCase("The example value of a field that is no list is one of its element values", \scalarExamples());
         set_return_value(main());
     }
 
@@ -57,6 +60,41 @@ class ElementAllowedValuesTest inherits QUnit::Test {
         QoreDataField mixed = field(AbstractDataProviderType::get(AutoType), (1, {"id": 2}));
         assertEq((1, {"id": 2}), mixed.acceptsValue((1, {"id": 2})));
         assertThrows("FIELD-VALUE-ERROR", \mixed.acceptsValue(), (({"id": 3},),));
+    }
+
+    private examples() {
+        # a field without a type takes a list, so the example is a list with the first value for the elements
+        QoreDataField value = scalarField(AutoType, ("A", "B"));
+        assertEq(("A",), value.getExampleValue());
+        assertEq(("A",), value.acceptsValue(value.getExampleValue()));
+        # a soft scalar type takes a list only to convert it: the field has the example of its type
+        assertEq(100, scalarField(SoftIntType, (1, 2)).getExampleValue());
+        assertEq("Example Values", scalarField(SoftStringOrNothingType, ("A", "B")).getExampleValue());
+    }
+
+    private scalarExamples() {
+        foreach hash<auto> row in ((
+            {"type": SoftIntType, "choices": (1, 2), "example": 1},
+            {"type": SoftIntType, "choices": ("x", 2), "example": 2},
+            {"type": SoftStringOrNothingType, "choices": ("A", "B"), "example": "A"},
+        )) {
+            QoreDataField value = scalarField(row.type, row.choices, False);
+            assertEq(row.example, value.getExampleValue(), sprintf("%y", row.choices));
+            assertEq(row.example, value.acceptsValue(value.getExampleValue()));
+        }
+        # none is accepted
+        assertNothing(scalarField(SoftIntType, ("x",), False).getExampleValue());
+        # an accepted value after the tenth is not tried
+        list<auto> choices = map "x" + $1, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        assertNothing(scalarField(SoftIntType, choices + 7, False).getExampleValue());
+        assertEq(7, scalarField(SoftIntType, choices[1..] + 7, False).getExampleValue());
+        # a list still has the first element value
+        assertEq(("A",), field(AbstractDataProviderType::get(StringType), ("A", "B")).getExampleValue());
+    }
+
+    private static QoreDataField scalarField(Type type, list<auto> choices, bool creatable = True) {
+        return new QoreDataField({"name": "values", "display_name": "Values", "type": type,
+            "element_allowed_values": choices, "element_allowed_values_creatable": creatable});
     }
 
     private updates() {

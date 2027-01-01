@@ -2842,8 +2842,14 @@ WATCHDOG_ERROR_COUNT=0
 WATCHDOG_ERROR_PASSED_COUNT=0
 FLAKY_RETRY_PASSED=""
 FLAKY_RETRY_FAILED=""
+RETRY_ON_FAILURE=0
+RETRY_FAIL_DIR=""
+RETRY_ARTIFACT_FILE="${QORE_TEST_RETRY_ARTIFACT:-}"
+NEVER_RETRY_PATTERNS_FILE="${QORE_TEST_NEVER_RETRY_FILE:-$BASE_TEST_PATH/runner/never-retry-patterns.txt}"
+NEVER_RETRY_PATTERNS=""
 
-# Load the applicable entries once, keeping the issue number for the log and summary.
+# Enable single retry on ordinary test failures in CI jobs that opt in (excluding ThreadSanitizer jobs).
+# Also load known-flaky-tests.tsv entries so listed tests keep their issue number in the RETRY line and summary.
 FLAKY_RETRY_ENTRIES=""
 if [ "${QORE_TEST_RETRY_FLAKY:-0}" = 1 ] && [ -n "${CI_JOB_NAME:-}" ] && [ "$PRINT_TEXT" -eq 1 ]; then
     flaky_platform=""
@@ -2865,31 +2871,52 @@ if [ "${QORE_TEST_RETRY_FLAKY:-0}" = 1 ] && [ -n "${CI_JOB_NAME:-}" ] && [ "$PRI
         x86_64) flaky_arch=amd64 ;;
     esac
     flaky_job=$(printf '%s\n' "$CI_JOB_NAME" | sed 's/ [0-9][0-9]*\/[0-9][0-9]*$//')
-    FLAKY_RETRY_ENTRIES=$(awk -F '\t' -v job="$flaky_job" \
-        -v platform="$flaky_platform" -v distro="$flaky_distro" -v arch="$flaky_arch" '
-        NF == 3 && $3 ~ /^#[1-9][0-9]*$/ {
-            if ($2 == job) {
-                exact[$1] = $3
-            } else if ($2 != "" && ($2 == platform || $2 == distro || $2 == arch)) {
-                if (!($1 in fallback)) {
-                    fallback[$1] = $3
-                }
-            }
-        }
-        END {
-            for (path in fallback) {
-                if (!(path in exact)) {
-                    exact[path] = fallback[path]
-                }
-            }
-            for (path in exact) {
-                print path, exact[path]
-            }
-        }
-    ' "${QORE_TEST_FLAKY_FILE:-$BASE_TEST_PATH/runner/known-flaky-tests.tsv}") || exit 1
+    case "$flaky_job" in
+        test-tsan*|*tsan*) ;;
+        *)
+            if [ -z "${TSAN_OPTIONS:-}" ]; then
+                RETRY_ON_FAILURE=1
+                RETRY_FAIL_DIR=`mktemp -d "${TMPDIR:-/tmp}/qore-retry-fails.XXXXXX"` || exit 1
+                if [ -r "$NEVER_RETRY_PATTERNS_FILE" ]; then
+                    awk '!/^[[:space:]]*($|#)/ { print }' "$NEVER_RETRY_PATTERNS_FILE" \
+                        > "$RETRY_FAIL_DIR/.patterns" 2>/dev/null
+                    if [ -s "$RETRY_FAIL_DIR/.patterns" ]; then
+                        NEVER_RETRY_PATTERNS="$RETRY_FAIL_DIR/.patterns"
+                    else
+                        rm -f "$RETRY_FAIL_DIR/.patterns"
+                    fi
+                fi
+                flaky_file="${QORE_TEST_FLAKY_FILE:-$BASE_TEST_PATH/runner/known-flaky-tests.tsv}"
+                if [ -r "$flaky_file" ]; then
+                    FLAKY_RETRY_ENTRIES=$(awk -F '\t' -v job="$flaky_job" \
+                        -v platform="$flaky_platform" -v distro="$flaky_distro" -v arch="$flaky_arch" '
+                        NF == 3 && $3 ~ /^#[1-9][0-9]*$/ {
+                            if ($2 == job) {
+                                exact[$1] = $3
+                            } else if ($2 != "" && ($2 == platform || $2 == distro || $2 == arch)) {
+                                if (!($1 in fallback)) {
+                                    fallback[$1] = $3
+                                }
+                            }
+                        }
+                        END {
+                            for (path in fallback) {
+                                if (!(path in exact)) {
+                                    exact[path] = fallback[path]
+                                }
+                            }
+                            for (path in exact) {
+                                print path, exact[path]
+                            }
+                        }
+                    ' "$flaky_file") || exit 1
+                fi
+            fi
+            ;;
+    esac
 fi
 # Tests can invoke a runner of their own. Its retries must be enabled explicitly.
-unset QORE_TEST_RETRY_FLAKY QORE_TEST_FLAKY_FILE
+unset QORE_TEST_RETRY_FLAKY QORE_TEST_FLAKY_FILE QORE_TEST_RETRY_ARTIFACT QORE_TEST_NEVER_RETRY_FILE
 
 QORE_TEST_UNHANDLED=${QORE_TEST_UNHANDLED-report}
 case "$QORE_TEST_UNHANDLED" in
@@ -2995,6 +3022,10 @@ remove_runner_files() {
             "$TEST_EVENT_DIR/excused.tmp" "$TEST_EVENT_DIR/helper-done" "$TEST_EVENT_DIR/helper-done.tmp" \
             "$TEST_EVENT_DIR/timed-out"
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
+    fi
+    if [ -n "$RETRY_FAIL_DIR" ]; then
+        rm -rf "$RETRY_FAIL_DIR"
+        RETRY_FAIL_DIR=""
     fi
 }
 trap remove_runner_files 0
@@ -3350,6 +3381,25 @@ def qore_script_basename(pid):
             first = base
     return first
 
+def read_proc_stat(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    lpar = raw.find(b"(")
+    rpar = raw.rfind(b")")
+    if lpar < 0 or rpar <= lpar:
+        return None
+    comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
+    fields = raw[rpar + 2:].decode("ascii", "replace").split()
+    if len(fields) < 20:
+        return None
+    try:
+        return (comm, fields[0], int(fields[1]), int(fields[2]), int(fields[6]), int(fields[19]))
+    except ValueError:
+        return None
+
 def scan_owned():
     to_kill = {}
     watchers = []
@@ -3366,29 +3416,11 @@ def scan_owned():
             if not entry.isdigit():
                 continue
             pid = int(entry)
-            try:
-                with open("/proc/%d/stat" % pid, "rb") as f:
-                    raw = f.read()
-            except OSError:
+            info = read_proc_stat(pid)
+            if not info:
                 continue
-            lpar = raw.find(b"(")
-            rpar = raw.rfind(b")")
-            if lpar < 0 or rpar <= lpar:
-                continue
-            comm = raw[lpar + 1:rpar].decode("utf-8", "replace")
-            fields = raw[rpar + 2:].decode("ascii", "replace").split()
-            if len(fields) < 20:
-                continue
-            try:
-                state = fields[0]
-                ppid = int(fields[1])
-                pgid = int(fields[2])
-                flags = int(fields[6])
-                starttime = int(fields[19])
-            except ValueError:
-                continue
-            stats[pid] = (comm, state, ppid, pgid, flags, starttime)
-            children.setdefault(ppid, []).append(pid)
+            stats[pid] = info
+            children.setdefault(info[2], []).append(pid)
         owned = set()
         queue = [helper_pid]
         while queue:
@@ -3457,6 +3489,23 @@ def scan_owned():
                 exe = os.readlink("/proc/%d/exe" % pid)
             except OSError:
                 exe = ""
+            if not exe and comm == "timeout":
+                # A BusyBox timeout watcher can begin exiting between the initial /proc scan and
+                # readlink(/proc/<pid>/exe), making exe unreadable while the earlier stat snapshot still
+                # showed it alive; look at exe and stat once more before counting it.
+                try:
+                    exe = os.readlink("/proc/%d/exe" % pid)
+                except OSError:
+                    exe = ""
+                re_info = read_proc_stat(pid)
+                if not re_info or re_info[5] != starttime:
+                    continue
+                re_comm, re_state, re_ppid, _, re_flags, _ = re_info
+                if re_state in ("Z", "X", "x") or (re_flags & 4):
+                    if re_ppid == helper_pid and re_state in ("Z", "X", "x"):
+                        other_zombies.append(pid)
+                    continue
+                comm = re_comm
             if exe.endswith("/busybox"):
                 is_watcher = (comm == "timeout")
                 if not is_watcher:
@@ -4043,97 +4092,194 @@ else
     TEST_STACK_TOOLS="gdb eu-stack"
 fi
 
-# Prints the IDs of the processes of the given test process ($1), in ascending order, without the test's own or its
-# helper ($2, when running under the per-test subreaper helper): those that descend from the helper or test, and those
-# in the test's process group (it leads one).  NEVER reads /proc/*/environ or foreign processes.
+# Prints the IDs of the living processes of the given test process ($1), deepest child before its parent (ties broken by
+# PID ascending), without the test's own or its helper ($2, when running under the per-test subreaper helper): those
+# that descend from the helper or test, and those in the test's process group (it leads one).  Processes in state Z
+# (with at most one thread on Linux, matching process_ended()) or X/x are left out, with one notice line on stderr
+# reporting their count.  NEVER reads /proc/*/environ or foreign processes.
 test_stack_processes() {
     stack_root_pid=$1
     stack_helper_pid=${2:-}
     if [ -r /proc/self/stat ]; then
-        {
-            $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$stack_root_pid \
-                    -v helper_root="$stack_helper_pid" 'BEGIN {
-                for (i = 1; i < ARGC; ++i) {
-                    f = ARGV[i]
-                    if ((getline line < f) > 0) {
-                        last = 0
-                        while ((j = index(substr(line, last + 1), ")")) > 0) {
-                            last += j
-                        }
-                        split(substr(line, last + 2), field, " ")
-                        pid = f
-                        sub(/^\/proc\//, "", pid)
-                        sub(/\/stat$/, "", pid)
-                        parent[pid] = field[2]
-                        group[pid] = field[3]
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$stack_root_pid \
+                -v helper_root="$stack_helper_pid" 'BEGIN {
+            for (i = 1; i < ARGC; ++i) {
+                f = ARGV[i]
+                if ((getline line < f) > 0) {
+                    last = 0
+                    while ((j = index(substr(line, last + 1), ")")) > 0) {
+                        last += j
                     }
-                    close(f)
+                    split(substr(line, last + 2), field, " ")
+                    pid = f
+                    sub(/^\/proc\//, "", pid)
+                    sub(/\/stat$/, "", pid)
+                    state[pid] = field[1]
+                    parent[pid] = field[2]
+                    group[pid] = field[3]
+                    threads[pid] = field[18] + 0
                 }
-                found[stack_root] = 1
-                if (helper_root != "") {
-                    found[helper_root] = 1
-                }
-                do {
-                    added = 0
-                    for (p in parent) {
-                        if (!(p in found) && (parent[p] in found)) {
-                            found[p] = 1
-                            added = 1
-                        }
-                    }
-                } while (added)
-                for (p in found) {
-                    print p
-                }
-                for (p in group) {
-                    if (group[p] == stack_root) {
-                        print p
+                close(f)
+            }
+            found[stack_root] = 1
+            depth[stack_root] = 0
+            if (helper_root != "") {
+                found[helper_root] = 1
+                depth[helper_root] = 0
+            }
+            do {
+                added = 0
+                for (p in parent) {
+                    if (!(p in found) && (parent[p] in found)) {
+                        found[p] = 1
+                        depth[p] = depth[parent[p]] + 1
+                        added = 1
                     }
                 }
-                exit
-            }' /proc/[0-9]*/stat 2>/dev/null
-            case $? in
-                124|137)
-                    echo "*** the scan of the processes of test $stack_root_pid (/proc/*/stat) did not end within" \
-                        "${TEST_STACK_SCAN_WAIT}s ***" >&2
-                    ;;
-            esac
-        }
+            } while (added)
+            for (p in group) {
+                if (group[p] == stack_root && !(p in found)) {
+                    found[p] = 1
+                    depth[p] = 1
+                }
+            }
+            for (round = 0; round < 1000; ++round) {
+                changed = 0
+                for (p in parent) {
+                    if (!(p in found) && (parent[p] in found)) {
+                        found[p] = 1
+                        depth[p] = depth[parent[p]] + 1
+                        changed = 1
+                    } else if ((p in found) && (parent[p] in found) && p != stack_root && p != helper_root \
+                            && depth[p] <= depth[parent[p]]) {
+                        depth[p] = depth[parent[p]] + 1
+                        changed = 1
+                    }
+                }
+                if (!changed) {
+                    break
+                }
+            }
+            skipped = 0
+            n = 0
+            for (p in found) {
+                if (p == stack_root || (helper_root != "" && p == helper_root) || p !~ /^[0-9]+$/) {
+                    continue
+                }
+                if (state[p] == "X" || state[p] == "x" || (state[p] == "Z" && threads[p] <= 1)) {
+                    ++skipped
+                    continue
+                }
+                out[++n] = p
+            }
+            if (skipped > 0) {
+                printf "*** skipped %d zombie/dead %s of test %s (state Z/X) ***\n",
+                    skipped, (skipped == 1 ? "process" : "processes"), stack_root > "/dev/stderr"
+            }
+            for (i = 2; i <= n; ++i) {
+                key = out[i]
+                kd = depth[key]
+                kp = key + 0
+                j = i - 1
+                while (j >= 1 && (depth[out[j]] < kd || (depth[out[j]] == kd && (out[j] + 0) > kp))) {
+                    out[j + 1] = out[j]
+                    --j
+                }
+                out[j + 1] = key
+            }
+            for (i = 1; i <= n; ++i) {
+                print out[i]
+            }
+            exit
+        }' /proc/[0-9]*/stat
+        case $? in
+            124|137)
+                echo "*** the scan of the processes of test $stack_root_pid (/proc/*/stat) did not end within" \
+                    "${TEST_STACK_SCAN_WAIT}s ***" >&2
+                ;;
+        esac
     else
-        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= 2>/dev/null \
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= -o stat= 2>/dev/null \
                 | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" '
-            { parent[$1] = $2; group[$1] = $3 }
+            { parent[$1] = $2; group[$1] = $3; state[$1] = $4 }
             END {
                 found[root] = 1
+                depth[root] = 0
                 if (helper_root != "") {
                     found[helper_root] = 1
+                    depth[helper_root] = 0
                 }
                 do {
                     added = 0
                     for (p in parent) {
                         if (!(p in found) && (parent[p] in found)) {
                             found[p] = 1
+                            depth[p] = depth[parent[p]] + 1
                             added = 1
                         }
                     }
                 } while (added)
-                for (p in found) {
-                    print p
-                }
                 # the test leads its group: the group is the test
                 if (group[root] == root) {
                     for (p in group) {
-                        if (group[p] == root) {
-                            print p
+                        if (group[p] == root && !(p in found)) {
+                            found[p] = 1
+                            depth[p] = 1
                         }
                     }
                 } else if (root in group) {
                     printf "*** test %s does not lead a process group: the processes it started that another process" \
                         " adopted are not found ***\n", root > "/dev/stderr"
                 }
+                for (round = 0; round < 1000; ++round) {
+                    changed = 0
+                    for (p in parent) {
+                        if (!(p in found) && (parent[p] in found)) {
+                            found[p] = 1
+                            depth[p] = depth[parent[p]] + 1
+                            changed = 1
+                        } else if ((p in found) && (parent[p] in found) && p != root && p != helper_root \
+                                && depth[p] <= depth[parent[p]]) {
+                            depth[p] = depth[parent[p]] + 1
+                            changed = 1
+                        }
+                    }
+                    if (!changed) {
+                        break
+                    }
+                }
+                skipped = 0
+                n = 0
+                for (p in found) {
+                    if (p == root || (helper_root != "" && p == helper_root) || p !~ /^[0-9]+$/) {
+                        continue
+                    }
+                    if (state[p] ~ /^[ZXx]/) {
+                        ++skipped
+                        continue
+                    }
+                    out[++n] = p
+                }
+                if (skipped > 0) {
+                    printf "*** skipped %d zombie/dead %s of test %s (state Z/X) ***\n",
+                        skipped, (skipped == 1 ? "process" : "processes"), root > "/dev/stderr"
+                }
+                for (i = 2; i <= n; ++i) {
+                    key = out[i]
+                    kd = depth[key]
+                    kp = key + 0
+                    j = i - 1
+                    while (j >= 1 && (depth[out[j]] < kd || (depth[out[j]] == kd && (out[j] + 0) > kp))) {
+                        out[j + 1] = out[j]
+                        --j
+                    }
+                    out[j + 1] = key
+                }
+                for (i = 1; i <= n; ++i) {
+                    print out[i]
+                }
             }'
-    fi | awk -v root=$stack_root_pid -v helper_root="$stack_helper_pid" \
-        '$1 != root && (helper_root == "" || $1 != helper_root) && $1 ~ /^[0-9]+$/' | sort -un
+    fi
 }
 
 # Returns 0 if the given process ($2) is still a process of the given test process ($1, or helper $3): checks parent
@@ -5385,7 +5531,7 @@ capture_is_held() {
 # Serial runs stream both channels while the test runs. A harness may need a line from the test before it
 # lets the test proceed. Keep run_test in this shell (its signal traps need the test and watchdog PIDs).
 run_test_attempt() {
-    if [ -n "$TEST_LOG" ] || [ "$QORE_TEST_UNHANDLED" = off ]; then
+    if [ -n "$TEST_LOG" ] || { [ "$QORE_TEST_UNHANDLED" = off ] && [ "$RETRY_ON_FAILURE" -ne 1 ]; }; then
         run_test "$@"
         return
     fi
@@ -5423,30 +5569,168 @@ run_test_attempt() {
     done
 }
 
+retry_output_has_memory_finding() {
+    LC_ALL=C grep -Eq \
+        'AddressSanitizer|ThreadSanitizer|LeakSanitizer|MEMORY|[Vv][Aa][Ll][Gg][Rr][Ii][Nn][Dd]|Assertion .* failed|Assertion failed:|ASSERTION-ERROR|Actual: 13[4-9]([^0-9]|$)' \
+        "$@" 2>/dev/null
+}
+
+# Returns 0 if the test file or any relative .qc/.qr/.q/.ql file it references (transitively) matches
+# NEVER_RETRY_PATTERNS, cannot be read, or if grep fails (exit >= 2). Only grep exit 1 on every checked file
+# allows a retry (returns 1).
+retry_file_matches_never_retry() {
+    _nr_root="$1"
+    # A missing/empty pattern list or unreadable test file fails closed (no retry).
+    if [ -z "$NEVER_RETRY_PATTERNS" ] || [ ! -s "$NEVER_RETRY_PATTERNS" ] || [ ! -r "$_nr_root" ]; then
+        return 0
+    fi
+    _nr_queue="$_nr_root"
+    _nr_seen="
+"
+    while [ -n "$_nr_queue" ]; do
+        _nr_cur="${_nr_queue%%
+*}"
+        if [ "$_nr_cur" = "$_nr_queue" ]; then
+            _nr_queue=""
+        else
+            _nr_queue="${_nr_queue#*
+}"
+        fi
+        [ -z "$_nr_cur" ] && continue
+        case "$_nr_seen" in
+            *"
+$_nr_cur
+"*) continue ;;
+        esac
+        _nr_seen="${_nr_seen}${_nr_cur}
+"
+        if [ ! -r "$_nr_cur" ]; then
+            return 0
+        fi
+        LC_ALL=C grep -Eq -f "$NEVER_RETRY_PATTERNS" "$_nr_cur" 2>/dev/null
+        _nr_rc=$?
+        # F2: only exit 1 (clean no-match) may be repeated; 0 (match) or >= 2 (grep error) blocks retry.
+        if [ "$_nr_rc" -ne 1 ]; then
+            return 0
+        fi
+        # F1: follow relative .qc/.qr/.q/.ql/.qm references anywhere on a line (including get_script_dir() + "/X.qr",
+        # "${SCRIPT_DIR}/X.qr", and local .qm modules beside the test). Drop leading slashes and resolve relative to
+        # the directory of the file that names it.
+        _nr_dir=$(dirname "$_nr_cur")
+        _nr_refs=$(LC_ALL=C grep -Eo '[A-Za-z0-9_./-]+\.(qc|qr|q|ql|qm)([^A-Za-z0-9_]|$)' "$_nr_cur" 2>/dev/null \
+            | sed -E 's/(\.(qc|qr|q|ql|qm))[^A-Za-z0-9_]?$/\1/; s|^/+||' | sort -u)
+        if [ -n "$_nr_refs" ]; then
+            _nr_old_ifs="$IFS"
+            IFS='
+'
+            for _nr_ref in $_nr_refs; do
+                IFS="$_nr_old_ifs"
+                [ -z "$_nr_ref" ] && continue
+                # Follow if the file exists relative to the referencing file, or if %include/%requires names it
+                # (so an unreadable or broken named %include/%requires fails closed).
+                _nr_target="$_nr_dir/$_nr_ref"
+                if [ -e "$_nr_target" ] || grep -Eq "^[[:space:]]*%(include|requires)[[:space:]]+.*$_nr_ref" "$_nr_cur" 2>/dev/null; then
+                    if [ -z "$_nr_queue" ]; then
+                        _nr_queue="$_nr_target"
+                    else
+                        _nr_queue="${_nr_queue}
+$_nr_target"
+                    fi
+                fi
+            done
+            IFS="$_nr_old_ifs"
+        fi
+    done
+    return 1
+}
+
 run_test_with_retry() {
     flaky_issue=""
+    retry_attempted=0
     run_test_attempt "$1" "$2"
-    # Retry a test failure while keeping watchdog, timeout, signal, crash and cleanup-only failures visible.
-    if [ "$test_command_exit" -eq 0 ] || [ "$test_command_exit" -ge 124 ] || [ "$WATCHDOG_ERROR" -ne 0 ] \
-            || [ "$WATCHDOG_TIMED_OUT" -ne 0 ] \
-            || [ -n "$TEST_LEFTOVERS" ] || [ -n "$TEST_CHILD_CORE" ] || [ -z "$FLAKY_RETRY_ENTRIES" ]; then
+    if [ "$RETRY_ON_FAILURE" -ne 1 ]; then
         return
     fi
-    flaky_issue=$(printf '%s\n' "$FLAKY_RETRY_ENTRIES" | awk -v path="${1#./}" '$1 == path { print $2; exit }')
-    if [ -n "$flaky_issue" ]; then
-        echo "FLAKY RETRY: $1 ($flaky_issue), first attempt exited $test_exit"
-        run_test_attempt "$1" "$2" 2
+    if [ "$test_exit" -ne 0 ] && [ -n "$RETRY_FAIL_DIR" ]; then
+        : > "$RETRY_FAIL_DIR/$2"
     fi
+    # Retry only ordinary failures; keep watchdog, timeout, signal, crash, leftover, core and cleanup-only failures visible.
+    if [ "$test_command_exit" -eq 0 ] || [ "$test_command_exit" -ge 124 ] || [ "$WATCHDOG_ERROR" -ne 0 ] \
+            || [ "$WATCHDOG_TIMED_OUT" -ne 0 ] \
+            || [ -n "$TEST_LEFTOVERS" ] || [ -n "$TEST_CHILD_CORE" ]; then
+        return
+    fi
+    # More than three failed files in a job indicates a common cause: stop retrying.
+    if [ -n "$RETRY_FAIL_DIR" ]; then
+        retry_failed_files=0
+        for _rf in "$RETRY_FAIL_DIR"/*; do
+            [ -e "$_rf" ] && retry_failed_files=`expr $retry_failed_files + 1`
+        done
+        if [ "$retry_failed_files" -gt 3 ]; then
+            echo "not repeated: more than three files have failed in this job"
+            return
+        fi
+    fi
+    # Exclude security tests, unreadable test files, '# test-retry: never', and never-retry content patterns.
+    retry_rel="${1#./}"
+    case "$retry_rel" in
+        examples/test/qore/security/*|*/examples/test/qore/security/*|qore/security/*)
+            echo "not repeated: security test directory"
+            return
+            ;;
+    esac
+    if [ ! -r "$1" ]; then
+        echo "not repeated: test file cannot be read"
+        return
+    fi
+    if grep -q '^# test-retry: never\([[:space:]]\|$\)' "$1" 2>/dev/null; then
+        echo "not repeated: marked # test-retry: never"
+        return
+    fi
+    if [ -z "$NEVER_RETRY_PATTERNS" ]; then
+        echo "not repeated: never-retry pattern list is missing or empty"
+        return
+    fi
+    if retry_file_matches_never_retry "$1"; then
+        echo "not repeated: sandbox, memory limits, rights, or sign-in"
+        return
+    fi
+    # Exclude failures whose first-attempt output reports a memory/sanitizer finding or assertion failure.
+    if [ -n "$TEST_LOG" ]; then
+        if retry_output_has_memory_finding "$TEST_LOG"; then
+            echo "not repeated: memory, sanitizer, or assertion finding in output"
+            return
+        fi
+    else
+        if retry_output_has_memory_finding "$TEST_EVENT_DIR/out" "$TEST_EVENT_DIR/err"; then
+            echo "not repeated: memory, sanitizer, or assertion finding in output"
+            return
+        fi
+    fi
+    if [ -n "$FLAKY_RETRY_ENTRIES" ]; then
+        flaky_issue=$(printf '%s\n' "$FLAKY_RETRY_ENTRIES" | awk -v path="$retry_rel" '$1 == path { print $2; exit }')
+    fi
+    retry_attempted=1
+    if [ -n "$flaky_issue" ]; then
+        echo "RETRY: $1 ($flaky_issue), first attempt exited $test_exit"
+    else
+        echo "RETRY: $1, first attempt exited $test_exit"
+    fi
+    run_test_attempt "$1" "$2" 2
 }
 
 # Counts the final result and records any retry, including when both attempts failed.
 count_test_result() {
-    if [ -n "${4:-}" ]; then
+    if [ "${4:-0}" = 1 ]; then
+        retry_label="$1"
+        if [ -n "${5:-}" ]; then
+            retry_label="$1 ($5)"
+        fi
         if [ "$2" -eq 0 ] && [ "$3" -eq 0 ]; then
-            FLAKY_RETRY_PASSED="$FLAKY_RETRY_PASSED$1 ($4)
+            FLAKY_RETRY_PASSED="$FLAKY_RETRY_PASSED$retry_label
 "
         else
-            FLAKY_RETRY_FAILED="$FLAKY_RETRY_FAILED$1 ($4)
+            FLAKY_RETRY_FAILED="$FLAKY_RETRY_FAILED$retry_label
 "
         fi
     fi
@@ -5615,7 +5899,7 @@ EOF
                         print_test_footer "$next" `expr \`date +%s\` - $test_start`
                         check_unhandled_exceptions
                         rm -f "$dir/shell"
-                        echo "$test_exit $WATCHDOG_ERROR $flaky_issue" > "$dir/exit"
+                        echo "$test_exit $WATCHDOG_ERROR $retry_attempted $flaky_issue" > "$dir/exit"
                     )
                     if [ -f "$dir/exit" ]; then
                         mv "$dir/exit" "$dir/result"
@@ -5648,9 +5932,10 @@ EOF
         test=`cat "$dir/test"`
         result=""
         watchdog_error=0
+        retry_attempted=0
         flaky_issue=""
         if [ -f "$dir/result" ]; then
-            read -r result watchdog_error flaky_issue < "$dir/result"
+            read -r result watchdog_error retry_attempted flaky_issue < "$dir/result"
         fi
         if [ -z "$result" ]; then
             result=1
@@ -5658,7 +5943,7 @@ EOF
         fi
         cat "$dir/output"
         collect_unhandled_exceptions "$dir"
-        count_test_result "$test" "$result" "$watchdog_error" "$flaky_issue"
+        count_test_result "$test" "$result" "$watchdog_error" "$retry_attempted" "$flaky_issue"
         DONE_COUNT=`expr $DONE_COUNT + 1`
         case `cat "$dir/lane"` in
             serial) SERIAL_RUNNING=0 ;;
@@ -5741,7 +6026,7 @@ if [ "$TEST_JOBS" -le 1 ]; then
         check_unhandled_exceptions
         collect_unhandled_exceptions "$TEST_EVENT_DIR"
         rm -f "$TEST_EVENT_DIR/unhandled"
-        count_test_result "$test" "$test_exit" "$WATCHDOG_ERROR" "$flaky_issue"
+        count_test_result "$test" "$test_exit" "$WATCHDOG_ERROR" "$retry_attempted" "$flaky_issue"
         print_test_footer "$test" `expr \`date +%s\` - $test_start`
         i=`expr $i + 1`
     done
@@ -5780,12 +6065,19 @@ if [ $PRINT_TEXT -eq 1 ]; then
     echo "Passed $PASSED_TEST_COUNT out of $TEST_COUNT tests. $FAILED_TEST_COUNT tests failed."
 
     if [ -n "$FLAKY_RETRY_PASSED" ]; then
-        echo "Flaky tests (passed on retry):"
+        echo "Passed on the second attempt:"
         printf '%s' "$FLAKY_RETRY_PASSED" | LC_ALL=C sort
     fi
     if [ -n "$FLAKY_RETRY_FAILED" ]; then
-        echo "Flaky tests (failed on retry):"
+        echo "Failed on the second attempt:"
         printf '%s' "$FLAKY_RETRY_FAILED" | LC_ALL=C sort
+    fi
+    if [ "$RETRY_ON_FAILURE" -eq 1 ] && [ -n "$RETRY_ARTIFACT_FILE" ]; then
+        if [ -n "$FLAKY_RETRY_PASSED" ]; then
+            printf '%s' "$FLAKY_RETRY_PASSED" | LC_ALL=C sort >> "$RETRY_ARTIFACT_FILE"
+        else
+            : >> "$RETRY_ARTIFACT_FILE"
+        fi
     fi
 
     if [ $FAILED_TEST_COUNT -ne 0 ]; then

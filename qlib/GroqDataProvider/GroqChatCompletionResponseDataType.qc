@@ -201,7 +201,7 @@ public class GroqChatCompletionResponseDataType inherits HashDataType {
                 "display_name": "Usage",
                 "desc": "Token usage information for this request, including Groq's LPU timing "
                     "breakdown (`prompt_time`, `completion_time`, `queue_time`).",
-                "type": new GroqUsageDataType(),
+                "type": (new GroqUsageDataType()).getOrNothingType(),
             },
         };
     }

@@ -8,6 +8,7 @@
 - `docs/` and `doxygen/` hold documentation assets.
 
 ## Architecture Overview
+- Before you say what Qore can or cannot do, or use an API that you have not checked, search the documentation: the MCP server `qore-docs` (`https://mcp.qore.org/mcp`, `search_docs`), or its sources in `doxygen/lang/`, `lib/*.qpp` and `qlib/`. Do not answer from memory. The server is public: send only general questions, never private code or details; check code with the local `qore`.
 - The runtime, compiler, and core tooling are implemented in C++ with headers in `include/` and sources in `lib/`.
 - Standard library modules are Qore sources in `qlib/`, loaded by the core at runtime.
 - Optional integrations live in `modules/` (versioned separately).
@@ -297,10 +298,13 @@
   `misc/stdio/stdio-startup.qtest` starts V8, which TSan cannot run.  The listener-address and concurrent module
   merge tests each exceeded the 300 second limit of `run_tests.sh` under TSan before they were split.
   Their timings under TSan are unknown for the individual parts (`misc/TestListenerAddresses-{1..5}.qtest` and
-  `misc/module-loader/ConcurrentModuleProgramMerge-<n>.qtest`).  `classes/Datasource/pending-values-lock.qtest` and
-  `classes/Program/program-thread-containers-fork.qtest` fork while other threads hold locks (pending-values-lock
-  with the debug hook of qore#6142, which forks while Datasource locks are held), and under TSan the forked child
-  blocks inside TSan's runtime, with no report; both pass in debug and release builds.
+  `misc/module-loader/ConcurrentModuleProgramMerge-<n>.qtest`).
+- The test cases that need `fork()` to wait for a change of the records of a thread or a Program are skipped in a TSan
+  build (`dbg_is_tsan()`): `classes/Program/program-thread-containers-fork.qtest` and the cases concerned of
+  `debug-records-fork.qtest`, `program-records-fork.qtest`, `thread-hub-fork.qtest` and
+  `thread-program-records-fork.qtest` there.  These records have striped leaf locks, which a TSan build does not
+  acquire before `fork()`, as TSan's deadlock detector handles at most 128 locks held by one thread (`QFLM_STRIPED` in
+  `include/qore/intern/QoreForkHandlers.h`).  This is a property of the build, not an error of the library.
 
 ## Commit & Pull Request Guidelines
 - Commit messages use a short type prefix such as `fix:`, `feat:`, or `refactor:` in a present-tense summary.

@@ -37,7 +37,7 @@
 #include <qore/AbstractPrivateData.h>
 
 //! A counting semaphore for limiting concurrent access to N permits
-class QoreSemaphore : public AbstractPrivateData {
+class QoreSemaphore : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreSemaphore(int initial_permits) : permits(initial_permits), waiting(0), deleted(false) {
     }
@@ -59,6 +59,10 @@ public:
             int rc = cond.waitWithInterrupt(&lock, cond_timeout, xsink);
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
                 --waiting;
+                // the signal of a permit can have woken this thread: it is for the next one then
+                if (waiting && permits > 0) {
+                    cond.signal();
+                }
                 return -1;
             }
             if (deleted) {
@@ -124,8 +128,13 @@ public:
     }
 
     //! Called from destructor
+    /** Wakes the waiting threads; a second call does nothing
+    */
     DLLLOCAL void destructor(ExceptionSink* xsink) {
         AutoLocker al(&lock);
+        if (deleted) {
+            return;
+        }
         if (waiting > 0) {
             xsink->raiseException("SEMAPHORE-ERROR",
                 "Semaphore deleted while %d thread%s blocked on it",
@@ -133,6 +142,11 @@ public:
         }
         deleted = true;
         cond.broadcast();
+    }
+
+    //! Does the same for an object whose destructor is not run (its constructor or its \c copy() failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
     }
 
     //! Returns the initial permit count for copy

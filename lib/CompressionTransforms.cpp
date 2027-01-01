@@ -655,61 +655,85 @@ public:
             return std::make_pair(0, 0);
         }
 
+        // empty non-EOF input is a no-op when at a frame boundary
+        if (src && !srcLen && !started && !header_size) {
+            failed = false;
+            return std::make_pair(0, 0);
+        }
+
+        // clean EOF at a frame boundary after at least one complete frame
+        if (!src && has_frame && !started && !header_size) {
+            finished = true;
+            failed = false;
+            return std::make_pair(0, 0);
+        }
+
         ZSTD_inBuffer input = { src, static_cast<size_t>(src ? srcLen : 0), 0 };
         ZSTD_outBuffer output = { dst, static_cast<size_t>(dstLen), 0 };
 
-        // the bytes of the header that have been collected and not yet given to the decoder
-        size_t pending = 0;
-        if (!started) {
-            if (src) {
-                pending = collectHeader(input);
-                if (!started) {
-                    failed = false;
-                    return std::make_pair(input.pos, 0);
+        int frames = 0;
+        while (true) {
+            if (++frames % 1024 == 0 && qore_check_cancel(xsink, "decompressing Zstd data")) {
+                return std::make_pair(0, 0);
+            }
+            // the bytes of the header that have been collected and not yet given to the decoder
+            size_t pending = 0;
+            if (!started) {
+                if (src) {
+                    pending = collectHeader(input);
+                    if (!started) {
+                        failed = false;
+                        return std::make_pair(input.pos, output.pos);
+                    }
+                } else {
+                    // the data ends in the header (or before any frame at all)
+                    pending = header_size;
+                    started = true;
                 }
-            } else {
-                // the data ends in the header
-                pending = header_size;
-                started = true;
+                mem.prepare(dstream);
             }
-            mem.prepare(dstream);
-        }
-        // the limit can also be set after the first input
-        if (format != QoreZstdDecoderMemory::Format::Current && checkFormat(xsink)) {
-            return std::make_pair(0, 0);
-        }
-
-        size_t result = 1;
-        if (pending) {
-            ZSTD_inBuffer header_input = { header, pending, 0 };
-            result = ZSTD_decompressStream(dstream, &output, &header_input);
-            assert(ZSTD_isError(result) || header_input.pos == header_input.size);
-        }
-        // 0: a frame that is skipped and has no data ends with its header
-        if (result && !ZSTD_isError(result) && (!pending || input.pos < input.size)) {
-            result = ZSTD_decompressStream(dstream, &output, &input);
-        }
-        mem.sync(dstream);
-
-        if (ZSTD_isError(result)) {
-            if (mem.checkError(result, xsink)) {
+            // the limit can also be set after the first input
+            if (format != QoreZstdDecoderMemory::Format::Current && checkFormat(xsink)) {
                 return std::make_pair(0, 0);
             }
-            xsink->raiseException("ZSTD-ERROR", "Zstd decompression failed: %s",
-                ZSTD_getErrorName(result));
-            return std::make_pair(0, 0);
-        }
 
-        // result == 0 means frame is completely decoded
-        if (result == 0) {
-            if (input.pos < input.size) {
-                xsink->raiseException("ZSTD-ERROR", "Unexpected extra bytes at the end of compressed data stream");
+            size_t result = 1;
+            if (pending) {
+                ZSTD_inBuffer header_input = { header, pending, 0 };
+                result = ZSTD_decompressStream(dstream, &output, &header_input);
+                assert(ZSTD_isError(result) || header_input.pos == header_input.size);
+            }
+            // 0: a frame that is skipped and has no data ends with its header
+            if (result && !ZSTD_isError(result) && (!pending || input.pos < input.size)) {
+                result = ZSTD_decompressStream(dstream, &output, &input);
+            }
+            mem.sync(dstream);
+
+            if (ZSTD_isError(result)) {
+                if (mem.checkError(result, xsink)) {
+                    return std::make_pair(0, 0);
+                }
+                xsink->raiseException("ZSTD-ERROR", "Zstd decompression failed: %s",
+                    ZSTD_getErrorName(result));
                 return std::make_pair(0, 0);
             }
-            finished = true;
-        } else if (!src && output.pos == 0) {
-            xsink->raiseException("ZSTD-ERROR", "Unexpected end of compressed data stream");
-            return std::make_pair(0, 0);
+
+            // result == 0 means the current frame is completely decoded and flushed; another frame may follow
+            // (RFC 8878)
+            if (result == 0) {
+                has_frame = true;
+                started = false;
+                header_size = 0;
+                format = QoreZstdDecoderMemory::Format::Current;
+                // continue decoding subsequent frames in this call while input and output space remain
+                if (src && input.pos < input.size && output.pos < output.size) {
+                    continue;
+                }
+            } else if (!src && output.pos == 0) {
+                xsink->raiseException("ZSTD-ERROR", "Unexpected end of compressed data stream");
+                return std::make_pair(0, 0);
+            }
+            break;
         }
 
         failed = false;
@@ -725,6 +749,8 @@ private:
     QoreZstdDecoderMemory::Format format = QoreZstdDecoderMemory::Format::Current;
     // set when the header is complete, or when the data does not start as a frame of the present format
     bool started = false;
+    // set once at least one frame has been completely decoded
+    bool has_frame = false;
     // set after an exception: when the decoder has refused a header, it looks for an old format at the start of each
     // later input, and a header that was collected cannot be given again, so the stream cannot go on
     bool failed = false;
@@ -739,9 +765,11 @@ private:
     size_t collectHeader(ZSTD_inBuffer& input) {
         const unsigned char* p = static_cast<const unsigned char*>(input.src);
         if (!header_size) {
-            format = QoreZstdDecoderMemory::getFormat(p, input.size);
-            size_t size = QoreZstdDecoderMemory::getHeaderSize(p, input.size);
-            if (format != QoreZstdDecoderMemory::Format::Current || (size && size <= input.size)) {
+            const unsigned char* cur = p + input.pos;
+            size_t avail = input.size - input.pos;
+            format = QoreZstdDecoderMemory::getFormat(cur, avail);
+            size_t size = QoreZstdDecoderMemory::getHeaderSize(cur, avail);
+            if (format != QoreZstdDecoderMemory::Format::Current || (size && size <= avail)) {
                 started = true;
                 return 0;
             }

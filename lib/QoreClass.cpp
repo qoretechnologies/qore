@@ -2767,6 +2767,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
             for (auto i = method_copies.rbegin(), e = method_copies.rend(); i != e; ++i) {
                 i->first->restoreNewCopy(i->second);
             }
+            // taken by relinkCopiedAncestry(); the list of ancestors keeps the classes
+            c.late_parents.release();
             delete c.scl;
             c.scl = nullptr;
             if (new_copy_set) {
@@ -3260,6 +3262,10 @@ void qore_class_private::releaseMethodsAndData(bool retiring) {
         }
     }
     //assert(!spgm);
+
+    // the data of the ancestors of a builtin class that it got after it was added to its Program; the ancestors exist
+    // until the class is deleted: its list of ancestors is released afterwards, or kept if the class is retired
+    late_parents.release();
 
     // a class being retired can be referenced by code that reached it through a derived type (ex: the reflection
     // API, issue #5790); such code does not use what is released here
@@ -4609,9 +4615,16 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
         return 0;
     }
 
+    // initializers that are code count as a call
+    if (state & QCMI_CODE_MASK) {
+        if (check_user_call(xsink)) {
+            return -1;
+        }
+    }
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(xsink))
+    else if (check_stack(xsink)) {
         return -1;
+    }
 #endif
 
     // make sure the object context is set before evaluating members; the helper takes the source Program of the
@@ -5922,6 +5935,9 @@ BCNode::BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), scla
 }
 
 BCNode::~BCNode() {
+    // given back when the last reference to the data of the class of the node was released
+    assert(!holds_consts.load(std::memory_order_relaxed));
+    assert(!holds_data.load(std::memory_order_relaxed));
     delete cname;
     if (cstr) {
         free(cstr);
@@ -5949,6 +5965,7 @@ void BCNode::holdUnreferencedClass(const QoreClass* cls) {
 void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
     QoreClass* old = sclass;
     assert(old->priv->new_copy);
+    assert(!holds_consts.load(std::memory_order_relaxed) && !holds_data.load(std::memory_order_relaxed));
     sclass = old->priv->new_copy;
     if (held_ref.load(std::memory_order_acquire)) {
         // the caller made room in the vector
@@ -5958,6 +5975,7 @@ void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
 }
 
 void BCNode::setClassPointer(QoreClass* qc) {
+    assert(!holds_consts.load(std::memory_order_relaxed) && !holds_data.load(std::memory_order_relaxed));
     // normalize to the canonical (primary) class pointer; see the declaration for details
     sclass = qc ? qore_class_private::get(*qc)->cls : nullptr;
 }
@@ -9452,6 +9470,8 @@ public:
     ReleasedAncestorRefs() = default;
 
     ~ReleasedAncestorRefs() {
+        // first, as the references in the list keep the classes
+        late.release();
         release_ancestor_refs(v);
     }
 
@@ -9459,6 +9479,8 @@ public:
     ReleasedAncestorRefs& operator=(const ReleasedAncestorRefs&) = delete;
 
     std::vector<QoreClass*> v;
+    //! the references to the data of some of the classes (see qore_class_private::late_parents)
+    QoreClassLateParentRefs late;
 };
 
 #ifdef DEBUG
@@ -9649,7 +9671,8 @@ struct AncestryRegistry {
     /** The list of ancestors of each registered subclass is built again as a build from scratch builds it (with the
         ancestors that the class got after the subclass inherited it where a build from scratch puts them) and
         published.  A worklist, not a recursion: a chain of subclasses can be long.  The classes of the replaced
-        entries are added to \a released, to be released by the caller without the lock.
+        entries are added to \a released, to be released by the caller without the lock, and before them \a gone (see
+        qore_class_private::rebuildAncestors()).
 
         Basic exception guarantee: an exception (only std::bad_alloc can be thrown) leaves the registry consistent:
         each subclass is either still registered with the class (its list unchanged, or already rebuilt, which a
@@ -9658,7 +9681,7 @@ struct AncestryRegistry {
         subclass that was unlinked and queued here but not processed yet stays not final with its own subclasses
         registered.
     */
-    void complete(qore_class_private* p, std::vector<QoreClass*>& released) {
+    void complete(qore_class_private* p, std::vector<QoreClass*>& released, QoreClassLateParentRefs& gone) {
         // the lists of the subclasses can be in use
         SharedSmlAppendHelper shared_append;
         std::vector<qore_class_private*> work;
@@ -9677,7 +9700,7 @@ struct AncestryRegistry {
                     AncestryLink l = cl.back();
                     // a hierarchy that has become circular keeps the list it had: no parse error is raised here, as
                     // the class is in use; the class that made it circular got a parse error when it was linked
-                    if (l.cls->rebuildAncestors(released)) {
+                    if (l.cls->rebuildAncestors(released, gone)) {
                         printd(0, "AncestryRegistry::complete() '%s': the hierarchy of the class is invalid; it keeps "
                             "the ancestors that it had\n", l.cls->name.c_str());
                     }
@@ -10266,7 +10289,7 @@ bool qore_class_private::isAncestryLinked(const qore_class_private& child, const
 }
 #endif
 
-int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
+int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released, QoreClassLateParentRefs& gone) {
     if (!scl) {
         return 0;
     }
@@ -10303,7 +10326,16 @@ int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
                 return -1;
             }
         }
+        // the entries of a class that a Program owns were made without the ancestors that it gets now; room is made for
+        // the references first, so that nothing fails once the new list is published
+        std::vector<qore_class_private*> late;
+        if (sys && !type_owner.isTypeOwnerSystem()) {
+            late_parents.prepare(*this, tmp, late, gone);
+        }
         scl->sml.replace(tmp, released);
+        late_parents.take(late);
+        // only the data of classes that the new list keeps stays referenced
+        late_parents.dropMissing(*this, gone);
         // the new list can keep another class for the ID of the class of a node than the replaced one, whose
         // references are released by the caller afterwards (qore#8504); does not throw
         for (BCNode* n : *scl) {
@@ -10328,6 +10360,8 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
     // no base class may be added to a builtin class once its base classes are all added: it can be in use, and the
     // ancestries of its subclasses are final (qore#7614; see QoreClass::initializeBuiltin())
     assert(!node || !ancestry_opened || !ancestry_closed.load(std::memory_order_relaxed));
+    // nor to a class that holds the data of its parent classes for the Programs that share it (holdParentData())
+    assert(!node || !parent_data_held);
     if (node && mode == AncestryLinkMode::ParentOnly) {
         node->parent_only = true;
     }
@@ -10481,7 +10515,7 @@ void qore_class_private::closeBuiltinAncestry() {
     }
     ancestry_closed.store(true, std::memory_order_release);
     if (!ancestry_linked.load(std::memory_order_relaxed)) {
-        ancestry_registry().complete(this, released.v);
+        ancestry_registry().complete(this, released.v, released.late);
     }
 }
 
@@ -10524,7 +10558,7 @@ void qore_class_private::relinkCopiedAncestry(const qore_class_private& old) {
         // the list of the copy is built again from the same parent classes as the copied class: the ancestors of an
         // imported class are those of the source Program, also those that the parent classes got after the copied list
         // was made
-        if (rebuildAncestors(released.v)) {
+        if (rebuildAncestors(released.v, released.late)) {
             printd(0, "qore_class_private::relinkCopiedAncestry() '%s': the hierarchy of the class is invalid; the "
                 "copy keeps the ancestors that it had\n", name.c_str());
         }
@@ -15996,8 +16030,12 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
 
     // true once the copy methods have ended: only then does the copy have what its destructor releases.  Until then its
-    // members are those of the source, so that a destructor would release what belongs to the source
+    // members are those of the source, so that a destructor would release what belongs to the source; other code that a
+    // copy method gives the copy to can delete it while the copy methods run, so it is marked before the first one
     bool copy_completed = false;
+    if (copyMethod || scl) {
+        self_priv->beginCopyMethods();
+    }
     try {
         if (copyMethod) {
             if constexpr (Lexical) copy_completed = copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
@@ -16011,6 +16049,9 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         // also after an exception in the release of the arguments: the copy method can have given the copy to other
         // code before
         if (copy_completed) {
+            if (copyMethod || scl) {
+                self_priv->endCopyMethods();
+            }
             self_priv->finishMemberRules(xsink);
         }
     } catch (...) {
@@ -17953,6 +17994,9 @@ void qore_class_private::resolveCopy() {
         assert(!ancestry_linked.load(std::memory_order_acquire));
         std::vector<QoreClass*> released;
         scl->resolveCopy(released);
+        // the list has the copies of the ancestors now: the data of the replaced ones is released before these are; no
+        // other thread changes the references, as the ancestry of the class is final (above)
+        late_parents.release();
         for (QoreClass* c : released) {
             qore_class_private::derefClass(*c, false, false, false);
         }
@@ -20395,6 +20439,13 @@ bool BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const Qo
         }
     }
 
+    // the copy() of a base class deleted the copy: private data given to it now would never be released
+    if (!self->isValid()) [[unlikely]] {
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::copy() for a copy that has already been deleted",
+            thisclass.getName());
+        return false;
+    }
+
     qore_object_ops(old).evalCopyMethodWithPrivateData(thisclass, this, self, ceh.getRuntimeConfig(), xsink);
     return !*xsink;
 }
@@ -21064,6 +21115,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
     }
     // a destructor is called by no call expression: its frame is located where the code that runs it is, and it can
     // run between a call site and the frame that takes it, as when a temporary value is released
+    QoreDestructorProgramHelper pgm_entry(pgm_ctx);
     CodeEvaluationHelper ceh(xsink, rc, this, variant, "destructor", (QoreListNode*)nullptr, self,
         qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
         ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);
@@ -22008,7 +22060,8 @@ QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_priva
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
     member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr),
-    decl_seq(old.decl_seq), is_local(old.is_local), decl_non_public(old.decl_non_public) {
+    decl_seq(old.decl_seq), is_local(old.is_local), is_transient(old.is_transient),
+    decl_non_public(old.decl_non_public) {
     // the new class owner is in the initial position for a member that it declares; a member that it inherits keeps
     // the class that declares it, as its inheritance list and its context map do, or an object of a subclass of the
     // copy, which is a class imported into another Program, would have no storage entry for the code of the declaring

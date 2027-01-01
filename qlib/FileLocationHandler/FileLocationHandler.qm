@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.28";
+    version = "3.29";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -202,7 +202,7 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     checked with
     @ref FileLocationHandler::AbstractFileLocationHandler::checkTextEncoding() "AbstractFileLocationHandler::checkTextEncoding()".
     The \c encoding_errors read option of the handlers that read text says what text that is not valid gives, one of
-    the @ref encoding_errors_constants:
+    the @ref encoding_errors_constants "encoding error constants":
     - \c "raise" (the default): an \c INVALID-ENCODING exception is raised
     - \c "latin1": the text is returned as \c ISO-8859-1, with its bytes (for data in ISO-8859-1, such as EDIFACT
       and HL7 v2 data often are)
@@ -341,13 +341,28 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/outb
 
     @par Example: cloud storage through a named connection
     @code{.py}
-# the same code reads from Amazon S3, Google Drive, or Dropbox; only the connection name changes
+# the same code reads from Amazon S3, Google Drive, Dropbox, Google Cloud Storage, OneDrive, or SharePoint;
+# only the connection name changes
 string report = FileLocationHandler::getTextFileFromLocation("conn://prod-s3/reports/2026-08.csv");
 string doc = FileLocationHandler::getTextFileFromLocation("conn://team-drive/handbook.md");
 string sheet = FileLocationHandler::getTextFileFromLocation("conn://ops-dropbox/inbox/orders.csv");
 
-# writing works the same way
+# Google Cloud Storage: <bucket>/<object> (or pass {container=<bucket>})
+StreamReader gcs_sr = FileLocationHandler::getStreamReaderFromLocation(
+    "conn://prod-gcs/my-bucket/reports/2026-08.csv");
+
+# OneDrive: path in the user's drive (or {item_id=<id>} for reads)
+InputStream od_is = FileLocationHandler::getBinaryStreamFromLocation(
+    "conn://corp-onedrive/Documents/archive.tar.gz");
+
+# SharePoint: <drive-id>/<path> (or pass {container=<drive-id>} / {drive_id=<drive-id>})
+InputStream sp_is = FileLocationHandler::getBinaryStreamFromLocation(
+    "conn://intranet-sp/b!drive123/Shared/report.pdf");
+
+# writing works the same way (streaming uploads use resumable / upload-session transfers for large files)
 FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-09.csv", report);
+OutputStreamWrapper gcs_os = FileLocationHandler::getOutputStreamForLocation(
+    "conn://prod-gcs/my-bucket/out/export.csv");
     @endcode
 
     @par Example: passing handler options
@@ -678,6 +693,7 @@ os.waitForIo();
     |<tt>ftp(s)://</tt>|nothing is uploaded; the upload is only made by \c close()|like \c cancel()
     |Amazon S3 connection|the object is not created or replaced; the parts of a multipart upload are deleted|like \c cancel()
     |Dropbox and Google Drive connections|the upload is not completed, so there is no new file|like \c cancel()
+    |Google Cloud Storage, OneDrive, and SharePoint connections|the resumable upload or upload session is aborted with \c DELETE, so the object or file is not created or replaced|like \c cancel()
     |\c file://|the file is removed|the file is \b kept with the data written, unless a write failed
 
     A local file is only removed if it is a regular file, had no content when it was opened (as without the \c append
@@ -724,6 +740,10 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_29 FileLocationHandler v3.29
+    - the exemption of a connection location from the check of the calling code ends with its call also if the calling
+      code has used up the time that its cleanups have after a sandbox limit
 
     @section filelocationhandler_v3_28 FileLocationHandler v3.28
     - added @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for data providers that write their data

@@ -884,8 +884,8 @@
           "message": "Datensätze nach Feldwerten gruppieren und Aggregate pro Gruppe berechnen"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "Datensätze nach einem oder mehreren Feldwerten gruppieren und Aggregatfunktionen pro Gruppe berechnen; gibt beim Leeren einen Ausgabedatensatz pro Gruppe mit den Gruppenfeldwerten und berechneten Aggregaten aus.\n\nUnterstützte Aggregatfunktionen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "Datensätze nach einem oder mehreren Feldwerten gruppieren und Aggregatfunktionen pro Gruppe berechnen; gibt beim Leeren einen Ausgabedatensatz pro Gruppe mit den Gruppenfeldwerten und berechneten Aggregaten aus.\n\nUnterstützte Aggregatfunktionen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` und `last` erfordern `exact=False`. `count_values(field)` und `count_distinct(field)` erfordern `exact=True`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "Pro Gruppe zu berechnende Aggregatausdrücke"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "Kommagetrennte Aggregatausdrücke im Format `name=op(field)` oder `op(field)`.\n\nUnterstützte Operationen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nDer Name des Ausgabefelds ist standardmäßig `op_field` (oder `count` für `count()`). Beispiel: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "Kommagetrennte Aggregatausdrücke im Format `name=op(field)` oder `op(field)`.\n\nUnterstützte Operationen: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` und `last` erfordern `exact=False`. `count_values(field)` und `count_distinct(field)` erfordern `exact=True`.\n\nDer Name des Ausgabefelds ist standardmäßig `op_field` (oder `count` für `count()`). Beispiel: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "Eine Liste von Feldnamen, nach denen Datensätze gruppiert werden sollen; Datensätze mit denselben Werten für diese Felder werden zusammen gruppiert; wenn nicht angegeben, werden alle Datensätze in einer einzigen Gruppe aggregiert; unterstützt Punktnotation für verschachtelte Felder (z. B. `address.city`)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "Exakte Abfragesemantik"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "Dezimalwerte bei Abfragen exakt aggregieren"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "Bei `True` verwendet `DataProviderQueryAccumulator` exakte Summen für `number` und rundet Mittelwerte auf 20 signifikante Stellen (halbe Werte aufrunden). Leere `sum`/`avg`/`min`/`max` ergeben `NULL`, eine leere Eingabe ohne Gruppierung ergibt eine Zeile. Auch `count_values` und `count_distinct` sind verfügbar. Standard ist `False` (bisheriges Verhalten)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "Nullgruppen einbeziehen"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "Datensätze mit fehlenden oder NULL-Gruppenschlüsseln zusammenfassen"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "Bei `True` werden fehlende Schlüssel und `NULL` als `NULL` gruppiert. Standardmäßig (`False`) werden diese Datensätze übersprungen."
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
@@ -2036,8 +2060,8 @@
           "message": "Gibt True zurück, wenn der String einen der angegebenen Unterstrings enthält"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "Gibt `True` zurück, wenn der angegebene String einen der angegebenen Strings enthält"
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "Gibt `True` zurück, wenn der angegebene String einen der angegebenen Strings enthält. In einer Bedingung lässt ein letztes Argument, das ohne Wert geschrieben ist (`null`), die Option ungesetzt; hat ein Feld oder ein anderer Ausdruck an dieser Stelle keinen Wert, ist das Ergebnis unbekannt"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4064,8 @@
           "message": "Formatiert Werte mit einer Formatzeichenfolge, die im Ausdruck geschrieben ist"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "Formatiert Werte mit einem Formatstring und den Regeln von Qores `sprintf()`, einschließlich `%y` für jeden Wert: Das Ergebnis ist das gleiche wie bei `sprintf()`. Die Formatzeichenfolge muss in den Ausdruck als Zeichenfolgenliteral geschrieben werden, z. B. `format(\"%s: %y\", @id, @data)`; eine Formatzeichenfolge aus einem Feld, einer Vorlagenreferenz oder einem anderen Ausdruck ist ein Fehler, wenn der Ausdruck validiert wird. Die Anzahl der angegebenen Werte muss die Anzahl der Werte sein, die der Formatstring annimmt (`%%` ist ein Prozentzeichen und nimmt keine); eine Feldbreite oder -genauigkeit kann höchstens 1024 sein"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "Formatiert Werte mit einem Formatstring und den Regeln von Qores `sprintf()`, einschließlich `%y` für jeden Wert: Das Ergebnis ist das gleiche wie bei `sprintf()`. Die Formatzeichenfolge muss in den Ausdruck als Zeichenfolgenliteral geschrieben werden, z. B. `format(\"%s: %y\", @id, @data)`; eine Formatzeichenfolge aus einem Feld, einer Vorlagenreferenz oder einem anderen Ausdruck ist ein Fehler, wenn der Ausdruck validiert wird. Die Anzahl der angegebenen Werte muss die Anzahl der Werte sein, die der Formatstring annimmt (`%%` ist ein Prozentzeichen und nimmt keine); eine Feldbreite oder -genauigkeit kann höchstens 1024 sein. Ein fehlender Wert wird als fehlend formatiert, auch in einer Bedingung"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",
@@ -4076,8 +4100,20 @@
           "message": "Gibt das aktuelle Datum/die aktuelle Uhrzeit mit Mikrosekundengenauigkeit zurück"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Gibt das aktuelle Datum/die aktuelle Uhrzeit mit Mikrosekundengenauigkeit zurück"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Gibt die aktuelle Zeit zurück, die in einer Datenbank dem Transaktionsbeginn entsprechen kann."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Anweisungszeit"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Gibt die Zeit der Anweisung zurück."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Liest die Uhr frühestens bei Anweisungsbeginn, im Speicher bei jeder Auswertung."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

@@ -1,0 +1,608 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%modern
+%enable-all-warnings
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServiceLifecycle
+%requires TestInterpreter
+
+%exec-class ServiceLifecycleTest
+
+class DefaultOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "default-ok",
+            "hdr": {"Content-Type": MimeTypeText},
+        };
+    }
+}
+
+class FailingLaunchServiceLifecycle inherits ServiceLifecycle {
+    private {
+        string fail_name;
+    }
+
+    constructor(string fail_worker, *hash<ServiceLifecycleOptions> opts) : ServiceLifecycle(opts) {
+        fail_name = fail_worker;
+    }
+
+    private startWorkerThread(string name, code work) {
+        if (name == fail_name) {
+            throw "TEST-THREAD-LAUNCH-ERROR", sprintf("injected failure launching %y", name);
+        }
+        ServiceLifecycle::startWorkerThread(name, work);
+    }
+}
+
+%ifdef HAVE_SIGNAL_HANDLING
+class BarrierSignalServiceLifecycle inherits ServiceLifecycle {
+    public {
+        Counter in_signal_setup(1);
+        Counter allow_signal_fail(1);
+        bool fail_next = True;
+    }
+
+    constructor(*hash<ServiceLifecycleOptions> opts) : ServiceLifecycle(opts) {
+    }
+
+    private installSignalHandler(int sig, code handler) {
+        if (fail_next) {
+            in_signal_setup.dec();
+            allow_signal_fail.waitForZero(60s);
+            throw "SET-SIGNAL-HANDLER-ERROR", sprintf("injected signal setup failure for %d", sig);
+        }
+        ServiceLifecycle::installSignalHandler(sig, handler);
+    }
+}
+%endif
+
+public class ServiceLifecycleTest inherits QUnit::Test {
+    private {
+        const WaitTimeout = 60s;
+    }
+
+    constructor() : Test("ServiceLifecycleTest", "1.0", \ARGV) {
+        addTestCase("option validation", \optionValidationTest());
+        addTestCase("health fast routes, multi-part readiness, and 503 fallback", \healthRoutesAndPartsTest());
+        addTestCase("custom probe paths", \customPathsTest());
+        addTestCase("idempotent stop from worker and multiple threads", \idempotentStopFromWorkerTest());
+        addTestCase("reverse-order cleanups run once and preserve all errors", \cleanupsOrderAndErrorsTest());
+        addTestCase("shared stop timeout names remaining workers without killing threads", \remainingWorkersTest());
+        addTestCase("orderly HTTP server stop during run", \httpServerOrderlyStopTest());
+        addTestCase("late server registration is rejected after stop or shutdown", \lateServerRejectedTest());
+        addTestCase("startup failure cleans up launched workers, runs cleanups, and clears running state",
+            \startupFailureExceptionSafetyTest());
+        addTestCase("signal handling disabled (qore -b) works with stop() alone", \signalsDisabledSubprocessTest());
+%ifdef HAVE_SIGNAL_HANDLING
+        addTestCase("SIGTERM drives orderly shutdown and returns signal info", \sigtermSubprocessTest());
+%endif
+        set_return_value(main());
+    }
+
+    private hash<auto> httpGet(int port, string path) {
+        HTTPClient c({"url": "http://127.0.0.1:" + port, "error_passthru": True, "timeout": WaitTimeout});
+        on_exit c.disconnect();
+        return c.send("", "GET", path, NOTHING, True);
+    }
+
+    optionValidationTest() {
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"stop_timeout": -1ms});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"unready_time": -1ms});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"liveness_timeout": -1ms});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"readiness_timeout": -1ms});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"livez_path": "livez"});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"readyz_path": "readyz"});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"livez_path": "/same", "readyz_path": "/same"});
+        });
+        assertThrows("SERVICE-LIFECYCLE-ERROR", sub () {
+            new ServiceLifecycle(<ServiceLifecycleOptions>{"expected_parts": ("db", "")});
+        });
+
+        ServiceLifecycle life(<ServiceLifecycleOptions>{"install_signal_handlers": False});
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.expectPart(), ("",));
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.setPartReady(), ("", True));
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.addWorker(), ("", sub () {}));
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.addCleanup(), ("", sub () {}));
+    }
+
+    healthRoutesAndPartsTest() {
+        HttpServer hs();
+        hs.setDefaultHandler("default-ok", new DefaultOkHandler());
+
+        ServiceLifecycle life(hs, <ServiceLifecycleOptions>{
+            "expected_parts": ("db", "cache"),
+            "install_signal_handlers": False,
+        });
+
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit hs.stop();
+        hs.waitForAsyncIo();
+
+        # Default route works
+        hash<auto> r = httpGet(port, "/hello");
+        assertEq(200, r.status_code);
+        assertEq("default-ok", r.body);
+
+        # /livez starts ready; /readyz starts 503 not ready (no part names leaked)
+        r = httpGet(port, "/livez");
+        assertEq(200, r.status_code);
+        assertEq("ready", r.body);
+
+        r = httpGet(port, "/readyz");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+        assertEq(-1, r.body.find("db"));
+        assertEq(-1, r.body.find("cache"));
+        assertFalse(life.isReady());
+        assertEq(("cache", "db"), life.getUnreadyParts());
+
+        # setReady(True) alone stays 503 while expected parts have not reported ready
+        life.setReady(True);
+        assertFalse(life.isReady());
+        r = httpGet(port, "/readyz");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+
+        # One expected part ready still stays 503
+        life.setPartReady("db", True);
+        assertFalse(life.isReady());
+        assertEq(("cache",), life.getUnreadyParts());
+        r = httpGet(port, "/readyz");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+
+        # All expected parts ready -> 200 "ready"
+        life.setPartReady("cache", True);
+        assertTrue(life.isReady());
+        assertEq((), life.getUnreadyParts());
+        r = httpGet(port, "/readyz");
+        assertEq(200, r.status_code);
+        assertEq("ready", r.body);
+
+        # setPartReady() with an unknown name adds the part
+        life.setPartReady("queue", False);
+        assertFalse(life.isReady());
+        assertEq(("queue",), life.getUnreadyParts());
+        r = httpGet(port, "/readyz");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+        assertEq(-1, r.body.find("queue"));
+
+        # Removing the unready part restores readiness
+        assertTrue(life.removePart("queue"));
+        assertFalse(life.removePart("queue"));
+        assertTrue(life.isReady());
+        r = httpGet(port, "/readyz");
+        assertEq(200, r.status_code);
+        assertEq("ready", r.body);
+
+        # expectPart() announces an unready part; already-ready part is untouched
+        life.expectPart("db");
+        assertTrue(life.isReady());
+        life.expectPart("migrator");
+        assertFalse(life.isReady());
+        assertEq(("migrator",), life.getUnreadyParts());
+        life.setPartReady("migrator", True);
+        assertTrue(life.isReady());
+
+        # Fast routes actually served the probe requests (no second health mechanism)
+        hash<auto> info = hs.getFastRouteInfo();
+        assertGt(0, info.routes."/livez" ?? 0);
+        assertGt(0, info.routes."/readyz" ?? 0);
+
+        # Removing the fast routes simulates stale FastCell fallthrough: fallback handler must answer 503,
+        # never the default 200 handler
+        assertTrue(hs.removeFastRoute("/livez"));
+        assertTrue(hs.removeFastRoute("/readyz"));
+        r = httpGet(port, "/livez");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+        r = httpGet(port, "/readyz");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+
+        # Default route still answers 200
+        r = httpGet(port, "/hello");
+        assertEq(200, r.status_code);
+        assertEq("default-ok", r.body);
+
+        # Calling alive() and touchReady() do not throw
+        life.alive();
+        life.touchReady();
+    }
+
+    customPathsTest() {
+        HttpServer hs();
+        ServiceLifecycle life(hs, <ServiceLifecycleOptions>{
+            "livez_path": "/health/live",
+            "readyz_path": "/health/ready",
+            "install_signal_handlers": False,
+        });
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit hs.stop();
+        hs.waitForAsyncIo();
+
+        hash<auto> r = httpGet(port, "/health/live");
+        assertEq(200, r.status_code);
+        assertEq("ready", r.body);
+
+        r = httpGet(port, "/health/ready");
+        assertEq(503, r.status_code);
+        assertEq("not ready", r.body);
+
+        life.setReady(True);
+        r = httpGet(port, "/health/ready");
+        assertEq(200, r.status_code);
+        assertEq("ready", r.body);
+    }
+
+    idempotentStopFromWorkerTest() {
+        ServiceLifecycle life(<ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": False,
+        });
+        life.setReady(True);
+        assertTrue(life.isReady());
+
+        Counter workers_started(2);
+        Counter extra_stops_done(2);
+
+        # Worker 1 waits on waitEnding() and exits cleanly when stop() fires
+        assertTrue(life.addWorker("waiter", sub (ServiceLifecycle l) {
+            workers_started.dec();
+            assertTrue(l.waitEnding(WaitTimeout));
+            assertTrue(l.isEnding());
+        }));
+
+        # Worker 2 triggers stop() itself (twice) while two peer threads also call stop() concurrently
+        assertTrue(life.addWorker("stopper", sub (ServiceLifecycle l) {
+            workers_started.dec();
+            workers_started.waitForZero(WaitTimeout);
+            background sub () {
+                on_exit extra_stops_done.dec();
+                l.stop();
+            }();
+            background sub () {
+                on_exit extra_stops_done.dec();
+                l.stop();
+            }();
+            l.stop();
+            l.stop();
+        }));
+
+        hash<ServiceShutdownInfo> res = life.run();
+        assertEq(0, extra_stops_done.waitForZero(WaitTimeout));
+        assertTrue(res.clean);
+        assertNothing(res.signal);
+        assertEq((), res.remaining_workers);
+        assertEq((), res.cleanup_errors);
+        assertFalse(res.http_stop_timed_out);
+        assertTrue(life.isEnding());
+        assertFalse(life.isReady());
+
+        # Adding a worker after stop() is refused cleanly
+        assertFalse(life.addWorker("late", sub (ServiceLifecycle l) {}));
+
+        # Calling run() again after completion returns cached result without re-running cleanups
+        hash<ServiceShutdownInfo> res2 = life.run();
+        assertEq(res, res2);
+    }
+
+    cleanupsOrderAndErrorsTest() {
+        ServiceLifecycle life(<ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": False,
+        });
+        list<string> order = ();
+        life.addCleanup("first", sub () {
+            push order, "first";
+        });
+        life.addCleanup("second-throws", sub () {
+            push order, "second-throws";
+            throw "CLEANUP-ERR-2", "second failed";
+        });
+        life.addCleanup("third-throws", sub () {
+            push order, "third-throws";
+            throw "CLEANUP-ERR-3", "third failed";
+        });
+        life.addCleanup("fourth", sub () {
+            push order, "fourth";
+        });
+
+        # stop() called before run() completes immediately and runs cleanups once in reverse order
+        life.stop();
+        hash<ServiceShutdownInfo> res = life.run();
+        assertEq(("fourth", "third-throws", "second-throws", "first"), order);
+        assertFalse(res.clean);
+        assertEq(2, res.cleanup_errors.size());
+        assertEq("third-throws", res.cleanup_errors[0].name);
+        assertEq("CLEANUP-ERR-3", res.cleanup_errors[0].ex.err);
+        assertEq("second-throws", res.cleanup_errors[1].name);
+        assertEq("CLEANUP-ERR-2", res.cleanup_errors[1].ex.err);
+
+        # Second run() does not re-run cleanups; adding a cleanup after shutdown raises
+        life.run();
+        assertEq(4, order.size());
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.addCleanup(), ("late", sub () {}));
+    }
+
+    remainingWorkersTest() {
+        # stop_timeout = 0ms expires immediately once stop() triggers, proving run() returns and names
+        # still-running workers without killing their threads and without any short sleep/wait.
+        ServiceLifecycle life(<ServiceLifecycleOptions>{
+            "stop_timeout": 0ms,
+            "install_signal_handlers": False,
+        });
+
+        Counter started(1);
+        Queue release();
+        Counter exited(1);
+        bool worker_reached_end = False;
+        bool released = False;
+        on_exit {
+            if (!released) {
+                release.push(True);
+                exited.waitForZero(WaitTimeout);
+            }
+        }
+
+        life.addWorker("stuck-worker", sub (ServiceLifecycle l) {
+            on_exit exited.dec();
+            started.dec();
+            # Wait until test explicitly releases this worker after run() returns
+            release.get(WaitTimeout);
+            worker_reached_end = True;
+        });
+
+        Counter trigger_done(1);
+        background sub () {
+            on_exit trigger_done.dec();
+            started.waitForZero(WaitTimeout);
+            life.stop();
+        }();
+
+        hash<ServiceShutdownInfo> res = life.run();
+        assertEq(0, trigger_done.waitForZero(WaitTimeout));
+        assertFalse(res.clean);
+        assertEq(("stuck-worker",), res.remaining_workers);
+        assertFalse(worker_reached_end);
+
+        # Worker thread was NOT killed; releasing it lets it exit cleanly
+        released = True;
+        release.push(True);
+        assertEq(0, exited.waitForZero(WaitTimeout));
+        assertTrue(worker_reached_end);
+    }
+
+    httpServerOrderlyStopTest() {
+        HttpServer hs();
+        ServiceLifecycle life(hs, <ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": False,
+        });
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        life.setReady(True);
+
+        Counter probed(1);
+        life.addWorker("probe-and-stop", sub (ServiceLifecycle l) {
+            hash<auto> r = httpGet(port, "/readyz");
+            assertEq(200, r.status_code);
+            assertEq("ready", r.body);
+            probed.dec();
+            l.stop();
+        });
+
+        hash<ServiceShutdownInfo> res = life.run();
+        assertEq(0, probed.waitForZero(WaitTimeout));
+        assertTrue(res.clean);
+        assertFalse(res.http_stop_timed_out);
+        assertEq((), res.remaining_workers);
+        assertEq((), res.cleanup_errors);
+    }
+
+    lateServerRejectedTest() {
+        HttpServer hs1();
+        HttpServer hs2();
+        ServiceLifecycle life(<ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": False,
+        });
+        life.stop();
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.addServer(), (hs1,));
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.attachHealthRoutes(), (hs1, True));
+        # Non-managed health routes can still be attached if desired; addServer remains rejected after run()
+        hash<ServiceShutdownInfo> res = life.run();
+        assertTrue(res.clean);
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.addServer(), (hs2,));
+        assertThrows("SERVICE-LIFECYCLE-ERROR", \life.attachHealthRoutes(), (hs2,));
+    }
+
+    startupFailureExceptionSafetyTest() {
+        # 1. Partial worker launch failure: w1 starts, w2 fails to launch, w3 is never launched or counted.
+        #    run() must trigger stop() so w1 exits, run cleanups once in reverse order, clear running=False,
+        #    record terminal shutdown state, and rethrow the launch error.
+        Counter w1_started(1);
+        Counter w1_exited(1);
+        bool w3_ran = False;
+        list<string> cleanups = ();
+
+        FailingLaunchServiceLifecycle life("w2", <ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": False,
+        });
+        life.addCleanup("c1", sub () { push cleanups, "c1"; });
+        life.addCleanup("c2", sub () { push cleanups, "c2"; });
+        life.addWorker("w1", sub (ServiceLifecycle l) {
+            on_exit w1_exited.dec();
+            w1_started.dec();
+            assertTrue(l.waitEnding(WaitTimeout));
+        });
+        life.addWorker("w2", sub (ServiceLifecycle l) {});
+        life.addWorker("w3", sub (ServiceLifecycle l) { w3_ran = True; });
+
+        assertThrows("TEST-THREAD-LAUNCH-ERROR", \life.run());
+        assertEq(0, w1_exited.waitForZero(WaitTimeout));
+        assertFalse(w3_ran);
+        assertTrue(life.isEnding());
+        assertEq(("c2", "c1"), cleanups);
+
+        # Calling run() again must NOT throw "already running"; it returns the completed shutdown result cleanly
+        hash<ServiceShutdownInfo> res = life.run();
+        assertFalse(res.clean);
+        assertEq((), res.remaining_workers);
+        assertEq((), res.cleanup_errors);
+        assertEq(2, cleanups.size());
+
+%ifdef HAVE_SIGNAL_HANDLING
+        # 2. Signal registration failure (invalid signal number after a valid one):
+        #    no worker is launched or counted, running is reset to False, and the object is not wedged.
+        bool sig_worker_ran = False;
+        ServiceLifecycle bad_sig(<ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": True,
+            "signals": (SIGTERM, 999999),
+        });
+        bad_sig.addWorker("never-started", sub (ServiceLifecycle l) { sig_worker_ran = True; });
+        assertThrows("SET-SIGNAL-HANDLER-ERROR", \bad_sig.run());
+        assertFalse(sig_worker_ran);
+        assertFalse(bad_sig.isEnding());
+        # Object is not wedged: stop() succeeds and retrying run() fails on the same invalid signal, NOT "already running"
+        bad_sig.stop();
+        assertTrue(bad_sig.isEnding());
+        assertThrows("SET-SIGNAL-HANDLER-ERROR", \bad_sig.run());
+
+        # 3. Concurrent addWorker() arriving WHILE run() is inside signal registration must queue (not launch live)
+        #    so if signal installation throws, zero live workers leak and a subsequent clean run() launches it.
+        BarrierSignalServiceLifecycle barrier_life(<ServiceLifecycleOptions>{
+            "stop_timeout": WaitTimeout,
+            "install_signal_handlers": True,
+            "signals": (SIGTERM,),
+        });
+        bool concurrent_worker_ran = False;
+        Counter concurrent_add_done(1);
+        background sub () {
+            on_exit concurrent_add_done.dec();
+            barrier_life.in_signal_setup.waitForZero(WaitTimeout);
+            assertTrue(barrier_life.addWorker("concurrent-during-signal", sub (ServiceLifecycle l) {
+                concurrent_worker_ran = True;
+                l.stop();
+            }));
+            barrier_life.allow_signal_fail.dec();
+        }();
+        assertThrows("SET-SIGNAL-HANDLER-ERROR", \barrier_life.run());
+        assertEq(0, concurrent_add_done.waitForZero(WaitTimeout));
+        assertFalse(concurrent_worker_ran);
+        assertFalse(barrier_life.isEnding());
+
+        # Subsequent run() with signal failure cleared launches the queued worker and completes cleanly
+        barrier_life.fail_next = False;
+        hash<ServiceShutdownInfo> ok_res = barrier_life.run();
+        assertTrue(concurrent_worker_ran);
+        assertTrue(ok_res.clean);
+        assertEq((), ok_res.remaining_workers);
+%endif
+    }
+
+    signalsDisabledSubprocessTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string code_str = sprintf(
+            "%%modern\n%%prepend-module-path %y\n%%requires ServiceLifecycle\n"
+            "ServiceLifecycle life(<ServiceLifecycleOptions>{\"stop_timeout\": 60s});\n"
+            "list<string> log = ();\n"
+            "life.addCleanup(\"c1\", sub () { push log, \"c1\"; });\n"
+            "life.addWorker(\"w1\", sub (ServiceLifecycle l) { l.stop(); });\n"
+            "hash<ServiceShutdownInfo> r = life.run();\n"
+            "printf(\"clean=%%y signal=%%y log=%%y\\n\", r.clean, r.signal, log);\n",
+            qlib_dir
+        );
+        hash<auto> proc = system_capture(qore_bin, ("-b", "-e", code_str));
+        assertEq(0, proc.exit_code, proc.stderr + proc.stdout);
+        assertEq("clean=True signal=null log=[\"c1\"]\n", proc.stdout);
+    }
+
+%ifdef HAVE_SIGNAL_HANDLING
+    sigtermSubprocessTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir td("qore-service-lifecycle-");
+        string ready_fifo = td.path + "/ready.fifo";
+        string script_file = td.path + "/child.q";
+        File f();
+        f.open2(script_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(
+            "%%modern\n%%prepend-module-path %y\n%%requires ServiceLifecycle\n"
+            "ServiceLifecycle life(<ServiceLifecycleOptions>{\"stop_timeout\": 60s});\n"
+            "list<string> cleanups = ();\n"
+            "life.addCleanup(\"a\", sub () { push cleanups, \"a\"; });\n"
+            "life.addCleanup(\"b\", sub () { push cleanups, \"b\"; });\n"
+            "life.addWorker(\"w\", sub (ServiceLifecycle l) {\n"
+            "    File rf(); rf.open2(%y, O_WRONLY); rf.printf(\"%%d\\n\", getpid()); rf.close();\n"
+            "    l.waitEnding(60s);\n"
+            "});\n"
+            "hash<ServiceShutdownInfo> r = life.run();\n"
+            "printf(\"clean=%%y sig=%%d cleanups=%%s\\n\", r.clean, r.signal ?? -1, cleanups.join(\",\"));\n",
+            qlib_dir, ready_fifo
+        ));
+        f.close();
+
+        # Synchronize via a named pipe (FIFO): zero polling, zero sleep loops.
+        string out_file = td.path + "/out";
+        string cmd = sprintf(
+            "mkfifo %s && (%s %s > %s 2>&1 & cpid=$!; "
+            "IFS= read -r ready_pid < %s; "
+            "kill -TERM \"$cpid\"; wait \"$cpid\")",
+            shell_quote(ready_fifo), shell_quote(qore_bin), shell_quote(script_file),
+            shell_quote(out_file), shell_quote(ready_fifo)
+        );
+        int rc = system(cmd);
+        string out = ReadOnlyFile::readTextFile(out_file);
+        assertEq(0, rc, out);
+        assertEq(sprintf("clean=True sig=%d cleanups=b,a\n", SIGTERM), out);
+    }
+%endif
+
+    private static string shell_quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private static hash<auto> system_capture(string bin, list<string> args) {
+        TmpDir td("qore-sl-cap-");
+        string out_path = td.path + "/out";
+        string err_path = td.path + "/err";
+        string cmd = shell_quote(bin);
+        foreach string a in (args) {
+            cmd += " " + shell_quote(a);
+        }
+        cmd += sprintf(" > %s 2> %s", shell_quote(out_path), shell_quote(err_path));
+        int rc = system(cmd);
+        return {
+            "exit_code": rc,
+            "stdout": is_file(out_path) ? ReadOnlyFile::readTextFile(out_path) : "",
+            "stderr": is_file(err_path) ? ReadOnlyFile::readTextFile(err_path) : "",
+        };
+    }
+}

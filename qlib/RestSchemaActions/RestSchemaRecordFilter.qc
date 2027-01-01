@@ -84,11 +84,13 @@ public hashdecl RestSchemaRecordFilterSplit {
     |a date as text without a time zone|in the time zone of the process
     |a number in a field for a date|a search takes it as a count of seconds since the epoch; see below
     |text that cannot be read as the declared type|unknown: see below
-    |no value|as in the DataProvider module: it is not an error
+    |no value, or no such field in the record|a missing value, as in the DataProvider module: a comparison with it is \
+        unknown, also when it is negated; only a condition that asks for it (\c == or \c != with @ref nothing or \
+        @ref null) has a result
     |no value in a field for a date, compared with a number or a boolean value|unknown: a search does not find the \
         record, also when the comparison is negated; if the field is in the list of \c in or "not in", a match with \
         another element is known; an update or a delete is refused
-    |no value in the list of \c in or "not in"|in a search as in SQL, if a value was sent as text: without a match the \
+    |no value in the list of \c in or "not in"|in a search as in SQL: without a match the \
         result is unknown, so that "not in" finds no record; an update or a delete with such a list is refused
 
     A search does not find a record if text that cannot be read decides about it, also when the comparison is
@@ -113,18 +115,22 @@ public hashdecl RestSchemaRecordFilterSplit {
     part that the API evaluated, by the rules in @ref DataProvider::DataProviderCondition "DataProviderCondition".
     Nothing is changed if one of the records or a value of the condition cannot be compared.  If a request fails later,
     while the records are being changed, there is no rollback; see @ref restschematable_write.
-    - A record without a value in a field does not fit a comparison of the field with a value, except \c != with a
-      value.  It also fits the negation of a comparison with \c not, except the negation of \c in.  On which side of
-      the comparison the field is makes no difference
-    - A search with the same condition can find more records than the update or the delete takes, as it can take a
-      missing value as 0, as @ref False or as empty text.  It can also find a record without a value in the field for
-      \c == with one of these values, for a comparison that 0 fits, such as <tt>&lt; 10</tt>, and for \c != with
-      @ref null in a condition built in %Qore.  The update or the delete does not change such a record.  A record that
-      the search does not find is not changed either, such as one without a value in the field for \c != with \c 0
+    - A record without a value in a field fits neither a comparison of the field with a value, also not \c !=, nor its
+      negation with \c not, as in a search.  On which side of the comparison the field is makes no difference.  To
+      change such records as well, write it in the condition: <tt>\@name != "x" || \@name == null</tt>
+    - A field that the service leaves out of a record counts as missing here too: an update or a delete with \c == and
+      @ref null changes such a record.  A name that the record type does not have is refused before anything is read
     - A comparison of a field with another field or with a calculation is unknown for a record without a value in one of
       them, so that neither it nor its negation with \c not fits.  This is also so in a part of \c or; only operators
-      and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, have a
-      result
+      and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, or that pass
+      over it (\c concat, \c greatest, \c least and \c format) have a result.  These four pass over a
+      calculation without a value as well: <tt>concat(\@count + 1, "x") == "x"</tt> fits a record without \c count.
+      \c greatest and \c least have no value if all of their arguments are missing, so
+      <tt>greatest(\@low, \@high) == null</tt> fits such a record
+    - An update or a delete is stricter than a search in two cases and leaves out a record that the search finds: if the
+      condition asks if a calculation has a value (ex: <tt>(\@count + 1) == null</tt> for a record without \c count),
+      and if only an optional argument of another function is missing (ex: <tt>round(\@price, \@digits) == 5</tt> for a
+      record without \c digits)
     - A value must have the type of its field.  A field that has an object or a list cannot be compared with a single
       value; if the option of an API takes one value of an object, such as the title of a milestone, the table declares
       it in @ref RestSchemaActions::RestSchemaRecordFilterInfo::record_field "record_field", and it is compared if the

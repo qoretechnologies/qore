@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTHashDeclCodeInitListTest
+
+#! The initializers of a compiled module's hashdecl run in the module's Program, whatever is loaded first
+/** The list of the members whose initializers are code is made when a value is first converted to a hashdecl.  The
+    loader of a compiled module converts values only after all members with expressions as default values have them, so
+    no list is made without such a member and has to be made again.
+*/
+class AOTHashDeclCodeInitListTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the default value of AInner::m is code when the member is added, that of AInner::b is set later; the plain
+        #! hashes in ZOuter and Values::p are converted to AInner while the module is loaded, after both
+        const ModuleSource = "%modern
+# the initializer of AInner::b is a method of the debugger domain
+%allow-debugger
+
+module CodeInitList {
+    version = \"1.0\";
+    desc = \"test: hashdecl members with code initializers\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace CodeInitList {
+    public hashdecl AInner {
+        int a = 1;
+        hash<string, int> m();
+        int b = ProgramControl::getProgram().getProgramId();
+    }
+
+    public hashdecl ZOuter {
+        hash<string, hash<AInner>> d = {'k': {'a': 2, 'm': {'x': 1}, 'b': 3}};
+        list<hash<AInner>> l = ({'a': 4, 'm': {'x': 2}, 'b': 5},);
+    }
+
+    public class Values {
+        public {
+            const D = {'k': <AInner>{'a': 6, 'm': {'x': 3}, 'b': 7}};
+            static hash<string, hash<AInner>> s = {'k': <AInner>{'a': 8, 'm': {'x': 4}, 'b': 9}};
+            static hash<string, hash<AInner>> p = {'k': {'a': 10, 'm': {'x': 5}, 'b': 11}};
+        }
+    }
+
+    public int sub id() {
+        return ProgramControl::getProgram().getProgramId();
+    }
+
+    # the elements are converted to the module's own hashdecl when the function is called
+    public int sub from_list(list<hash<AInner>> l) {
+        return l[0].b;
+    }
+
+    public string sub defaults() {
+        hash<ZOuter> o();
+        return sprintf('%d %d %d %d %d', o.d.k.b, o.l[0].b, Values::D.k.b, Values::s.k.b,
+            Values::p.k.b);
+    }
+}
+";
+
+        #! the module is loaded at run time, by a method, so that the thread has the caller's call context
+        const Script = "%modern
+%no-child-restrictions
+%allow-debugger
+class Loader {
+    static load() {
+        load_module('CodeInitList');
+    }
+}
+Loader::load();
+int made = Option::HAVE_LIBRARY_DEBUGGING ? call_function('dbg_hashdecl_code_init_lists_invalidated') : -1;
+Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+p.loadModule('CodeInitList');
+p.parse(\"
+    string sub f() {
+        # only the member 'b' has no value
+        hash<auto> h = {'a': 1, 'm': {'x': 1}};
+        list<auto> l = (h,);
+        hash<AInner> t = <AInner>{'a': 1, 'm': {'x': 1}};
+        int id = CodeInitList::id();
+        return sprintf('%y %y %s', CodeInitList::from_list(l) == id, t.b == id, CodeInitList::defaults());
+    }
+\", 'code-init-list');
+printf(\"made again: %d\\n%s\\n\", made, p.callFunction('f'));
+";
+    }
+
+    constructor() : QUnit::Test("AOTHashDeclCodeInitListTest", "1.0", \ARGV) {
+        addTestCase("the initializers run in the module's Program", \initTest());
+        set_return_value(main());
+    }
+
+    initTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        TmpDir tmp("qore-code-init-list-");
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        File f();
+        f.open2(tmp.path + "/CodeInitList.qm", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(ModuleSource);
+        f.close();
+        f.open2(tmp.path + "/run.q", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s %s -b --compile-module --strip-source --output %s/CodeInitList.qmod "
+            "%s/CodeInitList.qm", libqore_dir, tmp.path, qore_bin, tmp.path, tmp.path));
+        assertEq(0, r.rc, "compiled the module: " + r.out);
+        # only the compiled module can be loaded
+        unlink(tmp.path + "/CodeInitList.qm");
+
+        foreach string mode in (Modes) {
+            r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s/run.q", tmp.path,
+                qore_bin, mode, tmp.path));
+            assertEq(0, r.rc, mode + ": exit status: " + r.out);
+            assertEq("made again: 0\nTrue True 3 5 7 9 11\n", r.stdout, mode);
+        }
+    }
+}

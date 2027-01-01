@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExitCancellation.qm
+
+%exec-class CatalogWorkerProcessExitTest
+
+#! Tests the end of a process in which a worker of the data provider catalog runs
+class CatalogWorkerProcessExitTest inherits QUnit::Test {
+    private {
+        #! a worker that exists, as a sandboxed reader has read an app with a lazy registration
+        const Worker = "
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+    \"name\": \"WorkerExitApp\",
+    \"display_name\": \"Worker exit\",
+    \"short_desc\": \"worker exit\",
+    \"desc\": \"worker exit\",
+    \"groups\": (AppGroup::DataTransformation,),
+    \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg,
+    \"logo_file_name\": \"test.svg\",
+    \"dynamic\": True,
+});
+int main_tid = gettid();
+DataProviderActionCatalog::registerLazyAppActions(\"WorkerExitApp\", sub () {
+    printf(\"on a worker: %y\\n\", gettid() != main_tid);
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        \"app\": \"WorkerExitApp\",
+        \"action\": \"lazy\",
+        \"path\": \"/lazy\",
+        \"display_name\": \"lazy\",
+        \"short_desc\": \"lazy\",
+        \"desc\": \"lazy\",
+        \"action_code\": DPAT_API,
+    });
+});
+Program reader(PO_NEW_STYLE, True);
+reader.parse(\"%requires DataProvider\\nlist<string> sub read() { return map $1.action, \"
+    \"DataProviderActionCatalog::getActions('WorkerExitApp', False); }\\n\", \"reader\");
+reader.setSandboxManager(new SandboxManager());
+printf(\"actions: %y\\n\", reader.callFunction(\"read\"));
+";
+
+        const WorkerOutput = "on a worker: True\nactions: [\"lazy\"]\n";
+    }
+
+    constructor() : Test("CatalogWorkerProcessExitTest", "1.0", \ARGV) {
+        addTestCase("the process ends", \exitTest(), (Worker, WorkerOutput));
+        addTestCase("the process ends while a cancellation of its main thread is pending", \exitTest(),
+            (Worker + "cancel_at_exit();\n", WorkerOutput + ExitCancellation::Output));
+        set_return_value(main());
+    }
+
+    exitTest(string code_str, string expected) {
+        TmpDir tmp("worker-exit-");
+        string script = tmp.path + "/exit.q";
+        {
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(sprintf("%%modern\n%%prepend-module-path %s\n%%requires %s\n%%requires DataProvider\n%s",
+                realpath(get_script_dir() + "/../../../../qlib"),
+                realpath(get_script_dir() + "/../../ExitCancellation.qm"), code_str));
+        }
+        # a process that waits for the worker without an end fails the test
+        hash<EndedChildInfo> r = TestInterpreter::run_to_end(get_script_path(), script, 60s);
+        assertTrue(r.ended, "the process ended by itself");
+        assertEq(expected, r.output);
+        assertEq(0, r.rc);
+    }
+}

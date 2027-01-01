@@ -1925,6 +1925,22 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertTrue(actionNames.contains("complained"));
         assertTrue(actionNames.contains("unsubscribed"));
 
+        # an email has a text, an HTML text or both, and the action takes what the request type takes
+        *hash<DataProviderActionInfo> send = DataProviderActionCatalog::getAppAction(MailgunDataProvider::AppName,
+            "send-email");
+        assertEq({"from": True, "to": True, "subject": True, "text": False, "html": False},
+            map {$1: send.options{$1}.required ?? False}, ("from", "to", "subject", "text", "html"));
+        assertEq((("body",), ("body",)), map send.options{$1}.required_groups, ("text", "html"));
+        assertEq(5, (select send.options.iterator(), $1.preselected).size());
+        MailgunSendEmailRequestDataType type();
+        hash<auto> mail = {"from": "a@example.com", "to": "b@example.com", "subject": "Order"};
+        foreach hash<auto> body in (({"text": "x"}, {"html": "<b>x</b>"}, {"text": "x", "html": "<b>x</b>"})) {
+            assertEq(body, type.acceptsValue(mail + body){"text", "html"});
+        }
+        foreach hash<auto> body in (({}, {"text": NOTHING}, {"text": NOTHING, "html": NOTHING})) {
+            assertThrows("REQUIRED-FIELD-GROUP-ERROR", \type.acceptsValue(), mail + body);
+        }
+
         # Verify mailing list actions have ref_data for mailing_lists
         *hash<DataProviderActionInfo> addMemberAction = DataProviderActionCatalog::getAppAction(
             MailgunDataProvider::AppName, "add-mailing-list-member");

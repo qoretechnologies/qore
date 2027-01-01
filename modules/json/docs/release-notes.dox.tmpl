@@ -6,6 +6,30 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
+    - added TOON 4.4 Working Draft (2026-10-08) support to @ref Qore::Json::make_toon() "make_toon()" and
+      @ref Qore::Json::parse_toon() "parse_toon()" (<a href="https://github.com/qoretechnologies/qore/issues/10324">issue 10324</a>;
+      see @ref jsontoonserializationguide):
+      - this adds a new version of the TOON format (\c "4.4") alongside \c "3.0" via the new \c spec_version option
+        (\c "3.0" or \c "4.4") on both functions and the new \c delimiter option (\c ",", \c "\\t", or \c "|") on
+        \c make_toon()
+      - both @ref Qore::Json::make_toon() "make_toon()" and @ref Qore::Json::parse_toon() "parse_toon()" default to
+        \c "3.0" for backwards compatibility so existing TOON 3.0 output (including unquoted \c # lines produced by
+        earlier versions) continues to parse unchanged; \c make_toon() in \c "3.0" adds safe quoting for \c #-leading
+        strings, leading-\c + numeric-like strings, and root U+FEFF strings (which 3.x decoders read identically)
+      - opt in to TOON 4.4 by passing \c {"spec_version": "4.4"}; output generated with
+        \c make_toon(data, {"spec_version": "4.4"}) uses TOON 4.4 constructs that a TOON 3.x decoder cannot read:
+        nested field groups in headers (\c "[N]{a,b{c,d}}:"), keyed tabular objects (\c "[N:]{...}:"),
+        \c "key: []" / \c "[]" empty arrays, \c \\uXXXX escapes, \c # full-line comments, and non-comma delimiters
+        where unsupported; omit \c spec_version or pass \c "3.0" when targeting a 3.x decoder
+      - in \c parse_toon(str, {"spec_version": "4.4"}), lines whose first non-space character is \c # are stripped as
+        full-line comments (§5.1) instead of being parsed as literal data; Qore also includes a documented
+        compatibility extension under \c "4.4" accepting 3.0 keyless tabular headers under list items
+        (\c "- [N]{...}:") and 3.0 depth+2 keyless list-item arrays so current default \c make_toon() output parses
+        under \c "4.4"
+      - note that the \c json module versions with %Qore itself (currently \c 3.0.0) and the TOON 4.4 specification is
+        a Working Draft whose later drafts may differ
+    - @ref Qore::Json::parse_toon() "parse_toon()": tables with very many or very long names are limited; the
+      \c max_table_bytes option sets another limit
     - added limits for big numbers, decimal exponents, stringref references, and nesting depth in CBOR documents:
       @ref Qore::Json::parse_cbor() "parse_cbor()" now accepts an optional
       @ref Qore::Json::CborParseOptions "CborParseOptions" hash with \c max_bignum_bytes (default
@@ -27,6 +51,13 @@
       @ref Qore::Json::PeerMaxDepth "PeerMaxDepth" = 224 levels
     - @ref Qore::Json::JsonRpcClient "JsonRpcClient" reads a response with the same limit of 224 levels
     - @ref Qore::Json::JsonSchema "JsonSchema": schema patterns stop when the program's limits are reached
+    - @ref Qore::Json::make_json() "make_json()", @ref Qore::Json::make_toon() "make_toon()",
+      @ref Qore::Json::make_cbor() "make_cbor()", @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" and the
+      JSON-RPC functions write at most 256 levels by default, so that @ref Qore::Json::parse_json() "parse_json()" and
+      @ref Qore::Json::parse_cbor() "parse_cbor()" can read the output with their default limits; the first four have a
+      \c max_depth option.  A message of a JSON-RPC function has at most 255 levels, so that it can also stand in a
+      batch; a server or client that uses @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" reads
+      at most 224 levels of it
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)

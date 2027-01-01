@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the end of a socket that another thread reads
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReleasedSocketTest
+
+#! A Socket, HTTPClient or FtpClient is closed if its object is deleted and its destructor is not run
+/** The program released-socket/probes.q deletes objects while another thread waits in a call of them for a server that
+    never answers.  The call and the connection end in the same way if the destructor ran, was refused, or is not called
+    as the constructor of the object failed.  The alias of a server's connection socket gives that socket up, too.
+*/
+class ReleasedSocketTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ReleasedSocket", "1.0", \ARGV) {
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    #! Checks that the call that waits ends with an exception, and that the peer sees the end of the connection
+    /** Which exception the call gets depends on where it is when the socket is closed, also for an ordinary deletion:
+        the wait is ended (\c SOCKET-CLOSED), or the call finds the object deleted
+    */
+    private checkEnd(string label, string deletion, int ends, *string result) {
+        list<string> l = (result ?? "none").split(" / ");
+        assertEq(deletion, l[0], label + ": the deletion");
+        assertEq(ends + 1, l.size(), label + ": the ends");
+        foreach string err in (l[1..]) {
+            assertFalse(err =~ /TIMEOUT|not ended|no exception|data/, sprintf("%s: %s", label, err));
+        }
+    }
+
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library: it refuses the call of a destructor");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string file = get_script_dir() + DirSep + "released-socket" + DirSep + "probes.q";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file));
+            hash<auto> results = map {$1[0]: $1[1]},
+                (map $1.split(": "), trim(out).split("\n"), $1.find(": ") >= 0);
+            assertEq(11, results.size(), mode + ": the number of results");
+            foreach string name in ("socket", "HTTP client", "FTP client", "alias") {
+                # an alias has no call that waits
+                int ends = name == "alias" ? 1 : 2;
+                checkEnd(sprintf("%s: %s, deleted", mode, name), "no exception", ends, results{name + ", deleted"});
+                checkEnd(sprintf("%s: %s, destructor refused", mode, name), "DBG-DESTRUCTOR-REFUSED", ends,
+                    results{name + ", destructor refused"});
+                if (name != "alias") {
+                    checkEnd(sprintf("%s: %s, constructor failed", mode, name), "no exception", ends,
+                        results{name + ", constructor failed"});
+                }
+            }
+        }
+    }
+}

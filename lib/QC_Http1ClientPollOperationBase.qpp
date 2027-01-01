@@ -144,6 +144,14 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         io_dispatching = false;
         old_stream_action = stream_action;
         stream_action = nullptr;
+        if (active_recv_backpressure) {
+            active_recv_backpressure->deactivate();
+            active_recv_backpressure.reset();
+        }
+        if (recv_backpressure_io) {
+            recv_backpressure_io->deactivate();
+            recv_backpressure_io.reset();
+        }
         old_completed_channel_action = completed_channel_action;
         completed_channel_action = nullptr;
         completed_sid = 0;
@@ -379,7 +387,9 @@ QoreHashNode* Http1ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
 
             case H1State::READING: {
                 QoreHashNode* rv = handleReading(xsink);
-                idle_check.finishReadPass(*sock_obj, rv);
+                if (!recv_backpressure_io || !recv_backpressure_io->isPaused()) {
+                    idle_check.finishReadPass(*sock_obj, rv);
+                }
                 return rv;
             }
 
@@ -922,6 +932,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchReqState(ExceptionSink* xsin
     unsigned buffered_advances = 0;
     while (true) {
         recv_dispatch_advance = false;
+        if (streaming_active_io && recv_backpressure_io && isStreamingBodyRecvState(req_state)
+                && recv_backpressure_io->checkPause()) {
+            return getSocketPollInfoHash(xsink, 0);
+        }
         QoreHashNode* rv;
         switch (req_state) {
             case ReqState::IDLE:
@@ -1632,6 +1646,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
     bool is_streaming = false;
     bool is_streaming_send = false;
     size_t header_len = 0;
+    std::shared_ptr<Http1RecvBackpressure> bp;
     {
         AutoLocker al(stream_lock);
         req_data = pending_request_data;
@@ -1640,6 +1655,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
         pending_request_header_len = 0;
         is_streaming = streaming_active;
         is_streaming_send = streaming_send;
+        bp = active_recv_backpressure;
         if (req_data) {
             // Claim the send direction here, under the same lock that holds
             // the pending request.  cancelStream() reads req_state to decide
@@ -1761,6 +1777,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
         sock_obj->ref();
         streaming_active_io = is_streaming;
         streaming_send_io = is_streaming_send;
+        recv_backpressure_io = std::move(bp);
         request_header_len = header_len;
         interim_response_count = 0;
         startRequestTiming();
@@ -3898,6 +3915,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
             // local takes the existing refcount slot from stream_action;
             // clearing stream_action without deref keeps the count balanced.
             stream_action = nullptr;
+            if (active_recv_backpressure) {
+                active_recv_backpressure->deactivate();
+                active_recv_backpressure.reset();
+            }
             response_dispatched = true;
             // Decrement only when this dispatch owned the active stream.
             // stream_action is set together with the increment in submitRequest()
@@ -4122,6 +4143,9 @@ void Http1ClientPollOperationPriv::dispatchStreamingData(const BinaryNode* data,
 
     if (action) {
         flushStreamingRecvChunkStats(action->getEventSink());
+        if (recv_backpressure_io) {
+            recv_backpressure_io->onDelivered(data->size());
+        }
         ReferenceHolder<QoreHashNode> data_resp(new QoreHashNode(autoTypeInfo), xsink);
         data_resp->setKeyValue("body", data->refSelf(), xsink);
         action->execute(data_resp.release(), xsink);
@@ -4292,6 +4316,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
             --active_stream_count;
         }
         stream_action = nullptr;
+        if (active_recv_backpressure) {
+            active_recv_backpressure->deactivate();
+            active_recv_backpressure.reset();
+        }
         active_sid = 0;
         active_method.clear();
         active_upgrade = false;
@@ -4402,6 +4430,10 @@ void Http1ClientPollOperationPriv::resetResponseState(ExceptionSink* xsink) {
     connection_close = false;
     waiting_close_delimited_body.store(false, std::memory_order_release);
     streaming_active_io = false;
+    if (recv_backpressure_io) {
+        recv_backpressure_io->deactivate();
+        recv_backpressure_io.reset();
+    }
     streaming_body_remaining = 0;
     streaming_chunk_pieces = false;
     streaming_chunk_size = 0;
@@ -4712,6 +4744,10 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
             snapshotTerminalRecvLocked(recv_ok, recv_total, recv_acc, recv_acc_us, recv_dt);
         }
         stream_action = nullptr;
+        if (active_recv_backpressure) {
+            active_recv_backpressure->deactivate();
+            active_recv_backpressure.reset();
+        }
         old_completed_channel_action = completed_channel_action;
         completed_channel_action = nullptr;
         completed_sid = 0;
@@ -5041,6 +5077,17 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     // what was given after the end of the request before, without the ID of a request (qore#10092)
     H1EndedSendData old_send_data(xsink);
     int64_t stream_id = -1;
+    // Install receive backpressure consume hook before taking stream_lock (matches H2/H3 lock order)
+    std::shared_ptr<Http1RecvBackpressure> new_recv_bp;
+    if (streaming && sock_obj && *refused_action) {
+        std::shared_ptr<Http1RecvBackpressure> bp =
+            std::make_shared<Http1RecvBackpressure>(sock_obj->getIoIdentityHash());
+        std::shared_ptr<QoreConsumeHook> hook = std::make_shared<Http1StreamConsumeHook>(bp);
+        if (qore_http_action_set_consume_hook(*refused_action, hook)) {
+            new_recv_bp = std::move(bp);
+        }
+    }
+
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
     std::string refused_desc;
@@ -5093,6 +5140,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             active_upgrade = upgrade_requested;
             active_request_close = request_close;
             streaming_active = streaming;
+            active_recv_backpressure = std::move(new_recv_bp);
             streaming_send = streaming_send_flag;
             // the request starts with an empty queue and without trailers (qore#10092)
             old_send_data.take(send_body_queue, send_trailers);
@@ -5151,6 +5199,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             takeCancelledUsageLocked(cancel_send_bytes, cancel_send_us, cancel_recv_bytes, cancel_recv_us);
         }
         stream_action = nullptr;
+        if (active_recv_backpressure) {
+            active_recv_backpressure->deactivate();
+            active_recv_backpressure.reset();
+        }
 
         if (req_state == ReqState::IDLE) {
             // Request hasn't started sending yet - safe to cancel

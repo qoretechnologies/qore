@@ -60,6 +60,7 @@
 #include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -1063,26 +1064,17 @@ std::string qore_socket_async_io_route_key(const qore_socket_private* priv) {
     return tmp.c_str();
 }
 
-static void qore_socket_wake_async_controller(qore_socket_private* priv) {
-    if (qore_on_async_io_thread()) {
-        // the socket can be the one of another operation than the one whose step runs: the wake is queued for the
-        // next round of the thread that has the socket; no controller is created here
+//! Has the I/O thread of the socket run the socket's operations in its next round; can be called in every thread
+/** The wake is only queued, also on an I/O thread, where the socket can be the one of another operation than the one
+    whose step runs.  Nothing is done without a controller, as there is no I/O thread to wake then.
+*/
+static void qore_socket_wake_async_controller(const qore_socket_private* priv) noexcept {
+    try {
         qore_http_stream_wake_socket(qore_socket_async_io_route_key(priv));
-        return;
+    } catch (const std::bad_alloc&) {
+        // no memory for the key
+        qore_http_stream_wake_all_sockets();
     }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&xsink), &xsink);
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(
-        !xsink && ctl_obj
-            ? static_cast<AsyncIoControllerPriv*>(
-                (*ctl_obj)->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &xsink))
-            : nullptr,
-        &xsink);
-    if (!xsink && ctrl) {
-        ctrl->wakeSocket(qore_socket_async_io_route_key(priv));
-    }
-    xsink.clear();
 }
 
 class QoreSocketControllerPollable : public AsyncIoRoutedPollable {
@@ -3862,7 +3854,7 @@ public:
         // the stream credit granted for the data taken (issue #5820) is sent by the session's poll operation, which
         // the wake-up runs again
         if (credit_due) {
-            h2->sendStreamCredit(qore_socket_async_io_route_key(priv));
+            qore_socket_wake_async_controller(priv);
         }
         done = true;
         return nullptr;
@@ -13551,7 +13543,7 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         return nullptr;
     }
 
-    ReferenceHolder<QoreObject> queue_obj(qore_socket_new_poll_result_queue_object(new Queue()), xsink);
+    ReferenceHolder<QoreObject> queue_obj(qore_socket_new_poll_result_queue_object(new QoreObjectQueue()), xsink);
     ReferenceHolder<Queue> queue(
         static_cast<Queue*>((*queue_obj)->getReferencedPrivateData(CID_QUEUE, xsink)), xsink);
     if (*xsink || !queue) {
@@ -24649,6 +24641,7 @@ SocketSendAndReadHeaderPollOperation::SocketSendAndReadHeaderPollOperation(Excep
             set_non_block = true;
             send_bytes = static_cast<int64>(size);
             qore_socket_private::get(*sock->priv->socket)->beginSendScope(this);
+            own_response = true;
         }
     }
 }
@@ -24665,13 +24658,15 @@ int64 SocketSendAndReadHeaderPollOperation::getResponseSendProgress(bool& waitin
 
 const char* SocketSendAndReadHeaderPollOperation::getStateImpl() const {
     switch (phase) {
-        case Phase::Sending: return "sending";
+        // the response of a fast route is not the one that the operation was created for
+        case Phase::Sending: return own_response ? "sending" : "sending-fast";
         case Phase::Idle: return "idle";
         case Phase::ReadingHeader: return "reading-header";
         case Phase::Complete: return "header-complete";
         case Phase::Timeout: return "timeout";
         case Phase::Closed: return "closed";
-        case Phase::Error: return "error";
+        // a response that was not sent completely; not for an operation that had no response to send
+        case Phase::Error: return own_response ? "send-error" : "error";
         default: return "unknown";
     }
 }
@@ -24716,6 +24711,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             }
             // Send complete — free send data and poll state, transition to idle
             poll_state.reset();
+            own_response = false;
             qore_socket_private::get(*sock->priv->socket)->finishSendScope(this, send_bytes);
             send_bytes = 0;
             send_data.discard();
@@ -25134,7 +25130,7 @@ const char* SocketSendStreamAndReadHeaderPollOperation::getStateImpl() const {
         case Phase::Complete: return "stream-complete";
         case Phase::Timeout: return "timeout";
         case Phase::Closed: return "closed";
-        case Phase::Error: return "error";
+        case Phase::Error: return responded ? "error" : "send-error";
         default: return "unknown";
     }
 }
@@ -25147,6 +25143,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSin
 #ifdef DEBUG
     qore_dbg_http_idle_entered();
 #endif
+    responded = true;
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
     // then read and answered with Connection: close; the controller closes the connection when the operation

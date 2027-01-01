@@ -884,8 +884,8 @@
           "message": "Raggruppa record per valori di campo e calcola aggregati per gruppo"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.desc": {
-          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`",
-          "message": "Raggruppa i record in base ai valori di uno o più campi e calcola funzioni di aggregazione per gruppo; genera un record di output per gruppo al flush con i valori dei campi di raggruppamento e gli aggregati calcolati.\n\nFunzioni di aggregazione supportate: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
+          "source": "Group records by one or more field values and compute aggregate functions per group; emits one output record per group on flush with the group field values and computed aggregates.\n\nSupported aggregate functions: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`",
+          "message": "Raggruppa i record in base ai valori di uno o più campi e calcola funzioni di aggregazione per gruppo; genera un record di output per gruppo al flush con i valori dei campi di raggruppamento e gli aggregati calcolati.\n\nFunzioni di aggregazione supportate: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` e `last` richiedono `exact=False`. `count_values(field)` e `count_distinct(field)` richiedono `exact=True`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
           "source": "Aggregate expressions",
@@ -896,8 +896,8 @@
           "message": "Espressioni di aggregazione da calcolare per ciascun gruppo"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.desc": {
-          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
-          "message": "Espressioni di aggregazione separate da virgola nel formato `name=op(field)` o `op(field)`.\n\nOperazioni supportate: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nIl nome del campo di output è per impostazione predefinita `op_field` (o `count` per `count()`). Esempio: `total=sum(amount),orders=count(),avg_price=avg(price)`"
+          "source": "Comma-separated aggregate expressions in the format `name=op(field)` or `op(field)`.\n\nSupported operations: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` and `last` require `exact=False`. `count_values(field)` and `count_distinct(field)` require `exact=True`.\n\nOutput field name defaults to `op_field` (or `count` for `count()`). Example: `total=sum(amount),orders=count(),avg_price=avg(price)`",
+          "message": "Espressioni di aggregazione separate da virgola nel formato `name=op(field)` o `op(field)`.\n\nOperazioni supportate: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`. `first` e `last` richiedono `exact=False`. `count_values(field)` e `count_distinct(field)` richiedono `exact=True`.\n\nIl nome del campo di output è per impostazione predefinita `op_field` (o `count` per `count()`). Esempio: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
           "source": "Group by fields",
@@ -910,6 +910,30 @@
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.desc": {
           "source": "A list of field names to group records by; records with the same values for these fields are grouped together; if not provided, all records are aggregated into a single group; supports dot-notation for nested fields (e.g. `address.city`)",
           "message": "Un elenco di nomi di campo in base ai quali raggruppare i record; i record con gli stessi valori per questi campi vengono raggruppati insieme; se non fornito, tutti i record vengono aggregati in un unico gruppo; supporta la notazione con punto per i campi annidati (es. `address.city`)"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.display_name": {
+          "source": "Exact query semantics",
+          "message": "Semantica esatta delle query"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.short_desc": {
+          "source": "Use exact decimal query accumulation semantics",
+          "message": "Aggregare i valori decimali delle query in modo esatto"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.ZXhhY3Q.desc": {
+          "source": "If `True`, uses the shared exact-decimal `DataProviderQueryAccumulator` (exact `number` sums, 20-significant-digit half-up averages, `NULL` for empty `sum`/`avg`/`min`/`max`, single output row on empty ungrouped input, and `count_values`/`count_distinct` aggregates); defaults to `False` (legacy behavior)",
+          "message": "Con `True`, `DataProviderQueryAccumulator` calcola somme esatte di tipo `number` e arrotonda le medie a 20 cifre significative (metà per eccesso). In assenza di valori, `sum`/`avg`/`min`/`max` restituiscono `NULL`. Un input vuoto senza raggruppamento produce una riga. Sono disponibili anche `count_values` e `count_distinct`. Il valore predefinito è `False` (comportamento precedente)."
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.display_name": {
+          "source": "Include null groups",
+          "message": "Includi gruppi nulli"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.short_desc": {
+          "source": "Group records with missing or null group-by keys into a single null group",
+          "message": "Raggruppa i record con chiavi mancanti o nulle"
+        },
+        "app.UW9yZQ.action.Z3JvdXAtYnk.option.bnVsbF9ncm91cHM.desc": {
+          "source": "If `True`, records with missing or `NULL` group-by keys are grouped together with `NULL` as the key value instead of being skipped; defaults to `False` (legacy behavior)",
+          "message": "Con `True`, le chiavi mancanti o con valore `NULL` sono raggruppate sotto la chiave `NULL`. Per impostazione predefinita (`False`), questi record vengono ignorati."
         },
         "app.UW9yZQ.expression.c3Vt.display_name": {
           "source": "sum",
@@ -2036,8 +2060,8 @@
           "message": "Restituisce True se la stringa contiene una qualsiasi delle sottostringhe date"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.desc": {
-          "source": "Returns `True` if the given string contains any of the given strings",
-          "message": "Restituisce `True` se la stringa data contiene una qualsiasi delle stringhe date"
+          "source": "Returns `True` if the given string contains any of the given strings.  In a condition, a last argument that is written without a value (`null`) leaves the option unset; if a field or another expression in this place has no value, the result is unknown",
+          "message": "Restituisce `True` se la stringa data contiene una qualsiasi delle stringhe date. In una condizione, un ultimo argomento scritto senza valore (`null`) lascia l'opzione non impostata; se un campo o un'altra espressione in questa posizione non ha valore, il risultato è sconosciuto"
         },
         "app.UW9yZQ.expression.Y29udGFpbnMtYW55.arg.0.display_name": {
           "source": "String value",
@@ -4040,8 +4064,8 @@
           "message": "Formatta i valori con una stringa di formato scritta nell'espressione"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.desc": {
-          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
-          "message": "Formatta i valori con una stringa di formato e le regole di `sprintf()` di Qore, compreso `%y` per qualsiasi valore: il risultato è lo stesso di `sprintf()`. La stringa di formato deve essere scritta nell'espressione come una stringa letterale, ad esempio `format(\"%s: %y\", @id, @data)`; una stringa di formato presa da un campo, un riferimento di modello o un'altra espressione è un errore quando l'espressione viene convalidata. Il numero di valori indicati deve essere il numero di valori che la stringa di formato accetta (`%%` è un segno di percentuale e non accetta alcun valore); una larghezza o precisione del campo può essere al massimo 1024"
+          "source": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for any value: the result is the same as that of `sprintf()`.  The format string must be written in the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string taken from a field, a template reference or another expression is an error when the expression is validated.  The number of values given must be the number of values that the format string takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A value that is missing is formatted as such, also in a condition",
+          "message": "Formatta i valori con una stringa di formato e le regole di `sprintf()` di Qore, compreso `%y` per qualsiasi valore: il risultato è lo stesso di `sprintf()`. La stringa di formato deve essere scritta nell'espressione come una stringa letterale, ad esempio `format(\"%s: %y\", @id, @data)`; una stringa di formato presa da un campo, un riferimento di modello o un'altra espressione è un errore quando l'espressione viene convalidata. Il numero di valori indicati deve essere il numero di valori che la stringa di formato accetta (`%%` è un segno di percentuale e non accetta alcun valore); una larghezza o precisione del campo può essere al massimo 1024. Un valore mancante viene formattato come tale, anche in una condizione"
         },
         "app.UW9yZQ.expression.Zm9ybWF0.arg.0.display_name": {
           "source": "Format",
@@ -4076,8 +4100,20 @@
           "message": "Restituisce la data/ora corrente con precisione di microsecondi"
         },
         "app.UW9yZQ.expression.bm93.desc": {
-          "source": "Returns the current date/time with microsecond precision",
-          "message": "Restituisce la data/ora corrente con precisione di microsecondi"
+          "source": "Returns the current time, which can be the transaction start on a database",
+          "message": "Restituisce l’ora corrente, che in un database può coincidere con l’inizio della transazione."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.display_name": {
+          "source": "statement_time",
+          "message": "Ora dell’istruzione"
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.short_desc": {
+          "source": "Returns the statement time",
+          "message": "Restituisce l’ora dell’istruzione."
+        },
+        "app.UW9yZQ.expression.c3RhdGVtZW50X3RpbWU.desc": {
+          "source": "Reads the clock no earlier than statement start, or on each evaluation in memory",
+          "message": "Legge l’orologio a partire dall’inizio dell’istruzione o a ogni valutazione in memoria."
         },
         "app.UW9yZQ.expression.eWVhcnM.display_name": {
           "source": "years",

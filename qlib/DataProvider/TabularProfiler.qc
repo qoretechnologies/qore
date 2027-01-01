@@ -553,7 +553,7 @@ public class TabularProfiler {
         const MaxRedactedLength = 24;
     }
 
-    #! Returns the key of a text in @ref EmptyMarkerSet: the hex digits of its UTF-8 bytes (issue #6663)
+    #! Returns the key of a text in @ref EmptyMarkerSet as the hex digits of its UTF-8 bytes (issue #6663)
     private static string getEmptyMarkerKey(string text) {
         return binary(text.encoding() == "UTF-8" ? text : convert_encoding(text, "UTF-8")).toHex();
     }

@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
@@ -52,6 +53,11 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QC_TreeMap.h"
+#include "qore/intern/QC_Socket.h"
+#include "qore/QoreHttpClientObject.h"
+#include "qore/intern/QC_HTTPClient.h"
+#include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
 #include "qore/intern/QC_DelegatingPollOperation.h"
 #include "qore/intern/qore_type_safe_ref_helper_priv.h"
@@ -495,12 +501,15 @@ namespace {
 */
 struct QoreVouchedObjectTable {
     std::mutex m;
+    //! a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{m, QFLR_SIDE_TABLES, "vouched_objects"};
     std::unordered_map<const qore_object_private*, qore_vouched_class_ids_t> map;
 };
 
+QoreNeverDestroyed<QoreVouchedObjectTable> vouched_objects_storage;
+
 QoreVouchedObjectTable& qore_vouched_objects() {
-    static QoreVouchedObjectTable* table = new QoreVouchedObjectTable;
-    return *table;
+    return vouched_objects_storage.value;
 }
 }
 
@@ -688,6 +697,8 @@ void qore_object_private::cleanupInValidSet(ExceptionSink* xsink, KeyList* pd, Q
 
 #ifdef DEBUG
 std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_cleanup_hook{nullptr};
+std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_set_private_hook{nullptr};
+std::atomic<qore_object_private::dbg_cleanup_t> qore_object_private::dbg_private_set_hook{nullptr};
 #endif
 
 void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
@@ -733,36 +744,82 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     });
 }
 
-void KeyList::releaseWithoutDestructor(ExceptionSink* xsink) const {
+//! Does what the destructor does with one entry of the private data of an object whose destructor was not run
+/** The work can take locks of sockets, controllers and the scan for recursive references, wake threads and release
+    values: it is done with no lock held, and before the reference of the entry is released.  It has a sink of its own,
+    as a destructor has: the exception that ended the constructor is pending in the caller's
+*/
+template <typename Release>
+static void release_without_destructor(ExceptionSink* xsink, Release release) {
+    ExceptionSink own;
+    // a cancellation and a program interrupt are held back, as in the destructor of a builtin class
+    QoreDestructorCancelHelper dch(false);
+    try {
+        release(&own);
+    } catch (const std::bad_alloc&) {
+        // the rest of the object is released all the same
+        qore_raise_allocation_failure(&own, "the release of an object whose destructor was not run");
+    }
+    if (xsink) {
+        xsink->assimilate(own);
+    }
+}
+
+void KeyList::releaseWithoutDestructor(QoreObject* obj, ExceptionSink* xsink, const qore_classid_t* only) const {
+    // the C++ poll operation that a controller continues for the object, if any: controllers take it from this entry
+    // (see AsyncIoControllerPriv::submit()), which aliases the entry of the class that made it.  The pointer is only
+    // compared here: an operation is used through the entry that owns it, as an alias can be left of one that another
+    // class has given up.  It finds the operation of a module too, whose type the cast below may not recognize on a
+    // platform that compares type information by its address
+    keymap_t::const_iterator op_entry = keymap.find(CID_SOCKETPOLLOPERATIONBASE);
+    const AbstractPrivateData* op_data = op_entry == keymap.end() ? nullptr : op_entry->second.first;
     for (const auto& i : keymap) {
-        if (i.second.second || !i.second.first) {
+        AbstractPrivateData* pd = i.second.first;
+        if (i.second.second || !pd || (only && i.first != *only)) {
             continue;
         }
-        if (AbstractDestructorPrivateData* d = dynamic_cast<AbstractDestructorPrivateData*>(i.second.first)) {
-            // a sink of its own, as for a destructor: the exception that ended the constructor is pending in xsink
-            ExceptionSink own;
-            // a cancellation and a program interrupt are held back, as in the destructor of a builtin class
-            QoreDestructorCancelHelper dch(false);
-            try {
-                d->objectReleased(&own);
-            } catch (const std::bad_alloc&) {
-                // the rest of the object is released all the same
-                qore_raise_allocation_failure(&own, "the release of an object whose destructor was not run");
-            }
-            if (xsink) {
-                xsink->assimilate(own);
-            }
+        // an object can have operations of more than one base class
+        SocketPollOperationBase* op = pd == op_data
+            ? static_cast<SocketPollOperationBase*>(pd)
+            : dynamic_cast<SocketPollOperationBase*>(pd);
+        if (op) {
+            release_without_destructor(xsink, [obj, op] (ExceptionSink* own) {
+                // in the order of the destructors; a second call for the same operation finds the work done
+                qore_poll_op_release_members(obj, op, own);
+                qore_socket_poll_op_object_deleted(op);
+            });
+        } else if (i.first == CID_ABSTRACTPOLLOPERATION) {
+            // an operation implemented in Qore, which a controller has registered by its object; the object is still
+            // referenced then, as the registration ends before the controller releases its reference, and nothing is
+            // done for one that has ended or that is already marked (see qoreOpObjectDeleted())
+            release_without_destructor(xsink, [obj] (ExceptionSink*) {
+                qore_poll_op_qore_object_deleted(obj);
+            });
+        } else if (i.first == CID_SOCKET) {
+            // threads that use the socket get their exception, and the connection is closed
+            release_without_destructor(xsink, [obj, pd] (ExceptionSink* own) {
+                qore_socket_object_ended(obj, static_cast<QoreSocketObject*>(pd), own);
+            });
+        } else if (i.first == CID_HTTPCLIENT) {
+            release_without_destructor(xsink, [pd] (ExceptionSink* own) {
+                qore_http_client_object_ops(static_cast<QoreHttpClientObject*>(pd)).cleanup(own);
+            });
+        }
+        if (AbstractDestructorPrivateData* d = dynamic_cast<AbstractDestructorPrivateData*>(pd)) {
+            release_without_destructor(xsink, [d] (ExceptionSink* own) {
+                d->objectReleased(own);
+            });
         }
     }
 }
 
 void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
-    // that takes the lock later finds none, also while it is freed here
-    assert(!privateData);
+    // that takes the lock later finds none, also while it is freed here; what a constructor or a copy method gives the
+    // object from now on is released with its last reference (see setPrivate())
     if (pd) {
         printd(5, "qore_object_private::cleanup() this: %p privateData: %p\n", this, pd);
-        pd->derefAll(xsink);
+        pd->derefAll(obj, xsink);
         delete pd;
 #ifdef DEBUG
         if (dbg_cleanup_t hook = dbg_cleanup_hook.load(std::memory_order_acquire)) {
@@ -3849,8 +3906,10 @@ int QoreRegisteredStore::checkHandle(const char* what, ExceptionSink* xsink) con
         if (qore_unrestricted_code_makes_call()) {
             return 0;
         }
-        AbstractPrivateData* pd = qore_object_private::get(*self)->privateData->peekPrivateData(CID_PROGRAM);
-        if (pd && qore_program_own_or_host_call(static_cast<QoreProgram*>(pd))) {
+        // with a reference: another thread can delete the object now, which holds no Program then
+        ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(
+            qore_object_private::get(*self)->getScanPrivateData(CID_PROGRAM)), xsink);
+        if (pgm && qore_program_own_or_host_call(*pgm)) {
             return 0;
         }
     }
@@ -7186,6 +7245,11 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     obj->deref(xsink);
 }
 
+void qore_object_private::tellLatePrivateData(qore_classid_t key) {
+    ExceptionSink xsink;
+    privateData->releaseWithoutDestructor(obj, &xsink, &key);
+}
+
 // add virtual IDs for private data to class list
 void qore_object_private::addVirtualPrivateData(qore_classid_t key, AbstractPrivateData* apd) {
     // first get parent class corresponding to "key"
@@ -7275,6 +7339,20 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     customDerefSlow(xsink, real, fast);
 }
 
+//! Releases the private data that an object got after it was deleted (see qore_object_private::setPrivate())
+struct LatePrivateData {
+    ExceptionSink* xsink;
+    KeyList* list = nullptr;
+
+    DLLLOCAL ~LatePrivateData() {
+        if (list) [[unlikely]] {
+            // it was told when it was set that the object is deleted
+            list->derefTold(xsink);
+            delete list;
+        }
+    }
+};
+
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
     if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
         return;
@@ -7294,6 +7372,9 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
     // does not change when the object is deleted or when its destructor runs -- only that the
     // storage this frame is still touching cannot be handed back underneath it.
     RObjectDerefGuard deref_guard(this, xsink);
+
+    // releases its list when this dereference has ended, while the object is still allocated and no lock is held
+    LatePrivateData late_private{xsink};
 
     RSetDerefHelper cycle_cleanup(xsink);
 
@@ -7514,6 +7595,12 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
             if (rrf) {
                 AutoLocker al(rlck);
                 collect_pending.fetch_sub(1, std::memory_order_relaxed);
+            }
+            // the private data that the object got after it was deleted (see setPrivate()); a dereference that decided
+            // a collection (rrf) can find the object deleted while references remain: the last of them releases it
+            if (!ref_copy && status == OS_DELETED && privateData) [[unlikely]] {
+                late_private.list = privateData;
+                privateData = nullptr;
             }
             sl.unlock();
             //printd(5, "qore_object_private::customDeref() this: %p obj: %p %s deleting\n", this, obj,
@@ -7794,7 +7881,8 @@ QoreObject::QoreObject(const QoreClass* oc, QoreProgram* p, AbstractPrivateData*
         : AbstractQoreNode(NT_OBJECT, false, false, false, true),
         priv(new qore_object_private(this, oc, p, new QoreHashNode(autoTypeInfo))) {
     assert(data);
-    priv->setPrivate(oc->getID(), data);
+    // no other code has the object yet
+    priv->setPrivateUnlocked(oc->getID(), data);
 #ifdef QORE_HAVE_ALLOC_TRACKING
     if (qore_alloc_tracking_active()) {
         qore_alloc_tracking_object_created(oc->getName());

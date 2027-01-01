@@ -5,10 +5,14 @@
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
 %requires DataProvider
 %requires OpenAiDataProvider
 
@@ -179,6 +183,54 @@ class StreamObserver inherits Observer {
     }
 }
 
+class LoopbackOpenAiHandler inherits AbstractHttpRequestHandler {
+    public {
+        hash<auto> chat_response = {};
+        *string last_method;
+        *string last_path;
+        *hash<auto> last_body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        last_method = hdr.method;
+        last_path = cx.raw_path;
+        string body_str = body ? (body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : "";
+        last_body = body_str.val() ? parse_json(body_str) : NOTHING;
+
+        if (last_path =~ /\/chat\/completions$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json(chat_response));
+        }
+        if (last_path =~ /\/files$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "object": "list",
+                "data": ({
+                    "id": "file-1",
+                    "object": "file",
+                    "bytes": 12,
+                    "created_at": 1700000000,
+                    "filename": "sample.txt",
+                    "purpose": "assistants",
+                },),
+            }));
+        }
+        if (last_path =~ /\/models$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "object": "list",
+                "data": ({
+                    "id": "gpt-test",
+                    "object": "model",
+                    "created": 1700000000,
+                    "owned_by": "openai",
+                },),
+            }));
+        }
+        return makeResponse(404, "unknown path: " + last_path);
+    }
+}
+
 public class OpenAiDataProviderTest inherits QUnit::Test {
     public {
         OpenAiRestConnection rc;
@@ -223,6 +275,9 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         addTestCase("conversation reference data", \conversationReferenceDataTest());
         addTestCase("transcribe audio", \transcribeAudioTest());
         addTestCase("transcribe audio action catalog", \transcribeAudioActionCatalogTest());
+        addTestCase("simple-chat loopback response handling", \simpleChatLoopbackTest());
+        addTestCase("chat completion response type matches OpenAI schema", \chatCompletionResponseTypeTest());
+        addTestCase("all OpenAI action output types match provider response types", \allActionOutputTypesTest());
 
         try {
             setupConnection();
@@ -1894,6 +1949,291 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         OpenAiDataProvider root(rest);
         assertEq("OpenAiTranscribeAudioDataProvider", root.getChildProviderPath("transcribe-audio").className());
         assertTrue(inlist("transcribe-audio", root.getChildProviderNames()));
+    }
+
+    private hash<auto> startLoopbackOpenAiServer() {
+        Logger srv_logger("test", LoggerLevel::getLevelOff());
+        HttpServer http(<HttpServerOptionInfo>{"logger": srv_logger});
+        LoopbackOpenAiHandler handler();
+        http.setDefaultHandler("openai", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        OpenAiRestClient::OpenAiRestClientIo rest({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "token": "test-token",
+        });
+        return {
+            "http": http,
+            "handler": handler,
+            "rest": rest,
+            "root": new OpenAiDataProvider(rest),
+        };
+    }
+
+    simpleChatLoopbackTest() {
+        hash<auto> srv = startLoopbackOpenAiServer();
+        on_exit {
+            delete srv.rest;
+            delete srv.http;
+        }
+        LoopbackOpenAiHandler handler = srv.handler;
+        AbstractDataProvider simple = srv.root.getChildProvider("simple-chat");
+
+        # Single choice: extracted into "choice" and "choices" key is removed
+        hash<auto> first_choice = {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello from loopback"},
+            "finish_reason": "stop",
+        };
+        handler.chat_response = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 1700000000,
+            "model": "gpt-test",
+            "choices": (first_choice,),
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        };
+        hash<auto> rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Hi"});
+        assertEq("POST", handler.last_method);
+        assertRegex("/chat/completions$", handler.last_path);
+        assertEq(({"role": "user", "content": "Hi", "name": NOTHING},), handler.last_body.messages);
+        assertFalse(rv.hasKey("choices"), "choices key must be removed from simple-chat response");
+        assertEq(first_choice, rv.choice);
+        assertEq("chatcmpl-1", rv.id);
+        assertEq("gpt-test", rv.model);
+
+        # Multiple choices: first choice is taken and "choices" key is removed
+        hash<auto> second_choice = {
+            "index": 1,
+            "message": {"role": "assistant", "content": "Second"},
+            "finish_reason": "stop",
+        };
+        handler.chat_response = {
+            "id": "chatcmpl-2",
+            "object": "chat.completion",
+            "created": 1700000001,
+            "model": "gpt-test",
+            "choices": (first_choice, second_choice),
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Hi again"});
+        assertFalse(rv.hasKey("choices"), "choices key must be removed when multiple choices are returned");
+        assertEq(first_choice, rv.choice);
+
+        # Empty choices list: no exception, "choices" key removed, no "choice"
+        handler.chat_response = {
+            "id": "chatcmpl-3",
+            "object": "chat.completion",
+            "created": 1700000002,
+            "model": "gpt-test",
+            "choices": (),
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Empty"});
+        assertFalse(rv.hasKey("choices"), "choices key must be removed when choices list is empty");
+        assertFalse(rv.hasKey("choice"), "choice must not be set when choices list is empty");
+        assertEq("chatcmpl-3", rv.id);
+
+        # Missing choices key: no exception, no "choices", no "choice"
+        handler.chat_response = {
+            "id": "chatcmpl-4",
+            "object": "chat.completion",
+            "created": 1700000003,
+            "model": "gpt-test",
+        };
+        rv = simple.doRequest({"model": "gpt-test", "role": "user", "content": "Missing"});
+        assertFalse(rv.hasKey("choices"), "choices key must be absent when omitted by server");
+        assertFalse(rv.hasKey("choice"), "choice must not be set when choices is omitted");
+        assertEq("chatcmpl-4", rv.id);
+
+        # Declared ResponseType must allow absent "choice" (for empty/missing choices) and accept present "choice"
+        assertFalse(OpenAiSimpleChatCompletionDataProvider::ResponseType.getField("choice").isMandatory(),
+            "simple-chat ResponseType choice field must be optional");
+        hash<auto> base_typed = {
+            "id": "chatcmpl-5",
+            "object": "chat.completion",
+            "created": 2026-01-01T00:00:00Z,
+            "model": "gpt-test",
+            "system_fingerprint": "fp_test",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1},
+        };
+        assertEq(base_typed, OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(base_typed),
+            "simple-chat ResponseType must accept a response without choice");
+        hash<auto> with_choice = base_typed + {"choice": first_choice};
+        assertEq(with_choice, OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(with_choice),
+            "simple-chat ResponseType must accept a response with choice");
+    }
+
+    chatCompletionResponseTypeTest() {
+        # Verify OpenAiChatCompletionResponseType field definitions against OpenAI CreateChatCompletionResponse
+        AbstractDataProviderType resp_type = OpenAiChatCompletionDataProvider::ResponseType;
+        assertEq("epoch", resp_type.getField("created").getType().getName(),
+            "created field must use epoch type for Unix timestamp seconds");
+        assertTrue(resp_type.getField("created").isMandatory(), "created field is required");
+        assertFalse(resp_type.getField("system_fingerprint").isMandatory(),
+            "system_fingerprint field must be optional");
+        assertFalse(resp_type.getField("usage").isMandatory(),
+            "usage field must be optional");
+        assertTrue(exists resp_type.getField("service_tier"),
+            "service_tier field must be declared");
+        assertFalse(resp_type.getField("service_tier").isMandatory(),
+            "service_tier field must be optional");
+        assertEq("The service tier that processed the request",
+            resp_type.getField("service_tier").getShortDescription(),
+            "service_tier response description must describe the tier that processed the request");
+        assertEq("OpenAiChoice", OpenAiChoiceDataType.getName(),
+            "OpenAiChoiceDataType must keep its own type name");
+        assertEq("OpenAiChatCompletionUsage", OpenAiChatCompletionUsageDataType.getName(),
+            "OpenAiChatCompletionUsageDataType must use its own type name");
+        assertEq("*OpenAiChatCompletionUsage", resp_type.getField("usage").getType().getName(),
+            "usage field must use optional OpenAiChatCompletionUsage type");
+        list<AbstractDataProviderType> chat_types = (
+            new OpenAiMessageDataType(),
+            OpenAiChatResponseFormatType,
+            OpenAiStreamOptionsType,
+            OpenAiFunctionDataType,
+            OpenAiToolDataType,
+            OpenAiChatCompletionRequestType,
+            OpenAiToolCallDataType,
+            OpenAiCompletionMessageDataType,
+            OpenAiChoiceDataType,
+            OpenAiChatCompletionUsageDataType,
+            OpenAiChatCompletionResponseType,
+        );
+        hash<string, bool> seen_type_names = {};
+        foreach AbstractDataProviderType t in (chat_types) {
+            string tname = t.getName();
+            assertFalse(seen_type_names.hasKey(tname), sprintf("duplicate chat completion data type name %y", tname));
+            seen_type_names{tname} = True;
+        }
+        assertEq(chat_types.size(), seen_type_names.size(),
+            "all data types in OpenAiChatCompletionDataProvider.qc must have distinct names");
+
+        # Verify OpenAiModelDataType created uses epoch (Unix timestamp seconds)
+        assertEq("epoch", OpenAiModelDataType.getField("created").getType().getName(),
+            "OpenAiModelDataType created field must use epoch type");
+        hash<auto> model_wire = {
+            "id": "gpt-4o",
+            "object": "model",
+            "created": 1686935002,
+            "owned_by": "openai",
+        };
+        assertEq(localtime(1686935002), OpenAiModelDataType.acceptsValue(model_wire).created,
+            "OpenAiModelDataType must accept integer Unix timestamp for created");
+        assertEq(2026-01-01T00:00:00Z,
+            OpenAiModelDataType.acceptsValue(model_wire + {"created": 2026-01-01T00:00:00Z}).created,
+            "OpenAiModelDataType must still accept date value for created");
+
+        hash<auto> sample_choice = {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello!"},
+            "logprobs": NOTHING,
+            "finish_reason": "stop",
+        };
+        int ts = 1741570283;
+        # Minimal required OpenAI response: integer created, no system_fingerprint, no usage, no service_tier
+        hash<auto> minimal = {
+            "id": "chatcmpl-min",
+            "object": "chat.completion",
+            "created": ts,
+            "model": "gpt-4o",
+            "choices": (sample_choice,),
+        };
+        hash<auto> validated_min = resp_type.acceptsValue(minimal);
+        assertEq(localtime(ts), validated_min.created,
+            "integer Unix timestamp created must be accepted and converted to date");
+        assertEq("chatcmpl-min", validated_min.id);
+        assertEq("gpt-4o", validated_min.model);
+
+        # Full OpenAI response with service_tier, system_fingerprint, usage, and integer created
+        hash<auto> full_resp = minimal + {
+            "service_tier": "default",
+            "system_fingerprint": "fp_fc9f1d7035",
+            "usage": {"prompt_tokens": 19, "completion_tokens": 10, "total_tokens": 29},
+        };
+        hash<auto> validated_full = resp_type.acceptsValue(full_resp);
+        assertEq(localtime(ts), validated_full.created);
+        assertEq("default", validated_full.service_tier);
+        assertEq("fp_fc9f1d7035", validated_full.system_fingerprint);
+        assertEq(29, validated_full.usage.total_tokens);
+
+        # Date value for created and null optional fields are also accepted
+        date dt = 2026-01-01T00:00:00Z;
+        hash<auto> with_date_and_nulls = {
+            "id": "chatcmpl-dt",
+            "object": "chat.completion",
+            "created": dt,
+            "model": "gpt-4o",
+            "choices": (sample_choice,),
+            "service_tier": NOTHING,
+            "system_fingerprint": NOTHING,
+            "usage": NOTHING,
+        };
+        hash<auto> validated_dt = resp_type.acceptsValue(with_date_and_nulls);
+        assertEq(dt, validated_dt.created, "date value for created must still be accepted");
+
+        # OpenAiSimpleChatCompletionResponseType inherits the same fixes from OpenAiChatCompletionResponseType
+        hash<auto> simple_wire = {
+            "id": "chatcmpl-simple-wire",
+            "object": "chat.completion",
+            "created": ts,
+            "model": "gpt-4o",
+            "service_tier": "scale",
+            "choice": sample_choice,
+        };
+        hash<auto> validated_simple = OpenAiSimpleChatCompletionDataProvider::ResponseType.acceptsValue(simple_wire);
+        assertEq(localtime(ts), validated_simple.created);
+        assertEq("scale", validated_simple.service_tier);
+        assertEq(sample_choice, validated_simple.choice);
+    }
+
+    allActionOutputTypesTest() {
+        hash<auto> srv = startLoopbackOpenAiServer();
+        on_exit {
+            delete srv.rest;
+            delete srv.http;
+        }
+        OpenAiDataProvider root = srv.root;
+
+        list<hash<DataProviderActionInfo>> actions =
+            DataProviderActionCatalog::getActionsEx(OpenAiDataProvider::AppName);
+        assertGe(18, actions.size(), "expected all OpenAI actions to be registered");
+
+        hash<string, string> path_subs = {
+            "{file}": "file-1",
+            "{model}": "gpt-test",
+        };
+
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            string path = action.action == "stream-response" ? "responses/stream" : action.path;
+            foreach hash<auto> sub_pair in (path_subs.pairIterator()) {
+                path = replace(path, sub_pair.key, sub_pair.value);
+            }
+            if (path.startsWith("/")) {
+                path = path.substr(1);
+            }
+            *AbstractDataProvider prov = root.getChildProviderPath(path);
+            assertTrue(exists prov, sprintf("action %y path %y must resolve to a provider", action.action, path));
+
+            *AbstractDataProviderType prov_type;
+            if (action.action_code == DPAT_EVENT) {
+                *hash<string, hash<DataProviderMessageInfo>> ev_types = prov.getEventTypes();
+                prov_type = ev_types{action.action_val}.type;
+            } else {
+                prov_type = prov.getResponseType();
+            }
+            assertTrue(exists action.output_type,
+                sprintf("action %y must register an output_type", action.action));
+            assertTrue(exists prov_type,
+                sprintf("action %y provider %y must publish a response/event type", action.action, prov.className()));
+            assertEq(prov_type.getName(), action.output_type.getName(),
+                sprintf("action %y registered output_type name must match %s", action.action, prov.className()));
+            assertEq(sort(keys prov_type.getFields()), sort(keys action.output_type.getFields()),
+                sprintf("action %y registered output_type fields must match %s", action.action, prov.className()));
+        }
+
+        hash<DataProviderActionInfo> simple_action =
+            DataProviderActionCatalog::getAppActionEx(OpenAiDataProvider::AppName, "simple-chat");
+        assertEq(OpenAiSimpleChatCompletionDataProvider::ResponseType, simple_action.output_type);
+        assertTrue(simple_action.output_type.getFields().hasKey("choice"));
+        assertFalse(simple_action.output_type.getFields().hasKey("choices"));
     }
 
     private usageIntern() {

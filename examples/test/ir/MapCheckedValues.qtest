@@ -163,7 +163,7 @@ class MapCheckedValuesTest inherits QUnit::Test {
         assertRegex("^list<char>", expected."string_select_none right");
         assertRegex("^string .True, False, True, False. .2, 2. .2, 2. .2. ", expected."compare_int_eq right");
         assertRegex("^string .False, True, False, True. .1, 3. .1, 3. .1. ", expected."compare_int_ne right");
-        # an iterator gives the element type of its object, not that of the variable that holds it
+        # an iterator that is declared to give any values: the list has the type of its values
         foreach string op in (("hash_take", "base_take", "hash_takewhile", "base_take_select")) {
             assertRegex("^list<hash<.*>> hash hash", expected{"pair_" + op + " right"}, op);
             assertRegex("^list<int> integer integer", expected{"pair_" + op + " plain"}, op);

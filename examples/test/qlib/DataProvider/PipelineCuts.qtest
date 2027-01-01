@@ -1,0 +1,260 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - pipeline worker threads and queued callbacks
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%exec-class PipelineCuts
+
+class ByteSource inherits AbstractDataProviderBulkRecordInterface {
+    public {
+        bool fail = False;
+    }
+
+    constructor() : AbstractDataProviderBulkRecordInterface(8, True) {
+    }
+
+    private *hash<auto> getValueImpl() {
+        return {"id": (1, 2, 3), "payload": ("ab", "cd", "ef")};
+    }
+
+    *auto getShapedValue() {
+        if (fail && getRecordCount()) {
+            throw "CANCEL-READ", "stopped after the first slice";
+        }
+        return AbstractDataProviderBulkRecordInterface::getShapedValue();
+    }
+}
+
+class BulkProbe inherits AbstractDataProcessor {
+    public { list<auto> ids = (); }
+    private bool supportsBulkApiImpl() { return True; }
+    private submitImpl(code enqueue, auto data) {
+        push ids, data.id;
+        enqueue(data);
+    }
+}
+
+class ByteCollector inherits AbstractPipelineMetricsCollector {
+    int getIntervalMs() { return 0; }
+    int getRecordInterval() { return 0; }
+    public { int output_bytes = 0; }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+        output_bytes += snapshot.delta.element_metrics.producer.bytes_output ?? 0;
+    }
+
+    reset() {
+        output_bytes = 0;
+    }
+
+    shutdown() {}
+}
+
+class ByteProducer inherits AbstractDataProcessor {
+    private { bool deferred; }
+
+    constructor(bool deferred) {
+        self.deferred = deferred;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+
+    private sendRows(code<nothing(auto)> enqueue) {
+        enqueue({"id": (1, 2, 3, 4), "payload": ("abc", "é", "a", "123456")});
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto input) {
+        if (!deferred) {
+            sendRows(enqueue);
+        }
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        if (deferred) {
+            sendRows(enqueue);
+        }
+    }
+}
+
+class PipelineCuts inherits QUnit::Test {
+    constructor() : Test("PipelineCuts", "1.0") {
+        foreach bool sync in ((True, False)) {
+            addTestCase(sprintf("legacy %y", sync), \exercise(), (sync, False));
+            addTestCase(sprintf("byte slices %y", sync), \exercise(), (sync, True));
+        }
+        addTestCase("ordinary metrics", \exercise(), (False, False, True));
+        addTestCase("measured metrics", \exercise(), (False, False, True, True));
+        addTestCase("capped metrics", \exercise(), (False, True, True));
+        addTestCase("flush and reset metrics", \flushMetrics(), True);
+        addTestCase("measured flush without a cap", \flushMetrics(), False);
+        addTestCase("invalid cap", \invalid());
+        foreach bool deferred in ((True, False)) {
+            addTestCase(sprintf("expanded queued, flush %y", deferred), \expanded(), (False, deferred, False));
+            addTestCase(sprintf("expanded sync, flush %y", deferred), \expanded(), (True, deferred, False));
+            addTestCase(sprintf("fan out, flush %y", deferred), \expanded(), (False, deferred, True));
+        }
+        addTestCase("restore reader limit", \readerLimit());
+        addTestCase("stop between slices", \stopSlices());
+        addTestCase("source through fan-out", \sourceBytes());
+        addTestCase("copy with a byte limit", \copySettings(), (True,));
+        addTestCase("copy with byte metrics alone", \copySettings(), (False,));
+        set_return_value(main());
+    }
+
+    copySettings(bool cap) {
+        DataProviderPipeline original(<PipelineOptionInfo>{
+            "max_block_bytes": cap ? 4 : NOTHING,
+            "measure_payload_bytes": !cap,
+            "metrics_collector": new ByteCollector(),
+        });
+        DataProviderPipeline p = original.copy();
+        BulkProbe probe();
+        p.append(0, probe, "writer");
+        p.submit({"id": (1, 2, 3), "payload": ("ab", "cd", "ef")});
+        p.waitDone();
+        assertEq(cap ? ((1, 2), (3,)) : ((1, 2, 3),), probe.ids);
+        assertEq(6, p.getMetrics().element_metrics.writer.bytes_processed);
+    }
+
+    sourceBytes() {
+        DataProviderPipeline p(<PipelineOptionInfo>{
+            "max_block_bytes": 4,
+            "metrics_collector": new ByteCollector(),
+        });
+        p.append(p.appendQueue(0), new BulkProbe(), "writer");
+        PipelineMetricsCollector mc = p.getMetricsCollector();
+        mc.initElement("source", "processor", "Source");
+        mc.setSourceElement("source");
+        ByteSource reader();
+        p.submit(reader);
+        p.waitDone();
+        assertNothing(reader.getMaxBlockBytes());
+        auto snapshot = p.getMetrics();
+        assertEq(3, snapshot.total_records_submitted);
+        assertEq(6, snapshot.element_metrics.source.bytes_processed);
+        assertEq(6, snapshot.element_metrics.source.bytes_output);
+        assertEq(6, snapshot.element_metrics.writer.bytes_processed);
+        assertEq(6, snapshot.element_metrics.writer.bytes_output);
+    }
+
+    readerLimit() {
+        foreach int previous in ((2, 8)) {
+            BulkProbe probe();
+            DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True, "max_block_bytes": 4});
+            p.append(probe);
+            ByteSource reader();
+            reader.setMaxBlockBytes(previous);
+            p.submit(reader);
+            assertEq(previous, reader.getMaxBlockBytes());
+            p.waitDone();
+            assertEq(previous == 2 ? ((1,), (2,), (3,)) : ((1, 2), (3,)), probe.ids);
+        }
+    }
+
+    stopSlices() {
+        BulkProbe probe();
+        DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": True, "max_block_bytes": 2});
+        p.append(probe);
+        ByteSource reader();
+        reader.fail = True;
+        reader.setMaxBlockBytes(8);
+        assertThrows("CANCEL-READ", sub () { p.submit(reader); });
+        assertEq(8, reader.getMaxBlockBytes());
+        assertEq(1, reader.getRecordCount());
+        p.waitDone();
+        assertEq(((1,),), probe.ids);
+    }
+
+    expanded(bool sync, bool deferred, bool branch) {
+        BulkProbe probe();
+        DataProviderPipeline p(<PipelineOptionInfo>{
+            "max_block_bytes": 4,
+            "synchronous": sync,
+        });
+        p.append(new ByteProducer(deferred));
+        if (branch) {
+            p.append(p.appendQueue(0), probe);
+        } else {
+            p.append(probe);
+        }
+        p.submit({"seed": 1});
+        p.waitDone();
+        assertEq(((1,), (2, 3), (4,)), probe.ids);
+    }
+
+    flushMetrics(bool cap) {
+        ByteCollector collector();
+        hash<PipelineOptionInfo> opts = <PipelineOptionInfo>{
+            "measure_payload_bytes": True,
+            "metrics_collector": collector,
+        };
+        if (cap) {
+            opts.max_block_bytes = 4;
+        }
+        DataProviderPipeline p(opts);
+        p.append(0, new ByteProducer(True), "producer");
+        p.append(0, new BulkProbe(), "pass");
+        foreach int run in ((1, 2)) {
+            if (run == 2) {
+                p.reset();
+            }
+            p.submit({"seed": "ab"});
+            p.waitDone();
+            auto em = p.getMetrics().element_metrics;
+            assertEq(2, em.producer.bytes_processed);
+            assertEq(12, em.producer.bytes_output);
+            assertEq(12, em.pass.bytes_processed);
+            assertEq(12, em.pass.bytes_output);
+            assertEq(12, collector.output_bytes);
+        }
+    }
+
+    invalid() {
+        foreach int cap in ((0, -1)) {
+            assertThrows("INVALID-BLOCK-SIZE", sub () {
+                DataProviderPipeline p(<PipelineOptionInfo>{"max_block_bytes": cap});
+            });
+        }
+    }
+
+    exercise(bool sync, bool cap, bool metrics = False, bool measure = False) {
+        hash<auto> opts;
+        if (cap) { opts.max_block_bytes = 5; }
+        if (metrics) { opts.metrics_collector = new ByteCollector(); }
+        if (measure) { opts.measure_payload_bytes = True; }
+        BulkProbe probe();
+        list<auto> seen = ();
+        opts.synchronous = sync;
+        opts.output_callback = sub (auto row) { push seen, row.id; };
+        DataProviderPipeline p(cast<hash<PipelineOptionInfo>>(opts));
+        p.append(probe);
+        # UTF-8 bytes plus one byte per row for the constant give 3, 2, 7, 1
+        p.submit({"id": (1, 2, 3, 4), "payload": ("é", "a", "abcdef", ""), "constant": "x"});
+        p.waitDone();
+        assertEq((1, 2, 3, 4), seen);
+        if (metrics) {
+            auto snap = p.getMetrics();
+            assertEq(4, snap.total_records_submitted);
+            assertEq(4, snap.total_records_completed);
+            assertEq(1, snap.element_metrics.size());
+            foreach auto item in (snap.element_metrics.pairIterator()) {
+                auto em = item.value;
+                assertEq(4, em.records_processed);
+                assertEq(4, em.records_output);
+                assertEq(cap || measure ? 13 : NOTHING, em.bytes_processed);
+                assertEq(cap || measure ? 13 : NOTHING, em.bytes_output);
+            }
+        }
+        if (cap) {
+            assertEq(((1, 2), (3,), (4,)), probe.ids);
+        } else {
+            assertEq(((1, 2, 3, 4),), probe.ids);
+        }
+    }
+}

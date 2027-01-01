@@ -237,7 +237,15 @@ class FileLocationCallerExemption {
     }
 
     #! Removes the exemption if it was not taken
+    /** Also if the calling code has used up the time that its cleanups have after a limit of its sandbox: the lock
+        would raise the limit again, and the exemption would stay for a later call of the thread
+    */
     destructor() {
+        defer_thread_cancel(\removeIntern());
+    }
+
+    #! Removes the exemption if it was not taken; called with interrupts deferred
+    private:internal removeIntern() {
         AutoLock al(lock);
         if (active{tid} === token) {
             remove active{tid};
@@ -848,7 +856,7 @@ public class AbstractFileLocationHandler {
         are those of a @ref Qore::StreamReader "StreamReader"
 
         @param text the text read, tagged with its encoding
-        @param encoding_errors one of the @ref encoding_errors_constants: \c "raise" (the default) raises
+        @param encoding_errors one of the @ref encoding_errors_constants "encoding error constants": \c "raise" (the default) raises
         \c INVALID-ENCODING, \c "latin1" returns text that is not valid tagged \c ISO-8859-1 with its bytes,
         \c "keep" returns \a text without a check
         @param desc a description of the text for the message of an \c INVALID-ENCODING error, such as the location
@@ -1626,7 +1634,7 @@ public class FileLocationHandler {
         #! Set when every module of @ref env_handlers has been loaded or has failed with an error of its own
         static bool dynamic_init;
 
-        #! The modules of @ref env_handlers: module -> the text of its error, an empty string if it is loaded, or nothing
+        #! The modules of @ref env_handlers "env_handlers": module -> the text of its error, an empty string if it is loaded, or nothing
         #! if it is not library code
         /** Each module is loaded once, as trusted code whichever caller needs it first; a load for which that caller has
             too little stack stores nothing, and the next caller loads the module again.  Other callers wait for a load;

@@ -102,6 +102,7 @@ const DataMap = (
 
     If this map is applied in the following way:
     @code{.py}
+%requires SqlUtil
 Table table(ds, "order_table");
 InboundTableMapper map1(table, DataMap);
 {
@@ -110,7 +111,7 @@ InboundTableMapper map1(table, DataMap);
     # apply the map and insert the mapped data for each input record
     map map1.insertRow($1), input;
 }
-printf("%d record%s inserted\n", map.getCount(), map.getCount() == 1 ? "" : "s");
+printf("%d record%s inserted\n", map1.getCount(), map1.getCount() == 1 ? "" : "s");
     @endcode
 
     This will insert all the mapped input data into data into the \c ORDER_TABLE
@@ -121,13 +122,14 @@ printf("%d record%s inserted\n", map.getCount(), map.getCount() == 1 ? "" : "s")
     the constructor.
 
     @code{.py}
+%requires SqlUtil
 # SqlUtil Table object
 Table table(ds, "order_table");
 # mapping definition
-const DataMap = (
+const auto DataMap = (
     "id": True,
     "foo": "name",
-    "bar": ("code": string sub (auto ignored, hash rec) { return format_date("YYYYMMDD", rec."order_table"); }),
+    "bar": ("code": string sub (auto ignored, hash rec) { return format_date("YYYYMMDD", rec."order_date"); }),
 );
 # SqlUtil select hash
 hash sh = (
@@ -1008,6 +1010,7 @@ table_mapper.setRowCode(rowcode);
         #! inserts/upserts a row (or a set of rows, in case a hash of lists is passed) into the block buffer based on a mapped input record; the block buffer is flushed to the DB if the buffer size reaches the limit defined by the \c "insert_block" option; does not commit the transaction
         /** @par Example:
             @code{.py}
+%requires SqlUtil
 # Example 1:
 {
     on_success table_mapper.flush();
@@ -1020,24 +1023,24 @@ table_mapper.setRowCode(rowcode);
 
 # Example 2:
 {
-    const Map1 = (
+    const auto Map1 = (
         "num": ("a"),
         "str": ("b"),
     );
 
     Table table(someDataSource, "some_table");
-    InboundTableMapper table_mapper(table, DataMap. ("insert_block" : 3));
+    InboundTableMapper table_mapper(table, Map1, ("insert_block" : 3));
 
     on_error table_mapper.discard();
 
     list<hash<auto>> data = (("a": 1, "b": "bar"), ("a": 2, "b": "foo"));
 
-    list<hash<auto>> mapped_data = (map table_mapper.queueData($1), data.iterator()) ?? ();
-    # mapped_data = () - no insertion done yet since to insert_block=3
+    foreach hash<auto> row in (data) {
+        table_mapper.queueData(row);
+    }
+    # Both rows are buffered because insert_block is 3.
 
-    list<hash<auto>> flushed_data = table_mapper.flush() ?? ();
-
-    mapped_data += flushed_data;
+    *hash<auto> mapped_data = table_mapper.flush();
     # mapped_data = ("num" : (1,2), "str" : ("bar","foo"));
     # the table is updated too
 }

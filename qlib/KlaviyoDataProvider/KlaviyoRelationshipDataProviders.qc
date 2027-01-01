@@ -284,7 +284,7 @@ public class KlaviyoHandWrittenDataProviderBase inherits DataProvider::AbstractD
 /** These six actions are <b>hand-written rather than generated</b>, and they are all hand-written for the
     same reason: Klaviyo declares the body of a relationship endpoint as a JSON:API relationship <b>array</b>,
 
-    @code{.py}
+    @code{.json}
 {"data": [{"type": "profile", "id": "01H…"}]}
     @endcode
 

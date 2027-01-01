@@ -259,7 +259,7 @@ auto inferred = new Factory(10);             # creates Factory<int>
 auto named = new Factory(value: 11);         # named constructor arguments work
 Factory<int> target = new Factory(12);       # assignment target supplies T
 
-Factory<int> make_factory() {
+Factory<int> sub make_factory() {
     return new Factory(13);                  # return type supplies T
 }
 
@@ -718,8 +718,8 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
     Until all \c copy() methods have ended, the members of the copy are those of the source object.  If a \c copy()
     method of the class or of a base class raises an exception, or cannot start, the copy is released like an object
     whose constructor fails: its members and private data are released, and no destructor of its classes is called,
-    also if the \c copy() method gave the copy to other code before, unless that code deletes it while a \c copy()
-    method still runs.  What a \c copy() method acquires itself and only a
+    also if the \c copy() method gave the copy to other code before.  The same holds for a copy that is deleted while a
+    \c copy() method still runs.  What a \c copy() method acquires itself and only a
     destructor would give back, such as a count or a registration, must therefore be acquired last, or be given back
     with @ref on_error "on_error":
     @code{.qore}
@@ -747,8 +747,10 @@ class CountedFile {
     This also holds for what the \c copy() method of a base class acquired, although that method had ended: if the
     \c copy() method of a derived class fails afterwards, the destructor of the base class is not called either.  A
     \c copy() method that can fail in a class derived from such a base class must therefore give this back with a method
-    of the base class.  A lock or a transaction that was taken on the copy itself is otherwise held until the resources
-    of the thread are released.
+    of the base class.  A transaction that was started with the copy itself is rolled back when the copy ends, with a
+    \c DATASOURCE-TRANSACTION-EXCEPTION, as when a @ref Qore::SQL::Datasource "Datasource" is deleted.  A lock that is
+    held on the copy itself ends with it, and threads that wait on the copy are woken with the exception that they get
+    when an object is deleted.
 
     An exception that is raised after all \c copy() methods have ended, while the parameter of the last one is released,
     does not make the copy incomplete: its destructor is called as usual.
@@ -1124,7 +1126,50 @@ while (i.next) {}  # parse exception: the call is i.next()
     @note Since %Qore 3.0, \c memberNotification() methods are inherited by subclasses (see @ref gate_inheritance)
 
     @subsection member_initialization Member Initialization
-    Members that have intialization expressions in the class definition are initialized before the constructor is executed (but after any base class constructors have run).  An exception raised in a member initialization expression will cause the constructor to fail and for the object to be deleted immediately.
+    Members that have initialization expressions in the class definition are initialized before any constructor code
+    runs, also before that of the base classes.  An object is created in this order:
+    -# the initialization expressions of all classes of the hierarchy, base classes first and in the order of the
+       inheritance list
+    -# the base classes, one after the other in the order of the inheritance list: the arguments for the constructor of
+       the base class are evaluated, then the base class's own base classes follow in the same way, then the body of its
+       constructor runs
+    -# the body of the constructor of the class itself
+
+    @code{.py}
+class Base {
+    public { hash<auto> opts; }
+    constructor(hash<auto> opts) { self.opts = opts; show(); }
+    show() {}
+}
+class Child inherits Base {
+    public {
+        string name = "child";
+        # opts has no value yet: the constructor of the base class assigns it later
+        *string early = self.opts.path;
+        *string late;
+    }
+    constructor(hash<auto> opts) : Base(opts) { late = self.opts.path; }
+    # called by the constructor of the base class: "name" is initialized already
+    show() { printf("%s\n", name); }
+}
+    @endcode
+
+    Therefore:
+    - an initialization expression can use the values that the initialization expressions of the base classes gave, but
+      not what a constructor sets; a member that needs such a value is assigned in the constructor
+    - an initialization expression cannot call methods of a builtin base class (ex: @ref Qore::Thread::Queue "Queue"),
+      whose constructor has not run yet
+    - a method that the constructor of a base class calls and that a subclass overrides can use the initialized members
+      of the subclass
+    - a value that such a method assigns to a member of the subclass stays, as no initialization expression runs later
+
+    An exception raised in a member initialization expression will cause the construction to fail and the object to be
+    deleted immediately: no constructor and no destructor of the hierarchy runs.
+
+    A copy of an object gets the values of its members, and no initialization expression runs.  When an object is
+    deserialized, only those of @ref transient "transient" members run, for each class after the other members of the
+    class and of its base classes were restored; for a class with a
+    @ref Qore::Serializable::deserializeMembers() "deserializeMembers()" method, none run.
 
     Member initialization expressions, like those of @ref static_class_variables "static class variables", are parsed
     in their own scope, not in the scope of the code that first uses the class: they can refer to the top-level local

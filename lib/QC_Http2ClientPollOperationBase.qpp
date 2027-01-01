@@ -3693,6 +3693,15 @@ Http2ClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, strin
     SocketConnectPollOperation* connect_ptr = connect_op.release();
     connect_ptr->setSelf(self);
 
+    // DGC custom scanner gate — priv holds ref'd queue_obj / notifier_obj
+    // in stream_queues/pending_stream_registrations that the normal
+    // data/cdmap scan cannot see.  incScanPrivateData() tells the scanner
+    // to dispatch to Http2ClientPollOperationPriv::scanMembers on every
+    // cycle check for this object.  See design/dgc.md Pattern B.
+    // The destructor, which takes the count back, can run in another
+    // thread as soon as the object has the private data.
+    qore_object_private::get(*self)->incScanPrivateData();
+
     // Create the private data — ref sock for private data ownership
     // Extract the raw C++ priv pointer for direct I/O-thread calls;
     // the Qore-level connection_ref member holds the only strong QoreObject ref
@@ -3702,13 +3711,6 @@ Http2ClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, strin
         new Http2ClientPollOperationPriv(self, sock_ptr, connect_ptr,
             ssl_required, proxy_tunnel,
             target_host->c_str(), (int)target_port, conn_priv, proxy_ssl));
-
-    // DGC custom scanner gate — priv holds ref'd queue_obj / notifier_obj
-    // in stream_queues/pending_stream_registrations that the normal
-    // data/cdmap scan cannot see.  incScanPrivateData() tells the scanner
-    // to dispatch to Http2ClientPollOperationPriv::scanMembers on every
-    // cycle check for this object.  See design/dgc.md Pattern B.
-    qore_object_private::get(*self)->incScanPrivateData();
 }
 
 //! Destroys the object

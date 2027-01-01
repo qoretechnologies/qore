@@ -86,6 +86,7 @@ public class QoreReplActionSession {
 
         @par Example:
         @code{.py}
+%requires json
 QoreReplActionSession session();
 session.setEmitter(sub (hash<auto> ev) { connection.send(make_json(ev)); });
         @endcode

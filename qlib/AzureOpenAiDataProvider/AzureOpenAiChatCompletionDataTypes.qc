@@ -169,6 +169,19 @@ public class AzureOpenAiChatCompletionResponseDataType inherits HashDataType {
                 "desc": "Token counters: `prompt_tokens`, `completion_tokens`, "
                     "`total_tokens`",
             },
+            "system_fingerprint": {
+                "display_name": "System fingerprint",
+                "short_desc": "Backend configuration fingerprint",
+                "type": StringOrNothingType,
+                "desc": "Opaque identifier of the backend model and configuration "
+                    "that served the completion",
+            },
+            "service_tier": {
+                "display_name": "Service tier",
+                "short_desc": "Processing tier used for the request",
+                "type": StringOrNothingType,
+                "desc": "Service tier used to process the completion request",
+            },
             "prompt_filter_results": {
                 "display_name": "Prompt filter results",
                 "short_desc": "Azure Content Safety prompt-side results",

@@ -408,7 +408,8 @@ static bool qore_ir_source_is_collection(const QoreValue& source, const QoreType
 
 //! Returns the element type that the type of an iterator declares for its values, or nullptr if there is none
 /** The type proves nothing about the values: getValue() of the object can return any value, and the class of the object
-    can have values of another type than its base class (ex: HashPairIterator<int>, a HashIterator<int> of hashes)
+    can have values of another type than its base class (ex: a HashPairIterator<int>, whose values are hashes, is a
+    HashIterator<auto>)
 */
 static const QoreTypeInfo* qore_ir_iterator_value_type(const QoreTypeInfo* source_type) {
     const QoreTypeInfo* rv = QoreTypeInfo::getAbstractIteratorElementType(source_type);

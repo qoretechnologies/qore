@@ -1,0 +1,353 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires QUnit
+
+%exec-class BufferStorageTest
+
+#! everything that a program can see of a buffer
+hashdecl BufferState {
+    string type;
+    int size;
+    int valid;
+    list<auto> values;
+}
+
+#! the content of a buffer after an operation that was stopped or refused: exactly the old or exactly the new one
+class BufferStorageTest inherits QUnit::Test {
+    private {
+        const Size = 350;
+
+        const NewValue = "a new value that is longer";
+
+        #! the code of the sandboxed Program: T is the type of the buffer, R the type of the result, OP the operation
+        const Code = "
+%modern
+our T g;
+our T h;
+our *R r;
+sub init(T b) { g = b; }
+sub hold() { h = g; }
+T sub get_g() { return g; }
+T sub get_h() { return h; }
+*R sub get_r() { return r; }
+sub op() { OP }
+";
+
+        #! the same operation inside of a cancellation scope, which it requests itself
+        const ScopeCode = "
+string sub op_in_scope() {
+    CancellationScope scope();
+    try {
+        OP
+    } catch (hash<ExceptionInfo> ex) {
+        scope.release();
+        return ex.err + ': ' + ex.desc;
+    }
+    return 'done';
+}
+";
+    }
+
+    constructor() : Test("buffer storage", "1.0") {
+        addTestCase("change", \changeTest());
+        addTestCase("change of a shared buffer", \sharedChangeTest());
+        addTestCase("new buffers", \resultTest());
+        addTestCase("columns", \columnTest());
+        addTestCase("memory limit", \memoryTest());
+        addTestCase("cancellation scope", \scopeTest());
+        addTestCase("filled buffers", \filledTest());
+        addTestCase("refused values", \refusedValueTest());
+        set_return_value(main());
+    }
+
+    private list<auto> strings(bool nulls) {
+        return map (nulls && !($1 % 7) ? NOTHING : (!($1 % 5) ? "" : sprintf("value é %d", $1))), xrange(Size);
+    }
+
+    private auto make(string type) {
+        switch (type) {
+            case "buffer<string>": return new buffer<string>(strings(False));
+            case "buffer<*string>": return new buffer<*string>(strings(True));
+            case "buffer<int64>": return new buffer<int64>(map $1 * 3, xrange(Size));
+            case "buffer<*int64>": return new buffer<*int64>(map ($1 % 7 ? $1 * 3 : NOTHING), xrange(Size));
+            case "buffer<bool>": return new buffer<bool>(map $1 % 3 == 0, xrange(Size));
+            case "buffer<decimal128>": return new buffer<decimal128>(map $1 * 1.25n, xrange(Size));
+        }
+        throw "ERROR", type;
+    }
+
+    private *hash<BufferState> state(auto b) {
+        if (b.typeCode() != NT_BUFFER) {
+            return;
+        }
+        return <BufferState>{
+            "type": b.fullType(),
+            "size": b.size(),
+            "valid": b.count(),
+            "values": b.toList(),
+        };
+    }
+
+    private hash<BufferState> expect(string type, list<auto> values) {
+        return <BufferState>{
+            "type": type,
+            "size": values.size(),
+            "valid": (foldl $1 + $2, (map (exists $1 ? 1 : 0), values)) ?? 0,
+            "values": values,
+        };
+    }
+
+    #! the state after the change of one element
+    private hash<BufferState> changed(hash<BufferState> old, int ix, auto v) {
+        return expect(old.type, (map ($# == ix ? v : $1), old.values));
+    }
+
+    private bool same(*hash<BufferState> a, *hash<BufferState> b) {
+        if (!a || !b) {
+            return !a && !b;
+        }
+        return a.type == b.type && a.size == b.size && a.valid == b.valid && a.values === b.values;
+    }
+
+    private Program getProgram(*SandboxManager sm, string type, string rtype, string op, *string scoped) {
+        Program p(PO_NEW_STYLE);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        string code = Code + (scoped ? replace(ScopeCode, "OP", scoped) : "");
+        p.parse(replace(replace(replace(code, "T ", type + " "), "*R ", "*" + rtype + " "), "OP", op),
+            "buffer-storage");
+        return p;
+    }
+
+    #! runs the operation once with an interrupt at each of its checks; returns the number of the calls that it stopped
+    private int atEachCheck(string op, bool hold, hash<BufferState> old, hash<BufferState> new_g,
+            *hash<BufferState> new_r) {
+        string rtype = new_r ? new_r.type : old.type;
+        int stopped = 0;
+        list<string> failures = ();
+        for (int check = 1; ; ++check) {
+            SandboxManager sm();
+            Program p = getProgram(sm, old.type, rtype, op);
+            p.callFunction("init", make(old.type));
+            if (hold) {
+                p.callFunction("hold");
+            }
+            string result = "done";
+            call_function("dbg_sandbox_interrupt_at_check", sm, check);
+            try {
+                p.callFunction("op");
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+            }
+            call_function("dbg_sandbox_interrupt_at_check", sm, 0);
+            bool interrupted = sm.isInterruptRequested();
+            sm.clearInterrupt();
+            *hash<BufferState> g = state(p.callFunction("get_g"));
+            *hash<BufferState> r = state(p.callFunction("get_r"));
+            if (result == "done") {
+                if (!same(g, new_g) || !same(r, new_r)) {
+                    push failures, sprintf("check %d: done, but not the new content", check);
+                }
+            } else if (result != "PROGRAM-INTERRUPTED") {
+                push failures, sprintf("check %d: %s", check, result);
+            } else if ((!same(g, old) && !same(g, new_g)) || (r && !same(r, new_r))) {
+                push failures, sprintf("check %d: neither the old nor the new content", check);
+            }
+            if (hold && !same(state(p.callFunction("get_h")), old)) {
+                push failures, sprintf("check %d: the other holder's buffer was changed", check);
+            }
+            if (!interrupted) {
+                break;
+            }
+            ++stopped;
+        }
+        assertEq((), failures, sprintf("%s: %s%s", old.type, op, hold ? " (shared)" : ""));
+        return stopped;
+    }
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+    }
+
+    private changes(bool hold) {
+        needDebug();
+        # string buffers: the three checks of each of the three loops
+        foreach string type in ("buffer<string>", "buffer<*string>") {
+            hash<BufferState> old = state(make(type));
+            foreach int ix in (0, 250, 349) {
+                string op = sprintf("g[%d] = '%s';", ix, NewValue);
+                assertGe(9, atEachCheck(op, hold, old, changed(old, ix, NewValue)), "checks: " + op);
+            }
+        }
+        foreach string type in ("buffer<*string>", "buffer<*int64>") {
+            hash<BufferState> old = state(make(type));
+            atEachCheck("g[251] = NOTHING;", hold, old, changed(old, 251, NOTHING));
+        }
+        foreach string type in ("buffer<int64>", "buffer<*int64>") {
+            hash<BufferState> old = state(make(type));
+            atEachCheck("g[250] = -7;", hold, old, changed(old, 250, -7));
+        }
+        hash<BufferState> bools = state(make("buffer<bool>"));
+        atEachCheck("g[250] = True;", hold, bools, changed(bools, 250, True));
+        hash<BufferState> decimals = state(make("buffer<decimal128>"));
+        atEachCheck("g[250] = -7.5n;", hold, decimals, changed(decimals, 250, -7.5n));
+    }
+
+    changeTest() {
+        needDebug();
+        changes(False);
+        # through a view: the storage of the buffer is changed
+        foreach string type in ("buffer<string>", "buffer<*string>") {
+            hash<BufferState> old = state(make(type));
+            string op = sprintf("%s v = g.view(3, 340); v[247] = '%s';", type, NewValue);
+            assertGe(9, atEachCheck(op, False, old, changed(old, 250, NewValue)), "checks: " + op);
+        }
+    }
+
+    sharedChangeTest() {
+        changes(True);
+    }
+
+    resultTest() {
+        needDebug();
+        foreach string type in ("buffer<string>", "buffer<*string>", "buffer<int64>", "buffer<*int64>", "buffer<bool>",
+                "buffer<decimal128>") {
+            hash<BufferState> old = state(make(type));
+            int copy = atEachCheck("r = g.clone();", False, old, old, old);
+            # the copy of a view: one loop has its three checks for a string buffer
+            int view = atEachCheck("r = g.view(3, 340).clone();", False, old, old,
+                expect(type, (map $1, old.values, $# >= 3 && $# < 343)));
+            if (type =~ /string/) {
+                assertGe(9, copy, type + ": checks of the copy");
+                assertGe(9, view, type + ": checks of the copy of a view");
+            }
+            atEachCheck("r = g[10..330];", False, old, old, expect(type, old.values[10..330]));
+            atEachCheck("r = g[330..10];", False, old, old, expect(type, old.values[330..10]));
+        }
+        hash<BufferState> strs = state(make("buffer<string>"));
+        atEachCheck("buffer<*string> w = g; r = w;", False, strs, strs, expect("buffer<*string>", strs.values));
+        hash<BufferState> ints = state(make("buffer<int64>"));
+        atEachCheck("buffer<*int64> w = g; r = w;", False, ints, ints, expect("buffer<*int64>", ints.values));
+        hash<BufferState> nulls = state(make("buffer<*string>"));
+        atEachCheck("r = new buffer<*string>(g.toList());", False, nulls, nulls, nulls);
+    }
+
+    columnTest() {
+        needDebug();
+        foreach string type in ("buffer<string>", "buffer<*string>") {
+            hash<BufferState> old = state(make(type));
+            string result = "ColumnarResult c = ColumnarResult::fromColumnHash({'s': g}); r = c.%s.getColumn('s');";
+            atEachCheck(sprintf(result, "filter((map $1 % 3 != 0, xrange(350)))"), False, old, old,
+                expect(type, (map $1, old.values, $# % 3 != 0)));
+            atEachCheck(sprintf(result, "take((map 349 - $1, xrange(350)))"), False, old, old,
+                expect(type, old.values[349..0]));
+        }
+    }
+
+    memoryTest() {
+        foreach string type in ("buffer<string>", "buffer<*string>") {
+            hash<BufferState> old = state(make(type));
+            foreach bool hold in (False, True) {
+                # the string grows over the limit in the expression, so that the operation has the next check
+                refused(old, hold, "string s = strmul('x', 60000); g[250] = ((s += s) ? 'a new value' : 'no');",
+                    "updating string buffer");
+                refused(old, hold, "string s = strmul('x', 60000); r = ((s += s) ? g.clone() : g);",
+                    "copying string buffer data");
+            }
+        }
+    }
+
+    #! the operation is refused at its first check, which \a operation names; nothing is changed
+    private refused(hash<BufferState> old, bool hold, string op, string operation) {
+        SandboxManager sm();
+        sm.setMemoryLimit(100000);
+        Program p = getProgram(sm, old.type, old.type, op);
+        p.callFunction("init", make(old.type));
+        if (hold) {
+            p.callFunction("hold");
+        }
+        string label = sprintf("%s: %s%s", old.type, op, hold ? " (shared)" : "");
+        assertThrows("SANDBOX-MEMORY-LIMIT", "^" + operation, \p.callFunction(), "op", label);
+        sm.setMemoryLimit(100000000);
+        unchanged(p, old, hold, label);
+    }
+
+    private unchanged(Program p, hash<BufferState> old, bool hold, string label) {
+        assertTrue(same(state(p.callFunction("get_g")), old), label + ": content");
+        if (hold) {
+            assertTrue(same(state(p.callFunction("get_h")), old), label + ": the other holder's buffer");
+        }
+        assertEq(NOTHING, p.callFunction("get_r"), label + ": result");
+    }
+
+    scopeTest() {
+        foreach string type in ("buffer<string>", "buffer<*string>") {
+            hash<BufferState> old = state(make(type));
+            foreach bool hold in (False, True) {
+                foreach list<string> i in (
+                    (sprintf("g[250] = (scope.cancel() ? '%s' : 'no');", NewValue), "updating string buffer"),
+                    ("r = (scope.cancel() ? g.clone() : g);", "copying string buffer data"),
+                ) {
+                    Program p = getProgram(NOTHING, type, type, "", i[0]);
+                    p.callFunction("init", make(type));
+                    if (hold) {
+                        p.callFunction("hold");
+                    }
+                    string label = sprintf("%s: %s%s", type, i[0], hold ? " (shared)" : "");
+                    string result = p.callFunction("op_in_scope");
+                    assertTrue(result.startsWith("THREAD-CANCELLED: ") && result.find(i[1]) > 0,
+                        label + ": " + result);
+                    unchanged(p, old, hold, label);
+                }
+            }
+        }
+    }
+
+    filledTest() {
+        # sizes around the bytes and words of the bitmaps
+        foreach int n in (0, 1, 7, 8, 9, 63, 64, 65, 100, 101, 350) {
+            checkFilled(buffer<*bool>::filled(n, True), "buffer<*bool>", n, True);
+            checkFilled(buffer<*bool>::filled(n, False), "buffer<*bool>", n, False);
+            checkFilled(buffer<*bool>::filled(n, NOTHING), "buffer<*bool>", n, NOTHING);
+            checkFilled(buffer<bool>::filled(n, True), "buffer<bool>", n, True);
+            checkFilled(buffer<*int64>::filled(n, 42), "buffer<*int64>", n, 42);
+            checkFilled(buffer<*int64>::filled(n, NOTHING), "buffer<*int64>", n, NOTHING);
+            checkFilled(buffer<int8>::filled(n, -3), "buffer<int8>", n, -3);
+            checkFilled(buffer<float32>::filled(n, 1.5), "buffer<float32>", n, 1.5);
+            checkFilled(buffer<*string>::filled(n, "é"), "buffer<*string>", n, "é");
+            checkFilled(buffer<decimal128>::filled(n, 1.25n), "buffer<decimal128>", n, 1.25n);
+        }
+        assertThrows("BUFFER-RANGE-ERROR", "element 0", sub () { auto b = buffer<int8>::filled(200, 1000); });
+        needDebug();
+        hash<BufferState> g = state(make("buffer<int64>"));
+        assertGe(1, atEachCheck("r = buffer<*string>::filled(350, 'abc');", False, g, g,
+            state(buffer<*string>::filled(Size, "abc"))), "checks: string");
+        assertGe(1, atEachCheck("r = buffer<*string>::filled(350, NOTHING);", False, g, g,
+            state(buffer<*string>::filled(Size, NOTHING))), "checks: NOTHING");
+        assertGe(1, atEachCheck("r = buffer<*int64>::filled(350, 42);", False, g, g,
+            state(buffer<*int64>::filled(Size, 42))), "checks: int");
+        assertGe(1, atEachCheck("r = buffer<*bool>::filled(350, True);", False, g, g,
+            state(buffer<*bool>::filled(Size, True))), "checks: bool");
+    }
+
+    #! a value that the element type doesn't take ends the making of the buffer; its memory is only checked by valgrind
+    refusedValueTest() {
+        foreach string op in ("r = new buffer<int8>(g.toList());",
+                "buffer<int8> b = new buffer<int8>(g.toList()); r = b;") {
+            Program p = getProgram(NOTHING, "buffer<int64>", "buffer<int8>", op);
+            p.callFunction("init", make("buffer<int64>"));
+            assertThrows("BUFFER-RANGE-ERROR", \p.callFunction(), "op", op);
+            unchanged(p, state(make("buffer<int64>")), False, op);
+        }
+    }
+
+    private checkFilled(auto b, string type, int n, auto v) {
+        assertTrue(same(state(b), expect(type, (map v, xrange(n)))), sprintf("%s %d %y", type, n, v));
+    }
+}

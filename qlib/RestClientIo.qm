@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.54
+%requires(reexport) HttpClientIo >= 1.56
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.44";
+    version = "1.45";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -131,9 +131,9 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
 
     @section restclientio_retries Opt-in Transient Failure Retries
 
-    All subclasses inherit @ref RestClientIo::restDoRequestWithRetry() and
-    @ref RestClientIo::restPostWithRetry(). Existing request methods do not enable retries.
-    @ref RestRetryPolicy provides the same policy to custom request implementations via a typed callback.
+    All subclasses inherit @ref RestClientIo::RestClientIo::restDoRequestWithRetry() "RestClientIo::restDoRequestWithRetry()" and
+    @ref RestClientIo::RestClientIo::restPostWithRetry() "RestClientIo::restPostWithRetry()". Existing request methods do not enable retries.
+    @ref RestClientIo::RestRetryPolicy "RestRetryPolicy" provides the same policy to custom request implementations via a typed callback.
 
     The defaults allow four attempts per request, with full-jitter exponential backoff starting at 500ms
     and capped at 8s. A policy has a 30s total budget; a positive caller timeout further limits it.
@@ -233,7 +233,7 @@ hash<RestResponseInfo> resp = rest.restGet("/v1/data");
 
     @section restclientio_pool Connection Pooling
 
-    The @ref RestClientIoPool class inherits both @ref RestClientIo and
+    The @ref RestClientIo::RestClientIoPool "RestClientIoPool" class inherits both @ref RestClientIo and
     @ref Qore::Thread::AbstractConnectionPool "AbstractConnectionPool", so it can be
     used both as a REST client and as a pool.  Since @ref RestClientIo already multiplexes
     concurrent requests over shared HTTP/2 and HTTP/3 connections, \c acquire() simply
@@ -288,6 +288,24 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_45 Version 1.45
+    - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
+      optional \c max_body_size per-call option limiting the post-decompression response body size
+      (\c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE) and treats an empty response body (0 bytes on the wire) with a
+      \c Content-Encoding as an empty stream rather than a truncated compressed stream; an open response stream holds a
+      connection or stream slot in the client's pool until EOF or destruction (exhausting the pool raises
+      \c HTTPCLIENT-CAPACITY-ERROR)
+    - the connection of a persistent session goes back to the pool also if the call that ends the session, or that
+      failed to start it, is ended from outside (a cancellation of its thread, or an interrupt or a limit of its
+      sandbox); requires HttpClientIo 1.56
+    - @ref RestClientIo::RestPersistentSession::close() "RestPersistentSession::close()" and
+      @ref RestClientIo::RestPersistentSession::abort() "RestPersistentSession::abort()" leave the session open if the
+      calling code may not end it, and raise no exception of the logger
+    - a renewal of the login that is refused because the sandbox of the code that made the request was interrupted or
+      had reached a limit ends: the request that it was made for gets its refused response (or the error, if
+      \c raisesRenewalError() returns @ref True), and another request that waits for it, or the next one, renews the
+      login; such requests waited until their time limit before
 
     @subsection restclientio_v1_44 Version 1.44
     - added @ref RestClientIo::RestClientIo::getServiceClockOffset() "getServiceClockOffset()", which returns how far
@@ -2250,6 +2268,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "data",
                 "encode_chars",
                 "error_passthru",
+                "max_body_size",
                 "max_redirects",
                 "pre_encoded_urls",
                 "redirect_passthru",
@@ -4725,7 +4744,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             @par Example
             @code{.py}
 RestClientIo rest({"url": "https://api.example.com"});
-rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
+rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
     printf("event=%s data=%s\n", evt.event, evt.data);
     return True;  # return False to stop
 });
@@ -4945,8 +4964,11 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @param body the pre-serialized request body, if any
             @param hdr additional request headers
             @param call_opts options for this request; see @ref restDoRequestWithOptions() for their meaning:
-            \c content_encoding, \c data, \c encode_chars, \c error_passthru, \c max_redirects,
-            \c pre_encoded_urls, \c redirect_passthru, \c send_encoding, \c sensitive_headers, \c timeout
+            \c content_encoding, \c data, \c encode_chars, \c error_passthru, \c max_body_size, \c max_redirects,
+            \c pre_encoded_urls, \c redirect_passthru, \c send_encoding, \c sensitive_headers, \c timeout.
+            The optional \c max_body_size option (non-negative integer; \c 0 or unset means no limit) limits the
+            number of bytes read from the stream after decompression; exceeding it cancels the stream and raises
+            \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE.
 
             @return the stream of the response's body and the information about the response
 
@@ -4955,19 +4977,23 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             @ref MaxSseErrorBodyBytes bytes of its body are read for the argument of the exception
             @throw ENCODING-ERROR the \c Content-Encoding header of the response names an unsupported or malformed
             coding, or too many codings
+            @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE (while reading) the decoded body exceeded \c max_body_size
 
             @note
             - The body is given as received, after its content encoding is decoded: it is neither deserialized nor
               validated with the schema of the client, and \c rest_body_auth_error_check does not apply, as all of
               these need the whole body
-            - The size of the stream is not limited; the \c max_response_body_size option of the client applies to
-              bodies that are held in memory
+            - The \c max_response_body_size option of the client is not applied to streamed responses (it applies only
+              to bodies held in memory); use the optional \c max_body_size call option to limit a streamed body after
+              decompression (no default limit)
             - The timeout (the \c timeout option, or that of the client) limits the wait for the headers of the
               response and then each wait for more data; there is no limit for the whole body.  A read raises
               \c HTTPCLIENT-TIMEOUT if no data arrived in this time; without a timeout, it waits until data arrives or
               the connection ends
-            - A stream that is not read to its end holds its connection, or its stream on a shared connection, until
-              it is deleted, which cancels the request
+            - An open stream holds a place in the connection pool (a connection on HTTP/1.1, or a concurrent stream
+              slot on HTTP/2 and HTTP/3) until it is read to its end or deleted (which cancels the request without
+              waiting or throwing); if all places in the pool are held by unread streams, another request fails with
+              \c HTTPCLIENT-CAPACITY-ERROR (or \c HTTPCLIENT-TIMEOUT if waiting for a slot times out)
             - An error that ended the body raises an exception in each read, so that a body that was cut off is never
               taken for a complete one
 
@@ -5063,6 +5089,11 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             if (exists call_opts.attempt_callback && !call_opts.attempt_callback.callp()) {
                 throw "RESTCLIENTIO-OPTION-ERROR",
                     sprintf("attempt_callback must be callable; got %y", call_opts.attempt_callback.type());
+            }
+            if (exists call_opts.max_body_size
+                    && (call_opts.max_body_size.typeCode() != NT_INT || call_opts.max_body_size < 0)) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("max_body_size must be a non-negative integer; got %y", call_opts.max_body_size);
             }
             # the values take the rule of the client's boolean options (qore#9045)
             # in a new hash, as the caller's can have a value type that takes no bool
@@ -5776,7 +5807,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # If refresh fails, return the original 401 response
                     if (keep_stream) {
                         return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
-                            \response_stream);
+                            \response_stream, call_opts.max_body_size);
                     }
                     return buildResponse(raw_resp, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
@@ -5802,7 +5833,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             if (keep_stream) {
                 return finishStreamedRequest(raw_resp, prepared, method, path, hdr, call_extra_sens,
-                    \response_stream);
+                    \response_stream, call_opts.max_body_size);
             }
 
             # 5. Deserialize
@@ -5948,17 +5979,23 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             list<string> codings = HttpClientIo::HttpClientStreamHandle::getContentCodings(
                 headers."content-encoding");
-            # RFC 9110 section 8.4: the codings are decoded in reverse order
-            for (int i = codings.size() - 1; i >= 0; --i) {
-                stream = new TransformInputStream(stream, get_decompressor(ContentCodingAlgorithms{codings[i]}));
+            if (!codings) {
+                return stream;
             }
-            return stream;
+            # RFC 9110 section 8.4: the codings are decoded in reverse order; resolve lazily on first read/peek so an
+            # empty body (0 bytes on the wire) with Content-Encoding returns clean EOF rather than a decompression error
+            list<string> algs = ();
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                algs += ContentCodingAlgorithms{codings[i]};
+            }
+            return new RestClientIoEmptyAwareDecodedInputStream(stream, algs);
         }
 
         #! Returns the information about a response and gives the stream of its body, or raises its error
         private:internal hash<RestClient::RestResponseInfo> finishStreamedRequest(hash<auto> raw,
                 hash<auto> prepared, string method, string path, *hash<auto> hdr,
-                *hash<string, bool> call_extra_sens, *reference<*Qore::InputStream> response_stream) {
+                *hash<string, bool> call_extra_sens, *reference<*Qore::InputStream> response_stream,
+                *int max_body_size) {
             if (raw.status_code >= 300 && !prepared.error_passthru) {
                 loadStreamedErrorBody(\raw);
                 # this raises the error of the response
@@ -5969,7 +6006,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             body_stream.setClient(self, *hash<auto> sub (hash<ExceptionInfo> ex) {
                 return maskRequestException(ex, hdr, call_extra_sens);
             });
-            response_stream = getDecodedStream(body_stream, raw.headers);
+            Qore::InputStream decoded_stream = getDecodedStream(body_stream, raw.headers);
+            if (max_body_size > 0) {
+                decoded_stream = new RestClientIoLimitedInputStream(decoded_stream, body_stream, max_body_size);
+            }
+            response_stream = decoded_stream;
             return buildResponse(raw - ("body", "body_stream"), True, True, method, path, hdr,
                 prepared.serialized_body, prepared.request_context);
         }
@@ -6197,8 +6238,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         final renewLoginFor(object access, RestClientIoRenewalWait wait) {
             RestClientIoRenewalAccess::check(access);
-            if (async_renewal_waits.add(wait)) {
-                RestClientIoRenewalAccess::submit(self, async_renewal_waits, wait);
+            # made before the request is added: no exception can leave a renewal that nobody ends
+            RestClientIoRenewalEnd end(async_renewal_waits, wait);
+            if (end.add()) {
+                RestClientIoRenewalAccess::submit(self, async_renewal_waits, wait, end);
             }
         }
 
@@ -9682,7 +9725,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
             \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in
             the result are masked as with @ref HttpServer::mask_sensitive_url_query_values()
-            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking::NameMasked
+            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking
             "NameMasked" mode), also without a callback.  The logs and the exceptions of the client give request paths
             masked in this way.
 
@@ -12371,14 +12414,19 @@ RestClientIo client(opts, mgr);
 
             @par Example
             @code{.py}
+%requires DataProvider
+class EventPrinter inherits DataProvider::Observer {
+    update(string event_type, hash<auto> payload) {
+        if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
+            printf("SSE event: %y\n", payload);
+        }
+    }
+}
+
 RestClientIo rest({"url": "https://api.example.com"});
 HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("POST", "/v1/stream",
     {"prompt": "Hello"}, NOTHING, {"serialization": "json"});
-obs.registerObserver(sub (string event_type, auto data) {
-    if (event_type == HttpClientStreamingIo::EVENT_SSE_DATA) {
-        printf("Event: %y\n", data);
-    }
-});
+obs.registerObserver(new EventPrinter());
 obs.observersReady();
             @endcode
         */
@@ -13051,34 +13099,65 @@ class RestClientIoRenewalAccess {
     }
 
     #! Submits the renewal to the pool; the task keeps the client
-    static submit(RestClientIo client, RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait) {
-        hash<ExceptionInfo> canceled = <ExceptionInfo>{
-            "err": "HTTPCLIENT-CANCELLED",
-            "desc": "the renewal of the login was canceled",
-        };
+    static submit(RestClientIo client, RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait,
+            RestClientIoRenewalEnd end) {
         try {
             Qore::AsyncIoController::submitTask(task: sub () {
-                hash<ExceptionInfo> error = canceled;
-                # the requests always go on, also if the thread is stopped or the client is deleted
-                on_exit defer_thread_cancel(sub () {
-                    waits.end(wait, error);
-                    wait.finish();
-                });
                 try {
                     client.runRenewalFor(token, waits, wait);
                 } catch (hash<ExceptionInfo> ex) {
-                    error = ex;
+                    end.setError(ex);
                 }
-            }, cancel_callback: sub () {
-                waits.end(wait, canceled);
-                wait.finish();
             });
         } catch (hash<ExceptionInfo> ex) {
-            defer_thread_cancel(sub () {
-                waits.end(wait, ex);
-                wait.finish();
-            });
+            end.setError(ex);
         }
+    }
+}
+
+#! Ends a renewal when the task that makes it is released (qore#10156)
+/** The requests that wait always go on: also if the thread of the task is stopped, if the client is deleted, if the
+    task is canceled, or if it is refused because the sandbox of the code that started the request was interrupted
+    meanwhile; a refused task runs neither its code nor a cancel callback
+*/
+class RestClientIoRenewalEnd {
+    private:internal {
+        RestClientIoRenewalWaits waits;
+        RestClientIoRenewalWait wait;
+        #! True if there is a renewal to end
+        bool started = False;
+        #! The error for the requests that were not told the result by the renewal itself
+        hash<ExceptionInfo> error = <ExceptionInfo>{
+            "err": "HTTPCLIENT-CANCELLED",
+            "desc": "the renewal of the login was canceled",
+        };
+    }
+
+    constructor(RestClientIoRenewalWaits waits, RestClientIoRenewalWait wait) {
+        self.waits = waits;
+        self.wait = wait;
+    }
+
+    destructor() {
+        if (!started) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            waits.end(wait, error);
+            wait.finish();
+        });
+    }
+
+    #! Adds the request to those that wait
+    /** @return @ref True if the caller has to start a renewal, which this object then ends
+    */
+    bool add() {
+        started = waits.add(wait);
+        return started;
+    }
+
+    setError(hash<ExceptionInfo> ex) {
+        error = ex;
     }
 }
 
@@ -13336,7 +13415,25 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
 
     #! Cancels the request if the body was not received to its end
     destructor() {
-        if (!done && get_object_unique_hash(self) == holder_id) {
+        if (get_object_unique_hash(self) == holder_id) {
+            cancel();
+        }
+    }
+
+    #! Cancels the underlying stream if it has not ended yet; idempotent and never throws
+    /** Any subsequent @ref read() or @ref peek() raises \c HTTPCLIENT-STREAM-CANCELLED so a cancelled transfer is
+        never mistaken for a clean end of body.
+    */
+    cancel() {
+        if (!done) {
+            done = True;
+            pending = ();
+            if (!error && !stream_error) {
+                stream_error = {
+                    "err": "HTTPCLIENT-STREAM-CANCELLED",
+                    "desc": "the response body stream was cancelled before the end of the body",
+                };
+            }
             try {
                 stream.cancel();
             } catch (hash<ExceptionInfo> ex) {
@@ -13469,6 +13566,135 @@ final class RestClientIoBodyInputStream inherits Qore::InputStream {
         }
         pending += binary(data);
         return data.size();
+    }
+}
+
+#! Decodes one or more Content-Encoding transforms lazily, treating a 0-byte wire body as clean EOF
+/** Not exported.  If the underlying wire stream ends immediately with 0 bytes (e.g. \c Content-Length: 0 with
+    \c Content-Encoding: gzip), this stream returns clean EOF without constructing the decompressor.  If at least one
+    byte arrives, the decompression transform chain is constructed and any truncated or malformed compressed stream
+    raises its normal decompression error.
+*/
+final class RestClientIoEmptyAwareDecodedInputStream inherits Qore::InputStream {
+    private:internal {
+        Qore::InputStream raw_stream;
+        list<string> algorithms;
+        *Qore::InputStream decoded;
+        bool empty_eof = False;
+    }
+
+    constructor(Qore::InputStream raw_stream, list<string> algorithms) {
+        self.raw_stream = raw_stream;
+        self.algorithms = algorithms;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    *binary read(int limit) {
+        if (!ensureDecoded()) {
+            return;
+        }
+        return decoded.read(limit);
+    }
+
+    int peek() {
+        if (!ensureDecoded()) {
+            return -1;
+        }
+        return decoded.peek();
+    }
+
+    private:internal bool ensureDecoded() {
+        if (empty_eof) {
+            return False;
+        }
+        if (decoded) {
+            return True;
+        }
+        if (raw_stream.peek() < 0) {
+            empty_eof = True;
+            return False;
+        }
+        Qore::InputStream s = raw_stream;
+        foreach string alg in (algorithms) {
+            s = new TransformInputStream(s, get_decompressor(alg));
+        }
+        decoded = s;
+        return True;
+    }
+}
+
+#! Enforces an optional decoded body size limit on a streamed response; see RestClientIo::restDoRawRequestInputStream()
+/** Not exported.  Counts bytes after content-encoding decompression; exceeding the limit cancels the underlying
+    response stream and raises \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE on this and every subsequent read.
+*/
+final class RestClientIoLimitedInputStream inherits Qore::InputStream {
+    private:internal {
+        Qore::InputStream inner;
+        RestClientIoBodyInputStream raw_stream;
+        int max_bytes;
+        int total_read = 0;
+        bool exceeded = False;
+        *binary buffered;
+    }
+
+    constructor(Qore::InputStream inner, RestClientIoBodyInputStream raw_stream, int max_bytes) {
+        self.inner = inner;
+        self.raw_stream = raw_stream;
+        self.max_bytes = max_bytes;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "the stream of a response cannot be copied";
+    }
+
+    *binary read(int limit) {
+        checkExceeded();
+        if (exists buffered) {
+            binary b = remove buffered;
+            if (limit > 0 && b.size() > limit) {
+                buffered = b.substr(limit);
+                b = b.substr(0, limit);
+            }
+            return b;
+        }
+        int remaining = max_bytes - total_read;
+        # read at most remaining + 1 bytes so we detect exceeding max_bytes immediately without buffering unbounded data
+        int want = limit > 0 ? min(limit, remaining + 1) : remaining + 1;
+        *binary chunk = inner.read(want);
+        if (!exists chunk) {
+            return;
+        }
+        if (total_read + chunk.size() > max_bytes) {
+            exceeded = True;
+            raw_stream.cancel();
+            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE",
+                sprintf("the decoded response stream exceeded the maximum body size of %d bytes", max_bytes);
+        }
+        total_read += chunk.size();
+        return chunk;
+    }
+
+    int peek() {
+        checkExceeded();
+        if (exists buffered && buffered.size()) {
+            return buffered[0];
+        }
+        *binary chunk = read(1);
+        if (!exists chunk || !chunk.size()) {
+            return -1;
+        }
+        buffered = chunk;
+        return chunk[0];
+    }
+
+    private:internal checkExceeded() {
+        if (exceeded) {
+            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE",
+                sprintf("the decoded response stream exceeded the maximum body size of %d bytes", max_bytes);
+        }
     }
 }
 
@@ -15407,10 +15633,24 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             pending_stream.installEventStreamState(sse_queue, stream_notifier, initial_body);
         }
         HttpClientIo::HttpClientStreamHandle started_stream = pending_stream;
-        clearPendingStream();
-        goal_reached = True;
-        state = SPS_COMPLETE;
-        observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
+        code<nothing()> hand_over = sub () {
+            clearPendingStream();
+            goal_reached = True;
+            state = SPS_COMPLETE;
+            observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
+            # the stream belongs to the observable now: no later error of this operation ends it
+            AutoLock al(m);
+            done = True;
+        };
+        # the observers can hear of the stream in another thread before this step has ended, and the code that started
+        # the stream can be stopped then, or be over a limit of its sandbox: this must not end the stream any more.  In
+        # a thread that serves the whole process the observable calls no observer before it returns, so no code of the
+        # application runs with the cancellation deferred
+        if (AsyncIoController::onIoExecutionPath() || AsyncIoController::inCallback()) {
+            defer_thread_cancel(hand_over);
+        } else {
+            hand_over();
+        }
     }
 
     private *data getInitialBody(auto item) {
@@ -16577,19 +16817,28 @@ public class RestPersistentSession {
     }
 
     #! creates the session; use @ref RestClientIo::startPersistentSession() rather than constructing directly
+    /** The session owns the lease of the connection from then on, also if the constructor fails: the calling code does
+        not release the connection itself, as another request could have leased it again by then
+
+        @param mgr the connection manager that owns the connection
+        @param conn the connection, leased with
+        @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "leaseConnection()"
+    */
     constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn) {
         holder_id = get_object_unique_hash(self);
         self.mgr = mgr;
         self.conn = conn;
+        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
+        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
+        # (qore#9608).  If the closure cannot be taken, the connection stays leased until the manager is closed: no
+        # request uses it, but it keeps its place in the pool
+        closer = mgr.getSessionCloser(conn);
+        # the unused connection goes back to the pool, also if the thread was interrupted
+        on_error closer(False);
         # pin the leased connection for the whole session so every request to its host:port rides it,
         # regardless of which thread issues the request (the async request paths do not all run the
         # pool scan on the caller's thread)
         mgr.pinConnection(conn);
-        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
-        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
-        # (qore#9608)
-        on_error mgr.unpinConnection();
-        closer = mgr.getSessionCloser(conn);
     }
 
     #! Code that a sandbox restricts cannot copy a session
@@ -16647,13 +16896,20 @@ public class RestPersistentSession {
     }
 
     #! closes the session, returning the connection to the pool (or closing it if the session was tainted)
+    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
+        the session stays open
+    */
     close() {
         closeIntern();
     }
 
     #! aborts the session, closing (not reusing) the leased connection
     /** Use when the connection must not be reused (e.g. after a transaction error): the server sees
-        the socket close and rolls back / tears down the transaction. */
+        the socket close and rolls back / tears down the transaction.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
+        the session stays open, and its connection is closed when it ends
+    */
     abort() {
         errored = True;
         closeIntern();
@@ -16674,10 +16930,12 @@ public class RestPersistentSession {
         if (!open) {
             return;
         }
+        # the manager checks the calling code when it returns the closure, which clears the pin and releases the
+        # connection, also if the thread was interrupted; the session stays open if the closure is refused, so that its
+        # owner or its destructor can still end it
+        code<nothing(*bool)> end_session = mgr.getSessionCloser(conn);
         open = False;
-        # clear the pin before releasing so no further request routes to the connection
-        mgr.unpinConnection();
-        mgr.releaseConnection(conn, errored);
+        end_session(errored);
     }
 }
 

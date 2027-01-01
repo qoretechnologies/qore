@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Ends with a connection manager in a global variable whose connection is idle; see
+# HttpClientManagerReleaseCorners.qtest.
+# The argument is the protocol of the manager.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ../../../TestCertificates.qm
+
+class OkHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+string protocol = shift ARGV;
+our HttpServer server(<HttpServerOptionInfo>{});
+server.setDefaultHandler("ok", new OkHandler());
+hash<HttpListenerOptionInfo> listener = <HttpListenerOptionInfo>{
+    "node": "127.0.0.1",
+    "service": 0,
+    "cert": new SSLCertificate(TestCertificates::CertPem),
+    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+};
+int port;
+switch (protocol) {
+    case "h1":
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        break;
+    case "h2":
+        listener.http_version = "2.0";
+        listener.enable_h3 = False;
+        port = server.addListener(listener).port;
+        break;
+    case "h3":
+        port = server.addQuicListener(listener).port;
+        break;
+}
+server.waitForAsyncIo();
+
+our HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+    "protocol": protocol,
+    "accept_all_certs": True,
+    "idle_timeout": 10m,
+});
+hash<auto> resp = mgr.request(sprintf("%s://127.0.0.1:%d", protocol == "h1" ? "http" : "https", port), "GET", "/");
+server.stop();
+printf("%d %s\n", resp.status_code, resp.body);

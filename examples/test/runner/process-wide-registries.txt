@@ -25,6 +25,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
 gate - lib/ModuleManager.cpp inherit_module_sandbox_manager
 gate - lib/ModuleManager.cpp module_msg_hides_other_loads  # decides only which text the messages of a module load have (qore#9004)
 gate - lib/ModuleManager.cpp qore_command_issuer_is_sandboxed
+gate - lib/ModuleManager.cpp qore_load_has_restrictions  # decides only whether a failed initialization can lead to the variant of a module
 gate - lib/ModuleManager.cpp qore_module_load_gets_own_options
 getter frozen-on-publish+code lib/QC_AsyncIoController.qpp AsyncIoController::getLogger async-io-controller-logger
 entry data-only lib/QC_AsyncIoController.qpp AsyncIoController::setAutostop async-io-controller-settings
@@ -44,6 +45,8 @@ gate - lib/QC_Program.qpp Program::setUrlParseMode  # decides whether a mode is 
 gate - lib/QC_Socket.qpp Socket::getServerAlias
 gate - lib/QC_Socket.qpp Socket::getServerSocket
 gate - lib/QC_Socket.qpp Socket::setServerOwned
+gate - lib/QC_ThreadPool.qpp ThreadPool::setTaskCancelCallback  # decides only whose calls the callback uses after a limit
+gate - lib/QC_ThreadPool.qpp ThreadPool::setTaskErrorCallback  # decides only whose calls the callback uses after a limit
 getter frozen-on-publish+code lib/QoreAsyncIoLogger.cpp qore_get_async_io_logger_object async-io-logger
 helper - lib/QoreAsyncIoLogger.cpp qore_publish_async_io_logger
 gate - lib/QoreFile.cpp qore_qf_private::callerRestrictedForStandardStreams
@@ -116,6 +119,7 @@ entry data-only lib/ql_thread.qpp set_default_thread_stack_size
 gate - lib/thread.cpp QoreCallerSandboxHelper::QoreCallerSandboxHelper
 gate - lib/thread.cpp QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper
 gate - lib/thread.cpp QoreSandboxContext::QoreSandboxContext
+gate - lib/thread.cpp ThreadData::runsSandboxedCode
 gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
@@ -141,8 +145,10 @@ gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
 gate - lib/thread.cpp qore_lent_new_record_sandboxed
 gate - lib/thread.cpp qore_module_load_requester_id  # names the Program that requested a module load, for the text that a waiting thread gets (qore#9004)
+gate - lib/thread.cpp qore_module_path_chooser_is_restricted  # decides whether a file named by its path is library code for the code that names it
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
+gate - lib/thread.cpp qore_restricted_callers_owner  # names the Program that all restricted code on the call stack belongs to, for the owner of a module
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
 gate - lib/thread.cpp qore_sandbox_limit_caps
 gate - lib/thread.cpp qore_scope_creator_is_restricted
@@ -262,6 +268,7 @@ getter handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc Abst
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentTargetConfined  # the connection's own domains (getLentDomains())
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::mayGivePathErrorsTo  # what the errors of a client show
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::requireSandboxAccess
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
 entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
 helper - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::checkRegistration
@@ -367,6 +374,7 @@ gate - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadTypeFromPath
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addClaimRollback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
@@ -398,6 +406,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dropFailed
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
@@ -464,6 +473,7 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionsIntern
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAgain
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerDiscoveryInventoryProvider discovery-inventory-providers
@@ -475,6 +485,7 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registersNow
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportInitializationFailure initialization-failures
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::rollbackContributor
@@ -503,6 +514,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOptionsFailure
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::throwOutputTypeFailures
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForAppJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForHostJobWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued

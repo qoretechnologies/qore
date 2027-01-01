@@ -13,12 +13,21 @@
 #include <barrier>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <thread>
 #include <vector>
 #if defined(__linux__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+
+//! Releases the reference of the owner of a context: a context is deleted only with its last reference
+struct ContextReleaser {
+    void operator()(QoreAOTContext* ctx) const {
+        QoreAOTContext::release(ctx);
+    }
+};
+typedef std::unique_ptr<QoreAOTContext, ContextReleaser> ContextPtr;
 
 // Call the real helper used by generated AOT code, with an immutable path during each context's lifetime.
 // Reusing the buffer for the next context simulates unloading/reloading an image at the same address.
@@ -48,7 +57,8 @@ static bool reuse() {
         ExceptionSink xsink;
         QoreProgramHelper pgm(PO_MODERN, xsink);
         QoreProgramContextHelper current(*pgm);
-        QoreAOTContext ctx;
+        ContextPtr ctx_ptr(new QoreAOTContext);
+        QoreAOTContext& ctx = *ctx_ptr;
         ctx.pgm = *pgm;
         // Exercise the miss, repeat hit, and the uncached-context form.
         if (!check(&ctx, path, type) || !check(&ctx, path, type) || !check(nullptr, path, type)) {
@@ -80,7 +90,8 @@ static bool guardedReuse() {
         ExceptionSink xsink;
         QoreProgramHelper pgm(PO_MODERN, xsink);
         QoreProgramContextHelper current(*pgm);
-        QoreAOTContext ctx;
+        ContextPtr ctx_ptr(new QoreAOTContext);
+        QoreAOTContext& ctx = *ctx_ptr;
         ctx.pgm = *pgm;
         if (!check(&ctx, path, type) || !check(&ctx, path, type)) {
             ok = false;
@@ -99,7 +110,8 @@ static bool concurrentContexts(bool shared) {
     alignas(4096) static const char paths[][32] = {"list<*string>", "list<softint>"};
     ExceptionSink xsink;
     QoreProgramHelper pgm(PO_MODERN, xsink);
-    QoreAOTContext common;
+    ContextPtr common_ptr(new QoreAOTContext);
+    QoreAOTContext& common = *common_ptr;
     common.pgm = *pgm;
     std::atomic<bool> ok{true};
     std::vector<std::thread> threads;
@@ -108,7 +120,8 @@ static bool concurrentContexts(bool shared) {
         threads.emplace_back([&]() {
             QoreForeignThreadHelper foreign;
             QoreProgramContextHelper current(*pgm);
-            QoreAOTContext own;
+            ContextPtr own_ptr(new QoreAOTContext);
+            QoreAOTContext& own = *own_ptr;
             own.pgm = *pgm;
             QoreAOTContext* ctx = shared ? &common : &own;
             start.arrive_and_wait();

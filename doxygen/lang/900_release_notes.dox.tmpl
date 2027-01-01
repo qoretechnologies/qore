@@ -91,10 +91,10 @@
     @ref url_parse_modes and @ref porting_3_0_urls "URLs and Redirects".
 
     @par Transactions Report More Errors
-    A failed commit ends the transaction, so repeat all of its work; a connection lost in a commit or rollback raises an
-    error; and a PostgreSQL commit fails if one of its statements failed. Without autocommit, an
-    @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a commit. See
-    @ref porting_3_0_sql "Databases and SQL".
+    A failed commit ends the transaction, so repeat all of its work; a PostgreSQL commit fails if a statement failed.
+    After a transaction loses its connection, calls raise \c DATASOURCE-TRANSACTION-LOST until \c rollback(). Without
+    autocommit, an @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a
+    commit. See @ref porting_3_0_sql "Databases and SQL".
 
     @par CSV Data Follows RFC 4180
     @ref csvutilintro "CsvUtil" doubles quotes to escape them and reads a backslash as an ordinary character. Set the
@@ -130,10 +130,10 @@
     transaction is rolled back.
 
     @par Clearing Fields in DataProvider Updates
-    In %Qore 2.2.1, a key with @ref nothing in \a set of
-    @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" or
-    @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" wrote the field's default;
-    now @ref nothing and @ref NULL set the field to empty (mandatory fields raise an error).
+    @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" and
+    @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" empty a field given as
+    @ref nothing or @ref NULL; 2.2.1 wrote its default for @ref nothing.  Ex: <tt>{"status": NOTHING}</tt> empties
+    \c status; without the key, the field keeps its value.  A mandatory field raises an error.
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
@@ -3961,7 +3961,7 @@
 
     @subsection qore_0813_new_features New Features in Qore
     - complex type support
-      - @ref hashdecl "type safe hashes" (@ref hash_hashdecl_type); ex: @code{.py} hash<MyInfo> = get_info(); @endcode
+      - @ref hashdecl "type safe hashes" (@ref hash_hashdecl_type); ex: @code{.py} hash<MyInfo> h = get_info(); @endcode
       - new system types:
         - @ref Qore::CallStackInfo "CallStackInfo"
         - @ref Qore::DateTimeInfo "DateTimeInfo"
@@ -5801,7 +5801,7 @@
     @par %%try-module Parse Directive to Handle Module Load Errors at Parse Time
     The new @ref try-module "%try-module" parse directive allows for module load errors to be handled at parse time; ex:
     @code{.py}
-%try-module($ex) some-module > 1.0
+%try-module (ex) some-module > 1.0
     printf("error loading module %y: %s: %s\n", ex.arg, ex.err, ex.desc);
     exit(1);
 %endtry
@@ -6120,7 +6120,7 @@ class MyAbstractInterface {
     For example:
     @code{.py}
 "string".strlen()
-&lt;abf05da3&gt;.size()
+<abf05da3>.size()
 500.typeCode()
     @endcode
     Are examples of pseudo-methods on literal values.\n\n

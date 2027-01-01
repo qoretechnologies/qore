@@ -24,12 +24,13 @@ class RestartableTransactionTest inherits QUnit::Test {
         addTestCase("bounded restart policy", \boundedRestartPolicyTest());
         addTestCase("unknown outcome of a commit is recognized", \unknownCommitTest());
         addTestCase("unknown outcome of a commit is not restarted by default", \unknownCommitPolicyTest());
+        addTestCase("a transaction lost with its connection", \lostTransactionTest());
         addTestCase("invalid policy arguments", \invalidArgumentsTest());
         set_return_value(main());
     }
 
     private hash<ExceptionInfo> exception(string err, string desc,
-            hash<auto> arg = {}) {
+            auto arg = {}) {
         return <ExceptionInfo>{
             "err": err,
             "desc": desc,
@@ -382,6 +383,26 @@ class RestartableTransactionTest inherits QUnit::Test {
         repeat.reset();
         assertEq(NOTHING, repeat.restartTransaction(exception("DBI:PGSQL:QUERY-TIMEOUT", "timeout", key)));
         assertEq(0, repeat.getCount());
+    }
+
+    lostTransactionTest() {
+        hash<ExceptionInfo> lost = exception("DATASOURCE-TRANSACTION-LOST", "exec: lost", {"transaction_lost": True});
+        # also drivers without errors of their own here
+        foreach string driver in ("pgsql", "oracle", "mysql", "sqlite3", "freetds") {
+            assertRegex("DATASOURCE-TRANSACTION-LOST: exec: lost",
+                cast<string>(SqlUtil::get_restart_transaction_reason(driver, lost)), driver);
+            foreach hash<ExceptionInfo> ex in ((lost, chain(exception("OTHER-ERROR", "other"), lost))) {
+                SqlUtil::RestartableTransaction policy(driver, 1, 0s, 1);
+                assertTrue(exists policy.restartTransaction(ex), driver);
+                assertEq(NOTHING, policy.restartTransaction(ex), driver + ": the limit applies");
+            }
+            # the key decides, not the error code; and a commit that can have succeeded is not repeated
+            foreach auto arg in ((NOTHING, "transaction_lost", ("transaction_lost",), {"transaction_lost": False},
+                    lost.arg + {"commit_outcome_unknown": True})) {
+                assertEq(NOTHING, SqlUtil::get_restart_transaction_reason(driver,
+                    exception("DATASOURCE-TRANSACTION-LOST", "lost", arg)), sprintf("%s: %y", driver, arg));
+            }
+        }
     }
 
     invalidArgumentsTest() {

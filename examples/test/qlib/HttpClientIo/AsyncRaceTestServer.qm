@@ -165,6 +165,19 @@ public class GatedHttp1Server {
         return tcp_accepted;
     }
 
+    #! Waits until at least the given number of TCP connections were accepted
+    bool waitForTcpAccepted(int n) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(m);
+        while (tcp_accepted < n) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || cond.wait(m, remaining) == ETIMEDOUT) {
+                return tcp_accepted >= n;
+            }
+        }
+        return True;
+    }
+
     #! Returns the highest number of TCP connections that were open at the same time, as far as the server has seen
     /** A connection counts from its acceptance until the server sees that the client closed it, so the number is never
         lower than the number of connections that the client had open at the same time
@@ -247,6 +260,7 @@ public class GatedHttp1Server {
                 if (++tcp_open > max_tcp_open) {
                     max_tcp_open = tcp_open;
                 }
+                cond.broadcast();
             }
             handlers.inc();
             background handleConnection(client);

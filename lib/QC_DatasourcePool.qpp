@@ -50,6 +50,8 @@ DLLLOCAL extern QoreClass* QC_SQLSTATEMENT;
 #define DP_MAX 10
 // the largest minimum or maximum number of connections of a pool
 static constexpr int64 DP_LIMIT = 0x7fffffff;
+// largest idle_timeout_ms without microsecond conversion overflow (qore#9913)
+static constexpr int64 DP_IDLE_TIMEOUT_LIMIT = 0x7fffffffffffffffLL / 2000;
 
 static const char *DSPC_ERR = "DATASOURCEPOOL-CONSTRUCTOR-ERROR";
 
@@ -113,7 +115,7 @@ DatasourcePool* dsp_create_from_hash(const QoreHashNode* opts, Queue* queue, con
    // get options; a "min" or "max" option of zero or one that is not given takes its default, which depends on
    // the other one: a default minimum is never more than the maximum, and a default maximum never less than the
    // minimum, so the pool cannot open more connections than it has room for (qore#8316)
-   int64 min = 0, max = 0;
+   int64 min = 0, max = 0, idle_timeout_ms = 0;
    bool has_min = false, has_max = false;
 
    QoreValue p = opts->getKeyValue("options");
@@ -168,6 +170,56 @@ DatasourcePool* dsp_create_from_hash(const QoreHashNode* opts, Queue* queue, con
          }
          has_max = true;
       }
+
+      mv = opt_hash->getKeyValueExistence("idle_timeout_ms", found, xsink);
+      if (*xsink) {
+         return nullptr;
+      }
+      if (found && !mv.isNullOrNothing()) {
+         if (mv.getType() == NT_DATE) {
+            const DateTimeNode* dt = mv.get<const DateTimeNode>();
+            if (!dt->isRelative()) {
+               xsink->raiseException(DSPC_ERR, "idle_timeout_ms must be a relative date or non-negative integer");
+               return nullptr;
+            }
+            idle_timeout_ms = dt->getRelativeMilliseconds();
+         } else if (mv.getType() == NT_INT) {
+            idle_timeout_ms = mv.getAsBigInt();
+         } else if (mv.getType() == NT_STRING) {
+            QoreStringDataHelper s(mv);
+            size_t len = s.size();
+            const char* p = s.c_str();
+            bool digits_only = len > 0;
+            for (size_t i = 0; i < len && digits_only; ++i) {
+               if (p[i] < '0' || p[i] > '9') {
+                  digits_only = false;
+               }
+            }
+            char* end = nullptr;
+            errno = 0;
+            long long v = digits_only ? strtoll(p, &end, 10) : -1;
+            if (!digits_only || !end || *end != '\0' || errno == ERANGE) {
+               xsink->raiseException(DSPC_ERR,
+                  "invalid idle_timeout_ms option value (must be a non-negative integer in milliseconds)");
+               return nullptr;
+            }
+            idle_timeout_ms = v;
+         } else {
+            xsink->raiseException(DSPC_ERR,
+               "idle_timeout_ms option must be an integer, relative date, or numeric string (got type '%s')",
+               mv.getTypeName());
+            return nullptr;
+         }
+         if (idle_timeout_ms < 0) {
+            xsink->raiseException(DSPC_ERR, "idle_timeout_ms must be >= 0 (value given: " QLLD ")", idle_timeout_ms);
+            return nullptr;
+         }
+         if (idle_timeout_ms > DP_IDLE_TIMEOUT_LIMIT) {
+            xsink->raiseException(DSPC_ERR, "idle_timeout_ms must be <= " QLLD " (value given: " QLLD ")",
+               DP_IDLE_TIMEOUT_LIMIT, idle_timeout_ms);
+            return nullptr;
+         }
+      }
    } else {
       opt_hash = nullptr;
    }
@@ -184,7 +236,7 @@ DatasourcePool* dsp_create_from_hash(const QoreHashNode* opts, Queue* queue, con
    SimpleRefHolder<DatasourcePool> ds(new DatasourcePool(xsink, db_driver,
       has_user ? user.c_str() : nullptr, has_pass ? pass.c_str() : nullptr, has_db ? db.c_str() : nullptr,
       has_charset ? charset.c_str() : nullptr, has_host ? host.c_str() : nullptr, min, max, port, opt_hash,
-      q.release(), has_queue ? arg.refSelf() : QoreValue(), source));
+      q.release(), has_queue ? arg.refSelf() : QoreValue(), source, idle_timeout_ms));
    if (*xsink) {
       ds->destructor(xsink);
       return nullptr;
@@ -502,7 +554,7 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     - \c charset: (@ref string_or_nothing_type "*string") The database-specific name of the character encoding to use for the new connection. Also see DatasourcePool::setDBCharset() for a method that allows this parameter to be set after the constructor. If no value is passed for this parameter, then the database character encoding corresponding to the default character encoding for the %Qore process will be used instead.
     - \c host: (@ref string_or_nothing_type "*string") The host name for the new connection
     - \c port: (@ref softint_type "softint") The port number for the new connection
-    - \c options: (@ref hash_type "hash") An optional hash having \c "min" and \c "max" keys giving the minimum and maximum number of connections in the pool, respectively; all other options will be passed to the database driver; see @ref datasourcepool_min_max "DatasourcePool minimum and maximum connections" for their defaults
+    - \c options: (@ref hash_type "hash") An optional hash having \c "min" and \c "max" keys giving the minimum and maximum number of connections in the pool, respectively, and an optional \c "idle_timeout_ms" key giving the idle timeout in milliseconds after which unused connections above \c "min" are closed (default \c 0, disabled; since %Qore 3.0); all other options will be passed to the database driver; see @ref datasourcepool_min_max "DatasourcePool minimum and maximum connections" for their defaults
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown; passing @ref nothing will clear any event queue
     @param argument an optional argument to be included in the \c arg key of datasource events. Ignored without a queue.
 
@@ -804,6 +856,9 @@ db.commit();
     @throw DATASOURCE-COMMIT-OUTCOME-UNKNOWN the commit failed or the connection was aborted during commit without a
     driver exception, leaving the transaction outcome unknown (since %Qore 3.0); see Datasource::commit() for the key
     that marks such exceptions
+
+    @throw DATASOURCE-TRANSACTION-LOST the connection was lost in the transaction of this thread before; the exception
+    ends the lost transaction (since %Qore 3.0)
 
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
     closed, before the connection can be used again, also after an error such as a locked database.  A commit()
@@ -1785,6 +1840,8 @@ hash<auto> h = ds.getUsageInfo();
     - \c wait_max: the maximum number of microseconds that threads have had to wait for a free connection
     - \c stats_reqs: the total number of requests for connections / transactions on this DatasourcePool
     - \c stats_hits: the total number of requests for connections / transactions on this DatasourcePool that did not have to wait for a connection
+    - \c idle_timeout_ms: the configured idle connection timeout in milliseconds (\c 0 if disabled; since %Qore 3.0)
+    - \c open_connections: the current number of open connections in the pool (since %Qore 3.0)
 
     @note \c wait_max is reported in microseconds (1 ms = 1000 us) while the warning timeout has a resolution of milliseconds
 
@@ -1822,6 +1879,20 @@ int ms = ds.getErrorTimeout();
 */
 int DatasourcePool::getErrorTimeout() [flags=CONSTANT] {
    return ds->getErrorTimeout();
+}
+
+//! Returns the idle connection timeout in milliseconds, or \c 0 if idle connection closing is disabled
+/** @par Example:
+    @code{.py}
+int ms = ds.getIdleTimeout();
+    @endcode
+
+    @return the idle connection timeout in milliseconds, or \c 0 if disabled
+
+    @since %Qore 3.0
+*/
+int DatasourcePool::getIdleTimeout() [flags=CONSTANT] {
+   return ds->getIdleTimeout();
 }
 
 //! Sets a queue object for DBI events on the pool

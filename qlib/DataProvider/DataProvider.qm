@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.77";
+    version = "3.79";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -78,7 +78,7 @@ module DataProvider {
 %ifndef NoXml
         extra += XmlExpressionImplementations;
 %endif
-        foreach hash<auto> i in (extra.pairIterator()) {
+        foreach hash<auto> i in (dp_add_value_args(extra).pairIterator()) {
             AbstractDataProvider::registerExpressionImplementation(i.key, i.value);
         }
 
@@ -603,7 +603,9 @@ module DataProvider {
                 "functions per group; emits one output record per group on flush with the "
                 "group field values and computed aggregates.\n\n"
                 "Supported aggregate functions: `count()`, `sum(field)`, `avg(field)`, "
-                "`min(field)`, `max(field)`, `first(field)`, `last(field)`",
+                "`min(field)`, `max(field)`, `first(field)`, `last(field)`. "
+                "`first` and `last` require `exact=False`. "
+                "`count_values(field)` and `count_distinct(field)` require `exact=True`",
             "action_code": DPAT_PIPELINE_PROCESSOR,
             "processor_capabilities": DPC_AGGREGATE,
             "cls": "DataProvider::QoreGroupByProcessor",
@@ -617,6 +619,11 @@ module DataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 QoreGroupByProcessor::ConstructorOptions{"group_by",}, {
                     "preselected": True,
+                    "loc": "constructor",
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                QoreGroupByProcessor::ConstructorOptions{"exact", "null_groups"}, {
+                    "preselected": False,
                     "loc": "constructor",
                 }
             ),
@@ -644,7 +651,7 @@ module DataProvider {
     The %Qore command-line program \c qdp provides a user-friendly interface to data provider functionality.
     It auto-detects DPQL search expressions and also supports forcing DPQL parsing with the <tt>-q/--dpql</tt> option,
     for example:
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search -q '@name == "John"'
     @endcode
 
@@ -698,7 +705,7 @@ qdp mydb/tables/users search -q '@name == "John"'
     reference, see @ref dataprovider_dpql "DPQL - Data Provider Query Language".
 
     @par Example Searches
-    @code{.py}
+    @code{.sh}
 qdp mydb/tables/users search '@name == "John"'
 qdp mydb/tables/users search '@age between 18 and 65'
 qdp mydb/tables/users search '(@active == true) && (@age >= 21)'
@@ -716,7 +723,7 @@ qdp mydb/tables/users search '@role in ("admin", "editor")'
     Implement a public function with the following signature to support dynamic discovery of data providers:
     @code{.py}
 # returns a hash of connection provider factory names to module names
-public hash<string, string> sub get_data_provider_map() { ... }
+public hash<string, string> sub get_data_provider_map() { return {"myfactory": "MyModule"}; }
     @endcode
 
     @subsection dataprovider_type_dynamic_discovery Data Provider Type Dynamic Discovery
@@ -724,7 +731,7 @@ public hash<string, string> sub get_data_provider_map() { ... }
     Implement a public function with the following signature to support dynamic discovery of data provider types:
     @code{.py}
 # returns a hash of type prefix paths (ex: "qore/sftp") to module names
-public hash<string, string> sub get_type_provider_map() { ... }
+public hash<string, string> sub get_type_provider_map() { return {"qore/sftp": "SftpClient"}; }
     @endcode
 
     The modules that the variable names by their module name in the environment that the process started with
@@ -810,6 +817,43 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     is initialized: a sandboxed caller of a factory or a connection of its module initializes it first, and is
     refused if it cannot be initialized.
 
+    @anchor dataprovider_pending_app_statement
+    A module that knows the declarations of a deferred app before it is initialized can state with the
+    \c sandbox_allowed argument of
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" that they let sandboxed
+    code use the app.  The statement answers only one question: whether the app must be initialized before a
+    sandboxed caller uses another object of its module.
+    - It counts only from code that no sandbox governs and that has no restrictions.  Without it, or if there is any
+      doubt about it, the app is initialized first, as described above.
+    - The app and its actions are decided by its declarations only:
+      @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "isSandboxAllowed()" never use the statement.
+    - The factories and connections of the module are decided by module, also those that belong to this app: while the
+      app is not initialized, the statement counts for them, too.  So a module may pass the statement only if its
+      connections and providers initialize and check their own app before they do anything for sandboxed code, and
+      refuse it if the app could not be initialized: a connection in \c checkSandboxAccess(), or by giving its app with
+      \c setSandboxAccessApp() (both of \c ConnectionProvider::AbstractConnection), and a provider in its constructor,
+      as it can also be created without its factory, and then no check of the module is made.  A connection whose
+      provider is in another module checks its app first and loads that module afterwards.
+    - An app whose declarations differ from the statement is decided by its declarations when it is initialized: it is
+      refused, and from then on the factories and connections of its module are, too.
+    - If the initialization of such an app fails, the app cannot be used, and the statement still counts for the
+      factories and connections of its module.  If the initialization returns without registering the app, the
+      statement does not count any more.
+    - It belongs to one registration: an app that is registered as pending again without it is initialized first.
+
+    A module whose own code refuses sandboxed code an app can claim this with the \c refused_by_module argument of
+    @ref DataProvider::DataProviderActionCatalog::registerApp() "registerApp()", and of
+    @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp() "deregisterFailedApp()" for an app whose start
+    failed.  Such an app closes only itself: the catalog refuses the app and its actions by name, but not the
+    connections and factories of the module, which then rest on the module's own check (see
+    @ref dataprovider_refused_by_module).
+
+    A host that serves sandboxed callers on threads that their sandbox does not govern checks a connection with
+    \c ConnectionProvider::AbstractConnection::requireSandboxAccess() (since %ConnectionProvider 3.41), which includes
+    the check of the connection's own app.  A module uses \c sandbox_allowed and \c refused_by_module only where such a
+    host does.
+
     The declarations are made per app.  A factory reached by name is refused as described above, by the module that
     defines its class: a factory of a module that registers no app, or only apps without uncontrolled external I/O,
     is not refused, and an action that a module contributes to the app of another module is decided by that app's
@@ -820,7 +864,7 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     server thread that runs a tenant's request, for example) apply the rule themselves with
     @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess() "DataProviderActionCatalog::checkSandboxAccess()"
     and an explicit \c sandboxed argument, before they use an app on behalf of the caller (run one of its actions,
-    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::checkSandboxAccess()
+    create a provider or a connection for it), or with \c ConnectionProvider::AbstractConnection::requireSandboxAccess()
     before they use a connection for it, and decide with
     @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed() "DataProviderActionCatalog::isSandboxAllowed()"
     which apps to offer to sandboxed callers.  They pass the app's name, so that the decision is made from its
@@ -1069,6 +1113,31 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       columns it is a row with no value, and in a buffer with no columns it is written with a list of empty hashes
       when the buffer is flushed.
 
+    @subsection dataprovider_payload_bytes Limiting blocks by payload bytes
+
+    Set @ref DataProvider::PipelineOptionInfo::max_block_bytes "max_block_bytes" to a positive integer to
+    limit each block delivered to a pipeline stage. For a bulk reader, call
+    @ref DataProvider::AbstractDataProviderBulkRecordInterface::setMaxBlockBytes() "setMaxBlockBytes()".
+    The default is @ref nothing (no byte limit). The smaller active byte limit applies when a pipeline reads
+    from a reader that already has a limit. The record count ceiling still applies.
+
+    A block ends at the limit or before the next row would exceed it. A larger row travels alone, with its
+    full size counted. Submissions are never joined. A short slice can be followed by more rows. Read until
+    @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue() "getShapedValue()" returns
+    @ref nothing. Concurrent submissions can interleave between slices while a queue waits. If submission
+    fails, the pipeline retains the count of slices already accepted.
+
+    The payload is the stored bytes of string and binary values, including those in lists and hashes.
+    Keys, nulls, numeric values and object overhead contribute zero. A constant column counts once per row.
+    The limit enables element byte counters. To measure without a limit, enable
+    @ref DataProvider::PipelineOptionInfo::measure_payload_bytes "measure_payload_bytes". Otherwise the
+    counters are @ref nothing and the pipeline does not scan values to measure their size.
+
+    Budget one queued submission per queue, roughly the number of stages times the number of equally deep
+    branches, plus in-flight inputs, outputs, producer buffers and state. A producer can return a whole
+    block before it is split, and a slice can share its original storage. The byte limit therefore cannot
+    bound process memory, especially for oversized rows, expanding stages and retained aggregates.
+
     @subsection dataprovider_pipeline_shapes Data Provider Pipeline Shape Negotiation
 
     Pipelines can also negotiate explicit data shapes between processor stages with
@@ -1269,14 +1338,69 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - <tt>||</tt> - logical OR
     - \c ! - logical NOT
 
+    @anchor dpql_missing_values
+    @par Missing Values in Conditions
+    A condition on a missing value is unknown, as in SQL, and only a condition that is \c true finds, updates or deletes
+    a record.  A value is missing if it is @ref nothing or @ref null, or if the record does not have the field; empty
+    text, \c 0 and \c false are values.  A data provider can be stricter in an update or a delete than in a search and
+    leave out more records with a missing value; its documentation says so.
+    - every comparison with a missing value is unknown, also \c !=, <tt>not in</tt> and the text operators, and also if
+      both values are missing: <tt>\@n != 5</tt> does not find a record without \c n
+    - \c ! keeps an unknown condition unknown: <tt>!(\@n == 5)</tt> does not find a record without \c n either
+    - \c && is \c false if one of its conditions is \c false, and <tt>||</tt> is \c true if one of its conditions is
+      \c true; otherwise the result is unknown if one of the conditions is unknown
+    - \c in is \c true if a value of the list is equal; if there is none and the list has a missing value, it is unknown
+    - \c listContains and \c listContainsAny follow the same rule, and are unknown without a list: use
+      <tt>\@tags == null || !listContains(\@tags, &quot;x&quot;)</tt> to find the records without a list as well
+    - \c +, \c -, \c *, <tt>/</tt> and <tt>%</tt> with a missing operand have no value, also for text and dates, so a
+      comparison with the result is unknown; a division by zero is an error
+    - a function that needs a value has none without it: with \c n missing, <tt>upr(\@n) == &quot;A&quot;</tt>,
+      <tt>abs(\@n) \> 1</tt>, <tt>\@n[0] == 1</tt> and <tt>any \@id == 1, \@n</tt> are unknown, and so are
+      <tt>toInt(\@n) == 0</tt> and <tt>length(\@n) == 0</tt>; an empty list and empty text have the length \c 0, so
+      <tt>\@list == null || length(\@list) == 0</tt> finds the records without a list as well.  Functions that are
+      made for a missing value get it: \c coalesce(), \c nullif(), \c is_blank(), \c isNull(), \c isNotNull(),
+      <tt>has-value()</tt>, \c is_type() and \c ternary(); \c concat(), \c greatest() and \c least() pass over it
+
+    Only a missing value that is written in the condition asks if there is a value: <tt>\@n == null</tt> (or
+    <tt>isNull(\@n)</tt>) finds the records without \c n, and <tt>\@n != null</tt> the others.  To find the records
+    without a value as well, write it in the condition:
+    @code{.py}
+# all records but the ones with the value 5, also the ones without a value
+@n != 5 || @n == null
+    @endcode
+    In a search, a template reference without a value is the same as a written \c null; in an update or a delete it is
+    refused before anything is changed.
+
+    A value that was looked up elsewhere and not found is written as an expression without a value, not as \c null:
+    <tt>\@n == coalesce(null, null)</tt> is unknown for every record, also in a \c !, while <tt>\@n == null</tt> finds
+    the records without \c n, which can be the wrong ones for an update or a delete.  A hash of field values as the
+    condition has no form for this: a missing value in it always finds the records without a value.
+
+    The strict comparisons \c === and \c !== follow the rules of \c == and \c != and compare the types as well.
+    \c exists is always \c true or \c false.  So are \c any and \c all for a list, where an item for which the condition
+    is unknown is not accepted; without a list they are unknown.  An expression that is evaluated for its value, such
+    as a field of a mapping, is \c false where a condition is unknown, and its \c +, \c -, \c * and <tt>/</tt> take a
+    missing operand as \c 0 or empty text (see
+    @ref DataProvider::AbstractDataProvider::evalGenericCondition() "AbstractDataProvider::evalGenericCondition()").
+
+    A condition that a database or a service evaluates follows the rules of that system.  The function
+    @ref SqlUtil::op_ne() "op_ne()" of the SqlUtil module finds the rows with a \c NULL value as well.
+
     @anchor dpql_exists
     @par Fields That a Record Does Not Have
-    A field reference to a field that the record does not have raises an error; <tt>exists \@field</tt> is \c true
+    A field that is not in the record type of a data provider is refused with \c INVALID-FIELD in a search, an update or
+    a delete before anything is read.  In a condition on a record of another type, a field that the record does not have
+    is a missing value (@ref dpql_missing_values); in an expression that is evaluated for its value, and in a condition
+    on a block of columns, it is an error.  A data provider that compares records in memory and does not know their
+    record type cannot tell a misspelled name from a missing value: it should refuse an update or a delete with
+    <tt>\@field == null</tt> if it has read records and none of them has the field.
+
+    <tt>exists \@field</tt> is \c true
     when the record has the field with a value, and \c false when it does not have it or its value is \c null (as
     with Qore's \c exists operator; an SQL \c NULL is a value), so records of different shapes can be told apart,
     and a record gives the same result on its own and in a block, where every record has every field:
-    <tt>exists \@type && \@type == &quot;return&quot;</tt> is \c false for a record without \c type, while
-    <tt>\@type == &quot;return&quot;</tt> raises an error for it.  \c exists binds tighter than any
+    <tt>!exists \@type || \@type == &quot;return&quot;</tt> is \c true for a record without \c type, while
+    <tt>\@type == &quot;return&quot;</tt> is unknown for it.  \c exists binds tighter than any
     other operator (<tt>!exists \@type</tt>, <tt>exists \@type == false</tt>), and its field reference can be in
     parentheses (<tt>exists(\@type)</tt>).  Its field reference is a path:
     - <tt>exists \@a.b</tt> and <tt>exists \@a{b}</tt>: the record has \c a, which is a hash with the key \c b
@@ -1287,7 +1411,7 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - the field reference is a path as everywhere else (@ref dpql_field_paths): <tt>exists \@&quot;x.y&quot;</tt> is the
       path \c x, \c y, and <tt>exists \@&quot;a\\.b&quot;</tt> is the key <tt>a.b</tt>
 
-    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL, and needs the record to have the field.  A
+    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL.  A
     database cannot search with \c exists, as every row has every column: it is not pushed down, and is
     evaluated on the records read where the provider filters on the client (such as a database table with the
     \c allow_client_side_filter search option); a provider that searches only on its server reports it with
@@ -1338,6 +1462,18 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
       float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
       with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
+    - a string with a number is compared with a number as the number that it stands for, in searches, updates and
+      deletes: \c "5", \c "5.0" and \c "05" are equal to \c 5, \c "0.30" is equal to a decimal field of \c 0.3n, and
+      \c "10" is greater than \c 9.  A string of up to 15 characters without an exponent is a number if it has only an
+      optional sign, digits and an optional decimal point; a longer one or one with an exponent can also have white
+      space around the number.  Other text, such as \c "abc", <tt>" 5"</tt> or an empty string, is not equal to any
+      number; an update or a delete that compares its order with a number is refused.  Two strings are compared as text
+    - with \c ==, \c !=, \c in, <tt>not in</tt> and \c nullif, a value that was calculated is not found if it is only
+      near to the number of the string: the binary sum of \c 0.1 and \c 0.2 in a record is not equal to \c "0.3", nor is
+      a decimal number that has more digits.  To find a float, use a range, such as
+      <tt>\@x between 0.2999 and 0.3001</tt>, or a decimal number, which is compared by 15 digits:
+      <tt>\@x == toNumber("0.3")</tt>.  A search condition \c in with a hash still looks for the text of the number
+      among the keys
     - for a float with a float or integer, <tt>+</tt>, <tt>-</tt>, <tt>*</tt>, <tt>/</tt> and <tt>%</tt>
       calculate with the shortest decimal values that reproduce the inputs and round once to a float.
       Thus <tt>0.1 + 0.2 == 0.3</tt> and <tt>0.3 % 0.1 == 0.0</tt>. If either input needs more than
@@ -1571,19 +1707,23 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
       is validated.
     - \c duration_ms (@ref DataProvider::DP_FUNC_DURATION_MS "DP_FUNC_DURATION_MS", since DataProvider 3.18) gives a
       duration (a relative date) as an integer number of milliseconds; a part of a millisecond is truncated toward
-      zero, as with @ref get_duration_milliseconds().  An absolute date, a value of another type, and a duration with
-      years or months, which have no fixed length (@ref get_duration_milliseconds() counts a month as 31 days), are
+      zero, as with @ref Qore::get_duration_milliseconds() "get_duration_milliseconds()".
+      An absolute date, a value of another type, and a duration with
+      years or months, which have no fixed length
+      (@ref Qore::get_duration_milliseconds() "get_duration_milliseconds()" counts a month as 31 days), are
       errors.
     - \c parse_bool (@ref DataProvider::DP_FUNC_PARSE_BOOL "DP_FUNC_PARSE_BOOL", since DataProvider 3.18) accepts
       \c true and \c false in any case of their ASCII letters (\c TRUE, \c False), \c 1 and \c 0, and nothing else:
       no space or line break before or after them, no \c yes, \c on or \c t.  A boolean is returned as it is; a
       value of any other type is an error, and invalid text never gives \c False.
     - \c format (@ref DataProvider::DP_FUNC_FORMAT "DP_FUNC_FORMAT", since DataProvider 3.18) formats its values with
-      @ref vsprintf(), so the result is the one of @ref sprintf() with the same format string and values, including
+      @ref Qore::vsprintf() "vsprintf()", so the result is the one of
+      @ref Qore::sprintf() "sprintf()" with the same format string and values, including
       \c %y.  The format string must be written as a string literal (see below), and the number of values given must
       be the number that it takes: a conversion with one of the characters \c s, \c w, \c p, \c d, \c o, \c x,
       \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G, \c n, \c N, \c y and \c Y takes one value, and
-      \c %% (a percent sign) none.  @ref sprintf() itself formats a missing value as no value and ignores values
+      \c %% (a percent sign) none.
+      @ref Qore::sprintf() "sprintf()" itself formats a missing value as no value and ignores values
       that are left over; \c format refuses both.  A field width or precision can be at most 1024, as with a larger
       one the format string alone could make output of any size (\c "%2000000000s" is two billion characters, and
       the field width of \c %N is the indentation of every nested level of the value); the output still grows with
@@ -1720,9 +1860,9 @@ hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('!(@deleted
     @par Using with Data Providers
     @code{.py}
 # Search a data provider using parsed DPQL
-hash<DataProviderExpression> where = DataProvider::parseDpqlExpression(
+hash<DataProviderExpression> where_cond = DataProvider::parseDpqlExpression(
     '@created > 2024-01-01 && @type == "order"');
-AbstractDataProviderRecordIterator i = provider.searchRecords(where);
+AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
 
 # Providers that support search expressions can also accept a DPQL string directly
 AbstractDataProviderRecordIterator i2 = provider.searchRecords(
@@ -1934,9 +2074,9 @@ list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletions('@na', 3
 %requires DpqlWebSocket
 
 DataProvider::DpqlWebSocketHandler handler();
-HttpServer server({"port": 8080});
-server.addHandler("/ws/dpql", handler);
-server.start();
+HttpServer server();
+server.setHandler("dpql", "/ws/dpql", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"service": 8080});
     @endcode
 
     The WebSocket message protocol is defined in:
@@ -1993,7 +2133,7 @@ if (errors) {
     @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider" implements
     the sequence every ordered watch provider needs:
 
-    @code
+    @code{.unparsed}
 fetch
   -> discard items at or before the durable cursor
   -> sort ascending by the provider-defined ordering key
@@ -2264,7 +2404,7 @@ DataProvider::registerKnownFactories();
     @endcode
 
     The same from the command line:
-    @code{.py}
+    @code{.sh}
 qdp -a                          # every app with its scheme, its number of actions and its description
 qdp @Gmail list                 # the actions of an app
 qdp '@Csv/read-data' ai         # an action: its kind and its options with their types and values
@@ -2426,6 +2566,7 @@ private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<au
     (\c cls) with the options that the class takes in its constructor (those with \c loc \c "constructor") and
     removes them from the options:
     @code{.py}
+%requires ConnectionProvider
 # an app without a scheme
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
 hash<auto> opts = {"data": "sku,qty\nA,1\nB,2\n", "header_names": True};
@@ -2448,6 +2589,7 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
     path; the parent of the event takes them from there when it creates the provider:
     @code{.py}
+%requires ConnectionProvider
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
 AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
 {
@@ -2613,6 +2755,118 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_79 DataProvider v3.79
+    - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
+      @ref DataProvider::PipelineOptionInfo::max_block_bytes "max_block_bytes" and
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::setMaxBlockBytes() "setMaxBlockBytes()" (see
+      @ref dataprovider_payload_bytes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9631">issue 9631</a>)
+    - the \c group-by action has the options \c exact and \c null_groups
+    - @ref DataProvider::AbstractDataProviderType::isList() "AbstractDataProviderType::isList()" is true only for types
+      whose values are lists; it was also true for optional hashes and other optional types
+    - a field that is no list and is limited to its element values has one of them as its example value
+    - a call for an action's options that failed is made again for code that a sandbox governs when its retry is due,
+      after one second at first and one minute at most, as for output types: such code gets the options once the reason
+      of the failure is gone (see
+      @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
+    - a reader of one action waits for a thread that registers all pending actions of the application, and a reader of
+      all actions for a thread that registers one; before, the action that was being registered could be missing; a
+      reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
+      \c SHARED-INIT-CYCLE then, as while other registrations of the application run
+      (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
+    - an app that a module registers with
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      belongs to this module also if the lookup of its connection scheme registers it, or a call after its
+      initialization failed;
+      @ref DataProvider::DataProviderActionCatalog::getModulePathsForApp() "DataProviderActionCatalog::getModulePathsForApp()"
+      returned nothing for such an app before
+    - added @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()", which removes a dynamic app whose start failed and keeps the
+      actions that other modules registered for it until the app is registered again; a module that refuses the app
+      to sandboxed code itself can claim this, so that its other apps stay usable meanwhile;
+      @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+      removes everything, as before
+    - a module that refuses sandboxed code an app with uncontrolled I/O itself can claim this with the new argument
+      \c refused_by_module of @ref DataProvider::DataProviderActionCatalog::registerApp()
+      "DataProviderActionCatalog::registerApp()": the app then does not close the other connections and factories of its
+      module for sandboxed code (see @ref dataprovider_refused_by_module)
+    - @ref DataProvider::DataProviderActionCatalog::checkSandboxAccess()
+      "DataProviderActionCatalog::checkSandboxAccess()" and
+      @ref DataProvider::DataProviderActionCatalog::isSandboxAllowed()
+      "DataProviderActionCatalog::isSandboxAllowed()" by name refuse sandboxed code an app that was removed with
+      @ref DataProvider::DataProviderActionCatalog::deregisterFailedApp()
+      "DataProviderActionCatalog::deregisterFailedApp()" until it is registered again, also if the provider index
+      describes it
+    - added @ref DataProvider::DataProviderActionCatalog::checkDeferredSandboxAccess()
+      "DataProviderActionCatalog::checkDeferredSandboxAccess()", which checks an app for a sandboxed caller after the
+      deferred initialization of the app
+    - a deferred app of a module stays registered, with its actions, if it is initialized while another module is loaded
+      whose load then fails
+    - a module can state with the new argument \c sandbox_allowed of
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"
+      that the declarations of a deferred app let sandboxed code use it; the first use of a connection or a factory of
+      the module by sandboxed code then does not initialize this app (see @ref dataprovider_pending_app_statement)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10131">issue 10131</a>)
+    - behaviour change: a condition on a missing value is unknown, as in SQL, in searches, updates, deletes and filters:
+      a record without a value fits neither a comparison, also not \c != and <tt>not in</tt>, nor its negation, and a
+      field that a record does not have is a missing value and no error; <tt>\@n != 5 || \@n == null</tt> finds the
+      records without a value as well (see @ref dpql_missing_values)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a list with elements that is written as a condition, or as an argument of \c &&, \c || or \c !,
+      is refused; it was true for every record
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a search that a database evaluates no longer leaves out a value that is written as a condition
+      in \c &&: no record fits a missing value, and a list is refused; without them, more records were found
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a condition on a field that the record type of a data provider does not have is refused with
+      \c INVALID-FIELD before anything is read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: in a condition, an operator that an application registers in place of one of this module gets
+      its arguments evaluated and is not called for a missing value; \c !, \c && and \c || are always those of this
+      module (see
+      @ref DataProvider::AbstractDataProvider::registerExpressionImplementation() "registerExpressionImplementation()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - added @ref DataProvider::AbstractDataProvider::evalGenericCondition()
+      "AbstractDataProvider::evalGenericCondition()", which tells an unknown condition from one that is false,
+      @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
+      @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change, also against %Qore 2.x: conditions compare a number with a string as the number that the string
+      stands for: \c 5 finds \c "5.0", \c 0.3n finds \c "0.30", and a calculated number is compared by its exact value,
+      also a text field in an update or a delete (see @ref dpql_number_float "Numbers and Floats")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - added @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition" for data providers that compare
+      the condition of a search themselves: it reads text in a record as the type of the field, as an update or a
+      delete does
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
+      value for \c 0, @ref False or an empty string with a missing second argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - a search of a data provider that evaluates conditions itself, such as those for CSV files, fixed-length files and
+      dataframes, accepts an expression that an application registers as the whole condition; it was accepted only as
+      an argument of another expression (see
+      @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+
+    @section dataprovider_v3_78 DataProvider v3.78
+    - numeric enumeration constraints, numeric bounds, display names, error messages, and allowed-value maps compare
+      and format values by exact decimal representation instead of truncated string formatting, preserving full
+      precision for numbers with more than 9 digits and rejecting integers outside 64-bit signed range and non-finite
+      values across all constraints; added
+      @ref DataProvider::AbstractDataProviderType::getNumericEnumKey() "AbstractDataProviderType::getNumericEnumKey()",
+      @ref DataProvider::AbstractDataProviderType::getEnumValueKey() "AbstractDataProviderType::getEnumValueKey()", and
+      @ref DataProvider::AbstractDataProviderType::formatConstraintValue() "AbstractDataProviderType::formatConstraintValue()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - added @ref DataProvider::AbstractClock, @ref DataProvider::SystemClock and
+      @ref DataProvider::ManualClock for deadlines and tests with controlled time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10457">issue 10457</a>)
+    - added @ref DataProvider::DP_FUNC_STATEMENT_TIME "statement_time()" for database and in-memory record expressions:
+      it reads the clock at statement start or later, or on each evaluation in memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
+    - @ref DataProvider::DataProviderPipeline "DataProviderPipeline" skips unused logging and reuses the submitted
+      record shape
+      (<a href="https://github.com/qoretechnologies/qore/issues/10470">issue 10470</a>)
 
     @section dataprovider_v3_77 DataProvider v3.77
     - added typed query objects (@ref DataProvider::DataProviderQuery "DataProviderQuery",
@@ -3780,11 +4034,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
     - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n,
       <tt>\\&quot;</tt>, \c \\' and the others), so that a value in a list that
-      @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
+      @ref DataProvider::DataProvider::serializeDpqlExpression() "serializeDpqlExpression()"
+      wrote is read back unchanged and a
       quote can be written in it; a backslash in such a string was doubled on every round trip
       (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
     - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
-      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
+      expression with \c "===" or \c "!==" serialized by @ref DataProvider::DataProvider::serializeDpqlExpression()
       "serializeDpqlExpression()" is read back unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
     - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
@@ -4389,7 +4644,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::DpqlSerializer::fieldReference() "DpqlSerializer::fieldReference()" and
       @ref DataProvider::DpqlSerializer::accessorForm() "DpqlSerializer::accessorForm()", which give the forms in
       which @ref DataProvider::DataProvider::renderExpression() "DataProvider::renderExpression()" and the DPQL
-      serializer write a field reference and the accessors and wildcards on it: \c @pos,
+      serializer write a field reference and the accessors and wildcards on it: <tt>\@pos</tt>,
       <tt>\@&quot;create.order-id&quot;</tt>, <tt>\@&quot;Unit\\.Price&quot;</tt>, <tt>\@orders[*].id</tt>
     - added @ref DataProvider::AbstractDataProvider::getFieldListOption() "AbstractDataProvider::getFieldListOption()",
       with which the processors read a list option of fields: each element of a list is one field, as it is given,
@@ -4421,7 +4676,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       it is set for @ref DataProvider::DP_FUNC_WILDCARD_ITEM "DP_FUNC_WILDCARD_ITEM", the item of a list
       wildcard, so that user interfaces can leave it out of their lists of expressions; DPQL completion does not
       offer internal expressions
-    - added the DPQL operator @ref dpql_exists "exists" (@ref DP_OP_EXISTS): <tt>exists \@field</tt> is \c true
+    - added the DPQL operator @ref dpql_exists "exists" (@ref DataProvider::DP_OP_EXISTS "DP_OP_EXISTS"):
+      <tt>exists \@field</tt> is \c true
       when the record has the field, also with no value, and \c false when it does not, without the error that a
       field reference to a missing field raises, so records of different shapes can be tested, as with
       <tt>exists \@type && \@type == &quot;return&quot;</tt>; the field reference can have accessors that read one key or
@@ -4572,7 +4828,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       <tt>(1,234.00)</tt> or <tt>1.234,56-</tt>) as numbers, and reports how a column writes them in
       \c amount_format (@ref DataProvider::TabularAmountFormat "TabularAmountFormat")
     - the tabular profile reports, per column, the cells whose text stands for a missing value, such as \c n/a,
-      \c - or \c #N/A, with their counts in \c empty_markers; the markers come from the fixed
+      \c - or <tt>\#N/A</tt>, with their counts in \c empty_markers; the markers come from the fixed
       @ref DataProvider::TabularProfiler::EmptyMarkers "TabularProfiler::EmptyMarkers" vocabulary and are matched
       exactly as written, so they are reported unredacted
     - added @ref DataProvider::DataProviderOptionInteraction "DataProviderOptionInteraction" and

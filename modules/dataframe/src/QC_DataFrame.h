@@ -162,11 +162,11 @@ public:
     DLLLOCAL QoreDataFrame* filter(const std::string& column, const std::string& op,
         QoreValue value, ExceptionSink* xsink) const;
 
-    //! Build a row bitmap mask by comparing one column with a value
+    //! Build a row mask with one byte per row by comparing one column with a value
     DLLLOCAL std::vector<uint8_t> compareColumnMask(const std::string& column, const std::string& op,
         QoreValue value, ExceptionSink* xsink) const;
 
-    //! Filter rows using a row bitmap mask
+    //! Filter rows using a row mask with one byte per row
     DLLLOCAL QoreDataFrame* filterMask(const std::vector<uint8_t>& mask, ExceptionSink* xsink) const;
 
     //! Build a new DataFrame from an arbitrary row index list
@@ -190,6 +190,9 @@ public:
     //! Count distinct values in one column
     DLLLOCAL QoreDataFrame* valueCounts(const std::string& column, bool dropna,
         bool sort_desc, const std::string& count_name, ExceptionSink* xsink) const;
+
+    //! Return true if one column has a missing value
+    DLLLOCAL bool hasMissingValue(const std::string& column, ExceptionSink* xsink) const;
 
     //! Return the number of distinct values in one column
     DLLLOCAL int64_t nunique(const std::string& column, bool dropna,

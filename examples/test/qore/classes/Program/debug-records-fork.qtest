@@ -222,6 +222,7 @@ int sub add(int a, int b) {
     #! fork() waits while a thread adds a Program to a debug program; the child adds and removes Programs
     debugProgramsTest() {
         checkAvailable();
+        checkForkWaits();
         Program p(PO_NEW_STYLE);
         p.parse(ProgramCode, "debug-programs");
         Program p2(PO_NEW_STYLE);
@@ -270,6 +271,7 @@ int sub add(int a, int b) {
     #! fork() waits while a thread assigns a breakpoint to a Program; the child assigns and unassigns breakpoints
     breakpointsTest() {
         checkAvailable();
+        checkForkWaits();
         Program p(PO_NEW_STYLE);
         p.parse(ProgramCode, "breakpoints");
         Breakpoint b();
@@ -398,6 +400,16 @@ int sub add(int a, int b) {
         }
         if (!Option::HAVE_FORK) {
             testSkip("fork() is not available");
+        }
+    }
+
+    #! skips a test case that needs fork() to wait for the lock of a thread's or a Program's records
+    /** A library built with ThreadSanitizer does not acquire these locks before fork() (QFLM_STRIPED in
+        QoreForkHandlers.h: its deadlock detector handles at most 128 locks held by one thread)
+    */
+    private checkForkWaits() {
+        if (call_function("dbg_is_tsan")) {
+            testSkip("a library built with ThreadSanitizer does not acquire the locks of these records before fork()");
         }
     }
 }

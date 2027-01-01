@@ -844,8 +844,10 @@ class PgsqlAlignCatalogTest inherits QUnit::Test {
     schemaPrivilege() {
         RecordingDatasource ds = datasource();
         on_exit ds.rollback();
-        if (!ds.selectRow("select rolsuper from pg_catalog.pg_roles where rolname = current_user").rolsuper) {
-            testSkip("only a superuser can create and take the role of this test");
+        hash<auto> role_info = ds.selectRow(
+            "select rolsuper, rolcreaterole from pg_catalog.pg_roles where rolname = current_user");
+        if (!role_info.rolsuper && !role_info.rolcreaterole) {
+            testSkip("only a superuser or CREATEROLE role can create and take the role of this test");
         }
         string schema = PgsqlRunSchema::getName();
         string priv = PgsqlRunSchema::getAuxName("priv");
@@ -853,6 +855,9 @@ class PgsqlAlignCatalogTest inherits QUnit::Test {
         hash<auto> desc = {"tables": tables("sp_", 3)};
         # the role and the schemas exist only in this transaction
         ds.execRaw("create role " + role);
+        if (!role_info.rolsuper) {
+            ds.execRaw("grant " + role + " to current_user");
+        }
         ds.execRaw("grant all on schema " + schema + " to " + role);
         ds.execRaw("create schema " + priv);
         ds.execRaw("create table " + priv + ".there (id integer not null, constraint pk_there primary key (id))");

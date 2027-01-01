@@ -143,11 +143,13 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "f_foldl_nopos_iter": <ElementCase>{"kind": "nopos", "value": sum, "label": Fold},
             "f_hmap_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
             "f_chain_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Select},
-            # nested loops over iterators and lists (qore#10249)
+            # nested loops over iterators and lists (qore#10249); fewer than 1000 calls before the first check
             "f_nested_outer_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
             "f_nested_inner_iter": <ElementCase>{"kind": "nopos", "value": string sub (int i) { return "2"; },
                 "label": Fold},
             "f_nested_list_iter": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            # 14 calls of user code for each element: the 1000 calls after the interrupt end before the first check
+            "f_nested_calls": <ElementCase>{"kind": "nopos", "value": n, "label": "call", "stop": 72},
             # body that never calls anything (qore#10249)
             "f_nocall_map_list": <ElementCase>{"kind": "ints", "value": n, "label": Map},
             "f_nocall_map_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},

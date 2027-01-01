@@ -97,7 +97,7 @@ RowMask ColumnRef::compare(string op, auto value) [flags=RET_VALUE_ONLY] {
     return makeRowMaskObject(col->compare(**df, dataFrameStdString(op), value, xsink), getProgram(), xsink);
 }
 
-//! A bitmap mask selecting DataFrame rows
+//! A mask that uses one byte per DataFrame row to indicate whether it is selected
 /** Row masks are normally produced by comparing @ref ColumnRef values:
 
     @par Example:

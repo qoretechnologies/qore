@@ -427,7 +427,7 @@ QoreDbgBackquoteHold& qore_dbg_backquote_hold() {
     return h.get();
 }
 
-#if defined(QORE_BACKQUOTE_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL))
+#ifdef QORE_BACKQUOTE_POSIX_SPAWN
 //! holds the calling thread with its pipe, if armed, until qore_dbg_backquote_release()
 void qore_dbg_backquote_hold_point(const int fds[2]) {
     QoreDbgBackquoteHold& h = qore_dbg_backquote_hold();
@@ -494,10 +494,6 @@ void qore_dbg_backquote_release() {
 
 QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
     rc = 0;
-    // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
-    // ends the whole command; this is not a policy check, and a system-policy capability does not change it
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    const bool use_pgroup = (bool)smh;
 #ifndef _Q_WINDOWS
     // the command is run by the shell, which the sandbox's policy must allow to be executed, as for system()
     {
@@ -509,6 +505,11 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
 #endif
 #ifdef QORE_BACKQUOTE_POSIX_SPAWN
     {
+        // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
+        // ends the whole command; this is not a policy check, and a system-policy capability does not change it
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
+        const bool use_pgroup = (bool)smh;
+
         int pipefd[2];
         // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
         // hold the read below until it ends (qore#8567); they never take a standard descriptor number, which the
@@ -655,115 +656,6 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
         return nullptr;
     }
 #endif
-#if !defined(QORE_BACKQUOTE_POSIX_SPAWN) && defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING) && defined(HAVE_POLL)
-    {
-        int pipefd[2];
-        // the ends are close-on-exec: a program that another thread starts must not keep the write end, which would
-        // hold the read below until it ends (qore#8567); they never take a standard descriptor number, which the
-        // descriptor actions of the child would replace or close (qore#8540)
-        if (qore_pipe_cloexec(pipefd, false)) {
-            xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
-            return nullptr;
-        }
-#ifdef DEBUG
-        // the tests start a process in another thread while the pipe exists
-        qore_dbg_backquote_hold_point(pipefd);
-#endif
-
-        // the child gets a copy of the environment, which it passes to the command: the library's fork handlers hold
-        // the environment lock while the process is copied
-        pid_t pid = fork();
-        bool pgroup_ok = false;
-        if (!pid) {
-            if (use_pgroup) {
-                setpgid(0, 0);
-            }
-
-            sigset_t empty;
-            sigemptyset(&empty);
-            sigprocmask(SIG_SETMASK, &empty, nullptr);
-            signal(SIGINT, SIG_DFL);
-            signal(SIGQUIT, SIG_DFL);
-
-            dup2(pipefd[1], STDOUT_FILENO);
-            close(pipefd[0]);
-            close(pipefd[1]);
-
-            execl("/bin/sh", "sh", "-c", cmd, NULL);
-            qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
-                strerror(errno));
-            _Exit(-1);
-        }
-        if (pid == -1) {
-            close(pipefd[0]);
-            close(pipefd[1]);
-            xsink->raiseException("BACKQUOTE-ERROR", q_strerror(errno));
-            return nullptr;
-        }
-        // the child makes itself the leader of a new process group as well, so that the group exists whichever of
-        // the two calls is made first: EACCES means the child has executed the command, and ESRCH (macOS) that it has
-        // ended, after its own call
-        if (use_pgroup && (setpgid(pid, pid) == 0 || errno == EACCES || errno == ESRCH)) {
-            pgroup_ok = true;
-        }
-        close(pipefd[1]);
-
-        QoreStringNodeHolder s(new QoreStringNode);
-        char buf[READ_BLOCK];
-        while (true) {
-            // the wait ends at once when the thread is cancelled or its Program is interrupted
-            struct pollfd pfd;
-            pfd.fd = pipefd[0];
-            pfd.events = POLLIN;
-            pfd.revents = 0;
-            int prc = qore_quiescent_cancellable_poll(&pfd, 1, -1, xsink, "backquote read");
-            if (prc == QORE_POLL_CANCELLED) {
-                // SIGKILL ends the command at once on interrupt
-                qore_kill_child_process(pid, (use_pgroup && pgroup_ok) ? -pid : pid);
-                close(pipefd[0]);
-                rc = -1;
-                return nullptr;
-            }
-            if (prc < 0) {
-                break;
-            }
-
-            int size = read(pipefd[0], buf, READ_BLOCK);
-            if (size == 0) {
-                break;
-            }
-            if (size < 0) {
-#ifdef EINTR
-                if (errno == EINTR) {
-                    continue;
-                }
-#endif
-                break;
-            }
-
-            s->concat(buf, size);
-        }
-
-        close(pipefd[0]);
-        // the command may go on after closing its output; the wait can be cancelled
-        int status = 0;
-        int wait_errno = 0;
-        switch (qore_wait_child_process(pid, (use_pgroup && pgroup_ok) ? -pid : pid, status, wait_errno,
-            "BACKQUOTE-ERROR", xsink)) {
-            case QoreChildWaitResult::EXITED:
-                rc = qore_child_exit_code(status);
-                return s.release();
-            case QoreChildWaitResult::WAIT_FAILED:
-                rc = -1;
-                return s.release();
-            case QoreChildWaitResult::RAISED:
-                break;
-        }
-        assert(*xsink);
-        rc = -1;
-        return nullptr;
-    }
-#endif
 
     // execute command in a new process and read stdout in parent; the child gets a copy of the environment, which
     // must not change while it is copied
@@ -772,8 +664,9 @@ QoreStringNode* backquoteEval(const char* cmd, int& rc, ExceptionSink* xsink) {
         QoreEnvironmentReadLock env_lock;
         // the pipe that popen() makes is close-on-exec where the C library supports the "e" mode (glibc, musl,
         // FreeBSD; qore#8641), so that a program that another thread starts does not inherit it; this path is used
-        // only where commands are not started with posix_spawn() or fork() above (Windows, or a build without
-        // signal handling or poll())
+        // only where commands are not started with posix_spawn() above (Windows, or a system without posix_spawn(),
+        // signal handling or poll()); the command has no process group of its own then, and a cancellation does not end
+        // it
 #if defined(__linux__) || defined(__FreeBSD__)
         p = popen(cmd, "re");
 #else

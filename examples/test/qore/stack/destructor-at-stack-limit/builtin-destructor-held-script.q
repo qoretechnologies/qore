@@ -4,7 +4,7 @@
 
 # run by BuiltinDestructorHeld.qc: the stack limit is reached while an object of a builtin class holds a lock, by the
 # code itself, or by code without a sandbox that it calls.  The lock is looked at when the exception was caught, and by
-# another thread while the thread is in its next task; argument: the stack size limit of the sandbox
+# another thread while the thread is in its next task; arguments: the stack size limit of the sandbox and the class
 
 %modern
 
@@ -259,14 +259,16 @@ sub test(string cls, bool in_host, string name, softlist<*int> limits, bool move
 }
 
 int limit = (shift ARGV).toInt();
+string cls = shift ARGV;
+if (!inlist(cls, LockClasses)) {
+    throw "TEST-ERROR", sprintf("unknown class %y", cls);
+}
 set_default_thread_stack_size(1024 * 1024);
 # in steps that are less than the range in which a destructor would be refused, over more than one level
 list<int> sandbox_limits = map limit + $1 * 56, xrange(26);
-foreach string cls in (LockClasses) {
-    foreach bool in_host in ((False, True)) {
-        test(cls, in_host, "limit of a sandbox", sandbox_limits, False);
-        test(cls, in_host, "limit of the thread", (map NOTHING, xrange(4)), True);
-        test(cls, in_host, "limit of the thread in a sandbox", (map 0, xrange(4)), True);
-    }
+foreach bool in_host in ((False, True)) {
+    test(cls, in_host, "limit of a sandbox", sandbox_limits, False);
+    test(cls, in_host, "limit of the thread", (map NOTHING, xrange(4)), True);
+    test(cls, in_host, "limit of the thread in a sandbox", (map 0, xrange(4)), True);
 }
 printf("DONE\n");

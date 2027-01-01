@@ -29,6 +29,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -73,7 +74,8 @@ def session_processes(sid):
             if not entry.isdigit():
                 continue
             try:
-                with open(f"/proc/{entry}/stat") as f:
+                # the name of any process of the host can be cut inside of a character: it has at most 15 bytes
+                with open(f"/proc/{entry}/stat", errors="replace") as f:
                     stat = f.read()
             except OSError:
                 continue
@@ -108,6 +110,9 @@ def wait_for_exit(pid, timeout=60):
         except ProcessLookupError:
             return
         except OSError as e:
+            # the kernel answers EINVAL for a process that ends in this moment, and for an ID that a thread has now
+            if e.errno == errno.EINVAL:
+                return
             if e.errno not in (errno.ENOSYS, errno.EPERM):
                 raise
         else:
@@ -340,6 +345,26 @@ class RunnerTree:
 
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
+class WaitForExitTest(unittest.TestCase):
+    """wait_for_exit(): what the kernel answers for a process that has ended ends the wait"""
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "no pidfds")
+    def test_process_that_has_ended(self):
+        for number in (errno.ESRCH, errno.EINVAL):
+            with self.subTest(errno.errorcode[number]):
+                with unittest.mock.patch("os.pidfd_open", side_effect=OSError(number, "")) as opened, \
+                        unittest.mock.patch("os.kill") as kill:
+                    wait_for_exit(1)
+                opened.assert_called_once_with(1)
+                kill.assert_not_called()
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "no pidfds")
+    def test_other_errors_are_raised(self):
+        with unittest.mock.patch("os.pidfd_open", side_effect=OSError(errno.EMFILE, "")):
+            with self.assertRaises(OSError):
+                wait_for_exit(1)
+
+
 class EventFifoTest(unittest.TestCase):
     """The event FIFO of a runner is its own"""
 
@@ -780,7 +805,8 @@ def children(parent):
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             try:
-                with open("/proc/%s/stat" % entry) as f:
+                # the name of any process of the host can be cut inside of a character: it has at most 15 bytes
+                with open("/proc/%s/stat" % entry, errors="replace") as f:
                     stat = f.read()
             except OSError:
                 continue
@@ -1276,6 +1302,24 @@ class WatchdogReadTest(unittest.TestCase):
         # does not run to its end
         self.assertRegex(result.output, r"run_with_watchdog: 124 WATCHDOG_TEST_EXIT=13[47] WATCHDOG_TIMED_OUT=1 "
                                         r"WATCHDOG_ERROR=1")
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the names of processes are read from /proc")
+class SessionProcessesTest(unittest.TestCase):
+    def test_a_name_cut_within_a_character(self):
+        # Linux keeps 15 bytes of a name, here the first byte of a two-byte character is the last one
+        process = start_in_session([sys.executable, "-I", "-S", "-c",
+            "import sys; open('/proc/self/comm', 'wb').write(b'12345678901234\\xc3\\xa4'); print('named', flush=True); "
+            "sys.stdin.read()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"named\n", process.stdout.readline())
+            with open(f"/proc/{process.pid}/comm", "rb") as f:
+                self.assertEqual(b"12345678901234\xc3\n", f.read())
+            self.assertEqual([process.pid], session_processes(process.pid))
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            process.wait(timeout=60)
 
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")

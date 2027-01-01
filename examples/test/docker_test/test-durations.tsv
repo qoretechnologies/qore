@@ -524,7 +524,9 @@ examples/test/ir/HashMapConditionSingleValue.qtest	5.0	3.0	-	-	-	-	-	-	-	4.0	2.0
 examples/test/ir/HashMapSelectReferenceTry.qtest	3.0	1.0	-	-	-	-	-	-	-	4.0	2.0
 examples/test/ir/HashTypeConversionTest.qtest	1.0	0.0	-	0.0	0.0	-	-	0.0	-	1.0	0.0
 examples/test/ir/HeldWeakElementReads.qtest	10.0	3.0	-	-	-	-	-	-	-	15.0	6.0
-examples/test/ir/IRAnalysisCancellation.qtest	231.0	2.0	-	-	-	-	-	-	-	287.0	113.0
+examples/test/ir/IRAnalysisCancellation-1.qtest	77.0	0.7	-	-	-	-	-	-	-	95.7	37.7
+examples/test/ir/IRAnalysisCancellation-2.qtest	77.0	0.7	-	-	-	-	-	-	-	95.7	37.7
+examples/test/ir/IRAnalysisCancellation-3.qtest	77.0	0.7	-	-	-	-	-	-	-	95.7	37.7
 examples/test/ir/IRAssignmentConversion.qtest	4.0	2.0	-	-	-	-	-	-	-	4.0	2.0
 examples/test/ir/IRAutoLocalReference.qtest	4.0	2.0	-	-	-	-	-	-	-	4.0	2.0
 examples/test/ir/IRBlockScopedObjectLifetime.qtest	11.0	5.0	-	-	-	-	-	-	-	8.0	4.0
@@ -880,7 +882,9 @@ examples/test/ir/fast-entry-take-over/owning-static-context.qtest	14.0	5.0	-	-	-
 examples/test/ir/fast-entry-written-param/fast-entry-written-param.qtest	2.0	1.0	-	-	-	1.0	-	-	-	2.0	1.0
 examples/test/ir/find-context-variables/find-context-variables.qtest	31.0	21.0	-	-	-	-	-	-	-	61.0	15.0
 examples/test/ir/fold-element-phi-order/fold-element-phi-order.qtest	5.0	2.0	-	-	-	3.0	-	-	-	5.0	2.0
-examples/test/ir/fold-release-order/fold-release-order.qtest	189.0	95.0	-	-	-	-	-	-	-	152.0	95.0
+examples/test/ir/fold-release-order/fold-release-order-1.qtest	98.3	49.4	-	-	-	-	-	-	-	79.0	49.4
+examples/test/ir/fold-release-order/fold-release-order-2.qtest	30.2	15.2	-	-	-	-	-	-	-	24.3	15.2
+examples/test/ir/fold-release-order/fold-release-order-3.qtest	60.5	30.4	-	-	-	-	-	-	-	48.6	30.4
 examples/test/ir/fold-select-constant/fold-select-constant-return.qtest	5.0	2.0	-	-	-	-	-	-	-	5.0	1.0
 examples/test/ir/fold-select-constant/fold-select-constant.qtest	5.0	3.0	-	-	-	-	-	-	-	5.0	3.0
 examples/test/ir/foreach-implicit-element-ast-clauses/foreach-implicit-element-ast-clauses.qtest	6.0	2.0	-	-	-	-	-	-	-	5.0	2.0
@@ -1043,7 +1047,9 @@ examples/test/ir/thread-exit-handler-on-error/thread-exit-handler-on-error.qtest
 examples/test/ir/throw-arg-release-frame/throw-arg-release-frame.qtest	3.0	2.0	-	-	-	-	-	-	-	3.0	2.0
 examples/test/ir/tiered-inline-promotion/tiered-inline-promotion.qtest	1.0	1.0	-	-	-	-	-	-	-	1.0	0.0
 examples/test/ir/top-level-loop-value/top-level-loop-value.qtest	28.0	13.0	-	-	-	-	-	-	-	30.0	11.0
-examples/test/ir/top-level-variables-user-code/top-level-variables-user-code.qtest	320.0	100.0	-	-	-	-	-	-	-	153.0	111.0
+examples/test/ir/top-level-variables-user-code/top-level-variables-user-code-1.qtest	124.8	39.0	-	-	-	-	-	-	-	59.7	43.3
+examples/test/ir/top-level-variables-user-code/top-level-variables-user-code-2.qtest	86.4	27.0	-	-	-	-	-	-	-	41.3	30.0
+examples/test/ir/top-level-variables-user-code/top-level-variables-user-code-3.qtest	108.8	34.0	-	-	-	-	-	-	-	52.0	37.7
 examples/test/ir/type-path-signature-params.qtest	3.0	1.0	-	-	-	-	-	-	-	3.0	1.0
 examples/test/ir/typed-local-after-delete/typed-local-after-delete.qtest	3.0	3.0	-	-	-	-	-	-	-	8.0	3.0
 examples/test/ir/union-comparisons/UnionComparisons-1.qtest	81.0	31.0	-	-	-	-	-	-	-	66.0	23.0
@@ -1815,7 +1821,7 @@ examples/test/qlib/DataProvider/PipelineSubmitterSandbox.qtest	8.0	8.0	-	10.0	10
 examples/test/qlib/DataProvider/PipelineThreadCancelled.qtest	2.0	0.0	-	1.0	1.0	-	-	1.0	-	2.0	0.0
 examples/test/qlib/DataProvider/Presentation-1.qtest	152.0	47.0	-	71.0	159.0	-	-	65.0	-	105.0	61.0
 examples/test/qlib/DataProvider/Presentation-2.qtest	58.0	39.0	-	53.0	63.0	-	-	129.0	-	169.0	28.0
-examples/test/qlib/DataProvider/Presentation-3.qtest	506.0	94.0	-	399.0	212.0	-	-	441.0	-	375.0	82.0
+examples/test/qlib/DataProvider/Presentation-3.qtest	-	-	-	-	-	-	-	-	-	-	-
 examples/test/qlib/DataProvider/PresentationTextsNoDocMarkup.qtest	28.0	12.0	-	31.0	43.0	-	-	48.0	-	44.0	14.0
 examples/test/qlib/DataProvider/PresentationTypeIdentity.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/DataProvider/ProcessWideCallbackRegistries.qtest	6.0	2.0	-	3.0	6.0	-	-	6.0	-	6.0	2.0
@@ -3600,7 +3606,9 @@ examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-orpha
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-ownership.qtest	20.0	5.0	-	-	-	-	-	-	-	16.0	5.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release-race.qtest	1.0	0.0	-	0.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release.qtest	9.0	4.0	-	-	-	-	-	-	-	9.0	4.0
-examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep.qtest	154.0	62.0	-	-	-	-	-	-	-	180.0	75.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-1.qtest	51.3	20.7	-	-	-	-	-	-	-	60.0	25.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-2.qtest	51.3	20.7	-	-	-	-	-	-	-	60.0	25.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep-3.qtest	51.3	20.7	-	-	-	-	-	-	-	60.0	25.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo-kinds.qtest	15.0	5.0	-	-	-	-	-	-	-	10.0	5.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo.qtest	10.0	3.0	-	-	-	-	-	-	-	11.0	3.0
 examples/test/qlib/RestSchemaValidator/shared-schema-stack-end/shared-schema-stack-end.qtest	96.0	31.0	-	-	-	-	-	-	-	163.0	42.0

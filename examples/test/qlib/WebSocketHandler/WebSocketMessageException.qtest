@@ -348,10 +348,11 @@ class KeepAppender inherits LoggerAppenderWithLayout {
 
 class WebSocketMessageExceptionTest inherits QUnit::Test {
     private {
-        HttpServer server;
-        FailingHandler handler;
+        #! each test case has a log of its own, and a server of its own if it uses one (see getPort())
         KeepAppender appender();
         Logger test_logger;
+        *HttpServer server;
+        FailingHandler handler;
         int port;
     }
 
@@ -404,15 +405,42 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    globalSetUp() {
-        Logger logger("failing", LoggerLevel::getLevelDebug());
-        logger.addAppender(appender);
+    setUp() {
+        appender = new KeepAppender();
+        test_logger = new Logger("failing", LoggerLevel::getLevelDebug());
+        test_logger.addAppender(appender);
         if (m_options.verbose > 2) {
-            logger.addAppender(new StdoutAppender());
+            test_logger.addAppender(new StdoutAppender());
         }
-        handler = new FailingHandler(logger);
-        test_logger = logger;
-        (server, port) = startServer(handler);
+    }
+
+    tearDown() {
+        stopServer();
+    }
+
+    #! Returns the port of the test case's server, which is started at the first call
+    private int getPort() {
+        if (!server) {
+            handler = new FailingHandler(test_logger);
+            (server, port) = startServer(handler);
+        }
+        return port;
+    }
+
+    private stopServer() {
+        if (*HttpServer hs = remove server) {
+            hs.stop();
+            delete hs;
+        }
+    }
+
+    #! Stops the server and returns what was logged
+    /** An exception can be logged after the connection has ended; the stop waits for the tasks of the server's handler
+        pool, which log it
+    */
+    private list<string> takeLog() {
+        stopServer();
+        return appender.take();
     }
 
     private list<auto> startServer(WebSocketHandler ws, *hash<auto> opts) {
@@ -429,23 +457,11 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         return (hs, srv_port);
     }
 
-    globalTearDown() {
-        if (HttpServer hs = remove server) {
-            hs.stop();
-            delete hs;
-        }
-    }
-
-    setUp() {
-        map $1.clear(), (handler.registered, handler.go);
-        appender.take();
-    }
-
     private WebSocketClient connect(string ver, Queue msgs, *int srv_port) {
         WebSocketClient client(sub (*data msg) {
             msgs.push(msg);
         }, {
-            "url": sprintf("wss://127.0.0.1:%d/", srv_port ?? port),
+            "url": sprintf("wss://127.0.0.1:%d/", srv_port ?? getPort()),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
@@ -462,12 +478,12 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
             (client.getCloseCode(), client.getCloseReason()), "the client knows why");
         assertEq((WSCC_InternalServerError, "a message could not be processed"), conn.ended.get(HangGuard),
             "the connection has ended in the server");
-        checkLog(err);
         client.disconnect();
+        checkLog(err);
     }
 
     private checkLog(string err) {
-        list<string> lines = appender.take();
+        list<string> lines = takeLog();
         assertEq(1, (map $1, lines, $1.find(err) >= 0).size(), "the exception is logged once");
         assertEq((), (map $1, lines, $1.find(Secret) >= 0), "without its description");
     }
@@ -539,12 +555,12 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         if (msg == "wait and fail") {
             checkLog("HANDLER-ERROR");
         } else {
-            assertEq((), (map $1, appender.take(), $1 =~ /could not be processed/), "no failure is logged");
+            assertEq((), (map $1, takeLog(), $1 =~ /could not be processed/), "no failure is logged");
         }
     }
 
     testNextH1(string ver) {
-        RawClient client(port);
+        RawClient client(getPort());
         on_exit client.close();
         FailingConnection conn = handler.registered.get(HangGuard);
         handler.go.push(True);
@@ -558,7 +574,7 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
     }
 
     testCloseH1(string ver, string msg) {
-        RawClient client(port);
+        RawClient client(getPort());
         on_exit client.close();
         FailingConnection conn = handler.registered.get(HangGuard);
         handler.go.push(True);
@@ -597,12 +613,12 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         assertEq(NOTHING, msgs.get(HangGuard), "the client gets no message");
         assertEq((4000, "bye"), (client.getCloseCode(), client.getCloseReason()));
         assertEq((4000, "bye"), conn.ended.get(HangGuard));
-        assertEq((), (map $1, appender.take(), $1 =~ /connection failed/), "a message after the close is no failure");
         client.disconnect();
+        assertEq((), (map $1, takeLog(), $1 =~ /connection failed/), "a message after the close is no failure");
     }
 
     testLeave() {
-        RawClient client(port);
+        RawClient client(getPort());
         FailingConnection conn = handler.registered.get(HangGuard);
         client.send(("wait and fail", "next"));
         client.close();
@@ -751,12 +767,12 @@ WebSocketHandler sub get(LoggerInterface logger, Queue started, *hash<auto> opts
         assertEq(WSCC_InternalServerError, client.getCloseCode(), "the client knows why");
         # HTTP/1.1: also "the received messages ..." if no thread could take the message
         assertRegex("^(a message|the received messages) could not be processed$", client.getCloseReason());
-        assertEq((), (map $1, appender.take(), $1.find(Secret) >= 0), "without the handler's data");
         client.disconnect();
         # the connection ends in the server also while the sandbox is interrupted; a stop gives each 15 seconds to end
         date start = now_us();
         hs.stop();
         assertLt(10s, now_us() - start, "the server stops at once");
+        assertEq((), (map $1, appender.take(), $1.find(Secret) >= 0), "without the handler's data");
         sm.clearInterrupt();
     }
 

@@ -311,6 +311,14 @@ public class HttpClientResponseStream {
         raised as \c HTTPCLIENT-RECEIVE-ERROR instead, as it is the reason why the body is incomplete.
     */
     cancel() {
+        # a cancellation of the calling thread is raised again by the lock and by each call, and an interrupt or a limit
+        # of its sandbox too, for code that the sandbox governs or once the time for cleanups is used up: the connection
+        # would go on receiving a body that nobody reads
+        defer_thread_cancel(sub () { cancelIntern(); });
+    }
+
+    #! Cancels the stream; called with interrupts deferred
+    private:internal cancelIntern() {
         {
             AutoLock al(m);
             if (ended) {

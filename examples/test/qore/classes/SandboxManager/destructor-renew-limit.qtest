@@ -198,16 +198,27 @@ class HostErrBase {
 class DestructorRenewLimitTest inherits QUnit::Test {
     const LimitMs = 100;
     const MaxLoadRetries = 5;
+    #! a stack limit that is never reached in a thread with a stack of 512 KB
+    const FreeStackLimit = 1024 * 1024;
     #! the most attempts to measure a depth between two equal baselines (see measureStable())
     const MaxMeasurements = 20;
 
     #! Runs a short-limit row, retrying up to MaxLoadRetries times with a doubled limit ONLY when the
     #! attempt's own clock or pre-limit setup marker proves that host load exhausted the budget before
-    #! the timed phase ran (a wrong result is never retried).
+    #! the timed phase, or the code in it, ran (a wrong result is never retried).  An attempt that returns
+    #! \c depth_changed (see depthChanged()) is repeated with the same limit.
     private auto runWithLoadRetry(string label, int initial_limit_ms, code<hash<auto>(int)> attempt_fn) {
         int limit_ms = initial_limit_ms;
         for (int attempt = 0; attempt <= MaxLoadRetries; ++attempt) {
             hash<auto> r = attempt_fn(limit_ms);
+            # a depth that does not fit any more is measured again with the same limit
+            for (int i = 1; r.depth_changed && i < MaxMeasurements; ++i) {
+                printf("REPEAT [%s] the depth measured before does not fit any more\n", label);
+                r = attempt_fn(limit_ms);
+            }
+            if (r.depth_changed) {
+                fail(sprintf("[%s] no measured depth could be reached in %d attempts", label, MaxMeasurements));
+            }
             if (!r.retry) {
                 return r.result;
             }
@@ -222,9 +233,151 @@ class DestructorRenewLimitTest inherits QUnit::Test {
         }
     }
 
+    #! Returns the reason to repeat a row in which the code of the sandbox did not run, if the time can explain it
+    /** @param count how often the code of the sandbox ran, or 0 if it did not run to the end that the row expects
+        @param start_us the monotonic time before the first budget started
+        @param min_ms the least time that all budgets of the row take one after the other: without a fault, the code
+        can be left out only when they are over, so a row that ended earlier is never repeated and fails
+        @param end_us the monotonic time when the row ended, if the count was read later
+
+        @return the reason, or @ref nothing if the row is not to be repeated
+    */
+    private static *string getNoTimeReason(int count, int start_us, int min_ms, *int end_us) {
+        int elapsed_us = (end_us ?? clock_getmicros_monotonic()) - start_us;
+        if (!count && elapsed_us >= min_ms * 1000) {
+            return sprintf("the code did not run before its time was over (%d us of at least %d ms)", elapsed_us,
+                min_ms);
+        }
+    }
+
+    #! Calls the code at the start of a new thread and waits for its end; an exception is thrown here
+    private static nothing runInThread(code f) {
+        Queue res();
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                f();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            res.push({"err": err});
+        }();
+        hash<auto> rv = res.get(60s);
+        if (rv.err) {
+            throw rv.err.err, rv.err.desc, rv.err.arg;
+        }
+    }
+
+    #! Returns a stack limit of B that ends the recursion of a destructor in a thread with a stack of 512 KB
+    /** The limit has to end between the limit of the thread and the end of the slice that a destructor gets beyond it.
+        If it ends beyond the slice, the recursion ends with the slice, whether the limit of B holds or not, and the row
+        would prove nothing; if it ends before the limit of the thread, the limit of B is in force itself, and the
+        library goes another way.  This range is small, and its place depends on the frames of the build and the
+        execution mode, so the greatest limit is searched with which the recursion is less deep than without it, and one
+        is taken that is at least 8 KB smaller and with which the recursion ends at least two levels earlier: a depth is
+        measured to one level only (see assertOuterLimitHeld()).
+
+        @param measure returns the depth of the recursion in the destructor with the given stack limit of B
+        @param reach returns the deepest recursion of the code of B with the given stack limit of B: it does not
+        depend on a limit that lies beyond the limit of the thread
+
+        @return \c stack: the limit, \c depth: the depth with it, \c free: the depth without it, to be compared with
+        a later one, as the function can have been compiled meanwhile; \c depth is 0 if there is no such limit
+    */
+    private static hash<auto> findOuterLimit(code<int(int)> measure, code<int(int)> reach) {
+        const int Margin = 8192;
+        int free_depth = measure(FreeStackLimit);
+        for (int stack = 480 * 1024; stack >= 256 * 1024; stack -= 4096) {
+            if (measure(stack) < free_depth) {
+                stack -= Margin;
+                int depth = measure(stack);
+                while (depth > free_depth - 2 && stack > 256 * 1024) {
+                    stack -= 4096;
+                    depth = measure(stack);
+                }
+                if (depth && depth <= free_depth - 2 && reach(stack - Margin) == reach(FreeStackLimit)) {
+                    return {"stack": stack, "depth": depth, "free": free_depth};
+                }
+                break;
+            }
+        }
+        return {"stack": FreeStackLimit, "depth": 0, "free": free_depth};
+    }
+
+    #! Asserts that the limit of B from findOuterLimit() ended the recursion of a destructor after a time limit
+    /** The code of the baseline ends with its own exception and the timed one with the exception of the time limit, so
+        the object is released from another place, and the recursion can end one level later with the same limit.
+        Without the limit it reaches at least two levels more than the baseline (see findOuterLimit()).
+
+        @param label the label of the assertions
+        @param r the result of the row: \c before, \c b2 and \c free are the depths of the baseline, after the time
+        limit, and without the limit of B
+    */
+    private assertOuterLimitHeld(string label, hash<auto> r) {
+        assertLe(r.before + 1, r.b2, sprintf("%s: B limit held (b2=%d <= baseline=%d + 1)", label, r.b2, r.before));
+        assertLt(r.free, r.b2, sprintf("%s: B limit held (b2=%d < %d without it)", label, r.b2, r.free));
+    }
+
+    #! Returns a queue with one object for a call that measures a depth (see findDeepest())
+    private static Queue getProbeQueue() {
+        Queue q();
+        q.push(new Counter());
+        return q;
+    }
+
+    #! Returns the deepest recursion of a function that fits under the stack limit in force
+    /** The function has to be the one that the row calls afterwards: two functions have frames of another size if only
+        one of them has been compiled.
+
+        @param dive calls the function for the given depth, with all that it does there except to wait for its time
+        limit, and returns when the depth was reached
+    */
+    private static int findDeepest(code dive) {
+        int lo = 1;
+        int hi = 1;
+        code fits = bool sub (int n) {
+            try {
+                dive(n);
+                return True;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                    rethrow;
+                }
+                return False;
+            }
+        };
+        while (hi < 4096 && fits(hi)) {
+            lo = hi;
+            hi *= 2;
+        }
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) / 2;
+            if (fits(mid)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    #! Returns True if the code reached its stack limit on the way to the depth that was measured for it
+    /** A function that is compiled in the background after the measurement can need more stack for the same depth.
+        The time limit has not expired then, and no cleanup has started: nothing of the row has been tested.
+
+        @param spin_started if the code reached the depth, where it waits for its time limit
+        @param errs the error or errors of the call
+    */
+    private static bool depthChanged(bool spin_started, auto errs) {
+        return !spin_started && (errs.typeCode() == NT_LIST
+            ? inlist("STACK-LIMIT-EXCEEDED", errs)
+            : errs == "STACK-LIMIT-EXCEEDED");
+    }
+
     #! Measures a recursion depth ("b2") between two equal baselines ("before", "after")
     /** A function that is compiled in the background gets a stack frame of another size.  If this happens during a
-        measurement, the depths cannot be compared: a measurement counts only if the two baselines are equal.  Each
+        measurement, the depths cannot be compared: a measurement counts only if the two baselines are equal and the
+        code reached its depth in between (no \c depth_changed, see depthChanged()).  Each
         attempt calls the same functions, so that no compilation is left after some of them.
 
         @return the last measurement; \c stable is @ref False if no attempt had two equal baselines
@@ -233,10 +386,10 @@ class DestructorRenewLimitTest inherits QUnit::Test {
         hash<auto> m;
         for (int attempt = 0; attempt < MaxMeasurements; ++attempt) {
             m = measure();
-            if (m.before > 0 && m.before == m.after) {
+            if (m.before > 0 && m.before == m.after && !m.depth_changed) {
                 return m + {"stable": True};
             }
-            printf("REPEAT: the baseline changed during the measurement: %y\n", m);
+            printf("REPEAT: the baseline or the depth changed during the measurement: %y\n", m);
         }
         return m + {"stable": False};
     }
@@ -1716,9 +1869,15 @@ int sub ping(Counter calls) {
                 Counter c();
                 Counter started();
                 *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
                 try { e.p.callFunction("hook", c, Max, started); } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
                 if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "setup timed out before spin"};
+                }
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
                 }
                 return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
             });
@@ -1732,13 +1891,19 @@ int sub ping(Counter calls) {
                 Counter c();
                 Counter started();
                 *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
                 try {
                     e.p.callFunction("viahost", c, Max, sub (code f) { HostClosureHolder h(f); }, started);
                 } catch (hash<ExceptionInfo> ex) {
                     caught = ex;
                 }
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
                 if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "setup timed out before spin"};
+                }
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
                 }
                 return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
             });
@@ -1747,26 +1912,40 @@ int sub ping(Counter calls) {
         }
         # Outside call: Hook inherits HostBaseHook (host releases Hook)
         {
-            hash<auto> e = make_env(5000);
-            Counter c();
-            *object o = e.p.callFunction("make_hook", c, Max);
-            e.sm.setWallTimeLimit(25);
-            *hash<ExceptionInfo> caught;
-            try { o = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
-            assertTrue(exists caught, "outside Hook: timeout reported");
-            assertGt(0, c.getCount(), "outside Hook: ran");
+            hash<auto> res = runWithLoadRetry("rule3-outside-hook", 25, hash<auto> sub (int limit_ms) {
+                hash<auto> e = make_env(5000);
+                Counter c();
+                *object o = e.p.callFunction("make_hook", c, Max);
+                e.sm.setWallTimeLimit(limit_ms);
+                *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
+                try { o = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                if (*string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms)) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
+            });
+            assertTrue(exists res.caught, "outside Hook: timeout reported");
+            assertGt(0, res.count, "outside Hook: ran");
         }
         # Outside call: HostClosureHolder calling sandbox closure
         {
-            hash<auto> e = make_env(5000);
-            Counter c();
-            code fn = e.p.callFunction("make_link", c, Max, sub (code f) { HostClosureHolder h(f); });
-            *HostClosureHolder h = new HostClosureHolder(fn);
-            e.sm.setWallTimeLimit(25);
-            *hash<ExceptionInfo> caught;
-            try { h = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
-            assertTrue(exists caught, "outside HostClosureHolder: timeout reported");
-            assertGt(0, c.getCount(), "outside HostClosureHolder: ran");
+            hash<auto> res = runWithLoadRetry("rule3-outside-closure", 25, hash<auto> sub (int limit_ms) {
+                hash<auto> e = make_env(5000);
+                Counter c();
+                code fn = e.p.callFunction("make_link", c, Max, sub (code f) { HostClosureHolder h(f); });
+                *HostClosureHolder h = new HostClosureHolder(fn);
+                e.sm.setWallTimeLimit(limit_ms);
+                *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
+                try { h = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                if (*string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms)) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
+            });
+            assertTrue(exists res.caught, "outside HostClosureHolder: timeout reported");
+            assertGt(0, res.count, "outside HostClosureHolder: ran");
         }
         # No new budget through a destructor calling into the sandbox after B2 is over
         {
@@ -1965,14 +2144,20 @@ sub run(Counter c, Counter active, int max, Counter started) {
             Counter active();
             Counter started();
             *hash<ExceptionInfo> caught;
+            int start_us = clock_getmicros_monotonic();
             try {
                 p.callFunction("run", c, active, Max, started);
             } catch (hash<ExceptionInfo> ex) {
                 caught = ex;
             }
+            # the limit of the call, and then the same limit for its cleanup
+            *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
             int rc = active.waitForZero(10s);
             if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                 return {"retry": True, "reason": "setup timed out before spin"};
+            }
+            if (no_time) {
+                return {"retry": True, "reason": no_time};
             }
             return {"retry": False, "result": {"rc": rc, "caught": caught, "count": c.getCount()}};
         });
@@ -2506,20 +2691,14 @@ int sub getCleaned() { return cleaned ?? 0; }
 int sub getReenterDepth() { return reenter_depth ?? 0; }
 bool sub getSpinStarted() { return spin_started ?? False; }
 nothing sub resetCounters() { cleaned = 0; reenter_depth = 0; spin_started = False; }
-int sub probe(int n) {
-    Guard g();
-    if (n <= 0) {
-        return 1;
-    }
-    return probe(n - 1) + 1;
-}
-nothing sub dive(int n) {
+nothing sub dive(int n, bool spin) {
     Guard g();
     if (n <= 0) {
         spin_started = True;
-        while (True) {}
+        while (spin) {}
+        return;
     }
-    dive(n - 1);
+    dive(n - 1, spin);
 }
 class HostBox {
     public {
@@ -2532,22 +2711,15 @@ class HostBox {
         remove h;
     }
 }
-int sub probeHost(int n, Queue hq) {
-    Guard g();
-    if (n <= 0) {
-        *object keep = hq.size() ? new HostBox(hq.get()) : NOTHING;
-        return 1;
-    }
-    return probeHost(n - 1, hq) + 1;
-}
-nothing sub diveWithHost(int n, Queue hq) {
+nothing sub diveWithHost(int n, Queue hq, bool spin) {
     Guard g();
     if (n <= 0) {
         HostBox keep(hq.get());
         spin_started = True;
-        while (True) {}
+        while (spin) {}
+        return;
     }
-    diveWithHost(n - 1, hq);
+    diveWithHost(n - 1, hq, spin);
 }
 nothing sub reenter(int n) {
     Guard g();
@@ -2558,70 +2730,6 @@ nothing sub reenter(int n) {
     reenter(n - 1);
 }
 ";
-        # find the deepest recursion depth that fits just under StackLimit for the current execution mode
-        code findDepth = int sub (Program p) {
-            int lo = 1;
-            int hi = 1;
-            while (hi < 4096) {
-                try {
-                    p.callFunction("probe", hi);
-                    lo = hi;
-                    hi *= 2;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        break;
-                    }
-                    rethrow;
-                }
-            }
-            while (lo + 1 < hi) {
-                int mid = (lo + hi) / 2;
-                try {
-                    p.callFunction("probe", mid);
-                    lo = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        hi = mid;
-                    } else {
-                        rethrow;
-                    }
-                }
-            }
-            return lo;
-        };
-
-        code findHostDepth = int sub (Program p) {
-            Queue empty_hq();
-            int lo = 1;
-            int hi = 1;
-            while (hi < 4096) {
-                try {
-                    p.callFunction("probeHost", hi, empty_hq);
-                    lo = hi;
-                    hi *= 2;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        break;
-                    }
-                    rethrow;
-                }
-            }
-            while (lo + 1 < hi) {
-                int mid = (lo + hi) / 2;
-                try {
-                    p.callFunction("probeHost", mid, empty_hq);
-                    lo = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        hi = mid;
-                    } else {
-                        rethrow;
-                    }
-                }
-            }
-            return lo;
-        };
-
         # 1. Single uncontrolled sandbox: time limit + stack limit; b1 expires at max depth; all Guards clean up
         {
             SandboxManager sm();
@@ -2631,15 +2739,16 @@ nothing sub reenter(int n) {
             Program p(PO_NEW_STYLE);
             p.setSandboxManager(sm);
             p.parse(Src, "stack-join-single");
-            int d = findDepth(p);
-            assertGt(2, d, sprintf("single sandbox reached measurable stack depth (%d)", d));
+            int d;
             hash<auto> res = runWithLoadRetry("stack-join-single", 80, hash<auto> sub (int limit_ms) {
                 sm.setWallTimeLimit(5000);
+                d = findDeepest(sub (int n) { p.callFunction("dive", n, False); });
                 p.callFunction("resetCounters");
                 sm.setWallTimeLimit(limit_ms);
                 list<string> errs = ();
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    p.callFunction("dive", d);
+                    p.callFunction("dive", d, True);
                 } catch (hash<ExceptionInfo> ex) {
                     *hash<ExceptionInfo> e = ex;
                     while (e) {
@@ -2647,12 +2756,23 @@ nothing sub reenter(int n) {
                         e = e.next;
                     }
                 }
+                int end_us = clock_getmicros_monotonic();
                 sm.setWallTimeLimit(5000);
                 if (!p.callFunction("getSpinStarted") && !inlist("STACK-LIMIT-EXCEEDED", errs)) {
                     return {"retry": True, "reason": "dive(d) timed out before reaching depth d"};
                 }
-                return {"retry": False, "result": {"errs": errs, "cleaned": p.callFunction("getCleaned")}};
+                if (depthChanged(p.callFunction("getSpinStarted"), errs)) {
+                    return {"depth_changed": True};
+                }
+                int cleaned = p.callFunction("getCleaned");
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(cleaned == d + 1 ? 1 : 0, start_us, limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"errs": errs, "cleaned": cleaned}};
             });
+            assertGt(2, d, sprintf("single sandbox reached measurable stack depth (%d)", d));
             assertEq(("SANDBOX-TIMEOUT",), res.errs, sprintf("single sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", res.errs));
             assertEq(d + 1, res.cleaned,
                 sprintf("single sandbox: all %d Guard destructors ran at stack limit", d + 1));
@@ -2669,11 +2789,12 @@ nothing sub reenter(int n) {
             Program p(PO_NEW_STYLE);
             p.setSandboxManager(sm);
             p.parse(Src, "stack-join-host-counter");
-            int d = findHostDepth(p);
-            assertGt(3, d);
-            int target_d = d - 3;
+            int target_d;
             hash<auto> res = runWithLoadRetry("stack-join-host-counter", 80, hash<auto> sub (int limit_ms) {
                 sm.setWallTimeLimit(5000);
+                target_d = findDeepest(sub (int n) {
+                    p.callFunction("diveWithHost", n, getProbeQueue(), False);
+                }) - 3;
                 p.callFunction("resetCounters");
                 Queue q();
                 Queue hq();
@@ -2683,8 +2804,9 @@ nothing sub reenter(int n) {
                 }, 0, 1, q));
                 sm.setWallTimeLimit(limit_ms);
                 list<string> errs = ();
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    p.callFunction("diveWithHost", target_d, hq);
+                    p.callFunction("diveWithHost", target_d, hq, True);
                 } catch (hash<ExceptionInfo> ex) {
                     *hash<ExceptionInfo> e = ex;
                     while (e) {
@@ -2692,11 +2814,21 @@ nothing sub reenter(int n) {
                         e = e.next;
                     }
                 }
+                int end_us = clock_getmicros_monotonic();
                 sm.setWallTimeLimit(5000);
                 if (!p.callFunction("getSpinStarted") && !inlist("STACK-LIMIT-EXCEEDED", errs)) {
                     return {"retry": True, "reason": "diveWithHost timed out before reaching target_d"};
                 }
+                if (depthChanged(p.callFunction("getSpinStarted"), errs)) {
+                    return {"depth_changed": True};
+                }
                 string reenter_err = q.get(5s);
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(reenter_err == "STACK-LIMIT-EXCEEDED" ? 1 : 0, start_us,
+                    limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
                 return {
                     "retry": False,
                     "result": {
@@ -2707,6 +2839,7 @@ nothing sub reenter(int n) {
                     },
                 };
             });
+            assertGt(0, target_d);
             assertEq(("SANDBOX-TIMEOUT",), res.errs,
                 sprintf("host-to-sandbox diveWithHost timed out cleanly (errs=%y)", res.errs));
             assertEq("STACK-LIMIT-EXCEEDED", res.reenter_err,
@@ -2743,15 +2876,16 @@ Program sub makeChild(SandboxManager sm, string src) {
 }
 ", "stack-join-creator");
             Program pA = creator.callFunction("makeChild", smA, Src);
-            int d = findDepth(pA);
-            assertGt(2, d, sprintf("two-sandbox reached measurable stack depth (%d)", d));
+            int d;
             hash<auto> res = runWithLoadRetry("stack-join-two-sandbox", 80, hash<auto> sub (int limit_ms) {
                 smA.setWallTimeLimit(5000);
+                d = findDeepest(sub (int n) { pA.callFunction("dive", n, False); });
                 pA.callFunction("resetCounters");
                 smA.setWallTimeLimit(limit_ms);
                 list<string> errs = ();
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    pA.callFunction("dive", d);
+                    pA.callFunction("dive", d, True);
                 } catch (hash<ExceptionInfo> ex) {
                     *hash<ExceptionInfo> e = ex;
                     while (e) {
@@ -2759,12 +2893,23 @@ Program sub makeChild(SandboxManager sm, string src) {
                         e = e.next;
                     }
                 }
+                int end_us = clock_getmicros_monotonic();
                 smA.setWallTimeLimit(5000);
                 if (!pA.callFunction("getSpinStarted") && !inlist("STACK-LIMIT-EXCEEDED", errs)) {
                     return {"retry": True, "reason": "dive(d) timed out before reaching depth d"};
                 }
-                return {"retry": False, "result": {"errs": errs, "cleaned": pA.callFunction("getCleaned")}};
+                if (depthChanged(pA.callFunction("getSpinStarted"), errs)) {
+                    return {"depth_changed": True};
+                }
+                int cleaned = pA.callFunction("getCleaned");
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(cleaned == d + 1 ? 1 : 0, start_us, limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"errs": errs, "cleaned": cleaned}};
             });
+            assertGt(2, d, sprintf("two-sandbox reached measurable stack depth (%d)", d));
             assertEq(("SANDBOX-TIMEOUT",), res.errs, sprintf("two-sandbox: no STACK-LIMIT-EXCEEDED (errs=%y)", res.errs));
             assertEq(d + 1, res.cleaned,
                 sprintf("two-sandbox: all %d Guard destructors ran at stack limit", d + 1));
@@ -2819,68 +2964,58 @@ object sub makeObj() { return new YDtor(); }
 \", \"stack-join-y\");
     return pY;
 }
-int sub probeX(int n, *object yobj) {
+nothing sub diveX(int n, Queue q, bool spin) {
     if (n <= 0) {
-        auto keep = yobj;
-        return 1;
-    }
-    return probeX(n - 1, yobj) + 1;
-}
-nothing sub diveX(int n, object yobj) {
-    if (n <= 0) {
-        auto keep = yobj;
+        auto keep = q.get();
         x_spin_started = True;
-        while (True) {}
+        while (spin) {}
+        return;
     }
-    diveX(n - 1, yobj);
+    diveX(n - 1, q, spin);
 }
 ", "stack-join-x");
             Program pY = pX.callFunction("makeY", smY);
-            int lo = 1;
-            int hi = 1;
-            while (hi < 4096) {
-                try {
-                    pX.callFunction("probeX", hi, NOTHING);
-                    lo = hi;
-                    hi *= 2;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        break;
-                    }
-                    rethrow;
-                }
-            }
-            while (lo + 1 < hi) {
-                int mid = (lo + hi) / 2;
-                try {
-                    pX.callFunction("probeX", mid, NOTHING);
-                    lo = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        hi = mid;
-                    } else {
-                        rethrow;
-                    }
-                }
-            }
             hash<auto> res = runWithLoadRetry("stack-join-case1", 80, hash<auto> sub (int limit_ms) {
                 smX.setWallTimeLimit(5000);
+                # the deepest level where the destructor of Y starts: X's limit leaves it less room than its own
+                int lo = findDeepest(sub (int n) {
+                    pY.callFunction("resetY");
+                    Queue probe_q();
+                    probe_q.push(pY.callFunction("makeObj"));
+                    pX.callFunction("diveX", n, probe_q, False);
+                    if (!pY.callFunction("getDepth")) {
+                        throw "STACK-LIMIT-EXCEEDED", "no room for the destructor of Y";
+                    }
+                });
                 pX.callFunction("resetXSpin");
                 pY.callFunction("resetY");
-                object yobj = pY.callFunction("makeObj");
+                # the call takes the only reference, so the cleanup of X releases the object
+                Queue yq();
+                yq.push(pY.callFunction("makeObj"));
                 smX.setWallTimeLimit(limit_ms);
                 *string caught_err;
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    pX.callFunction("diveX", lo > 2 ? lo - 2 : lo, yobj);
+                    pX.callFunction("diveX", lo > 2 ? lo - 2 : lo, yq, True);
                 } catch (hash<ExceptionInfo> ex) {
                     caught_err = ex.err;
                 }
+                int end_us = clock_getmicros_monotonic();
                 smX.setWallTimeLimit(5000);
-                remove yobj;
                 if (!pX.callFunction("getXSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "diveX timed out before reaching spin"};
                 }
-                return {"retry": False, "result": {"err": pY.callFunction("getErr"), "depth": pY.callFunction("getDepth")}};
+                if (depthChanged(pX.callFunction("getXSpinStarted"), caught_err)) {
+                    return {"depth_changed": True};
+                }
+                hash<auto> y = {"err": pY.callFunction("getErr"), "depth": pY.callFunction("getDepth")};
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(y.err == "STACK-LIMIT-EXCEEDED" ? 1 : 0, start_us,
+                    limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": y};
             });
             assertEq("STACK-LIMIT-EXCEEDED", res.err,
                 sprintf("case 1 [b1_X][b2_X,b1_Y]: Y destructor stayed bounded by X (depth=%d)", res.depth));
@@ -2938,30 +3073,30 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
     diveWithOuter(n - 1, hq, spin);
 }
 ", "stack-join-a2");
-            # the deepest level where both destructors of B run, each level above it included; the measured call is the
-            # real one without its loops, so no level is needed for a difference of their frames
-            int d = 0;
-            while (d < 4096) {
-                pB.callFunction("resetInner");
-                Queue hq5();
-                hq5.push(pB.callFunction("makeOuterB", False));
-                try {
-                    pA.callFunction("diveWithOuter", d + 1, hq5, False);
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "STACK-LIMIT-EXCEEDED") {
-                        rethrow;
-                    }
-                    break;
-                }
-                if (!pB.callFunction("getInnerCleaned")) {
-                    break;
-                }
-                ++d;
-            }
-            assertGt(3, d);
+            int d;
             hash<auto> res = runWithLoadRetry("stack-join-case2", 80, hash<auto> sub (int limit_ms) {
                 smA.setWallTimeLimit(5000);
                 smB.setWallTimeLimit(5000);
+                # the deepest level where both destructors of B run, each level above it included; the measured call is
+                # the real one without its loops, so no level is needed for a difference of their frames
+                d = 0;
+                while (d < 4096) {
+                    pB.callFunction("resetInner");
+                    Queue probe_q();
+                    probe_q.push(pB.callFunction("makeOuterB", False));
+                    try {
+                        pA.callFunction("diveWithOuter", d + 1, probe_q, False);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                            rethrow;
+                        }
+                        break;
+                    }
+                    if (!pB.callFunction("getInnerCleaned")) {
+                        break;
+                    }
+                    ++d;
+                }
                 pA.callFunction("resetCounters");
                 pB.callFunction("resetInner");
                 Queue hq5();
@@ -2969,6 +3104,7 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
                 smA.setWallTimeLimit(limit_ms);
                 smB.setWallTimeLimit(limit_ms);
                 list<string> errs = ();
+                int start_us = clock_getmicros_monotonic();
                 try {
                     # one level less: only this call raises and catches exceptions in the destructor of OuterB
                     pA.callFunction("diveWithOuter", d - 1, hq5, True);
@@ -2979,13 +3115,24 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
                         e = e.next;
                     }
                 }
+                int end_us = clock_getmicros_monotonic();
                 smA.setWallTimeLimit(5000);
                 smB.setWallTimeLimit(5000);
                 if (!pA.callFunction("getSpinStarted") && errs[0] == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "diveWithOuter timed out before reaching spin"};
                 }
-                return {"retry": False, "result": {"errs": errs, "cleaned": pB.callFunction("getInnerCleaned")}};
+                if (depthChanged(pA.callFunction("getSpinStarted"), errs)) {
+                    return {"depth_changed": True};
+                }
+                int cleaned = pB.callFunction("getInnerCleaned");
+                # the limit of the call, that of the destructor of OuterB, and then the same limit for the cleanup of B
+                *string no_time = getNoTimeReason(cleaned ? 1 : 0, start_us, limit_ms * 3, end_us);
+                if (no_time && !inlist("STACK-LIMIT-EXCEEDED", errs)) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"errs": errs, "cleaned": cleaned}};
             });
+            assertGt(3, d);
             # an error of the inner destructor is chained to that of the call
             assertEq(("SANDBOX-TIMEOUT",), res.errs,
                 sprintf("case 2 [b1_A][b1_B][b2_B]: no error of the inner destructor (depth=%d)", d));
@@ -3003,11 +3150,12 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
             Program p(PO_NEW_STYLE);
             p.setSandboxManager(sm);
             p.parse(Src + "\nobject sub makeGuard() { return new Guard(); }\n", "stack-join-host-release");
-            int d = findHostDepth(p);
-            assertGt(3, d);
-            int target_d = d - 3;
+            int target_d;
             hash<auto> res = runWithLoadRetry("stack-join-host-release", 80, hash<auto> sub (int limit_ms) {
                 sm.setWallTimeLimit(5000);
+                target_d = findDeepest(sub (int n) {
+                    p.callFunction("diveWithHost", n, getProbeQueue(), False);
+                }) - 3;
                 p.callFunction("resetCounters");
                 # create 3 Guard objects held only in a host Queue and released under b2 at the deepest level
                 Queue gq();
@@ -3026,8 +3174,9 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
                 }, 0, 1, q));
                 sm.setWallTimeLimit(limit_ms);
                 list<string> errs = ();
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    p.callFunction("diveWithHost", target_d, hq);
+                    p.callFunction("diveWithHost", target_d, hq, True);
                 } catch (hash<ExceptionInfo> ex) {
                     *hash<ExceptionInfo> e = ex;
                     while (e) {
@@ -3035,19 +3184,24 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
                         e = e.next;
                     }
                 }
+                int end_us = clock_getmicros_monotonic();
                 sm.setWallTimeLimit(5000);
                 if (!p.callFunction("getSpinStarted") && !inlist("STACK-LIMIT-EXCEEDED", errs)) {
                     return {"retry": True, "reason": "diveWithHost timed out before reaching target_d"};
                 }
-                return {
-                    "retry": False,
-                    "result": {
-                        "errs": errs,
-                        "status": q.get(5s),
-                        "cleaned": p.callFunction("getCleaned"),
-                    },
-                };
+                if (depthChanged(p.callFunction("getSpinStarted"), errs)) {
+                    return {"depth_changed": True};
+                }
+                string status = q.get(5s);
+                int cleaned = p.callFunction("getCleaned");
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(cleaned >= target_d + 4 ? 1 : 0, start_us, limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"errs": errs, "status": status, "cleaned": cleaned}};
             });
+            assertGt(0, target_d);
             assertEq(("SANDBOX-TIMEOUT",), res.errs,
                 sprintf("host release under b2: no STACK-LIMIT-EXCEEDED (errs=%y)", res.errs));
             assertEq("RELEASED", res.status);
@@ -3061,21 +3215,18 @@ nothing sub diveWithOuter(int n, Queue hq, bool spin) {
             int saved_stack = get_default_thread_stack_size();
             on_exit set_default_thread_stack_size(saved_stack);
             set_default_thread_stack_size(512 * 1024);
-            Queue res();
-            background sub () {
-                try {
-                    SandboxManager smB();
-                    smB.setUncontrolledApiPolicy(True);
-                    smB.setWallTimeLimit(5000);
-                    smB.setMaxStackSize(430 * 1024);
-                    SandboxManager smA();
-                    smA.setUncontrolledApiPolicy(True);
-                    smA.setWallTimeLimit(5000);
-                    smA.setMemoryLimit(64 * 1024 * 1024);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(FreeStackLimit);
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMemoryLimit(64 * 1024 * 1024);
 
-                    Program pA(PO_NEW_STYLE);
-                    pA.setSandboxManager(smA);
-                    pA.parse("
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse("
 %modern
 our int max_d;
 nothing sub diveA(int d) {
@@ -3101,9 +3252,9 @@ int sub getMaxD() { return max_d ?? 0; }
 nothing sub resetMaxD() { max_d = 0; }
 ", "stack-join-ord1-a");
 
-                    Program pB(PO_NEW_STYLE);
-                    pB.setSandboxManager(smB);
-                    pB.parse("
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
 %modern
 nothing sub diveRel(int n, Queue q) {
     if (n <= 0) {
@@ -3115,86 +3266,95 @@ nothing sub diveRel(int n, Queue q) {
 }
 ", "stack-join-ord1-b");
 
-                    code mk = object sub (code fn) { return new HostClosureHolder(fn); };
+            code mk = object sub (code fn) { return new HostClosureHolder(fn); };
 
-                    # Warm up JIT/tiered compilation before measuring baseline vs b2
-                    {
-                        Queue qw();
-                        qw.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
-                            try {
-                                pA.callFunction("runWithHostDtor", mk);
-                            } catch (hash<ExceptionInfo> ex) {
-                            }
-                        })));
-                        try {
-                            pB.callFunction("diveRel", 1, qw);
-                        } catch (hash<ExceptionInfo> ex) {
-                        }
-                        pA.callFunction("resetMaxD");
+            # Warm up JIT/tiered compilation before measuring baseline vs b2
+            {
+                Queue qw();
+                qw.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
+                    try {
+                        pA.callFunction("runWithHostDtor", mk);
+                    } catch (hash<ExceptionInfo> ex) {
                     }
-
-                    hash<auto> m = measureStable(hash<auto> sub () {
-                        pA.callFunction("resetMaxD");
-                        Queue q1();
-                        q1.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
-                            try {
-                                pA.callFunction("runWithHostDtor", mk);
-                            } catch (hash<ExceptionInfo> ex) {
-                            }
-                        })));
-                        try {
-                            pB.callFunction("diveRel", 1, q1);
-                        } catch (hash<ExceptionInfo> ex) {
-                        }
-                        int baseline_d = pA.callFunction("getMaxD");
-
-                        smA.setWallTimeLimit(5000);
-                        pA.callFunction("resetMaxD");
-                        Queue q2();
-                        q2.push(pA.callFunction("makeExpireA", new HostClosureHolder(sub () {
-                            try {
-                                pA.callFunction("runWithHostDtor", mk);
-                            } catch (hash<ExceptionInfo> ex) {
-                            }
-                        })));
-                        smA.setWallTimeLimit(40);
-                        try {
-                            pB.callFunction("diveRel", 1, q2);
-                        } catch (hash<ExceptionInfo> ex) {
-                            # expected SANDBOX-TIMEOUT from ExpireA
-                        }
-                        smA.setWallTimeLimit(5000);
-                        int b2_d = pA.callFunction("getMaxD");
-
-                        # a second baseline after b2: it is another one if diveA() was compiled meanwhile
-                        smA.setWallTimeLimit(5000);
-                        pA.callFunction("resetMaxD");
-                        Queue q3();
-                        q3.push(pA.callFunction("makeNoExpireA", new HostClosureHolder(sub () {
-                            try {
-                                pA.callFunction("runWithHostDtor", mk);
-                            } catch (hash<ExceptionInfo> ex) {
-                            }
-                        })));
-                        try {
-                            pB.callFunction("diveRel", 1, q3);
-                        } catch (hash<ExceptionInfo> ex) {
-                        }
-                        return {"before": baseline_d, "b2": b2_d, "after": pA.callFunction("getMaxD")};
-                    });
-                    res.push({"ok": True} + m);
+                })));
+                try {
+                    pB.callFunction("diveRel", 1, qw);
                 } catch (hash<ExceptionInfo> ex) {
-                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
                 }
-            }();
-            hash<auto> r = res.get(60s);
-            assertTrue(r.ok, sprintf("order 1 thread succeeded: %y", r));
+                pA.callFunction("resetMaxD");
+            }
+
+            # the limit of the thread counts from its start, so each call is made at the start of a thread of its own
+            hash<auto> r = measureStable(hash<auto> sub () {
+                return runWithLoadRetry("stack-join-ord1", 40, hash<auto> sub (int limit_ms) {
+                    code measureDepth = hash<auto> sub (string make_func, int call_limit_ms,
+                            int stack_b) {
+                        smB.setMaxStackSize(stack_b);
+                        smA.setWallTimeLimit(5000);
+                        pA.callFunction("resetMaxD");
+                        Queue q();
+                        q.push(pA.callFunction(make_func, new HostClosureHolder(sub () {
+                            try {
+                                pA.callFunction("runWithHostDtor", mk);
+                            } catch (hash<ExceptionInfo> ex) {
+                            }
+                        })));
+                        smA.setWallTimeLimit(call_limit_ms);
+                        *string err;
+                        int start_us = clock_getmicros_monotonic();
+                        try {
+                            runInThread(sub () { pB.callFunction("diveRel", 1, q); });
+                        } catch (hash<ExceptionInfo> ex) {
+                            # SANDBOX-TIMEOUT from ExpireA is expected
+                            err = ex.err;
+                        }
+                        int end_us = clock_getmicros_monotonic();
+                        smA.setWallTimeLimit(5000);
+                        return {
+                            "depth": pA.callFunction("getMaxD"),
+                            "err": err,
+                            "start_us": start_us,
+                            "end_us": end_us,
+                        };
+                    };
+
+                    hash<auto> limit = findOuterLimit(int sub (int stack_b) {
+                        return measureDepth("makeNoExpireA", 5000, stack_b).depth;
+                    }, int sub (int stack_b) {
+                        smB.setMaxStackSize(stack_b);
+                        return findDeepest(sub (int n) {
+                            runInThread(sub () { pB.callFunction("diveRel", n, getProbeQueue()); });
+                        });
+                    });
+                    hash<auto> b2 = measureDepth("makeExpireA", limit_ms, limit.stack);
+                    # a second baseline: it is another one if diveA() was compiled meanwhile
+                    hash<auto> after = measureDepth("makeNoExpireA", 5000, limit.stack);
+                    hash<auto> free = measureDepth("makeNoExpireA", 5000, FreeStackLimit);
+                    # the limit of the destructor of ExpireA, and then the same limit for its cleanup
+                    *string no_time = getNoTimeReason(b2.depth, b2.start_us, limit_ms * 2, b2.end_us);
+                    if (no_time) {
+                        return {"retry": True, "reason": no_time};
+                    }
+                    return {
+                        "retry": False,
+                        "result": {
+                            "before": limit.depth,
+                            "b2": b2.depth,
+                            "after": after.depth,
+                            "stack_b": limit.stack,
+                            "free": limit.free,
+                            "b2_us": b2.end_us - b2.start_us,
+                            "b2_err": b2.err,
+                            "depth_changed": free.depth != limit.free,
+                        },
+                    };
+                });
+            });
+            printf("order 1: %y\n", r);
             assertTrue(r.stable, sprintf("order 1: two equal baselines: %y", r));
             assertGe(1, r.before, sprintf("order 1 baseline ran (baseline=%d)", r.before));
-            assertGe(1, r.b2, sprintf("order 1 b2 ran (b2=%d)", r.b2));
-            assertLe(r.before, r.b2,
-                sprintf("order 1 [b1_B][b2_A,mem_A]: B stack limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.before));
+            assertGe(1, r.b2, sprintf("order 1 b2 ran (%y)", r));
+            assertOuterLimitHeld("order 1 [b1_B][b2_A,mem_A]", r);
         }
 
         # 8. Order 2a ([b1_A expired] [b1_B] [b2_A] with thread's own limit tighter than both A and B, else branch):
@@ -3203,21 +3363,18 @@ nothing sub diveRel(int n, Queue q) {
             int saved_stack = get_default_thread_stack_size();
             on_exit set_default_thread_stack_size(saved_stack);
             set_default_thread_stack_size(512 * 1024);
-            Queue res();
-            background sub () {
-                try {
-                    SandboxManager smA();
-                    smA.setUncontrolledApiPolicy(True);
-                    smA.setWallTimeLimit(5000);
-                    smA.setMaxStackSize(1024 * 1024);
-                    SandboxManager smB();
-                    smB.setUncontrolledApiPolicy(True);
-                    smB.setWallTimeLimit(5000);
-                    smB.setMaxStackSize(420 * 1024);
+            SandboxManager smA();
+            smA.setUncontrolledApiPolicy(True);
+            smA.setWallTimeLimit(5000);
+            smA.setMaxStackSize(1024 * 1024);
+            SandboxManager smB();
+            smB.setUncontrolledApiPolicy(True);
+            smB.setWallTimeLimit(5000);
+            smB.setMaxStackSize(FreeStackLimit);
 
-                    Program pA(PO_NEW_STYLE);
-                    pA.setSandboxManager(smA);
-                    pA.parse("
+            Program pA(PO_NEW_STYLE);
+            pA.setSandboxManager(smA);
+            pA.parse("
 %modern
 our int max_d;
 nothing sub recurse(int n) {
@@ -3232,7 +3389,7 @@ class ProbeA {
         on_exit {
             max_d = (max_d ?? 0) + 1;
             try {
-                recurse(200);
+                recurse(4096);
             } catch (hash<ExceptionInfo> ex) {
             }
         }
@@ -3244,115 +3401,120 @@ int sub getMaxD() { return max_d ?? 0; }
 nothing sub resetMaxD() { max_d = 0; }
 ", "stack-join-ord2a-a");
 
-                    Program pB(PO_NEW_STYLE);
-                    pB.setSandboxManager(smB);
-                    pB.parse("
+            Program pB(PO_NEW_STYLE);
+            pB.setSandboxManager(smB);
+            pB.parse("
 %modern
 our bool b_spin_started;
 bool sub getBSpinStarted() { return b_spin_started ?? False; }
 nothing sub resetBSpin() { b_spin_started = False; }
-int sub probeB(int n, Queue q, bool w) {
-    if (n <= 0) {
-        auto o = q.size() ? q.get() : NOTHING;
-        remove o;
-        return 1;
-    }
-    return probeB(n - 1, q, w) + 1;
-}
 nothing sub diveB(int n, Queue q, bool wait_expire) {
     if (n <= 0) {
         auto obj = q.get();
-        if (wait_expire) {
-            b_spin_started = True;
-            while (True) {}
-        }
+        b_spin_started = True;
+        while (wait_expire) {}
         throw \"DONE\";
     }
     diveB(n - 1, q, wait_expire);
 }
 ", "stack-join-ord2a-b");
 
-                    hash<auto> m = measureStable(hash<auto> sub () {
-                        Queue eq();
-                        int lo = 1;
-                        int hi = 1;
-                        while (hi < 4096) {
-                            try {
-                                pA.callFunction("callB", sub () { pB.callFunction("probeB", hi, eq, False); });
-                                lo = hi;
-                                hi *= 2;
-                            } catch (hash<ExceptionInfo> ex) {
-                                if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                                    break;
-                                }
-                                rethrow;
-                            }
+            # the limit of the thread counts from its start, so each call is made at the start of a thread of its own
+            hash<auto> r = measureStable(hash<auto> sub () {
+                return runWithLoadRetry("stack-join-ord2a", 40, hash<auto> sub (int limit_ms) {
+                    code dive = sub (int n, Queue q, bool wait_expire) {
+                        runInThread(sub () {
+                            pA.callFunction("callB", sub () { pB.callFunction("diveB", n, q, wait_expire); });
+                        });
+                    };
+                    code measureDepth = hash<auto> sub (int n, bool wait_expire, int stack_b) {
+                        smB.setMaxStackSize(stack_b);
+                        pA.callFunction("resetMaxD");
+                        pB.callFunction("resetBSpin");
+                        Queue q();
+                        q.push(pA.callFunction("makeProbeA"));
+                        if (wait_expire) {
+                            smA.setWallTimeLimit(limit_ms);
                         }
-                        while (lo + 1 < hi) {
-                            int mid = (lo + hi) / 2;
+                        *string err;
+                        int start_us = clock_getmicros_monotonic();
+                        try {
+                            dive(n, q, wait_expire);
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex.err;
+                        }
+                        int end_us = clock_getmicros_monotonic();
+                        smA.setWallTimeLimit(5000);
+                        return {
+                            "depth": pA.callFunction("getMaxD"),
+                            "err": err,
+                            "start_us": start_us,
+                            "end_us": end_us,
+                            "spin_started": pB.callFunction("getBSpinStarted"),
+                        };
+                    };
+
+                    smA.setWallTimeLimit(5000);
+                    code reach = int sub (int stack_b) {
+                        smB.setMaxStackSize(stack_b);
+                        return findDeepest(sub (int n) {
                             try {
-                                pA.callFunction("callB", sub () { pB.callFunction("probeB", mid, eq, False); });
-                                lo = mid;
+                                dive(n, getProbeQueue(), False);
                             } catch (hash<ExceptionInfo> ex) {
-                                if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                                    hi = mid;
-                                } else {
+                                # diveB() ends with this exception at the depth
+                                if (ex.err != "DONE") {
                                     rethrow;
                                 }
                             }
-                        }
-                        int d = lo > 1 ? lo - 1 : 1;
-                        pA.callFunction("resetMaxD");
-                        Queue q1();
-                        q1.push(pA.callFunction("makeProbeA"));
-                        try {
-                            pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q1, False); });
-                        } catch (hash<ExceptionInfo> ex) {
-                        }
-                        int baseline_d = pA.callFunction("getMaxD");
-
-                        int b2_d = runWithLoadRetry("stack-join-ord2a", 40, hash<auto> sub (int limit_ms) {
-                            smA.setWallTimeLimit(5000);
-                            pA.callFunction("resetMaxD");
-                            pB.callFunction("resetBSpin");
-                            Queue q2();
-                            q2.push(pA.callFunction("makeProbeA"));
-                            smA.setWallTimeLimit(limit_ms);
-                            *string caught_err;
-                            try {
-                                pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q2, True); });
-                            } catch (hash<ExceptionInfo> ex) {
-                                caught_err = ex.err;
-                            }
-                            smA.setWallTimeLimit(5000);
-                            if (!pB.callFunction("getBSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
-                                return {"retry": True, "reason": "diveB timed out before reaching spin"};
-                            }
-                            return {"retry": False, "result": pA.callFunction("getMaxD")};
                         });
-                        smA.setWallTimeLimit(5000);
-                        pA.callFunction("resetMaxD");
-                        Queue q3();
-                        q3.push(pA.callFunction("makeProbeA"));
-                        try {
-                            pA.callFunction("callB", sub () { pB.callFunction("diveB", d, q3, False); });
-                        } catch (hash<ExceptionInfo> ex) {
-                        }
-                        return {"before": baseline_d, "b2": b2_d, "after": pA.callFunction("getMaxD")};
-                    });
-                    res.push({"ok": True} + m);
-                } catch (hash<ExceptionInfo> ex) {
-                    res.push({"ok": False, "err": ex.err, "desc": ex.desc});
-                }
-            }();
-            hash<auto> r = res.get(60s);
-            assertTrue(r.ok, sprintf("order 2a thread succeeded: %y", r));
+                    };
+                    # the slice of a destructor is given where the first stack check fails: at the deepest level, this
+                    # is before the entry into the sandbox of A, where the limit of B does not hold for a destructor
+                    # that runs in the call into B; so the deepest level is taken where the limit of B ends the
+                    # recursion
+                    int lo = reach(FreeStackLimit);
+                    int d = lo;
+                    hash<auto> limit;
+                    do {
+                        --d;
+                        limit = findOuterLimit(int sub (int stack_b) {
+                            return measureDepth(d, False, stack_b).depth;
+                        }, reach);
+                    } while (!limit.depth && d > 1 && d > lo - 8);
+                    hash<auto> b2 = measureDepth(d, True, limit.stack);
+                    if (!b2.spin_started && b2.err == "SANDBOX-TIMEOUT") {
+                        return {"retry": True, "reason": "diveB timed out before reaching spin"};
+                    }
+                    hash<auto> after = measureDepth(d, False, limit.stack);
+                    hash<auto> free = measureDepth(d, False, FreeStackLimit);
+                    bool depth_changed = free.depth != limit.free || depthChanged(b2.spin_started, b2.err);
+                    # the limit of the call, and then the same limit for its cleanup
+                    *string no_time = getNoTimeReason(b2.depth, b2.start_us, limit_ms * 2, b2.end_us);
+                    if (!depth_changed && no_time) {
+                        return {"retry": True, "reason": no_time};
+                    }
+                    return {
+                        "retry": False,
+                        "result": {
+                            "before": limit.depth,
+                            "b2": b2.depth,
+                            "after": after.depth,
+                            "stack_b": limit.stack,
+                            "free": limit.free,
+                            "level": d,
+                            "deepest_level": lo,
+                            "b2_us": b2.end_us - b2.start_us,
+                            "b2_err": b2.err,
+                            "depth_changed": depth_changed,
+                        },
+                    };
+                });
+            });
+            printf("order 2a: %y\n", r);
             assertTrue(r.stable, sprintf("order 2a: two equal baselines: %y", r));
             assertGe(1, r.before, sprintf("order 2a baseline exit block ran (baseline=%d)", r.before));
-            assertGe(1, r.b2, sprintf("order 2a b2 exit block ran (b2=%d)", r.b2));
-            assertLe(r.before, r.b2,
-                sprintf("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force): B limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.before));
+            assertGe(1, r.b2, sprintf("order 2a b2 exit block ran (%y)", r));
+            assertOuterLimitHeld("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force)", r);
         }
 
         # 9. Guard for order 2b ([b1_Z expired] [b1_W] [b2_Z] with W's sandbox stack limit in force):
@@ -3403,70 +3565,57 @@ nothing sub resetZ() { z_depth = 0; remove z_err; }
 our bool w_spin_started;
 bool sub getWSpinStarted() { return w_spin_started ?? False; }
 nothing sub resetWSpin() { w_spin_started = False; }
-int sub probeW(int n, Queue q) {
-    if (n <= 0) {
-        auto o = q.size() ? q.get() : NOTHING;
-        remove o;
-        return 1;
-    }
-    return probeW(n - 1, q) + 1;
-}
-nothing sub diveW(int n, Queue q) {
+nothing sub diveW(int n, Queue q, bool spin) {
     if (n <= 0) {
         auto obj = q.get();
         w_spin_started = True;
-        while (True) {}
+        while (spin) {}
+        return;
     }
-    diveW(n - 1, q);
+    diveW(n - 1, q, spin);
 }
 ", "stack-join-ord2b-w");
 
-            Queue eq();
-            int lo = 1;
-            int hi = 1;
-            while (hi < 4096) {
-                try {
-                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", hi, eq); });
-                    lo = hi;
-                    hi *= 2;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        break;
-                    }
-                    rethrow;
-                }
-            }
-            while (lo + 1 < hi) {
-                int mid = (lo + hi) / 2;
-                try {
-                    pZ.callFunction("callW", sub () { pW.callFunction("probeW", mid, eq); });
-                    lo = mid;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                        hi = mid;
-                    } else {
-                        rethrow;
-                    }
-                }
-            }
             hash<auto> res = runWithLoadRetry("stack-join-ord2b", 40, hash<auto> sub (int limit_ms) {
                 smZ.setWallTimeLimit(5000);
+                # the deepest level where the destructor of Z starts under the limit of W
+                int lo = findDeepest(sub (int n) {
+                    pZ.callFunction("resetZ");
+                    Queue probe_q();
+                    probe_q.push(pZ.callFunction("makeObjZ"));
+                    pZ.callFunction("callW", sub () { pW.callFunction("diveW", n, probe_q, False); });
+                    if (!pZ.callFunction("getZDepth")) {
+                        throw "STACK-LIMIT-EXCEEDED", "no room for the destructor of Z";
+                    }
+                });
                 pZ.callFunction("resetZ");
                 pW.callFunction("resetWSpin");
                 Queue qz();
                 qz.push(pZ.callFunction("makeObjZ"));
                 smZ.setWallTimeLimit(limit_ms);
                 *string caught_err;
+                int start_us = clock_getmicros_monotonic();
                 try {
-                    pZ.callFunction("callW", sub () { pW.callFunction("diveW", lo > 2 ? lo - 2 : 1, qz); });
+                    pZ.callFunction("callW", sub () { pW.callFunction("diveW", lo > 2 ? lo - 2 : 1, qz, True); });
                 } catch (hash<ExceptionInfo> ex) {
                     caught_err = ex.err;
                 }
+                int end_us = clock_getmicros_monotonic();
                 smZ.setWallTimeLimit(5000);
                 if (!pW.callFunction("getWSpinStarted") && caught_err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "diveW timed out before reaching spin"};
                 }
-                return {"retry": False, "result": {"err": pZ.callFunction("getZErr"), "depth": pZ.callFunction("getZDepth")}};
+                if (depthChanged(pW.callFunction("getWSpinStarted"), caught_err)) {
+                    return {"depth_changed": True};
+                }
+                hash<auto> z = {"err": pZ.callFunction("getZErr"), "depth": pZ.callFunction("getZDepth")};
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(z.err == "STACK-LIMIT-EXCEEDED" ? 1 : 0, start_us,
+                    limit_ms * 2, end_us);
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": z};
             });
             assertEq("STACK-LIMIT-EXCEEDED", res.err,
                 sprintf("order 2b [b1_Z expired][b1_W][b2_Z]: Z destructor stayed bounded by W (depth=%d)", res.depth));
@@ -3572,14 +3721,6 @@ class ExpireA {
     constructor(auto h) { self.h = h; }
     destructor() { while (True) {} }
 }
-int sub probeA(int n, Queue q) {
-    if (n <= 0) {
-        auto o = q.size() ? q.get() : NOTHING;
-        remove o;
-        return 1;
-    }
-    return probeA(n - 1, q) + 1;
-}
 nothing sub diveA(int n, Queue q) {
     if (n <= 0) {
         auto o = q.get();
@@ -3593,38 +3734,21 @@ object sub makeExpireA(auto h) { return new ExpireA(h); }
 ", "stack-join-ord3-a");
 
             hash<auto> m = measureStable(hash<auto> sub () {
-                Queue eq();
-                int loA = 1;
-                int hiA = 1;
-                while (hiA < 4096) {
-                    try {
-                        pA.callFunction("probeA", hiA, eq);
-                        loA = hiA;
-                        hiA *= 2;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                            break;
-                        }
-                        rethrow;
-                    }
-                }
-                while (loA + 1 < hiA) {
-                    int mid = (loA + hiA) / 2;
-                    try {
-                        pA.callFunction("probeA", mid, eq);
-                        loA = mid;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
-                            hiA = mid;
-                        } else {
-                            rethrow;
-                        }
-                    }
-                }
+                int loA = findDeepest(sub (int n) { pA.callFunction("diveA", n, getProbeQueue()); });
                 # Warm up JIT/tiered compilation outside diveA so LLVM does not compile inside A's stack limit
                 pB.callFunction("runDeepB");
                 pB.callFunction("resetMaxD");
                 int depthA = loA > 4 ? loA / 3 : 1;
+                # a baseline that does not reach its depth stays 0, and the measurement is repeated
+                code dive_baseline = sub (Queue q) {
+                    try {
+                        pA.callFunction("diveA", depthA, q);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                            rethrow;
+                        }
+                    }
+                };
                 # Baseline: [b1_A] [b1_B]
                 Queue q1();
                 q1.push(pB.callFunction("makeNoExpireB", new HostClosureHolder(sub () {
@@ -3633,7 +3757,7 @@ object sub makeExpireA(auto h) { return new ExpireA(h); }
                     } catch (hash<ExceptionInfo> ex) {
                     }
                 })));
-                pA.callFunction("diveA", depthA, q1);
+                dive_baseline(q1);
                 int baseline_d = pB.callFunction("getMaxD");
 
                 # Both b1_A and b1_B expire in object-release scopes -> [b2_A] [b2_B]
@@ -3658,17 +3782,21 @@ object sub makeExpireA(auto h) { return new ExpireA(h); }
                     }));
                     smA.setWallTimeLimit(limit_a);
                     smB.setWallTimeLimit(limit_b);
+                    int start_us = clock_getmicros_monotonic();
                     try {
                         remove expA;
                     } catch (hash<ExceptionInfo> ex) {
                         # expected SANDBOX-TIMEOUT from ExpireA
                     }
+                    int end_us = clock_getmicros_monotonic();
                     smA.setWallTimeLimit(5000);
                     smB.setWallTimeLimit(5000);
                     int got_b2 = pB.callFunction("getMaxD");
-                    if (got_b2 == 0) {
-                        return {"retry": True, "reason": sprintf("b2_A/b2_B timed out before runDeepB recorded depth "
-                            "(limit_a=%d, limit_b=%d)", limit_a, limit_b)};
+                    # the limit of the destructor of ExpireA, that of ExpireB, and then the same limit for the cleanup
+                    # of B
+                    *string no_time = getNoTimeReason(got_b2, start_us, limit_a + limit_b * 2, end_us);
+                    if (no_time) {
+                        return {"retry": True, "reason": no_time};
                     }
                     return {"retry": False, "result": got_b2};
                 });
@@ -3682,7 +3810,7 @@ object sub makeExpireA(auto h) { return new ExpireA(h); }
                     } catch (hash<ExceptionInfo> ex) {
                     }
                 })));
-                pA.callFunction("diveA", depthA, q3);
+                dive_baseline(q3);
                 return {"before": baseline_d, "b2": b2_d, "after": pB.callFunction("getMaxD")};
             });
             assertTrue(m.stable, sprintf("order 3: two equal baselines: %y", m));

@@ -920,19 +920,13 @@ size_t qore_program_private::dbgGetLiveProgramCount() {
 #endif
 
 void qore_queue_private::fixupOutputAfterFork() {
-    // No queue code calls fork under the lock. A busy copy can contain a partially linked list or a
-    // partially updated error. Abandon only that child snapshot, without traversing it (or calling hooks).
-    if (l.trylock()) {
-        new (this) qore_queue_private();
+    // the first use of the queue in this process: the handlers of the locks of objects have released theirs already.  A
+    // queue that a thread of the parent was changing is given up; the captured output belongs to the parent, so the queue
+    // of the child is deleted then instead of being in an error state
+    if (renew()) {
+        err.clear();
         setLenIntern(Queue_Deleted);
-        return;
     }
-    l.unlock();
-    // A reader may have been sleeping on an otherwise consistent queue when the parent forked.
-    qore_condition_ops(read_cond).reinitAfterFork();
-    qore_condition_ops(write_cond).reinitAfterFork();
-    read_waiting.store(0, std::memory_order_relaxed);
-    write_waiting.store(0, std::memory_order_relaxed);
 }
 
 void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
@@ -1286,6 +1280,10 @@ thread_local constinit const qore_program_private::CallerCreationRestrictions*
     qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
+    // each parse, commit and rollback for the calling code counts as a call of user code
+    if (check_user_call(xsink)) {
+        return -1;
+    }
     QoreParseOptions restrictions;
     bool lock;
     if (qore_caller_program_creation_restrictions(restrictions, lock)) {
@@ -1304,27 +1302,31 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
             && (restrictions.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
         restrictions |= QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
     }
-    // the check and the lock are one step with the changes of the options that are checked against the lock: the
-    // write lock before po_mutex (see po_mutex)
-    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-    std::lock_guard<std::mutex> po_guard(po_mutex);
-    // the restrictions of the calling code that the Program's own options lack
-    if (restrictions & ~pwo.parse_options.loadShared()) {
-        xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program "
-            "does not have, so no code can be parsed in the Program for it");
-        return -1;
+    {
+        // the check and the lock are one step with the changes of the options that are checked against the lock: the
+        // write lock before po_mutex (see po_mutex)
+        std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+        std::lock_guard<std::mutex> po_guard(po_mutex);
+        // not if the calling code has restrictions that the Program's own options lack
+        if (!(restrictions & ~pwo.parse_options.loadShared())) {
+            // the code parsed for the calling code runs with the options of the Program: they keep the restrictions
+            // that the parse was checked against for good, as for a Program that such code creates; the Program of a
+            // module that was not locked before keeps its own syntax options, as with the lock of its loader
+            // (lockModuleCallerRestrictions())
+            if (!po_locked && module_program.load(std::memory_order_acquire)) {
+                po_module_caller_lock = true;
+            }
+            locked_restrictions |= restrictions;
+            // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+            qore_note_program_debugger_lack();
+            po_locked = true;
+            return 0;
+        }
     }
-    // the code parsed for the calling code runs with the options of the Program: they keep the restrictions that the
-    // parse was checked against for good, as for a Program that such code creates; the Program of a module that was
-    // not locked before keeps its own syntax options, as with the lock of its loader (lockModuleCallerRestrictions())
-    if (!po_locked && module_program.load(std::memory_order_acquire)) {
-        po_module_caller_lock = true;
-    }
-    locked_restrictions |= restrictions;
-    // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
-    qore_note_program_debugger_lack();
-    po_locked = true;
-    return 0;
+    // raised without po_mutex, as raising an exception takes other locks
+    xsink->raiseException("PROGRAM-ERROR", "the calling code has functional-domain restrictions that the Program does "
+        "not have, so no code can be parsed in the Program for it");
+    return -1;
 }
 
 qore_program_private::CallerCreationRestrictions qore_program_private::takeCallerCreationRestrictions() {
@@ -2936,14 +2938,21 @@ void qore_program_private::scanValuesChangedIntern(bool removed,
 
 void qore_program_private::setScanHolder(QoreObject& obj) {
     qore_object_private* o = qore_object_private::get(obj);
-    AutoLocker al(tlock);
-    assert(!scan_holder);
-    assert(!scan_registered);
-    o->tRef();
-    scan_holder = o;
-    // code set before the object held the Program
-    QoreThreadEntryHandlers* h = thread_entry_handlers.load(std::memory_order_relaxed);
-    scanValuesChangedIntern(false, {thr_init, h ? h->on_enter : nullptr, h ? h->on_exit : nullptr});
+    {
+        AutoLocker al(tlock);
+        assert(!scan_holder);
+        assert(!scan_registered);
+        o->tRef();
+        scan_holder = o;
+        // code set before the object held the Program
+        QoreThreadEntryHandlers* h = thread_entry_handlers.load(std::memory_order_relaxed);
+        scanValuesChangedIntern(false, {thr_init, h ? h->on_enter : nullptr, h ? h->on_exit : nullptr});
+    }
+    // another thread can have deleted the object since it got the Program: a release of the Program that is still to
+    // come clears the holder (qore_object_private_data_released()), one that was made before did not find it
+    if (!o->checkData(CID_PROGRAM)) {
+        clearScanHolder();
+    }
 }
 
 void qore_program_private::clearScanHolder() {
@@ -5622,7 +5631,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     if (new_name && strstr(new_name, "::")) {
         NamedScope nscope(new_name);
         QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, nscope, u->hasPublic(), u->hasUser());
-        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier());
+        qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, nscope.getIdentifier(), inject);
         return;
     }
 
@@ -8038,7 +8047,7 @@ QoreParseOptions qore_program_private_base::getCreatorRestrictions(const QorePar
     // not a child (nor is the inheritance of the module data of a parent), and the system options are never
     // inherited this way; the options that keep system code from a Program are taken, as an independent Program
     // copies its namespace from the system namespace, not from its creator's
-    static const QoreParseOptions not_inherited = QoreParseOptions::POSITIVE_OPTIONS | lockedMayDisable()
+    const QoreParseOptions not_inherited = QoreParseOptions::POSITIVE_OPTIONS | lockedMayDisable()
         | modernImpliedOptions() | modernIncompatibleOptions()
         | QoreParseOptions(PO_USER_INHERITANCE_OPTIONS | PO_NO_INHERIT_PROGRAM_DATA | PO_SYSTEM_OPS);
     return creator_po & ~not_inherited;
@@ -8389,7 +8398,7 @@ QoreParseOptions ParseOptionsOverlayFrame::view(const QoreParseOptions& shared) 
                 // %modern after the frame began: the frame's code keeps every option of %modern and every option
                 // that %modern implies as it had them, the Program's options when the frame began with the frame's
                 // own changes
-                static const QoreParseOptions modern_related = QoreParseOptions(PO_MODERN)
+                const QoreParseOptions modern_related = QoreParseOptions(PO_MODERN)
                     | qore_program_private_base::modernImpliedOptions() | QoreParseOptions::STRICT_PARSE_ERRORS;
                 rv = (rv & ~modern_related) | (((base & ~remove) | add) & modern_related);
                 // the frame's code was not %modern with its compatibility option (refused when it was set)
@@ -8839,6 +8848,10 @@ QoreValue QoreProgram::runTopLevel(ExceptionSink* xsink) {
     };
     RuntimePoGuard po_guard(xsink, priv->pwo.parse_options);
     if (*xsink) {
+        return QoreValue();
+    }
+    // the run counts as a call of user code
+    if (check_user_call(xsink)) {
         return QoreValue();
     }
     ValueHolder rv(priv->sb.exec(xsink), xsink);

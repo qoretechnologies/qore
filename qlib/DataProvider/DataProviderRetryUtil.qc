@@ -104,7 +104,7 @@ public class DataProviderRetryUtil {
 
     #! Returns @ref True if the exception, its argument or a chained exception is a definite name resolution failure
     /** A definite name resolution failure is a \c QOREADDRINFO-GETINFO-ERROR exception whose argument gives a status
-        of the resolver in @ref DefiniteResolverStatuses: the name does not exist, has no address or is not a valid
+        of the resolver in @ref DefiniteResolverStatuses. The name does not exist, has no address or is not a valid
         name, the name is not a numeric address where one is required, or the service is not known, which another
         lookup would answer again.  A failure that can be temporary (a DNS server that does not answer or fails, a
         lookup that was canceled, a resolver that could not be initialized) is not one.  The exception itself is

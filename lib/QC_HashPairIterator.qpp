@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -62,7 +62,7 @@ extern QoreClass* QC_HASHITERATOR;
 
     @see HashPairReverseIterator
  */
-qclass HashPairIterator<V> [arg=QoreHashIterator* i; ns=Qore; vparent=HashIterator<V>; legacy_raw; values_visitor=qore_hash_iterator_check_values];
+qclass HashPairIterator<V> [arg=QoreHashIterator* i; ns=Qore; vparent=HashIterator<auto>; legacy_raw; values_visitor=qore_hash_iterator_check_values];
 
 //! Creates the hash iterator object
 /** @param hash_value the hash to iterate
@@ -75,7 +75,7 @@ HashPairIterator<int> hi(h);
  */
 HashPairIterator::constructor(hash<string, V> hash_value) [flags=NAMED_ARGS] {
    ReferenceHolder<QoreHashIterator> p(new QoreHashIterator(hash_value,
-      qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())), xsink);
+      qore_get_object_base_type_arg(self, QC_HASHPAIRITERATOR)), xsink);
    p->setView(QoreHashIterator::VIEW_PAIR);
    self->setPrivate(CID_HASHPAIRITERATOR, p.release());
 }
@@ -89,7 +89,7 @@ HashPairIterator<int> hi(h);
  */
 HashPairIterator::constructor() {
    ReferenceHolder<QoreHashIterator> p(new QoreHashIterator(
-      qore_get_hash_iterator_value_type(self->getInstantiatedTypeInfo())), xsink);
+      qore_get_object_base_type_arg(self, QC_HASHPAIRITERATOR)), xsink);
    p->setView(QoreHashIterator::VIEW_PAIR);
    self->setPrivate(CID_HASHPAIRITERATOR, p.release());
 }
@@ -124,4 +124,27 @@ hash<KeyValueInfo<V>> HashPairIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))
         return QoreValue();
     return i->getReferencedValuePair(xsink);
+}
+
+//! returns the value of the current key or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+/** @return the current value of the current hash key being iterated or throws an \c INVALID-ITERATOR exception if the
+        iterator is invalid
+
+    @par Example:
+    @code{.py}
+while (i.next()) {
+    printf("+ %y\n", i.getKeyValue());
+}
+    @endcode
+
+    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the
+        thread that created the object
+
+    @since %Qore 3.0 as a method of this class; inherited from HashIterator before
+ */
+V HashPairIterator::getKeyValue() [flags=RET_VALUE_ONLY] {
+    if (i->check(xsink))
+        return QoreValue();
+    return i->getReferencedKeyValue(xsink);
 }

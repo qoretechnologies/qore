@@ -555,15 +555,16 @@ static void init_delegating_poll_operation(QoreObject* self, const QoreObject* o
         delegate->send_bound = std::make_unique<HttpResponseSendBound>(response_stall_timeout, response_min_rate,
             response_rate_window);
     }
-    self->setPrivate(CID_DELEGATINGPOLLOPERATION, delegate);
 
     // DGC custom scanner gate — the priv holds ref'd inner_obj /
     // counter_obj / on_complete_code in raw C++ pointers that the
     // normal data/cdmap scan cannot see.  incScanPrivateData() tells
     // the scanner to dispatch to qore_delegating_poll_op_scan_members
     // on every cycle check for this object.  See design/dgc.md
-    // Pattern B.  Dec is in the destructor below.
+    // Pattern B.  Dec is in the destructor below, which can run in
+    // another thread as soon as the object has the private data.
     qore_object_private::get(*self)->incScanPrivateData();
+    self->setPrivate(CID_DELEGATINGPOLLOPERATION, delegate);
 
     // Release extra refs (constructor took ownership)
     if (inner_base) {

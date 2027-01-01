@@ -853,7 +853,7 @@ public class HttpClientPersistentTest inherits QUnit::Test {
     lateAuthTest() {
         hash<auto> opts = {"url": sprintf("http://user:pass@127.0.0.1:%d", server.port)};
         # the challenge is answered on the connection
-        foreach string kind in (("get", "post")) {
+        foreach string kind in (("get", "post", "receive callback", "output stream", "stream")) {
             HTTPClient hc = connected(opts);
             on_exit delete hc;
             string id = string(server.getConnections());
@@ -864,8 +864,9 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             assertEq(id, hc.get("/ok"), kind + ": the next request");
             server.takeLog();
         }
-        # the challenge is the response, and the connection carries the next request
-        foreach string kind in (("receive callback", "output stream", "both callbacks")) {
+        # a body from a callback cannot be sent again: the challenge is the response, and the connection carries the
+        # next request
+        foreach string kind in (("both callbacks",)) {
             HTTPClient hc = connected(opts);
             on_exit delete hc;
             string id = string(server.getConnections());
@@ -881,11 +882,14 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             on_exit delete hc;
             string id = string(server.getConnections());
             hc.setPersistent();
-            # the challenge is the error of the call, and its content can still be read, as with any other client
+            # the challenge is not answered with the header of the caller: it is the error of the call, and its content
+            # can still be read, as with any other client
             server.release.inc();
             server.held.inc();
             assertEq("HTTP-CLIENT-RECEIVE-ERROR", guarded(auto sub () {
-                return errorOf(sub () { hc.sendAndStream("GET", "/late-auth"); }) ?? "none";
+                return errorOf(sub () {
+                    hc.sendAndStream("GET", "/late-auth", NOTHING, {"Authorization": "Custom x"});
+                }) ?? "none";
             }), "stream");
             assertEq(0, server.held.waitForZero(Guard), "stream");
             server.release.dec();
@@ -894,28 +898,31 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             assertEq(id, hc.get("/ok"), "stream: the next request");
             server.takeLog();
         }
-        # a client that is not persistent gets the same response, and does not wait for the rest
-        foreach string kind in (("receive callback", "output stream", "both callbacks")) {
+        # a client that is not persistent does not wait for the rest of a challenge that it answers: it sends the answer
+        # on another connection
+        foreach string kind in (("receive callback", "output stream")) {
             HTTPClient hc = connected(opts);
             on_exit delete hc;
             int id = server.getConnections();
             server.release.inc();
             server.held.inc();
             Queue results = start(auto sub () { return codeOf(hc, kind, "/late-auth"); });
-            assertEq(401, results.get(Guard), kind);
-            assertEq((id + " /late-auth",), takeTargets(), kind);
+            assertEq(200, results.get(Guard), kind);
+            assertEq((id + " /late-auth", (id + 1) + " /late-auth"), takeTargets(), kind);
             assertEq(0, server.held.waitForZero(Guard), kind);
             server.release.dec();
         }
 
-        # the limit: the challenge is the response all the same, the connection is closed, the client stays persistent
-        foreach string kind in (("receive callback", "output stream", "both callbacks")) {
+        # the limit: the connection is closed, so the answer cannot be sent on it; the client stays persistent
+        foreach string kind in (("receive callback", "output stream")) {
             HTTPClient hc = connected(opts + {"max_response_body_size": 100});
             on_exit delete hc;
             int id = server.getConnections();
             hc.setPersistent();
             # the limit ends the read, and not the timeout of the request
-            assertEq(401, guarded(auto sub () { return codeOf(hc, kind, "/endless-auth"); }), kind);
+            assertEq(Gone, guarded(auto sub () {
+                return errorOf(sub () { codeOf(hc, kind, "/endless-auth"); }) ?? "none";
+            }), kind);
             assertEq((id + " /endless-auth",), takeTargets(), kind);
             waitEnded(id);
             assertTrue(hc.isPersistent(), kind);

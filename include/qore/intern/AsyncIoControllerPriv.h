@@ -364,8 +364,19 @@ struct AsyncIoDeferredRelease {
     DLLLOCAL void dbgSetPending();
 #endif
 
-    //! Sets the module cleanup flags of the references from the context of the work that they belong to
-    DLLLOCAL void setModuleCleanup(const std::shared_ptr<const QoreSandboxContext>& ctx);
+    //! the sandbox context of the code that caused the work whose references these are, if it has a sandbox
+    /** release() applies it, wherever it runs, and it decides the lane of a release item (isGoverned())
+    */
+    std::shared_ptr<const QoreSandboxContext> sandbox_ctx;
+
+    //! Sets the module cleanup flags and the submitter from the context of the work that the references belong to
+    DLLLOCAL void setContext(const std::shared_ptr<const QoreSandboxContext>& ctx);
+
+    //! Sets the restrictions and the sandbox context that the references are released with
+    DLLLOCAL void setSubmitter(const std::shared_ptr<const QoreSandboxContext>& ctx);
+
+    //! Returns true if a sandbox governed the code that caused the work
+    DLLLOCAL bool isGoverned() const;
 
     //! Returns True if no references are held
     DLLLOCAL bool empty() const {
@@ -424,6 +435,8 @@ public:
             return false;
         }
         refs.push_back(r);
+        // the caller submitted the operation: it releases them in the context that it runs in
+        refs.back().sandbox_ctx.reset();
         r = AsyncIoDeferredRelease();
         return true;
     }
@@ -623,8 +636,11 @@ DLLLOCAL inline QoreParseOptions async_io_lent_to_restrictions(
 //! and the thread does not run the module cleanup or work that the cleanup handed over
 /** A nested capture keeps a context that is applied, so work submitted by a step of another operation inherits that
     operation's sandbox.
+
+    @param owner the owner of the operation or timer that the context is captured for, or nullptr (see
+    QoreSandboxContext::async_owner)
 */
-DLLLOCAL AsyncIoSandboxContext capture_async_io_sandbox_context();
+DLLLOCAL AsyncIoSandboxContext capture_async_io_sandbox_context(const char* owner = nullptr);
 
 //! The operations that the calling code may cancel or flush by key or owner (qore#7010)
 /** Code that is sandboxed acts only on the operations of the application it runs for (see
@@ -695,6 +711,12 @@ struct QoreCallDispatchTypes {
         int64_t timer_id = 0;
         AsyncIoDeferredRelease* release = nullptr; //!< For DT_RELEASE: owned references to release (or nullptr)
         AsyncIoNativeTask* native_task = nullptr; //!< For DT_NATIVE_TASK: owned task (or nullptr)
+        //! For DT_RELEASE: true if the item counts in the callbacks of the owner of the work that it releases
+        /** Only in the governed lane, where flushHostCallbacks() waits for the work of the given owners alone (see
+            getReleaseOwner()).  The item has no @ref owner: a mark of the owner must not drop a release, and
+            waitForOwnerIdle() does not wait for it
+        */
+        bool release_counted = false;
         bool sent = false;                   //!< For DT_STREAM_SEND_RESULT_NOTIFY: the transmission result
         //! The sandbox context of the poll operation's submitter, applied while the item runs; see
         //! AsyncIoSandboxContext
@@ -831,11 +853,17 @@ public:
     //! that was dropped, with m held; the caller wakes the threads that wait for it (@ref idle_cond)
     DLLLOCAL void decOwnerCallbackLocked(const std::string& owner);
 
+    //! Returns the owner of the work of a sandbox whose references a DT_RELEASE item releases, or nullptr
+    DLLLOCAL static const std::string* getReleaseOwner(const AsyncWorkItem& item);
+
     //! Counts an item to be queued for its owner, if it has one, with m held
-    DLLLOCAL void countOwnerItemLocked(const AsyncWorkItem& item);
+    /** A release counts in the callbacks of the owner only (AsyncWorkItem::release_counted); one that cannot be counted
+        for lack of memory is queued without the count, as it must not be lost
+    */
+    DLLLOCAL void countOwnerItemLocked(AsyncWorkItem& item);
 
     //! Takes an item that no worker will process out of the counts of its owner, if it has one, with m held
-    DLLLOCAL void uncountOwnerItemLocked(const AsyncWorkItem& item);
+    DLLLOCAL void uncountOwnerItemLocked(AsyncWorkItem& item);
 
     //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
     static constexpr int DEFAULT_WORKER_CAP = 512;
@@ -949,6 +977,15 @@ private:
     */
     DLLLOCAL void releaseParkedItems(QoreProgram* pgm, std::vector<AsyncWorkItem>& items, ExceptionSink* xsink);
 
+    //! Counts the workers that wait without an item to take as service threads, with m held (qore#10408)
+    /** In a child process without a main thread only (see QoreThreadList::addServiceThreads()): called when a worker
+        begins or ends its wait and when the queue changes.  One waiting worker for each queued item is not counted, so
+        an item that is queued keeps the child alive, as it is processed before the end of any other process
+
+        @return true if the process has no other thread left; the caller then ends it without the lock
+    */
+    DLLLOCAL bool countServiceWorkersLocked();
+
     //! Waits on idle_cond for waitForIdle(), with the dispatcher's lock held; counted for dbgWaitIdleWaiter() in a
     //! debug build
     DLLLOCAL void idleWait() {
@@ -981,6 +1018,8 @@ private:
     QoreCondition idle_cond;                //!< Signaled when queue drains and processing completes
     std::deque<AsyncWorkItem> async_queue;  //!< Pending async work items
     int active_workers = 0;                 //!< Number of running worker threads
+    int waiting_workers = 0;                //!< Number of workers waiting for an item
+    int service_workers = 0;                //!< Number of workers counted in countServiceWorkersLocked()
     int active_processing = 0;             //!< Number of workers currently processing items
     //! Number of workers currently inside a DT_CONTINUE_POLL dispatch
     /** Subset of @ref active_processing.  waitForIdle()/flushCallbacks() must
@@ -1023,7 +1062,8 @@ private:
     struct OwnerCount {
         //! All items; a worker takes the item that it processes out of this count before it releases its references
         int items = 0;
-        //! The callbacks (not continuePoll() calls), until their references have been released
+        //! The callbacks (not continuePoll() calls), until their references have been released, and the releases of the
+        //! references of its operations and timers in the governed lane (AsyncWorkItem::release_counted)
         int callbacks = 0;
     };
     typedef std::unordered_map<std::string, OwnerCount> owner_count_map_t;
@@ -1236,8 +1276,9 @@ public:
     /** The item is not owner-tracked.  When it cannot be queued, the task is discarded instead of run.
 
         @param task the task to run (ownership transferred)
+        @param sandbox_ctx the sandbox context of the code that caused the task: the task runs in it, in its lane
     */
-    DLLLOCAL void dispatchNativeTaskAsync(AsyncIoNativeTask* task);
+    DLLLOCAL void dispatchNativeTaskAsync(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx);
 
     //! Releases references on a callback worker (fire-and-forget)
     /** Used by the async I/O thread for references whose release can run Qore destructors.  The item is not
@@ -1482,7 +1523,8 @@ private:
         (qore#9806), or of host code confined with SandboxManager::callWithFilesystemRoot()
     */
     DLLLOCAL QoreCallDispatchLane& laneOf(const AsyncWorkItem& item) {
-        return item.sandbox_ctx && item.sandbox_ctx->manager ? governed : host;
+        return (item.sandbox_ctx && item.sandbox_ctx->manager) || (item.release && item.release->isGoverned())
+            ? governed : host;
     }
 
     //! Queues the item in its lane
@@ -1578,6 +1620,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_close_wake_drain_fails;
 //! Debug builds: the number of times that the I/O thread's fallback that wakes all of its operations fails, as when
 //! there is no memory, before it runs; for the C++ unit tests of its retry
 DLLLOCAL extern std::atomic<int> qore_dbg_close_wake_all_fails;
+//! Debug builds: if true, AsyncIoControllerPriv::wakeSocket() cannot make its command, as when there is no memory; for
+//! the C++ unit tests of the fallback that wakes all of the I/O thread's operations
+DLLLOCAL extern std::atomic<bool> qore_dbg_wake_command_fails;
+//! Debug builds: if true, an I/O thread cannot record the socket of a WakeSocket command, as when there is no memory;
+//! for the C++ unit tests of the fallback that wakes all of the I/O thread's operations
+DLLLOCAL extern std::atomic<bool> qore_dbg_wake_record_fails;
 #endif
 
 //! C++ async I/O controller - direct translation of AsyncSocketIoController.qc
@@ -1803,9 +1851,17 @@ public:
 
 
     //! Wake the I/O thread for a specific socket that has pending data
-    /** @param sock_hash the socket hash identifying the target operation
+    /** The wake is only queued: the call does not wait.  If there is no memory to queue it, the I/O thread of the
+        socket runs all of its operations again, so that no wake is lost; waitForProcessing() does not wait for that.
+
+        @param sock_hash the socket hash identifying the target operation
     */
-    DLLLOCAL void wakeSocket(const std::string& sock_hash);
+    DLLLOCAL void wakeSocket(const std::string& sock_hash) noexcept;
+
+    //! Has every running I/O thread run all of its operations again; needs no memory
+    /** For a wake whose socket cannot be named, as there is no memory for its hash
+    */
+    DLLLOCAL void wakeAllSockets() noexcept;
 
 #ifdef DEBUG
     //! Debug-only: wakes the operations of every socket that has a route to an I/O thread
@@ -2148,6 +2204,14 @@ public:
     //! Returns the number of cached operations
     DLLLOCAL int getCacheSize() const;
 
+    //! Returns true if the threads do not keep a child process without a main thread alive (qore#10408)
+    /** True for the default controller of the process.  The threads of a controller that its owner stops keep such a
+        child alive, as those of a ThreadPool do, and a controller that the process has from its parent has no threads
+    */
+    DLLLOCAL bool hasServiceThreads() const {
+        return external_lifecycle_threads && !forked();
+    }
+
     //! Sets the autostop flag
     DLLLOCAL void setAutostop(bool autostop);
 
@@ -2294,12 +2358,25 @@ public:
     //! Custom deref with ExceptionSink
     DLLLOCAL virtual void deref(ExceptionSink* xsink);
 
+    //! Releases a reference in code that must not throw
+    /** Memory is needed only if it is the last reference: if it is refused then, the controller is not freed
+    */
+    DLLLOCAL void derefNoThrow() noexcept;
+
+private:
+    //! Stops and frees the controller when its last reference was released
+    DLLLOCAL void releaseLast(ExceptionSink* xsink);
+
+public:
+
     //! Runs a native task on a callback worker, off the async I/O execution path
     /** @param task the task (ownership transferred); discarded instead of run if it cannot be dispatched
+        @param sandbox_ctx the sandbox context of the code that caused the task, which the task runs in and which
+        decides its lane; the calling thread, which can be an async I/O thread, is not in it
 
         @since %Qore 3.0
     */
-    DLLLOCAL void dispatchNativeTask(AsyncIoNativeTask* task);
+    DLLLOCAL void dispatchNativeTask(AsyncIoNativeTask* task, AsyncIoSandboxContext sandbox_ctx);
 
 private:
     //! the fork generation of the process that created the controller (see forked())
@@ -2587,6 +2664,9 @@ private:
         QoreHashNode* continue_poll_ex = nullptr;      //!< For ContinuePollResult: exception (or nullptr)
         //! For ContinuePollResult: the exception for the code of the operation's object (see AsyncIoHeldException)
         AsyncIoExceptionRef continue_poll_op_ex;
+        //! For ContinuePollResult: the context of the operation's submitter, with whose restrictions the poll info and
+        //! the exception are released if the operation is gone (see releaseStepResult())
+        AsyncIoSandboxContext continue_poll_ctx;
         //! For ContinuePollResult: how the step ended
         AsyncIoStepEnd continue_poll_end = AsyncIoStepEnd::Pending;
         //! For ContinuePollResult: true if the worker read the operation's state for its state events
@@ -2600,6 +2680,8 @@ private:
         uint64_t continue_poll_op_id = 0;
         std::string sock_hash;          //!< For WakeSocket/CancelSocket/CloseSocket: socket hash
         AbstractPollableIoObjectBase* close_sock = nullptr; //!< For CloseSocket: referenced I/O object
+        //! For CloseSocket without a completion: the context that the reference to close_sock is released with
+        AsyncIoSandboxContext close_ctx;
         bool submit_replace = false;    //!< For SubmitOp: replace existing operation with same key
 
         //! Per-thread submit_seq snapshot at push time (post-bump under m).
@@ -3395,6 +3477,14 @@ private:
         bool dbg_hold_exit_cancel = false;
         //! Test hook: true while the thread waits before it cancels the operations that it held
         bool dbg_held_exit_cancel = false;
+        //! Test hook: when set, the thread waits on \c dbg_cond after it canceled the operations that it held, before
+        //! it cleans up the commands that it did not process, until it is cleared
+        bool dbg_hold_after_cancel = false;
+        //! holds the stopping thread while it still accepts commands (DEBUG builds only; guarded by m)
+        bool dbg_hold_before_close = false;
+        bool dbg_held_before_close = false;
+        //! Test hook: true while the thread waits after it canceled the operations that it held
+        bool dbg_held_after_cancel = false;
         //! Test hook: signaled when \c dbg_held is set, and to release the thread
         QoreCondition dbg_cond;
         //! Test hook: called by the thread with the controller's lock held just before it checks its command queue
@@ -3455,6 +3545,24 @@ private:
         //! The sockets that closes made by other threads woke (see makeCloseWake()); made by the thread when it first
         //! needs it
         std::shared_ptr<CloseWakeQueue> close_wakes;
+        //! True if a wake could not be recorded (no memory): every operation of the thread runs again; set by any
+        //! thread, which then notifies the thread (see wakeAll()), and reset by the thread
+        std::atomic<bool> wake_all{false};
+
+        //! Has the thread run all of its operations again; needs no memory and does not wait
+        /** Another thread calls it with the controller's lock held, which keeps the context alive
+        */
+        DLLLOCAL void wakeAll() noexcept {
+            wake_all.store(true, std::memory_order_release);
+            if (notifier) {
+                notifier->notify();
+            }
+        }
+
+        //! Has the operations of the socket run again in the next Phase 1, or all operations without memory for that
+        /** Called only by the thread itself
+        */
+        DLLLOCAL void recordWake(const std::string& sock_hash) noexcept;
 
         //! IDs of the operations needing their first continuePoll (empty cached_sock_hash)
         std::vector<uint64_t> new_entry_ids;
@@ -3648,6 +3756,14 @@ private:
         //! The index of the first command of \c quit_batch that was not processed
         size_t quit_batch_start = 0;
     };
+
+    //! Returns a WakeSocket command, or nullptr if there is no memory for it
+    DLLLOCAL static std::unique_ptr<MpscQueue<Command>::Node> makeWakeCommand(const std::string& sock_hash) noexcept;
+
+    //! Gives a command of makeWakeCommand() to a running thread, or wakes all of its operations without one
+    /** Called with the controller's lock held
+    */
+    DLLLOCAL void queueWakeLocked(IoThreadContext& t, std::unique_ptr<MpscQueue<Command>::Node> node) noexcept;
 
     //! Get the I/O thread index for a route key (hash-based affinity)
     /** The route key of an operation is that of its socket (see @ref getRouteKey()), so every operation on one
@@ -4146,6 +4262,54 @@ private:
     */
     DLLLOCAL void releaseOffIoThread(AsyncIoDeferredRelease& refs, ExceptionSink* xsink);
 
+    //! Releases a reference to an object so that its destructor does not run on an I/O thread
+    /** A reference that is not the last one is released at once, without a worker; any other is handed to a worker
+        (releaseOffIoThread()).  No reference is released on the I/O thread if no memory is left to hand it over.
+
+        @param obj the object, whose reference is released; can be nullptr
+        @param ctx the context of the code that submitted the work that the reference belongs to
+    */
+    DLLLOCAL void releaseObject(QoreObject* obj, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
+
+public:
+    //! Releases a reference to a pollable I/O object as releaseObject() releases one to an object
+    /** The last reference to a socket releases its event queue, which can hold objects with destructors.
+
+        @param sock the pollable I/O object, whose reference is released
+        @param ctx the context that the release runs with on another thread; nullptr for that of the submitter of the
+        operation that the I/O thread works for
+    */
+    DLLLOCAL static void releasePollable(AbstractPollableIoObjectBase* sock, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx = nullptr);
+
+private:
+    //! Releases a reference to a C++ poll operation as releasePollable() releases one to a pollable I/O object
+    /** The last reference to an operation releases the objects that it uses.
+
+        @param spop the poll operation, whose reference is released
+        @param ctx the context of the operation's submitter
+    */
+    DLLLOCAL static void releasePollOperation(SocketPollOperationBase* spop, ExceptionSink* xsink,
+        const AsyncIoSandboxContext& ctx);
+
+    //! Hands the last reference to private data to a worker of the calling I/O thread's controller
+    /** @param ctx as with releasePollable()
+    */
+    DLLLOCAL static void releasePrivateData(AsyncIoDeferredRelease& refs, ExceptionSink* xsink,
+        const AsyncIoSandboxContext* ctx = nullptr);
+
+    //! Releases the values of a step that no operation uses, off the I/O thread
+    /** @param poll_info the poll info of the step (referenced) or nullptr; set to nullptr
+        @param ex_hash the exception of the step (referenced) or nullptr; set to nullptr
+        @param ctx the context of the operation's submitter
+        @param module_cleanup_delegate true if the step was work that the module cleanup handed over
+    */
+    DLLLOCAL void releaseStepResult(QoreHashNode*& poll_info, QoreHashNode*& ex_hash,
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink, bool module_cleanup_delegate = false);
+
+    //! Returns the context of the submitter of an operation of the I/O thread's cache, or an empty one
+    DLLLOCAL static AsyncIoSandboxContext getOperationContext(IoThreadContext& t, uint64_t op_id);
+
     //! Records that the given C++ poll operation is held in a cache of this controller (see opObjectDeleted())
     /** Called on the I/O thread whose cache takes the operation.
 
@@ -4435,6 +4599,26 @@ public:
     //! Debug-only: returns how many times stop() took the dispatcher while another thread's cancelByProgram() ran
     DLLLOCAL static int64 dbgStopDetachedDuringCancel();
 
+    //! Debug-only: the next step of \a op on the I/O thread drops the last reference to \a sock before it starts
+    /** @param op the operation, compared by address only
+        @param sock a socket that nothing else uses, whose reference is taken over if the call returns true
+        @param close true: the step closes the socket first, so that the queued close has the last reference
+
+        @return false if another drop is waiting for its step
+    */
+    DLLLOCAL static bool dbgDropSocketInStep(const SocketPollOperationBase* op, QoreSocketObject* sock, bool close);
+
+    //! Debug-only: counts the references to \a sock that async I/O threads release from now on (nullptr: none)
+    /** @param sock the pollable object, compared by address only
+    */
+    DLLLOCAL static void dbgWatchReleases(const AbstractPollableIoObjectBase* sock);
+
+    //! Debug-only: returns the number of the releases counted since dbgWatchReleases()
+    /** @param all all releases on async I/O threads, also those that did not release the last reference
+        @param sandboxed those of them made for a submitter whose code a sandbox governs
+    */
+    DLLLOCAL static void dbgGetWatchedReleases(int64& all, int64& sandboxed);
+
     //! Debug-only: returns the number of calls of callAbort() in this process
     DLLLOCAL static int64 dbgAbortCalls();
 
@@ -4538,7 +4722,7 @@ private:
     */
     DLLLOCAL bool dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
             QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-            const AsyncIoExceptionRef& op_ex);
+            const AsyncIoExceptionRef& op_ex, const AsyncIoSandboxContext& ctx);
 #endif
 
     //! Start the I/O thread (caller must hold lock)
@@ -4850,6 +5034,14 @@ private:
 
     DLLLOCAL int closeSocketOnController(AbstractPollableIoObjectBase* sock,
         const std::string& sock_hash, ExceptionSink* xsink);
+#ifdef DEBUG
+    //! does what dbgDropSocketInStep() asked for if \a op is its operation
+    DLLLOCAL void dbgRunStepSocketDrop(const SocketPollOperationBase* op);
+
+    //! counts a release for dbgWatchReleases(); \a ctx as with releasePollable()
+    DLLLOCAL static void dbgNoteWatchedRelease(const AbstractPollableIoObjectBase* sock,
+        const AsyncIoSandboxContext* ctx);
+#endif
 
     //! Wake late submissions after descriptor close removes kernel readiness registration
     /** Called without m held, after closeIo(). The current I/O context is updated
@@ -4888,12 +5080,14 @@ private:
         when the hold of a descriptor fails (see addSocketFd()).
 
         @param op_id the operation's ID; see OpCache
+        @param ctx the context of the operation's submitter, for which references are released, as in the functions
+        called for the registration
 
         @return the registration outcome, including a failure to allocate a socket generation wake
     */
     DLLLOCAL WaitRegistration updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
-        ExceptionSink* xsink);
+        const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Has a close of the open native socket wake an operation that waits for no event of the socket
     /** A close that bypasses the controller wakes an operation that waits for events through the hold of the registered
@@ -4903,14 +5097,15 @@ private:
         @return 0 for OK, -1 if memory could not be allocated
     */
     DLLLOCAL int holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink);
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Returns the native socket that the object waits for, or nullptr if it has none (an EventNotifier, a File)
     DLLLOCAL static struct qore_socket_private* getNativePollSocket(AbstractPollableIoObjectBase* pollable);
 
     //! Changes the event loop registration of the object for the operation; see updateEventLoopRegistration()
     DLLLOCAL void updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,
-        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, ExceptionSink* xsink);
+        QoreObject* socket, const std::string& sock_hash, bool force_fd_reregister, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Records the outcome of registration, or retires and cancels the operation if its wake could not be allocated.
     //! Returns false when the cache entry and its poll info have been released.
@@ -4929,8 +5124,10 @@ private:
 
     //! Unregister an operation from the EventLoop
     /** @param op_id the operation's ID; see OpCache
+        @param ctx the context of the operation's submitter
     */
-    DLLLOCAL void unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterFromEventLoop(IoThreadContext& t, uint64_t op_id, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Publish a socket wake route
     /** @return true if this call created a provisional route that must be
@@ -4951,7 +5148,7 @@ private:
     /** @since %Qore 3.0
     */
     DLLLOCAL void updateExtraFds(IoThreadContext& t, uint64_t op_id, QoreObject* socket,
-        QoreHashNode* poll_info, ExceptionSink* xsink);
+        QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Returns True if \a poll_info's extra fd set differs from what is registered for the operation
     /** The primary socket registration (socket object, events, fd generation) can be
@@ -4965,13 +5162,14 @@ private:
         @param t the I/O thread context
         @param op_id the operation's ID; see OpCache
         @param poll_info the poll info hash returned by continuePoll()
+        @param ctx the context of the operation's submitter
 
         @return True if the extra fd set or its event mask changed
 
         @since %Qore 3.0
     */
     DLLLOCAL bool extraFdsChanged(const IoThreadContext& t, uint64_t op_id,
-        const QoreHashNode* poll_info) const;
+        const QoreHashNode* poll_info, const AsyncIoSandboxContext& ctx) const;
 
     //! Unregister extra fds for an operation
     /** @since %Qore 3.0
@@ -4982,8 +5180,12 @@ private:
     /** For an operation that leaves (see retireOp()), and for one whose next step runs on a worker: the I/O thread
         cannot run it for an event meanwhile, and a level-triggered descriptor that is ready would make it poll and
         discard the event at 100% CPU until the step returns.  The step's result registers what it waits for again.
+
+        @param op_id the operation's ID, which can be that of an operation that has left the cache already
+        @param ctx the context of the operation's submitter
     */
-    DLLLOCAL void unregisterOp(IoThreadContext& t, uint64_t op_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterOp(IoThreadContext& t, uint64_t op_id, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink);
 
     //! Takes an operation out of the cache, with everything registered for it, and returns it
     /** The source of truth of this invariant: <b>an operation never leaves the cache with a registration in the event
@@ -5115,7 +5317,7 @@ private:
 
     //! Apply the event union for a socket
     DLLLOCAL void applyEventUnion(IoThreadContext& t, QoreObject* socket,
-        const std::string& sock_hash, ExceptionSink* xsink);
+        const std::string& sock_hash, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink);
 
     //! Enqueue a command (caller must hold lock)
     /** @return true if the notifier should be signaled
@@ -5190,11 +5392,12 @@ private:
         Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
         makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
 
+        @param ctx the context of the operation's submitter
         @param has_pending_data if not nullptr, set to AbstractPollableIoObjectBase::hasPendingData() of the object if
         \a sock_hash is set, otherwise left unchanged; taken with the same lookup (qore#8116)
     */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
-        int& events, ExceptionSink* xsink, bool* has_pending_data = nullptr);
+        int& events, const AsyncIoSandboxContext& ctx, ExceptionSink* xsink, bool* has_pending_data = nullptr);
 
     //! Refuses the connection socket of a server in the poll info that an operation's step returned (qore#7338)
     /** Called on the worker that ran the step, with the submitter's sandbox context applied: the socket and the
@@ -5215,10 +5418,12 @@ private:
         @param state the operation's state after the step, read for its state events, or nullptr
         @param op_ex the exception of the step for the code of the operation's object and for another submitter (see
         AsyncIoHeldException), or empty
+        @param ctx the context of the operation's submitter (see Command::continue_poll_ctx)
     */
     DLLLOCAL void enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state = nullptr,
-        AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
+        AsyncIoExceptionRef op_ex = AsyncIoExceptionRef(),
+        const AsyncIoSandboxContext& ctx = AsyncIoSandboxContext());
 
     //! Sends the result of a continuePoll() step to the I/O thread; see enqueueContinuePollResult()
     /** @param module_cleanup_delegate the module cleanup delegation of the thread that made the step (see
@@ -5226,7 +5431,8 @@ private:
     */
     DLLLOCAL void enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
-        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
+        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef(),
+        const AsyncIoSandboxContext& ctx = AsyncIoSandboxContext());
 
     //! Dispatch a stream-data-ready notification from a worker thread
     /** Called by the DT_CONTINUE_POLL worker after getAndClearDataReadyStreams() to

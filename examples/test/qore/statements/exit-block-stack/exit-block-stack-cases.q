@@ -104,8 +104,10 @@ int sub failures(hash<ExceptionInfo> ex) {
 int sub max_depth(code w) {
     int lo = 0;
     int hi = 200000;
+    # Double the probe until it brackets the limit, then bisect. Starting at 100000
+    # repeatedly overflows small stacks before the search reaches a depth that fits.
+    int d = 512;
     while (lo < hi) {
-        int d = (lo + hi + 1) / 2;
         try {
             down(d, w);
             lo = d;
@@ -113,6 +115,7 @@ int sub max_depth(code w) {
             if (ex.err != "STACK-LIMIT-EXCEEDED") { rethrow; }
             hi = d - 1;
         }
+        d = lo && lo * 2 < hi ? lo * 2 : (lo + hi + 1) / 2;
     }
     return lo;
 }
@@ -836,22 +839,37 @@ int sub after_block(int form) {
     return 1;
 }
 
-#! returns at how many of the greatest depths a function with an exit block is refused after a block that ended so
+#! the depths at which a function with an exit block is refused
+hashdecl RefusedDepths {
+    #! the number of these depths
+    int count = 0;
+    #! the greatest depth of all, and the first and the last distance from it at which the function is refused
+    int depth = 0;
+    int first = -1;
+    int last = -1;
+}
+
+#! returns at which of the greatest depths a function with an exit block is refused after a block that ended so
 /** in a new thread, so that a block that ended before in another form has no influence
 */
-int sub refused_after(int form) {
+hash<RefusedDepths> sub refused_after(int form) {
     int size = get_default_thread_stack_size();
     set_default_thread_stack_size(262144);
     on_exit set_default_thread_stack_size(size);
-    int rv = 0;
+    hash<RefusedDepths> rv();
     Counter done(1);
     background sub () {
         on_exit done.dec();
         int d = max_depth(int sub () { return calm(1); });
+        rv.depth = d;
         for (int i = 0; i < 400 && i <= d; ++i) {
             log = "";
             try { down(d - i, int sub () { return after_block(form); }); } catch (hash<ExceptionInfo> ex) { }
-            rv += log == "i" ? 1 : 0;
+            if (log == "i") {
+                ++rv.count;
+                if (rv.first < 0) { rv.first = i; }
+                rv.last = i;
+            }
         }
     }();
     done.waitForZero();
@@ -860,21 +878,29 @@ int sub refused_after(int form) {
 
 #! an exit block counts as running until it ends, however it ends: then a function needs the whole reserve again
 sub ended() {
-    int refused = refused_after(0);
-    result("after an exit block: refused without one", refused > 0, True);
+    hash<RefusedDepths> refused = refused_after(0);
+    for (int round = 0; round < 10; ++round) {
+        hash<RefusedDepths> before = refused;
+        refused = refused_after(0);
+        if (before == refused) { break; }
+    }
+    result("after an exit block: refused without one", refused.count > 0, True);
     for (int form = 1; form < 12; ++form) {
-        int n;
-        # the code can be compiled during a measurement, and compiled code needs another size: the number without a
-        # block must be the same before and after it
-        for (int round = 0; round < 10; ++round) {
-            int before = refused;
+        hash<RefusedDepths> n;
+        bool stable = False;
+        # the code can be compiled during a measurement, and compiled code needs another size.  The number of depths
+        # alone does not show it: the depths can move and stay as many, and a measurement in which they move then has
+        # one more or one less.  A round counts if the depths without a block are the same ones before and after it,
+        # and if two measurements with the block give the same depths
+        for (int round = 0; round < 10 && !stable; ++round) {
+            hash<RefusedDepths> before = refused;
             n = refused_after(form);
+            hash<RefusedDepths> again = refused_after(form);
             refused = refused_after(0);
-            if (before == refused) {
-                break;
-            }
+            stable = before == refused && n == again;
         }
-        result("after an exit block: form " + form, n, refused);
+        result("after an exit block: form " + form, stable ? n.count : sprintf("no stable measurement: %y", n),
+            refused.count);
     }
 }
 

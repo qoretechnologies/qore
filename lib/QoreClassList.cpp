@@ -36,7 +36,10 @@
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/qore_var_rwlock_priv.h"
 
+#include <algorithm>
 #include <cassert>
+#include <optional>
+#include <unordered_set>
 
 namespace {
 //! Holds a copy of a class (QoreClass::copy()) until a class list takes it over, and releases it as a class list
@@ -74,6 +77,337 @@ private:
 };
 }
 
+void QoreClassParentRefs::take(const qore_class_private& cls, bool shared, ExceptionSink* xsink) {
+    assert(refs.empty());
+    if (!cls.scl || cls.endsWithProcess()) {
+        return;
+    }
+    QORE_CLASS_COPY_FAULT_POINT();
+    if (shared && cls.holdParentData()) {
+        return;
+    }
+    // the classes found, used once there are more of them than a scan of the list is fast for
+    std::unordered_set<const qore_class_private*> index;
+    constexpr size_t IndexMin = 16;
+    auto add = [&](qore_class_private* p) {
+        if (p == &cls || p->endsWithProcess()) {
+            return;
+        }
+        if (refs.size() < IndexMin) {
+            if (std::any_of(refs.begin(), refs.end(), [p](const Ref& r) { return r.cls == p; })) {
+                return;
+            }
+        } else {
+            if (index.empty()) {
+                for (const Ref& r : refs) {
+                    index.insert(r.cls);
+                }
+            }
+            if (!index.insert(p).second) {
+                return;
+            }
+        }
+        refs.push_back({p, false, false});
+        // the class is referenced too: a list of ancestors can be replaced (BCSMList::resolveCopy())
+        p->ref();
+        // a count that is zero stays zero: the data has been released
+        refs.back().consts = p->const_refs.optRef();
+        refs.back().data = p->data_refs.optRef();
+    };
+    auto add_parents = [&](const qore_class_private& qc) {
+        if (!qc.scl) {
+            return;
+        }
+        std::unique_lock<std::mutex> al;
+        if (!qc.ancestryFinal()) {
+            // the ancestors that the class has now; the later ones are referenced by qore_class_private::late_parents.
+            // The list keeps one class for each class ID; a node can name another one (an import copy and its source,
+            // for example), which only the node references (BCNode::held_ref) and which lookups through the node reach
+            for (const class_virt_pair_t& i : qc.scl->sml.view()) {
+                add(qore_class_private::get(*i.first));
+            }
+            // another thread can add nodes to a builtin class while its base classes are not all added
+            if (!qc.ancestry_closed.load(std::memory_order_acquire)) {
+                al = qore_class_private::lockAncestry();
+            }
+        }
+        // the list of ancestors is made from the nodes of the class and of its parent classes
+        for (const BCNode* n : *qc.scl) {
+            if (n->sclass) {
+                add(qore_class_private::get(*n->sclass));
+            }
+        }
+    };
+    try {
+        add_parents(cls);
+        // the classes added meanwhile are visited too
+        for (size_t i = 0; i < refs.size(); ++i) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            const Ref r = refs[i];
+            if (!r.consts || !r.data || !r.cls->holdParentData()) {
+                add_parents(*r.cls);
+            }
+        }
+    } catch (...) {
+        release(xsink);
+        throw;
+    }
+}
+
+#ifdef DEBUG
+bool qore_class_private::dbgParentsReachAncestors() const {
+    BCSMList::View v = scl->sml.view();
+    if (scl->size() == 1 && scl->front()->sclass->priv->scl) {
+        // a class with one parent class has the list of this class and the class itself; compared without an index, as
+        // this is called for each class of a deep hierarchy
+        BCSMList::View pv = scl->front()->sclass->priv->scl->sml.view();
+        if (v.size() == pv.size() + 1 && v[pv.size()].first->priv == scl->front()->sclass->priv
+                && std::equal(pv.begin(), pv.end(), v.begin(),
+                    [](const class_virt_pair_t& a, const class_virt_pair_t& b) {
+                        return a.first->priv == b.first->priv;
+                    })) {
+            return true;
+        }
+    }
+    std::unordered_set<const qore_class_private*> reached;
+    for (const BCNode* n : *scl) {
+        const qore_class_private* p = n->sclass->priv;
+        reached.insert(p);
+        if (p->scl) {
+            for (const class_virt_pair_t& i : p->scl->sml.view()) {
+                reached.insert(i.first->priv);
+            }
+        }
+    }
+    return std::all_of(v.begin(), v.end(), [&reached](const class_virt_pair_t& i) {
+        return reached.count(i.first->priv) > 0;
+    });
+}
+#endif
+
+bool qore_class_private::holdParentData() const {
+    if (!scl || endsWithProcess()) {
+        return true;
+    }
+    struct Frame {
+        const qore_class_private* cls;
+        //! the next node
+        size_t next;
+    };
+    // not recursive: a hierarchy can be deeper than the stack of the thread
+    std::vector<Frame> stack;
+    std::unique_lock<std::mutex> al = lockAncestry();
+    if (parent_data_held) {
+        return true;
+    }
+    stack.push_back({this, 0});
+    while (!stack.empty()) {
+        Frame& f = stack.back();
+        const qore_class_private& qc = *f.cls;
+        if (!f.next && (!qc.ancestry_final.load(std::memory_order_relaxed) || !qc.scl->valid)) {
+            return false;
+        }
+        if (f.next == qc.scl->size()) {
+            assert(qc.dbgParentsReachAncestors());
+            qc.parent_data_held = true;
+            stack.pop_back();
+            continue;
+        }
+        BCNode* n = (*qc.scl)[f.next++];
+        if (!n->sclass) {
+            return false;
+        }
+        const qore_class_private* p = n->sclass->priv;
+        if (p->endsWithProcess()) {
+            continue;
+        }
+        // the class of the node is referenced by the list of ancestors or by the node; a count that is zero stays zero:
+        // the data has been released
+        for (auto& i : {std::make_pair(&n->holds_consts, &p->const_refs),
+                std::make_pair(&n->holds_data, &p->data_refs)}) {
+            if (!i.first->load(std::memory_order_relaxed)) {
+                if (!i.second->optRef()) {
+                    return false;
+                }
+                i.first->store(true, std::memory_order_release);
+            }
+        }
+        if (p->scl && !p->parent_data_held) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            stack.push_back({p, 0});
+        }
+    }
+    return true;
+}
+
+void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSMList& next,
+        std::vector<qore_class_private*>& late, QoreClassLateParentRefs& gone) {
+    assert(late.empty());
+    BCSMList::View cur = cls.scl->sml.view();
+    for (const class_virt_pair_t& i : next.view()) {
+        qore_class_private* p = qore_class_private::get(*i.first);
+        auto is_cur = [p](const class_virt_pair_t& c) {
+            return qore_class_private::get(*c.first) == p;
+        };
+        if (p->endsWithProcess()
+                || std::any_of(cur.begin(), cur.end(), is_cur)
+                || std::any_of(refs.begin(), refs.end(), [p](const Ref& r) { return r.cls == p; })) {
+            continue;
+        }
+        late.push_back(p);
+    }
+    gone.refs.reserve(gone.refs.size() + refs.size());
+    refs.reserve(refs.size() + late.size());
+}
+
+void QoreClassLateParentRefs::take(const std::vector<qore_class_private*>& late) noexcept {
+    assert(refs.capacity() - refs.size() >= late.size());
+    for (qore_class_private* qc : late) {
+        // as in QoreClassParentRefs::take(), but without a reference to the class
+        bool consts = qc->const_refs.optRef();
+        bool data = qc->data_refs.optRef();
+        refs.push_back({qc, consts, data});
+    }
+}
+
+void QoreClassLateParentRefs::dropMissing(const qore_class_private& cls, QoreClassLateParentRefs& gone) noexcept {
+    auto missing = std::remove_if(refs.begin(), refs.end(), [&cls, &gone](const Ref& r) {
+        if (cls.referencesAncestor(*r.cls)) {
+            return false;
+        }
+        assert(gone.refs.size() < gone.refs.capacity());
+        gone.refs.push_back(r);
+        return true;
+    });
+    refs.erase(missing, refs.end());
+}
+
+void QoreClassLateParentRefs::release() {
+    // the list is taken first, as a destructor that is run here can run code
+    std::vector<Ref> l;
+    l.swap(refs);
+    for (Ref& r : l) {
+        r.cls->releaseDataRefs(r.consts, false, r.data, nullptr);
+    }
+}
+
+void QoreClassParentRefs::clearConstants(ConstantReleaseList& l) {
+    for (Ref& r : refs) {
+        if (r.consts) {
+            r.consts = false;
+            r.cls->clearConstants(l);
+        }
+    }
+}
+
+void QoreClassParentRefs::clearConstants(ExceptionSink* xsink) {
+    for (Ref& r : refs) {
+        if (r.consts) {
+            r.consts = false;
+            r.cls->clearConstants(xsink);
+        }
+    }
+}
+
+namespace {
+//! Counts a reference to the constants of a class that a Program holds, if the number is needed
+/** It is not for a static builtin class, whose constants the process references too: a child Program has several
+    hundred of these classes; nor for a class that holds no references to the constants of parent classes, if this is
+    the only reference or the class has no constants
+*/
+void count_constant_hold(class_const_holds_t& holds, const qore_class_private& qc) {
+    if (!qc.endsWithProcess()
+            && ((!qc.constlist.empty() && qc.const_refs.reference_count() > 1) || qc.holdsParentConstants())) {
+        holds.add(&qc);
+    }
+}
+}
+
+std::vector<const qore_class_private*> class_const_holds_t::addParents() {
+    std::vector<const qore_class_private*> rv;
+    for (const qore_class_private* qc : classes) {
+        if (counts[qc] == qc->const_refs.reference_count()) {
+            rv.push_back(qc);
+        }
+    }
+    // the classes added meanwhile are visited too
+    for (size_t i = 0; i < rv.size(); ++i) {
+        const qore_class_private* qc = rv[i];
+        if (!qc->holdsParentConstants()) {
+            continue;
+        }
+        for (const BCNode* n : *qc->scl) {
+            if (n->holds_consts.load(std::memory_order_acquire)) {
+                const qore_class_private* p = qore_class_private::get(*n->sclass);
+                if (add(p) == p->const_refs.reference_count()) {
+                    rv.push_back(p);
+                }
+            }
+        }
+    }
+    return rv;
+}
+
+void QoreClassParentRefs::countConstantHolds(class_const_holds_t& holds) const {
+    for (const Ref& r : refs) {
+        if (r.consts) {
+            count_constant_hold(holds, *r.cls);
+        }
+    }
+}
+
+void QoreClassParentRefs::collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const {
+    for (const Ref& r : refs) {
+        if (r.consts) {
+            r.cls->collectConstantValues(l, holds);
+        }
+    }
+}
+
+void QoreClassParentRefs::releaseData(ExceptionSink* xsink) {
+    for (Ref& r : refs) {
+        if (r.data) {
+            r.data = false;
+            r.cls->releaseClassData(xsink);
+        }
+    }
+}
+
+void QoreClassParentRefs::release(ExceptionSink* xsink) {
+    // the list is taken first, as a destructor that is run here can run code
+    std::vector<Ref> l;
+    l.swap(refs);
+    for (Ref& r : l) {
+        r.cls->deref(r.consts, false, r.data, false, xsink);
+    }
+}
+
+void cl_rec_t::clearConstants(ConstantReleaseList& l) {
+    if (consts) {
+        consts = false;
+        qore_class_private::get(*cls)->clearConstants(l);
+    }
+    parents.clearConstants(l);
+}
+
+void cl_rec_t::clearConstants(ExceptionSink* xsink) {
+    if (consts) {
+        consts = false;
+        qore_class_private::get(*cls)->clearConstants(xsink);
+    }
+    parents.clearConstants(xsink);
+}
+
+void cl_rec_t::release(ExceptionSink* xsink) {
+    if (cls) {
+        QoreClass* c = cls;
+        cls = nullptr;
+        qore_class_private::derefClass(*c, consts, vars, data, xsink);
+    }
+    // these reference the parent classes themselves too, so that they exist after the class was deleted
+    parents.release(xsink);
+}
+
 QoreClassList::QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns)
         : ns_const(false), ns_vars(false) {
     // the sink of the release of the copies if the copy fails, made before any copy, so that the release allocates
@@ -108,7 +442,7 @@ void QoreClassList::copyFrom(const QoreClassList& old, const QoreParseOptions& p
         // we cannot update the namespace in the class because classes are immutable; the class always points to the
         // original namespace
         // the list holds the copy once its entry is inserted, also if the rest of the addition fails
-        cl_rec_t& rec = insertInternal(*qc, true);
+        cl_rec_t& rec = insertInternal(*qc, true, xsink);
         qc.release();
         finishInternal(rec, old.sharesVars(i->second));
     }
@@ -128,7 +462,7 @@ void QoreClassList::deleteAll(ExceptionSink* xsink) {
     for (auto& i : hm) {
         //printd(5, "QoreClassList::deleteAll() this: %p cls: '%s' %p priv: %p ns_const: %d ns_vars: %d\n", this,
         //  i.second.cls->getName(), i.second.cls, qore_class_private::get(*i.second.cls), ns_const, ns_vars);
-        qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data, xsink);
+        i.second.release(xsink);
     }
     hm.clear();
     ns_const = false;
@@ -138,11 +472,10 @@ void QoreClassList::deleteAll(ExceptionSink* xsink) {
 void QoreClassList::releaseAdded(cl_rec_t& rec) {
     // each sink is made before the flag of the entry is cleared: if it cannot be made (std::bad_alloc), the entry still
     // holds the reference and the list releases it (qore#7840)
-    if (ns_const && rec.consts) {
+    if (ns_const && (rec.consts || rec.parents.holdsConstants())) {
         QORE_CLASS_COPY_FAULT_POINT();
         ExceptionSink xsink;
-        rec.consts = false;
-        qore_class_private::get(*rec.cls)->clearConstants(&xsink);
+        rec.clearConstants(&xsink);
     }
     if (ns_vars && rec.vars) {
         QORE_CLASS_COPY_FAULT_POINT();
@@ -152,14 +485,17 @@ void QoreClassList::releaseAdded(cl_rec_t& rec) {
     }
 }
 
-cl_rec_t& QoreClassList::insertInternal(QoreClass* oc, bool priv) {
+cl_rec_t& QoreClassList::insertInternal(QoreClass* oc, bool priv, ExceptionSink& xsink) {
     printd(5, "QCL::insertInternal() this: %p '%s' (%p)\n", this, oc->getName(), oc);
 
     assert(!find(oc->getName()));
     // the entry is inserted first, which can throw std::bad_alloc, so that a failed insertion leaves the copy with its
     // reference to the values (qore#7841); the entry then takes it over, which allocates nothing
+    // the references to the parent classes are taken before it, as this can throw too, and given back if it fails
+    QoreClassParentRefsHolder parents(*qore_class_private::get(*oc), true, &xsink);
     QORE_CLASS_COPY_FAULT_POINT();
     cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, priv, false))).first->second;
+    rec.parents = parents.take();
     rec.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
     return rec;
 }
@@ -184,8 +520,16 @@ int QoreClassList::add(QoreClass* oc) {
     }
 
     // the entry is inserted first, which can throw std::bad_alloc, and then takes over the reference to the values that
-    // the class (or the copy) holds, so that a failed insertion leaves the class with it (qore#7840)
+    // the class (or the copy) holds, so that a failed insertion leaves the class with it (qore#7840); a copy, which a
+    // binary module can add, is one of a class declared elsewhere, whose parent classes the list may not have
+    std::optional<QoreClassParentRefsHolder> parents;
+    if (oc != qore_class_private::get(*oc)->cls) {
+        parents.emplace(*qore_class_private::get(*oc), true, nullptr);
+    }
     cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, false, false))).first->second;
+    if (parents) {
+        rec.parents = parents->take();
+    }
     rec.vars = qore_class_private::get(*oc)->takeWrapperVarRef(*oc);
     releaseAdded(rec);
     return 0;
@@ -201,7 +545,7 @@ QoreClassList::reserved_t QoreClassList::reserve() {
     return tmp.extract(tmp.emplace("", cl_rec_t()).first);
 }
 
-void QoreClassList::addReserved(reserved_t&& entry, QoreClass* oc) {
+void QoreClassList::addReserved(reserved_t&& entry, QoreClass* oc, QoreClassParentRefs&& parents) {
     printd(5, "QCL::addReserved() this: %p '%s' (%p)\n", this, oc->getName(), oc);
     assert(!entry.empty());
     assert(!find(oc->getName()));
@@ -211,6 +555,7 @@ void QoreClassList::addReserved(reserved_t&& entry, QoreClass* oc) {
 #endif
     entry.key() = oc->getName();
     entry.mapped() = cl_rec_t(oc, false, false);
+    entry.mapped().parents = std::move(parents);
     // inserting a node allocates nothing
     hm_qc_t::insert_return_type r = hm.insert(std::move(entry));
     assert(r.inserted);
@@ -265,7 +610,7 @@ void QoreClassList::mergeUserPublic(const QoreClassList& old, const qore_ns_priv
         ClassCopyHolder nc(i->second.cls->copy(), xsink);
         // we cannot update the namespace in the class because classes are immutable; the class always points to the
         // original namespace; a class added to a list whose values have been released does not share them
-        cl_rec_t& rec = insertInternal(*nc, true);
+        cl_rec_t& rec = insertInternal(*nc, true, xsink);
         nc.release();
         finishInternal(rec, !ns_vars && old.sharesVars(i->second));
     }
@@ -301,7 +646,7 @@ int QoreClassList::importSystemClasses(const QoreClassList& source, qore_ns_priv
             ClassCopyHolder qc(i->second.cls->copy(), *xsink);
             // we cannot update the namespace in the class because classes are immutable; the class always points to the
             // original namespace
-            cl_rec_t& rec = insertInternal(*qc, true);
+            cl_rec_t& rec = insertInternal(*qc, true, *xsink);
             qc.release();
             finishInternal(rec, !ns_vars && source.sharesVars(i->second));
             ++cnt;
@@ -370,7 +715,7 @@ void QoreClassList::parseRollback(std::vector<QoreClass*>& changed) {
 void QoreClassList::parseTake(const char* name, std::vector<cl_rec_t>& removed) {
     hm_qc_t::iterator i = hm.find(name);
     if (i != hm.end()) {
-        removed.push_back(i->second);
+        removed.push_back(std::move(i->second));
         hm.erase(i);
     }
 }
@@ -426,11 +771,20 @@ bool QoreClassList::setExported(const char* name, bool exported) {
 
 void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
         std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
-    for (auto& i : n.hm) {
+    // an entry is erased as soon as it has been moved out, before anything else that can fail, so that the list never
+    // has one without a class, and before the class is released, as the class has the name that is the entry's key
+    for (hm_qc_t::iterator ni = n.hm.begin(); ni != n.hm.end();) {
+        auto& i = *ni;
+        // takes the entry out of the list and releases the class, for a declaration that is dropped
+        auto drop = [&n, &ni]() {
+            cl_rec_t rec = std::move(ni->second);
+            ni = n.hm.erase(ni);
+            rec.release();
+        };
         if (ns.hashDeclList.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "hashdecl '%s' has already been defined in " \
                 "namespace '%s'", i.first, ns.name.c_str());
-            qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
+            drop();
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
             // A child Program can parse a user module that redeclares public API classes inherited from the parent
             // Program: the inherited class is kept and the parsed declaration dropped, as given by
@@ -468,32 +822,35 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
             }
-            qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
+            drop();
         } else if (find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "class '%s' is already pending in namespace " \
                 "'%s'", i.first, ns.name.c_str());
-            qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
+            drop();
         } else if (ns.nsl.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "cannot add class '%s' to existing " \
                 "namespace '%s' because a subnamespace has already been defined with this name", i.first,
                 ns.name.c_str());
-            qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
+            drop();
         } else {
             printd(5, "QoreClassList::assimilate() this: %p adding: %p '%s::%s'\n", this, i.second.cls,
                 ns.name.c_str(), i.second.cls->getName());
             // "move" data to new list
-            releaseAdded(hm[i.first] = i.second);
+            const char* name = i.first;
+            cl_rec_t& rec = hm[name];
+            rec = std::move(i.second);
+            ni = n.hm.erase(ni);
+            releaseAdded(rec);
             // move the class to the new namespace; a copy that shares the data of a class declared in another
             // namespace (an imported class) leaves the class in the namespace that declared it, as namespaceDeleted()
             // does: that namespace clears it when it is destroyed (qore#8592)
-            qore_class_private::move_namespace(*i.second.cls, ns);
+            qore_class_private::move_namespace(*rec.cls, ns);
             // track the new class name for rollback support
             if (pending_names) {
-                pending_names->push_back(i.first);
+                pending_names->push_back(name);
             }
         }
     }
-    n.hm.clear();
 }
 
 void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
@@ -506,11 +863,14 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
             continue;
         }
         // "move" data to new list
-        releaseAdded(hm[i->first] = i->second);
+        cl_rec_t& rec = hm[i->first];
+        rec = std::move(i->second);
+        // erased before anything that can fail; see assimilate()
+        i = n.hm.erase(i);
+        releaseAdded(rec);
         // move the class to the new namespace, unless it is a copy of a class declared in another namespace (see
         // above; qore#8708)
-        qore_class_private::move_namespace(*i->second.cls, ns);
-        i = n.hm.erase(i);
+        qore_class_private::move_namespace(*rec.cls, ns);
     }
 }
 
@@ -527,28 +887,32 @@ QoreHashNode* QoreClassList::getInfo() {
 void QoreClassList::clearConstants(ConstantReleaseList& l) {
     ns_const = true;
     for (auto& i : hm) {
-        if (i.second.consts) {
-            i.second.consts = false;
-            qore_class_private::get(*i.second.cls)->clearConstants(l);
-        }
+        i.second.clearConstants(l);
     }
 }
 
-void QoreClassList::collectConstantValues(std::vector<QoreValue>& l) const {
+void QoreClassList::countConstantHolds(class_const_holds_t& holds) const {
     for (auto& i : hm) {
         if (i.second.consts) {
-            qore_class_private::get(*i.second.cls)->collectConstantValues(l);
+            count_constant_hold(holds, *qore_class_private::get(*i.second.cls));
         }
+        i.second.parents.countConstantHolds(holds);
+    }
+}
+
+void QoreClassList::collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const {
+    for (auto& i : hm) {
+        if (i.second.consts) {
+            qore_class_private::get(*i.second.cls)->collectConstantValues(l, holds);
+        }
+        i.second.parents.collectConstantValues(l, holds);
     }
 }
 
 void QoreClassList::clearConstants(ExceptionSink* xsink) {
     ns_const = true;
     for (auto& i : hm) {
-        if (i.second.consts) {
-            i.second.consts = false;
-            qore_class_private::get(*i.second.cls)->clearConstants(xsink);
-        }
+        i.second.clearConstants(xsink);
     }
 }
 
@@ -606,6 +970,9 @@ void QoreClassList::deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink
         i.second.data = false;
         qore_class_private* qc = qore_class_private::get(*i.second.cls);
         qc->deleteClassData(deref_vars, deref_data, pgm, xsink, i.second.cls == qc->cls);
+        // only the references: the source Program of a parent class that this Program declares is released with the
+        // parent class's own entry
+        i.second.parents.releaseData(xsink);
     }
 }
 

@@ -6726,6 +6726,16 @@ public:
     */
     struct QoreSpecializedIR* specialization_owner = nullptr;
 
+    //! The variant whose code contains this function, if it is the helper of a background expression in it
+    /** The helper, its parameters and the code that it refers to are deleted with the variant, which can be freed while
+        its Program lives (a closure in the code of an Expression): a thread that runs the helper holds a reference to
+        the variant (QoreBackgroundCodeRef).  nullptr for top-level code, which belongs to its Program, whose deletion
+        waits for the thread.  Set by qore_ir_set_helper_variant().
+    */
+    const AbstractQoreFunctionVariant* helper_variant = nullptr;
+    //! true once \a helper_variant has been set for the helper of a background expression, also to nullptr
+    bool helper_variant_set = false;
+
     // Cached interpreter metadata.  These vectors are structural properties of
     // the IR function, so compute them once and reuse them across recursive and
     // hot call paths instead of rescanning the instruction stream per execute().

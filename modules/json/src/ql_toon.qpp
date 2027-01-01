@@ -28,23 +28,34 @@
 
 /*  Implementation notes
 
-    This module implements TOON (Token-Oriented Object Notation) version 3.0
-    (Working Draft, 2025-11-24); see https://github.com/toon-format/spec
+    This module implements TOON (Token-Oriented Object Notation) versions 3.0
+    (Working Draft, 2025-11-24) and 4.4 (Working Draft, 2026-10-08); see
+    https://github.com/toon-format/spec (MIT License).
 
-    Scope of this implementation (TOON Core Profile, §19):
+    The specification is a Working Draft and later drafts may differ.
+
+    Scope of this implementation:
     - objects (indentation-based key nesting)
-    - primitive inline arrays
+    - primitive inline arrays, empty arrays (key: [] / [] in 4.4; key[0]: / [0]: in 3.0)
     - arrays of arrays
-    - tabular arrays of uniform objects
-    - mixed/expanded arrays and objects-as-list-items
-    - comma, tab, and pipe delimiters (decoding); the encoder always uses the
-      comma document delimiter
-    - strict-mode validation (default) per §14
+    - tabular arrays of uniform objects, including nested field groups in 4.4 (§9.3)
+    - keyed tabular objects in 4.4 (§9.5)
+    - mixed/expanded arrays and objects-as-list-items (§9.4, §10)
+    - full-line # comments in 4.4 (§5.1)
+    - \uXXXX escapes for U+0000-U+001F controls in 4.4 (§7.1)
+    - comma, tab, and pipe delimiters (decoding and encoding)
+    - strict-mode validation and 4.4 §14.4 non-strict recoveries
+    - documented Qore extension in 4.4 decoding: accepts keyless tabular headers
+      (- [N]{...}:) and 3.0 depth+2 keyless list-item arrays emitted by Qore's
+      default 3.0 make_toon() encoder
 
-    Not implemented in this release (all default to "off" in the spec):
-    - key folding / path expansion (§13.4): dotted keys are treated as single
-      literal keys, which is the spec default (keyFolding="off",
-      expandPaths="off")
+    Limits:
+    - indentation depth and nested field groups count together against max_depth
+      (default 256, sandbox ceiling 256)
+    - a tabular or keyed header has at most 32 levels of nested field groups
+      (TOON_MAX_HEADER_GROUP_DEPTH); the encoder emits deeper data in list or
+      nested-object form
+    - declared array/entry lengths [N] are never used to pre-allocate memory
 
     Number/value model: TOON encodes the JSON data model.  Qore values outside
     the strict JSON model are normalized exactly as make_json() does, so that
@@ -58,6 +69,10 @@
 */
 
 #include <cerrno>
+#include <cinttypes>
+#include <charconv>
+#include <cstdint>
+#include <limits>
 #include "qore-json-module.h"
 #include "qore/intern/qore_keyed_hash.h"
 
@@ -73,8 +88,11 @@
 #include <algorithm>
 #include <utility>
 
-// Maximum TOON nesting depth (sandbox only) - same as JSON
+// Maximum TOON nesting depth, if no other limit is given - same as JSON
 #define TOON_MAX_NESTING_DEPTH JSON_MAX_NESTING_DEPTH
+
+// Maximum nesting depth of nested field groups ({a{b{...}}}) inside a single TOON 4.x header
+#define TOON_MAX_HEADER_GROUP_DEPTH 32
 
 // Interrupt check interval (iterations between checks) - same as JSON
 #define TOON_INTERRUPT_CHECK_INTERVAL JSON_INTERRUPT_CHECK_INTERVAL
@@ -83,15 +101,11 @@
 // shared scalar helpers
 //////////////////////////////////////////////////////////////////////////////
 
-// returns true if the byte is ASCII whitespace relevant to leading/trailing checks
-static inline bool toon_is_ws(unsigned char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
-}
-
 // matches /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i over [s, s+len)
-static bool toon_match_number_re(const char* s, size_t len) {
+// when allow_plus is true, also accepts leading '+' (for §7.2 quoting)
+static bool toon_match_number_re(const char* s, size_t len, bool allow_plus = false) {
     size_t i = 0;
-    if (i < len && s[i] == '-') {
+    if (i < len && (s[i] == '-' || (allow_plus && s[i] == '+'))) {
         ++i;
     }
     size_t j = i;
@@ -99,6 +113,54 @@ static bool toon_match_number_re(const char* s, size_t len) {
         ++i;
     }
     if (i == j) {
+        return false;
+    }
+    if (i < len && s[i] == '.') {
+        ++i;
+        size_t k = i;
+        while (i < len && qore_isdigit(s[i])) {
+            ++i;
+        }
+        if (i == k) {
+            return false;
+        }
+    }
+    if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < len && (s[i] == '+' || s[i] == '-')) {
+            ++i;
+        }
+        size_t m = i;
+        while (i < len && qore_isdigit(s[i])) {
+            ++i;
+        }
+        if (i == m) {
+            return false;
+        }
+    }
+    return i == len;
+}
+
+// matches /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/ (RFC 8259 §6 / TOON 4.4 §4)
+static bool toon_match_json_number(const char* s, size_t len) {
+    size_t i = 0;
+    if (i < len && s[i] == '-') {
+        ++i;
+    }
+    if (i >= len) {
+        return false;
+    }
+    if (s[i] == '0') {
+        ++i;
+        if (i < len && qore_isdigit(s[i])) {
+            return false;  // leading zero
+        }
+    } else if (s[i] >= '1' && s[i] <= '9') {
+        ++i;
+        while (i < len && qore_isdigit(s[i])) {
+            ++i;
+        }
+    } else {
         return false;
     }
     if (i < len && s[i] == '.') {
@@ -146,35 +208,49 @@ static bool toon_match_leading_zero(const char* s, size_t len) {
     return true;
 }
 
-// does an unquoted string token look like a TOON number? (§7.2)
+// does an unquoted string token look like a TOON number? (§7.2, incl. leading '+')
 static bool toon_is_numeric_like(const char* s, size_t len) {
-    return toon_match_number_re(s, len) || toon_match_leading_zero(s, len);
+    return toon_match_number_re(s, len, true) || toon_match_leading_zero(s, len);
 }
 
-// decide whether a string value must be quoted on output (§7.2); the active
-// delimiter for the encoder is always comma.  Sets unrepr=true if the string
-// contains a control char that standard TOON cannot represent.
-static bool toon_string_needs_quote(const char* s, size_t len, bool& unrepr) {
+// decide whether a string value must be quoted on output (§7.2).
+// Always quotes '#'-leading strings, leading-'+' numeric-like strings, and
+// root strings starting with U+FEFF (safe in 3.0 and required in 4.x).
+// Sets unrepr=true in 3.0 mode if the string contains a control char other
+// than \n \r \t (in 4.4 mode those are escaped as \uXXXX).
+static bool toon_string_needs_quote(const char* s, size_t len, char delim, bool is_root, bool v44, bool& unrepr) {
     unrepr = false;
     if (len == 0) {
         return true;
     }
-    if (toon_is_ws(static_cast<unsigned char>(s[0])) || toon_is_ws(static_cast<unsigned char>(s[len - 1]))) {
-        return true;
-    }
-    if ((len == 4 && (!memcmp(s, "true", 4) || !memcmp(s, "null", 4)))
+    bool quote = false;
+    if (s[0] == ' ' || s[0] == '\t' || s[len - 1] == ' ' || s[len - 1] == '\t') {
+        quote = true;
+    } else if ((len == 4 && (!memcmp(s, "true", 4) || !memcmp(s, "null", 4)))
         || (len == 5 && !memcmp(s, "false", 5))) {
         return true;
+    } else if (toon_is_numeric_like(s, len)) {
+        return true;
+    } else if (s[0] == '-' || s[0] == '#') {
+        quote = true;
+    } else if (is_root && len >= 3
+            && static_cast<unsigned char>(s[0]) == 0xEF
+            && static_cast<unsigned char>(s[1]) == 0xBB
+            && static_cast<unsigned char>(s[2]) == 0xBF) {
+        quote = true;
     }
-    if (toon_is_numeric_like(s, len)) {
+    if (quote && v44) {
         return true;
     }
-    if (s[0] == '-') {
-        return true;
-    }
-    bool quote = false;
     for (size_t i = 0; i < len; ++i) {
         unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == static_cast<unsigned char>(delim)) {
+            quote = true;
+            if (v44) {
+                return true;
+            }
+            continue;
+        }
         switch (c) {
             case ':':
             case '"':
@@ -183,18 +259,22 @@ static bool toon_string_needs_quote(const char* s, size_t len, bool& unrepr) {
             case ']':
             case '{':
             case '}':
-            case ',':
             case '\n':
             case '\r':
             case '\t':
                 quote = true;
+                if (v44) {
+                    return true;
+                }
                 break;
             default:
                 if (c < 0x20) {
-                    // control char other than \n \r \t: not representable in
-                    // standard TOON (only \\ \" \n \r \t escapes exist, §7.1)
-                    unrepr = true;
-                    quote = true;
+                    if (!v44) {
+                        // control char other than \n \r \t: not representable in
+                        // TOON 3.0 (only \\ \" \n \r \t escapes exist)
+                        unrepr = true;
+                    }
+                    return true;
                 }
                 break;
         }
@@ -203,7 +283,8 @@ static bool toon_string_needs_quote(const char* s, size_t len, bool& unrepr) {
 }
 
 // append a quoted, escaped TOON string (§7.1) for [s, s+len)
-static void toon_concat_quoted(QoreString& out, const char* s, size_t len) {
+static void toon_concat_quoted(QoreString& out, const char* s, size_t len, bool v44) {
+    static const char hex[] = "0123456789abcdef";
     out.concat('"');
     for (size_t i = 0; i < len; ++i) {
         unsigned char c = static_cast<unsigned char>(s[i]);
@@ -213,7 +294,14 @@ static void toon_concat_quoted(QoreString& out, const char* s, size_t len) {
             case '\n': out.concat("\\n", 2); break;
             case '\r': out.concat("\\r", 2); break;
             case '\t': out.concat("\\t", 2); break;
-            default: out.concat(static_cast<char>(c)); break;
+            default:
+                if (v44 && c < 0x20) {
+                    char buf[6] = {'\\', 'u', '0', '0', hex[(c >> 4) & 0xf], hex[c & 0xf]};
+                    out.concat(buf, 6);
+                } else {
+                    out.concat(static_cast<char>(c));
+                }
+                break;
         }
     }
     out.concat('"');
@@ -311,7 +399,12 @@ static void toon_canonicalize_number(QoreString& qs) {
             mant = s.substr(i);
         } else {
             mant = s.substr(i, epos - i);
+            errno = 0;
             exp = strtol(s.c_str() + epos + 1, nullptr, 10);
+            if (errno == ERANGE || exp > 100000 || exp < -100000) {
+                // Avoid overflow or excessive zero expansion on huge NT_NUMBER exponents
+                return;
+            }
         }
     }
     // mantissa int / frac split
@@ -473,12 +566,27 @@ struct ToonEncCtx {
     int indent;
     bool tabular;
     bool sort_keys;
+    bool v44;
+    char delim;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
     unsigned iteration;
+    int max_depth;
 
-    DLLLOCAL ToonEncCtx(QoreString& o, int ind, bool tab, bool sk, QoreSandboxManager* s, ExceptionSink* xs)
-        : out(o), indent(ind), tabular(tab), sort_keys(sk), sm(s), xsink(xs), iteration(0) {
+    DLLLOCAL ToonEncCtx(QoreString& o, int ind, bool tab, bool sk, bool is_v44, char d, int max_depth,
+            QoreSandboxManager* s, ExceptionSink* xs)
+        : out(o), indent(ind), tabular(tab), sort_keys(sk), v44(is_v44), delim(d), sm(s), xsink(xs), iteration(0),
+            max_depth(json_get_nesting_limit(max_depth, s)) {
+    }
+
+    // checks the level of an array or object as the parser does; returns true if an exception was raised
+    DLLLOCAL bool checkDepth(int depth) {
+        if (depth < max_depth) {
+            return false;
+        }
+        xsink->raiseException("TOON-SERIALIZATION-ERROR", "maximum nesting depth (%d) exceeded during serialization; "
+            "%s", max_depth, json_get_nesting_hint(max_depth, sm));
+        return true;
     }
 
     DLLLOCAL bool checkCancel(const char* op) {
@@ -489,6 +597,12 @@ struct ToonEncCtx {
             return qore_check_cancel(xsink, op);
         }
         return false;
+    }
+
+    DLLLOCAL void emitDelimSym() {
+        if (delim != ',') {
+            out.concat(delim);
+        }
     }
 };
 
@@ -517,8 +631,66 @@ static void toon_indent(QoreString& out, int level, int indent) {
     }
 }
 
+// returns true if UTF-8 bytes contain an encoded UTF-16 surrogate (U+D800..U+DFFF: ED A0..BF 80..BF)
+static bool toon_has_utf8_surrogate(const char* s, size_t len) {
+    const unsigned char* u = reinterpret_cast<const unsigned char*>(s);
+    for (size_t i = 0; i + 2 < len; ++i) {
+        if (u[i] == 0xED && u[i + 1] >= 0xA0 && u[i + 1] <= 0xBF && (u[i + 2] & 0xC0) == 0x80) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// format a finite IEEE-754 double per TOON 4.4 §2 (shortest round-trip digits)
+static void toon_format_double_44(QoreString& out, double f) {
+    if (f == 0.0) {
+        out.concat('0');
+        return;
+    }
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof(buf), f);
+    if (res.ec != std::errc()) {
+        QoreString tmp;
+        q_concat_float_g(tmp, f, 25);
+        toon_canonicalize_number(tmp);
+        out.concat(tmp.c_str(), tmp.size());
+        return;
+    }
+    double af = std::fabs(f);
+    if (af >= 1e-6 && af < 1e21) {
+        size_t len = static_cast<size_t>(res.ptr - buf);
+        // Fast path: std::to_chars already produces canonical decimal form when there is no exponent
+        if (!memchr(buf, 'e', len) && !memchr(buf, 'E', len)) {
+            out.concat(buf, len);
+            return;
+        }
+        QoreString tmp(buf, len);
+        toon_canonicalize_number(tmp);
+        out.concat(tmp.c_str(), tmp.size());
+        return;
+    }
+    // Outside [1e-6, 1e21): emit lowercase 'e', explicit sign, no leading zeros in exponent
+    std::string s(buf, static_cast<size_t>(res.ptr - buf));
+    size_t ep = s.find_first_of("eE");
+    if (ep != std::string::npos) {
+        s[ep] = 'e';
+        size_t pos = ep + 1;
+        if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) {
+            ++pos;
+        } else {
+            s.insert(pos, 1, '+');
+            ++pos;
+        }
+        while (pos + 1 < s.size() && s[pos] == '0') {
+            s.erase(pos, 1);
+        }
+    }
+    out.concat(s.c_str(), s.size());
+}
+
 // append a single scalar token; returns -1 on error
-static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
+static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v, bool is_root = false) {
     if (v.isNullOrNothing()) {
         c.out.concat("null", 4);
         return 0;
@@ -536,6 +708,10 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
         double f = v.getAsFloat();
         if (std::isnan(f) || std::isinf(f)) {
             c.out.concat("null", 4);
+            return 0;
+        }
+        if (c.v44) {
+            toon_format_double_44(c.out, f);
             return 0;
         }
         QoreString tmp;
@@ -565,15 +741,20 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
         if (*c.xsink) {
             return -1;
         }
+        if (c.v44 && toon_has_utf8_surrogate(tmp->c_str(), tmp->size())) {
+            c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                "cannot serialize string containing an unpaired surrogate code point");
+            return -1;
+        }
         bool unrepr = false;
-        if (toon_string_needs_quote(tmp->c_str(), tmp->size(), unrepr)) {
+        if (toon_string_needs_quote(tmp->c_str(), tmp->size(), c.delim, is_root, c.v44, unrepr)) {
             if (unrepr) {
                 c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
                     "cannot serialize string containing a control character that standard TOON cannot represent "
                     "(only \\\\, \\\", \\n, \\r, \\t escapes are defined)");
                 return -1;
             }
-            toon_concat_quoted(c.out, tmp->c_str(), tmp->size());
+            toon_concat_quoted(c.out, tmp->c_str(), tmp->size(), c.v44);
         } else {
             c.out.concat(tmp->c_str(), tmp->size());
         }
@@ -583,8 +764,8 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
         QoreString ds(QCS_UTF8);
         toon_date_to_string(v.get<const DateTimeNode>(), ds);
         bool unrepr = false;
-        if (toon_string_needs_quote(ds.c_str(), ds.size(), unrepr)) {
-            toon_concat_quoted(c.out, ds.c_str(), ds.size());
+        if (toon_string_needs_quote(ds.c_str(), ds.size(), c.delim, is_root, c.v44, unrepr)) {
+            toon_concat_quoted(c.out, ds.c_str(), ds.size(), c.v44);
         } else {
             c.out.concat(ds.c_str(), ds.size());
         }
@@ -594,8 +775,8 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
         QoreString bs(QCS_UTF8);
         bs.concatBase64(v.get<const BinaryNode>());
         bool unrepr = false;
-        if (toon_string_needs_quote(bs.c_str(), bs.size(), unrepr)) {
-            toon_concat_quoted(c.out, bs.c_str(), bs.size());
+        if (toon_string_needs_quote(bs.c_str(), bs.size(), c.delim, is_root, c.v44, unrepr)) {
+            toon_concat_quoted(c.out, bs.c_str(), bs.size(), c.v44);
         } else {
             c.out.concat(bs.c_str(), bs.size());
         }
@@ -607,16 +788,23 @@ static int toon_emit_scalar(ToonEncCtx& c, const QoreValue& v) {
 }
 
 static int toon_emit_key(ToonEncCtx& c, const char* k, size_t len) {
+    if (c.v44 && toon_has_utf8_surrogate(k, len)) {
+        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
+            "cannot serialize object key containing an unpaired surrogate code point");
+        return -1;
+    }
     if (toon_key_needs_quote(k, len)) {
-        for (size_t i = 0; i < len; ++i) {
-            unsigned char ch = static_cast<unsigned char>(k[i]);
-            if (ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r') {
-                c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-                    "cannot serialize object key containing a control character that standard TOON cannot represent");
-                return -1;
+        if (!c.v44) {
+            for (size_t i = 0; i < len; ++i) {
+                unsigned char ch = static_cast<unsigned char>(k[i]);
+                if (ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r') {
+                    c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                        "cannot serialize object key containing a control character that standard TOON cannot represent");
+                    return -1;
+                }
             }
         }
-        toon_concat_quoted(c.out, k, len);
+        toon_concat_quoted(c.out, k, len, c.v44);
     } else {
         c.out.concat(k, len);
     }
@@ -648,9 +836,143 @@ enum ToonArrayForm {
     TAF_EXPANDED,
 };
 
-// determine the encoding form for a list; on TAF_TABULAR, fields is filled
-// with the ordered field names.  On cancellation, sets c.xsink and returns
-// TAF_EXPANDED; callers MUST check *c.xsink after calling.
+// recursive field tree for TOON 4.4 tabular & keyed headers (§9.3, §9.5)
+struct ToonEncField {
+    std::string name;
+    std::vector<ToonEncField> children;  // empty -> leaf primitive column
+};
+
+// classify uniform rows (from a tabular array or keyed object) into a recursive
+// field tree up to TOON_MAX_HEADER_GROUP_DEPTH levels; returns true if every
+// column is uniform-primitive or nested-uniform within the depth cap
+static bool toon_build_field_tree_44(ToonEncCtx& c, const std::vector<const QoreHashNode*>& rows,
+        std::vector<ToonEncField>& out, int header_depth, int group_depth) {
+    if (rows.empty() || group_depth > TOON_MAX_HEADER_GROUP_DEPTH) {
+        return false;
+    }
+    // counted as the reader does; the list or object form, which is used then, has at least as many levels and is
+    // refused
+    if ((header_depth + 1 + group_depth) >= c.max_depth) {
+        return false;
+    }
+    if (q_check_stack(c.xsink)) {
+        return false;
+    }
+    const QoreHashNode* first = rows[0];
+    if (first->empty()) {
+        return false;
+    }
+    std::vector<std::string> f;
+    if (toon_hash_keys(c, first, c.sort_keys, f)) {
+        return false;
+    }
+    qore_keyed_string_set fset(f.begin(), f.end());
+    QORE_KEYED_HASH_SITE("json-1", fset);
+    if (fset.size() != f.size()) {
+        return false;
+    }
+    for (size_t i = 1; i < rows.size(); ++i) {
+        if (c.checkCancel("serializing TOON table")) {
+            return false;
+        }
+        const QoreHashNode* he = rows[i];
+        if (static_cast<size_t>(he->size()) != f.size()) {
+            return false;
+        }
+        ConstHashIterator hi(he);
+        while (hi.next()) {
+            if (fset.find(std::string(hi.getKey())) == fset.end()) {
+                return false;
+            }
+        }
+    }
+    out.clear();
+    out.reserve(f.size());
+    for (size_t k = 0; k < f.size(); ++k) {
+        const char* fk = f[k].c_str();
+        bool all_prim = true;
+        bool all_nonempty_hash = true;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (c.checkCancel("serializing TOON table")) {
+                return false;
+            }
+            QoreValue v = rows[i]->getKeyValue(fk);
+            if (!toon_is_primitive(v)) {
+                all_prim = false;
+            }
+            if (v.isNullOrNothing() || v.getType() != NT_HASH || v.get<const QoreHashNode>()->empty()) {
+                all_nonempty_hash = false;
+            }
+            if (!all_prim && !all_nonempty_hash) {
+                return false;
+            }
+        }
+        ToonEncField node;
+        node.name = f[k];
+        if (!all_prim) {
+            // nested-uniform candidate: group_depth + 1 must stay within TOON_MAX_HEADER_GROUP_DEPTH
+            if (group_depth + 1 > TOON_MAX_HEADER_GROUP_DEPTH) {
+                return false;
+            }
+            std::vector<const QoreHashNode*> sub_rows;
+            sub_rows.reserve(rows.size());
+            for (size_t i = 0; i < rows.size(); ++i) {
+                sub_rows.push_back(rows[i]->getKeyValue(fk).get<const QoreHashNode>());
+            }
+            if (!toon_build_field_tree_44(c, sub_rows, node.children, header_depth, group_depth + 1)) {
+                return false;
+            }
+            if (*c.xsink) {
+                return false;
+            }
+        }
+        out.push_back(std::move(node));
+    }
+    return true;
+}
+
+static int toon_emit_field_tree_44(ToonEncCtx& c, const std::vector<ToonEncField>& fields) {
+    c.out.concat('{');
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (i) {
+            c.out.concat(c.delim);
+        }
+        if (toon_emit_key(c, fields[i].name.c_str(), fields[i].name.size())) {
+            return -1;
+        }
+        if (!fields[i].children.empty()) {
+            if (toon_emit_field_tree_44(c, fields[i].children)) {
+                return -1;
+            }
+        }
+    }
+    c.out.concat('}');
+    return 0;
+}
+
+static int toon_emit_row_cells_44(ToonEncCtx& c, const QoreHashNode* h,
+        const std::vector<ToonEncField>& fields, bool& first_cell) {
+    for (size_t i = 0; i < fields.size(); ++i) {
+        QoreValue v = h->getKeyValue(fields[i].name.c_str());
+        if (fields[i].children.empty()) {
+            if (!first_cell) {
+                c.out.concat(c.delim);
+            }
+            first_cell = false;
+            if (toon_emit_scalar(c, v)) {
+                return -1;
+            }
+        } else {
+            if (toon_emit_row_cells_44(c, v.get<const QoreHashNode>(), fields[i].children, first_cell)) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+// determine the encoding form for a list in 3.0 mode (fast flat path);
+// on TAF_TABULAR, fields is filled with the ordered field names.
 static ToonArrayForm toon_array_form(ToonEncCtx& c, const QoreListNode* l, std::vector<std::string>& fields) {
     size_t n = l->size();
     if (!n) {
@@ -718,10 +1040,50 @@ static ToonArrayForm toon_array_form(ToonEncCtx& c, const QoreListNode* l, std::
     return TAF_EXPANDED;
 }
 
+// determine the encoding form for a list in 4.4 mode (supports nested field groups)
+static ToonArrayForm toon_array_form_44(ToonEncCtx& c, const QoreListNode* l,
+        std::vector<ToonEncField>& field_tree, int header_depth, bool allow_tabular) {
+    size_t n = l->size();
+    if (!n) {
+        return TAF_EMPTY;
+    }
+    bool all_prim = true;
+    bool all_hash = true;
+    for (size_t i = 0; i < n; ++i) {
+        if (c.checkCancel("serializing TOON array")) {
+            return TAF_EXPANDED;
+        }
+        const QoreValue e = l->retrieveEntry(i);
+        if (!toon_is_primitive(e)) {
+            all_prim = false;
+        }
+        if (e.isNullOrNothing() || e.getType() != NT_HASH) {
+            all_hash = false;
+        }
+        if (!all_prim && !all_hash) {
+            break;
+        }
+    }
+    if (all_prim) {
+        return TAF_INLINE_PRIMITIVE;
+    }
+    if (allow_tabular && c.tabular && all_hash) {
+        std::vector<const QoreHashNode*> rows;
+        rows.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            rows.push_back(l->retrieveEntry(i).get<const QoreHashNode>());
+        }
+        if (toon_build_field_tree_44(c, rows, field_tree, header_depth, 0)) {
+            return TAF_TABULAR;
+        }
+    }
+    return TAF_EXPANDED;
+}
+
 static int toon_emit_object(ToonEncCtx& c, const QoreHashNode* h, int depth);
 static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth);
 
-// emit an inline primitive array body: "v1,v2,..." (no surrounding header)
+// emit an inline primitive array body: "v1<delim>v2..." (no surrounding header)
 static int toon_emit_inline_values(ToonEncCtx& c, const QoreListNode* l) {
     size_t n = l->size();
     for (size_t i = 0; i < n; ++i) {
@@ -729,7 +1091,7 @@ static int toon_emit_inline_values(ToonEncCtx& c, const QoreListNode* l) {
             return -1;
         }
         if (i) {
-            c.out.concat(',');
+            c.out.concat(c.delim);
         }
         if (toon_emit_scalar(c, l->retrieveEntry(i))) {
             return -1;
@@ -738,7 +1100,7 @@ static int toon_emit_inline_values(ToonEncCtx& c, const QoreListNode* l) {
     return 0;
 }
 
-// emit tabular rows at the given depth
+// emit tabular rows at the given depth (fast flat path)
 static int toon_emit_tabular_rows(ToonEncCtx& c, const QoreListNode* l, const std::vector<std::string>& fields,
         int depth) {
     size_t n = l->size();
@@ -750,7 +1112,7 @@ static int toon_emit_tabular_rows(ToonEncCtx& c, const QoreListNode* l, const st
         toon_indent(c.out, depth, c.indent);
         for (size_t f = 0; f < fields.size(); ++f) {
             if (f) {
-                c.out.concat(',');
+                c.out.concat(c.delim);
             }
             if (toon_emit_scalar(c, he->getKeyValue(fields[f].c_str()))) {
                 return -1;
@@ -761,16 +1123,37 @@ static int toon_emit_tabular_rows(ToonEncCtx& c, const QoreListNode* l, const st
     return 0;
 }
 
-// emit the header part "[N]" / "[N]{f1,f2}" plus the trailing colon; the key
-// (if any) and indentation must already have been written by the caller
+// emit 4.4 tabular rows (supporting nested field groups) at the given depth
+static int toon_emit_tabular_rows_44(ToonEncCtx& c, const QoreListNode* l,
+        const std::vector<ToonEncField>& fields, int depth) {
+    size_t n = l->size();
+    for (size_t i = 0; i < n; ++i) {
+        if (c.checkCancel("serializing TOON tabular array")) {
+            return -1;
+        }
+        const QoreHashNode* he = l->retrieveEntry(i).get<const QoreHashNode>();
+        toon_indent(c.out, depth, c.indent);
+        bool first_cell = true;
+        if (toon_emit_row_cells_44(c, he, fields, first_cell)) {
+            return -1;
+        }
+        c.out.concat('\n');
+    }
+    return 0;
+}
+
+// emit the header part "[N<delim?>]" / "[N<delim?>]{f1<delim>f2}" plus the trailing colon;
+// the key (if any) and indentation must already have been written by the caller
 static int toon_emit_array_header(ToonEncCtx& c, size_t n, ToonArrayForm form,
         const std::vector<std::string>& fields) {
-    c.out.sprintf("[%lu]", static_cast<unsigned long>(n));
+    c.out.sprintf("[%lu", static_cast<unsigned long>(n));
+    c.emitDelimSym();
+    c.out.concat(']');
     if (form == TAF_TABULAR) {
         c.out.concat('{');
         for (size_t f = 0; f < fields.size(); ++f) {
             if (f) {
-                c.out.concat(',');
+                c.out.concat(c.delim);
             }
             if (toon_emit_key(c, fields[f].c_str(), fields[f].size())) {
                 return -1;
@@ -782,27 +1165,151 @@ static int toon_emit_array_header(ToonEncCtx& c, size_t n, ToonArrayForm form,
     return 0;
 }
 
+// emit a 4.4 array header (with optional nested field groups)
+static int toon_emit_array_header_44(ToonEncCtx& c, size_t n, ToonArrayForm form,
+        const std::vector<ToonEncField>& fields) {
+    c.out.sprintf("[%lu", static_cast<unsigned long>(n));
+    c.emitDelimSym();
+    c.out.concat(']');
+    if (form == TAF_TABULAR) {
+        if (toon_emit_field_tree_44(c, fields)) {
+            return -1;
+        }
+    }
+    c.out.concat(':');
+    return 0;
+}
+
+// try emitting an object in 4.4 keyed tabular form (§9.5); returns 1 if emitted,
+// 0 if not eligible, -1 on error.  If on_hyphen is true, caller already wrote
+// indentation + "- " + key, and entry rows go at row_depth (= depth + 2).
+static int toon_try_keyed_tabular_44(ToonEncCtx& c, const char* key, size_t keylen, bool has_key,
+        const QoreHashNode* h, int header_depth, int row_depth, bool on_hyphen) {
+    if (!c.v44 || !c.tabular || h->size() < 2) {
+        return 0;
+    }
+    if (c.checkDepth(header_depth)) {
+        return -1;
+    }
+    if (q_check_stack(c.xsink)) {
+        return -1;
+    }
+    std::vector<std::string> entry_keys;
+    if (toon_hash_keys(c, h, c.sort_keys, entry_keys)) {
+        return -1;
+    }
+    std::vector<const QoreHashNode*> entry_vals;
+    entry_vals.reserve(entry_keys.size());
+    for (size_t i = 0; i < entry_keys.size(); ++i) {
+        QoreValue ev = h->getKeyValue(entry_keys[i].c_str());
+        if (ev.isNullOrNothing() || ev.getType() != NT_HASH || ev.get<const QoreHashNode>()->empty()) {
+            return 0;
+        }
+        entry_vals.push_back(ev.get<const QoreHashNode>());
+    }
+    std::vector<ToonEncField> fields;
+    if (!toon_build_field_tree_44(c, entry_vals, fields, header_depth, 0)) {
+        return *c.xsink ? -1 : 0;
+    }
+    if (!on_hyphen) {
+        toon_indent(c.out, header_depth, c.indent);
+        if (has_key && toon_emit_key(c, key, keylen)) {
+            return -1;
+        }
+    }
+    c.out.sprintf("[%lu:", static_cast<unsigned long>(entry_keys.size()));
+    c.emitDelimSym();
+    c.out.concat(']');
+    if (toon_emit_field_tree_44(c, fields)) {
+        return -1;
+    }
+    c.out.concat(":\n", 2);
+    for (size_t i = 0; i < entry_keys.size(); ++i) {
+        if (c.checkCancel("serializing TOON keyed table")) {
+            return -1;
+        }
+        toon_indent(c.out, row_depth, c.indent);
+        if (toon_emit_key(c, entry_keys[i].c_str(), entry_keys[i].size())) {
+            return -1;
+        }
+        c.out.concat(": ", 2);
+        bool first_cell = true;
+        if (toon_emit_row_cells_44(c, entry_vals[i], fields, first_cell)) {
+            return -1;
+        }
+        c.out.concat('\n');
+    }
+    return 1;
+}
+
 // emit a list (array) that appears as an object field value or at the document
 // root; the key (or nothing for root) and indentation are written here.
 // header_depth is the indentation level of the header line; body content goes
 // at header_depth + 1.
 static int toon_emit_array(ToonEncCtx& c, const char* key, size_t keylen, bool has_key,
         const QoreListNode* l, int header_depth) {
-    if (c.sm && header_depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(header_depth)) {
         return -1;
     }
     // each nested array or object uses stack space
     if (q_check_stack(c.xsink)) {
         return -1;
     }
+    size_t n = l->size();
+
+    if (c.v44) {
+        if (!n) {
+            toon_indent(c.out, header_depth, c.indent);
+            if (has_key) {
+                if (toon_emit_key(c, key, keylen)) {
+                    return -1;
+                }
+                c.out.concat(": []\n", 5);
+            } else {
+                c.out.concat("[]\n", 3);
+            }
+            return 0;
+        }
+        std::vector<ToonEncField> fields;
+        ToonArrayForm form = toon_array_form_44(c, l, fields, header_depth, true);
+        if (*c.xsink) {
+            return -1;
+        }
+        toon_indent(c.out, header_depth, c.indent);
+        if (has_key && toon_emit_key(c, key, keylen)) {
+            return -1;
+        }
+        if (toon_emit_array_header_44(c, n, form, fields)) {
+            return -1;
+        }
+        if (form == TAF_INLINE_PRIMITIVE) {
+            c.out.concat(' ');
+            if (toon_emit_inline_values(c, l)) {
+                return -1;
+            }
+            c.out.concat('\n');
+            return 0;
+        }
+        c.out.concat('\n');
+        if (form == TAF_TABULAR) {
+            return toon_emit_tabular_rows_44(c, l, fields, header_depth + 1);
+        }
+        for (size_t i = 0; i < n; ++i) {
+            if (c.checkCancel("serializing TOON array")) {
+                return -1;
+            }
+            if (toon_emit_list_item(c, l->retrieveEntry(i), header_depth + 1)) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
     std::vector<std::string> fields;
     ToonArrayForm form = toon_array_form(c, l, fields);
     if (*c.xsink) {
         return -1;
     }
-    size_t n = l->size();
 
     toon_indent(c.out, header_depth, c.indent);
     if (has_key && toon_emit_key(c, key, keylen)) {
@@ -848,6 +1355,12 @@ static int toon_emit_field(ToonEncCtx& c, const char* key, size_t keylen, const 
     }
     if (!v.isNullOrNothing() && t == NT_HASH) {
         const QoreHashNode* h = v.get<const QoreHashNode>();
+        if (c.v44) {
+            int kr = toon_try_keyed_tabular_44(c, key, keylen, true, h, depth, depth + 1, false);
+            if (kr != 0) {
+                return kr < 0 ? -1 : 0;
+            }
+        }
         toon_indent(c.out, depth, c.indent);
         if (toon_emit_key(c, key, keylen)) {
             return -1;
@@ -874,9 +1387,7 @@ static int toon_emit_field(ToonEncCtx& c, const char* key, size_t keylen, const 
 
 // emit all fields of an object at the given depth (encounter or sorted order)
 static int toon_emit_object(ToonEncCtx& c, const QoreHashNode* h, int depth) {
-    if (c.sm && depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(depth)) {
         return -1;
     }
     // each nested array or object uses stack space
@@ -928,9 +1439,7 @@ static int toon_emit_listitem_rest(ToonEncCtx& c, const QoreHashNode* h,
 
 // emit a list item at the given depth (the "- " marker is written here)
 static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
-    if (c.sm && depth >= TOON_MAX_NESTING_DEPTH) {
-        c.xsink->raiseException("TOON-SERIALIZATION-ERROR",
-            "maximum nesting depth (%d) exceeded during serialization", TOON_MAX_NESTING_DEPTH);
+    if (c.checkDepth(depth)) {
         return -1;
     }
     // each nested array or object uses stack space
@@ -948,6 +1457,10 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
             c.out.concat('\n');
             return 0;
         }
+        // the fields are one level deeper than the item
+        if (c.checkDepth(depth + 1)) {
+            return -1;
+        }
         std::vector<std::string> keys;
         if (toon_hash_keys(c, h, c.sort_keys, keys)) {
             return -1;
@@ -955,10 +1468,59 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
         const std::string& fk = keys[0];
         QoreValue fv = h->getKeyValue(fk.c_str());
 
-        // first field is a tabular array? -> tabular header on the hyphen line,
-        // rows at depth+2, remaining fields at depth+1 (§10)
+        // first field is an array -> header on the hyphen line,
+        // body at depth+2, remaining fields at depth+1 (§10)
         if (!fv.isNullOrNothing() && fv.getType() == NT_LIST) {
             const QoreListNode* fl = fv.get<const QoreListNode>();
+            if (c.v44) {
+                if (fl->empty()) {
+                    toon_indent(c.out, depth, c.indent);
+                    c.out.concat("- ", 2);
+                    if (toon_emit_key(c, fk.c_str(), fk.size())) {
+                        return -1;
+                    }
+                    c.out.concat(": []\n", 5);
+                    return toon_emit_listitem_rest(c, h, keys, depth + 1);
+                }
+                std::vector<ToonEncField> tf;
+                ToonArrayForm ff = toon_array_form_44(c, fl, tf, depth + 1, true);
+                if (*c.xsink) {
+                    return -1;
+                }
+                toon_indent(c.out, depth, c.indent);
+                c.out.concat("- ", 2);
+                if (toon_emit_key(c, fk.c_str(), fk.size())) {
+                    return -1;
+                }
+                if (toon_emit_array_header_44(c, fl->size(), ff, tf)) {
+                    return -1;
+                }
+                if (ff == TAF_INLINE_PRIMITIVE) {
+                    c.out.concat(' ');
+                    if (toon_emit_inline_values(c, fl)) {
+                        return -1;
+                    }
+                    c.out.concat('\n');
+                } else if (ff == TAF_TABULAR) {
+                    c.out.concat('\n');
+                    if (toon_emit_tabular_rows_44(c, fl, tf, depth + 2)) {
+                        return -1;
+                    }
+                } else {
+                    c.out.concat('\n');
+                    size_t fn = fl->size();
+                    for (size_t i = 0; i < fn; ++i) {
+                        if (c.checkCancel("serializing TOON array")) {
+                            return -1;
+                        }
+                        if (toon_emit_list_item(c, fl->retrieveEntry(i), depth + 2)) {
+                            return -1;
+                        }
+                    }
+                }
+                return toon_emit_listitem_rest(c, h, keys, depth + 1);
+            }
+
             std::vector<std::string> tf;
             ToonArrayForm ff = toon_array_form(c, fl, tf);
             if (*c.xsink) {
@@ -1001,14 +1563,23 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
             return toon_emit_listitem_rest(c, h, keys, depth + 1);
         }
 
-        // first field is a non-empty nested object -> "- key:" then nested
-        // body at depth+2, remaining siblings at depth+1
+        // first field is a nested object -> "- key:" (or keyed tabular in 4.4)
+        // with body at depth+2, remaining siblings at depth+1
         if (!fv.isNullOrNothing() && fv.getType() == NT_HASH) {
             const QoreHashNode* fh = fv.get<const QoreHashNode>();
             toon_indent(c.out, depth, c.indent);
             c.out.concat("- ", 2);
             if (toon_emit_key(c, fk.c_str(), fk.size())) {
                 return -1;
+            }
+            if (c.v44) {
+                int kr = toon_try_keyed_tabular_44(c, fk.c_str(), fk.size(), true, fh, depth + 1, depth + 2, true);
+                if (kr < 0) {
+                    return -1;
+                }
+                if (kr > 0) {
+                    return toon_emit_listitem_rest(c, h, keys, depth + 1);
+                }
             }
             c.out.concat(':');
             c.out.concat('\n');
@@ -1033,8 +1604,47 @@ static int toon_emit_list_item(ToonEncCtx& c, const QoreValue& v, int depth) {
     }
 
     if (t == NT_LIST) {
-        // array as a list item: "- [..]..." with body at depth+2
         const QoreListNode* fl = v.get<const QoreListNode>();
+        if (c.v44) {
+            // In 4.4 (§9.2, §9.4, §10): keyless fields-bearing headers are root-only,
+            // empty inner arrays stay "- [0<delim?>]:", and nested list items sit at depth + 1
+            std::vector<ToonEncField> tf;
+            ToonArrayForm ff = toon_array_form_44(c, fl, tf, depth, false);
+            if (*c.xsink) {
+                return -1;
+            }
+            toon_indent(c.out, depth, c.indent);
+            c.out.concat("- ", 2);
+            if (toon_emit_array_header_44(c, fl->size(), ff, tf)) {
+                return -1;
+            }
+            if (ff == TAF_EMPTY) {
+                c.out.concat('\n');
+            } else if (ff == TAF_INLINE_PRIMITIVE) {
+                c.out.concat(' ');
+                if (toon_emit_inline_values(c, fl)) {
+                    return -1;
+                }
+                c.out.concat('\n');
+            } else {
+                c.out.concat('\n');
+                size_t fn = fl->size();
+                for (size_t i = 0; i < fn; ++i) {
+                    if (c.checkCancel("serializing TOON array")) {
+                        return -1;
+                    }
+                    if (toon_emit_list_item(c, fl->retrieveEntry(i), depth + 1)) {
+                        return -1;
+                    }
+                }
+            }
+            return 0;
+        }
+        // 3.0 mode: "- [..]..." with body at depth+2 (unchanged default output); the array is one level deeper than the
+        // item (in 4.4 it is at the item's level)
+        if (c.checkDepth(depth + 1)) {
+            return -1;
+        }
         std::vector<std::string> tf;
         ToonArrayForm ff = toon_array_form(c, fl, tf);
         if (*c.xsink) {
@@ -1091,13 +1701,19 @@ static int toon_emit_document(ToonEncCtx& c, const QoreValue& data) {
             // empty object at root -> empty document
             return 0;
         }
+        if (c.v44) {
+            int kr = toon_try_keyed_tabular_44(c, nullptr, 0, false, h, 0, 1, false);
+            if (kr != 0) {
+                return kr < 0 ? -1 : 0;
+            }
+        }
         return toon_emit_object(c, h, 0);
     }
     if (!data.isNullOrNothing() && data.getType() == NT_LIST) {
         return toon_emit_array(c, nullptr, 0, false, data.get<const QoreListNode>(), 0);
     }
     // single primitive root
-    if (toon_emit_scalar(c, data)) {
+    if (toon_emit_scalar(c, data, true)) {
         return -1;
     }
     c.out.concat('\n');
@@ -1107,6 +1723,56 @@ static int toon_emit_document(ToonEncCtx& c, const QoreValue& data) {
 //////////////////////////////////////////////////////////////////////////////
 // parser
 //////////////////////////////////////////////////////////////////////////////
+
+// the limit of what the rows of tables make beyond their text (the max_table_bytes option)
+static constexpr uint64_t TOON_DEFAULT_MAX_TABLE_BYTES = 256ULL * 1024ULL * 1024ULL;
+// the default is larger for large documents: their size times this
+static constexpr uint64_t TOON_TABLE_BYTES_PER_TEXT_BYTE = 16;
+// what a hash of a nested field group counts, and a cell that is missing in a row
+static constexpr uint64_t TOON_TABLE_GROUP_BYTES = 256;
+static constexpr uint64_t TOON_TABLE_MISSING_CELL_BYTES = 128;
+
+//! Counts the names and hashes that the rows of all tables in a document make from their headers
+/** A header has each name once, and each row of its table makes a hash with all of them.  A row is counted before its
+    hashes are made
+*/
+class ToonTableLimit {
+public:
+    /** @param max the max_table_bytes option: -1 = the default, 0 = no limit
+        @param text_size the size of the document in bytes
+        @param sandboxed if the caller runs in a sandbox, for which the default is the highest limit
+    */
+    DLLLOCAL ToonTableLimit(int64 max, size_t text_size, bool sandboxed) {
+        uint64_t def = text_size > TOON_DEFAULT_MAX_TABLE_BYTES / TOON_TABLE_BYTES_PER_TEXT_BYTE
+            ? text_size * TOON_TABLE_BYTES_PER_TEXT_BYTE
+            : TOON_DEFAULT_MAX_TABLE_BYTES;
+        if (max < 0 || (sandboxed && (!max || static_cast<uint64_t>(max) > def))) {
+            limit = def;
+        } else {
+            limit = static_cast<uint64_t>(max);
+        }
+    }
+
+    //! Counts one row; returns true if the limit does not allow it
+    DLLLOCAL bool add(uint64_t bytes) {
+        if (!limit) {
+            return false;
+        }
+        if (bytes > limit - used) {
+            return true;
+        }
+        used += bytes;
+        return false;
+    }
+
+    DLLLOCAL uint64_t getLimit() const {
+        return limit;
+    }
+
+private:
+    uint64_t limit;
+    uint64_t used = 0;
+};
 
 struct ToonLine {
     int indent;            // leading space count
@@ -1125,12 +1791,12 @@ struct ToonHeader {
     std::vector<std::string> fields;
 };
 
-class ToonParser {
+class ToonParser30 {
 public:
-    DLLLOCAL ToonParser(const QoreString& src, bool strict, int indent_size, int max_depth, QoreSandboxManager* sm,
-            ExceptionSink* xsink)
+    DLLLOCAL ToonParser30(const QoreString& src, bool strict, int indent_size, int max_depth, int64 max_table_bytes,
+            QoreSandboxManager* sm, ExceptionSink* xsink)
         : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
-            xsink(xsink), pos(0), iteration(0) {
+            xsink(xsink), table_limit(max_table_bytes, src.size(), (bool)sm), pos(0), iteration(0) {
         buildLines(src);
     }
 
@@ -1216,9 +1882,21 @@ private:
     int max_depth;
     QoreSandboxManager* sm;
     ExceptionSink* xsink;
+    ToonTableLimit table_limit;
     std::vector<ToonLine> lines;
     size_t pos;
     unsigned iteration;
+
+    // counts what a row makes beyond its text, before it is made
+    DLLLOCAL bool countRow(uint64_t bytes, int line_no) {
+        if (table_limit.add(bytes)) {
+            QoreStringMaker desc("the names of the table's fields in all rows exceed the max_table_bytes limit of "
+                "%" PRIu64, table_limit.getLimit());
+            err(line_no, desc.c_str());
+            return true;
+        }
+        return false;
+    }
 
     // raises the exception for a document that is nested too deeply
     DLLLOCAL void depthErr(int line_no) {
@@ -1736,6 +2414,9 @@ private:
                     return QoreValue();
                 }
                 l->push(v, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
             }
             if (strict && static_cast<long>(l->size()) != hdr.length) {
                 err(hline.line_no, "inline array element count does not match declared length");
@@ -1751,6 +2432,10 @@ private:
 
         if (hdr.has_fields) {
             // tabular rows
+            uint64_t row_bytes = 0;
+            for (const std::string& name : hdr.fields) {
+                row_bytes += name.size();
+            }
             long rows = 0;
             while (true) {
                 if (checkCancel("parsing TOON tabular array")) {
@@ -1784,6 +2469,10 @@ private:
                     err(cl.line_no, "tabular row value count does not match field count");
                     return QoreValue();
                 }
+                if (countRow(row_bytes + (cells.size() < hdr.fields.size()
+                        ? (hdr.fields.size() - cells.size()) * TOON_TABLE_MISSING_CELL_BYTES : 0), cl.line_no)) {
+                    return QoreValue();
+                }
                 ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
                 for (size_t f = 0; f < hdr.fields.size(); ++f) {
                     QoreValue cv = (f < cells.size())
@@ -1795,6 +2484,9 @@ private:
                     rh->setKeyValue(hdr.fields[f].c_str(), cv, xsink);
                 }
                 l->push(rh.release(), xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
                 ++rows;
                 ++pos;
             }
@@ -1836,6 +2528,9 @@ private:
                 return QoreValue();
             }
             l->push(iv, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
             ++items;
         }
         if (strict && items != hdr.length) {
@@ -2113,6 +2808,1663 @@ private:
     }
 };
 
+//////////////////////////////////////////////////////////////////////////////
+// TOON 4.4 parser (§1-§16, plus documented Qore extension for keyless tabular
+// list items and 3.0 keyless list-item depth+2 indentation)
+//////////////////////////////////////////////////////////////////////////////
+
+struct ToonField44 {
+    std::string name;
+    std::vector<ToonField44> children;  // empty -> leaf field
+};
+
+struct ToonHeader44 {
+    std::string key;
+    bool has_key = false;
+    bool keyed = false;
+    uint64_t length = 0;
+    bool length_overflow = false;
+    char delim = ',';
+    bool has_fields = false;
+    bool has_nested_groups = false;
+    bool has_dup_fields = false;
+    std::vector<ToonField44> fields;
+    size_t leaf_count = 0;
+};
+
+struct ScopeCtx44 {
+    int raw_offset;
+    int raw_floor;
+    int parent_end;
+};
+
+#ifdef DEBUG
+static thread_local int64 toon_dbg_peek_steps = 0;
+
+int64 qore_toon_dbg_last_peek_steps() {
+    return toon_dbg_peek_steps;
+}
+
+int64 qore_toon_dbg_table_limit(int64 max_table_bytes, int64 text_size, bool sandboxed) {
+    return static_cast<int64>(ToonTableLimit(max_table_bytes, static_cast<size_t>(text_size), sandboxed).getLimit());
+}
+#endif
+
+struct ToonLine44 {
+    int indent;                 // leading space count
+    int depth;                  // indent / indent_size
+    std::string content;        // line text after leading spaces, trailing CR removed
+    int line_no;                // 1-based
+    int first_blank_before = 0; // 1-based line number of first preceding blank line
+};
+
+class ToonParser44 {
+public:
+    DLLLOCAL ToonParser44(const QoreString& src, bool strict, int indent_size, int max_depth, int64 max_table_bytes,
+            QoreSandboxManager* sm, ExceptionSink* xsink)
+        : strict(strict), indent_size(indent_size), max_depth(json_get_nesting_limit(max_depth, sm)), sm(sm),
+            xsink(xsink), table_limit(max_table_bytes, src.size(), (bool)sm), pos(0), iteration(0),
+            active_header_spans(0) {
+#ifdef DEBUG
+        toon_dbg_peek_steps = 0;
+#endif
+        buildLines(src);
+    }
+
+    DLLLOCAL QoreValue parse() {
+        if (*xsink) {
+            return QoreValue();
+        }
+        // lines contains only non-blank content lines; blank lines are folded into first_blank_before
+        if (lines.empty()) {
+            // empty document (or comments/blanks only) -> empty object (§5)
+            return new QoreHashNode(autoTypeInfo);
+        }
+        if (lines[0].depth != 0) {
+            err(lines[0].line_no, "first non-blank line must not be indented");
+            return QoreValue();
+        }
+
+        const ToonLine44& fl = lines[0];
+        ScopeCtx44 root_sc{0, 0, 0};
+
+        // root empty array "[]" (§5, §9.1)
+        if (fl.content == "[]") {
+            pos = 1;
+            if (pos < lines.size()) {
+                err(lines[pos].line_no, "unexpected content after document body");
+                return QoreValue();
+            }
+            return new QoreListNode(autoTypeInfo);
+        }
+
+        // root keyless header: starts with '[' and is an array-header line (§5, §6)
+        if (!fl.content.empty() && fl.content[0] == '[' && isHeaderLine(fl.content)) {
+            ToonHeader44 hdr;
+            size_t after_colon = 0;
+            if (!parseHeader(fl.content, fl.line_no, 0, hdr, after_colon)) {
+                return QoreValue();
+            }
+            pos = 0;
+            ValueHolder rv(hdr.keyed
+                ? parseKeyedValue(hdr, fl, 0, root_sc)
+                : parseArrayValue(hdr, fl, after_colon, 0, root_sc, false), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (pos < lines.size()) {
+                err(lines[pos].line_no, "unexpected content after document body");
+                return QoreValue();
+            }
+            return rv.release();
+        }
+
+        // single primitive? (exactly one non-blank line with no unquoted colon, §5)
+        if (lines.size() == 1 && firstUnquoted(fl.content, ':') == std::string::npos) {
+            return parseScalar(fl.content.c_str(), fl.content.size(), fl.line_no);
+        }
+
+        // otherwise root object
+        pos = 0;
+        ReferenceHolder<QoreHashNode> h(parseObject(0, root_sc), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (pos < lines.size()) {
+            err(lines[pos].line_no, "unexpected content after document body");
+            return QoreValue();
+        }
+        return h.release();
+    }
+
+private:
+    bool strict;
+    int indent_size;
+    int max_depth;
+    QoreSandboxManager* sm;
+    ExceptionSink* xsink;
+    ToonTableLimit table_limit;
+    std::vector<ToonLine44> lines;
+    size_t pos;
+    unsigned iteration;
+    int active_header_spans;
+
+    // counts what a row makes beyond its text, before it is made
+    DLLLOCAL bool countRow(uint64_t bytes, int line_no) {
+        if (table_limit.add(bytes)) {
+            QoreStringMaker desc("the names of the table's fields in all rows exceed the max_table_bytes limit of "
+                "%" PRIu64, table_limit.getLimit());
+            err(line_no, desc.c_str());
+            return true;
+        }
+        return false;
+    }
+
+    DLLLOCAL void depthErr(int line_no) {
+        QoreStringMaker desc("maximum nesting depth (%d) exceeded; %s", max_depth,
+            json_get_nesting_hint(max_depth, sm));
+        err(line_no, desc.c_str());
+    }
+
+    DLLLOCAL void err(int line_no, const char* msg) {
+        if (!*xsink) {
+            xsink->raiseException("TOON-PARSE-ERROR", "line %d: %s", line_no, msg);
+        }
+    }
+
+    DLLLOCAL void errc(int line_no, int col, const char* msg) {
+        if (!*xsink) {
+            xsink->raiseException("TOON-PARSE-ERROR", "line %d, column %d: %s", line_no, col, msg);
+        }
+    }
+
+    DLLLOCAL bool checkCancel(const char* op) {
+        if ((++iteration % TOON_INTERRUPT_CHECK_INTERVAL) == 0) {
+            return qore_check_cancel(xsink, op);
+        }
+        return false;
+    }
+
+    // §12 line preparation: BOM, LF/CRLF, trailing SP, §5.1 comment lines, blank/indentation.
+    // Blank lines are NOT stored in `lines`; instead, the 1-based line number of the first blank
+    // line preceding each content line is recorded in `first_blank_before` so peekNonBlank() is O(1).
+    DLLLOCAL void buildLines(const QoreString& src) {
+        const char* p = src.c_str();
+        size_t sz = src.size();
+        const unsigned char* d = reinterpret_cast<const unsigned char*>(p);
+        size_t start = 0;
+        if (sz >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) {
+            start = 3;  // single leading UTF-8 BOM (§12)
+        }
+        // reserve for non-blank lines (avoids vector reallocations on large tables
+        // without pre-allocating for documents padded with blank lines)
+        {
+            size_t non_blank = 0;
+            bool has_content = false;
+            for (size_t j = start; j < sz; ++j) {
+                if (j != start && ((j - start) & 0xFFFF) == 0
+                        && qore_check_cancel(xsink, "scanning TOON document")) {
+                    return;
+                }
+                char ch = p[j];
+                if (ch == '\n') {
+                    if (has_content) {
+                        ++non_blank;
+                        has_content = false;
+                    }
+                } else if (ch != ' ' && ch != '\t' && ch != '\r') {
+                    has_content = true;
+                }
+            }
+            if (has_content) {
+                ++non_blank;
+            }
+            lines.reserve(non_blank);
+        }
+        int line_no = 1;
+        int pending_blank = 0;
+        size_t i = start;
+        size_t lstart = start;
+        while (i <= sz) {
+            if (i != start && ((i - start) & 0xFFFF) == 0
+                    && qore_check_cancel(xsink, "scanning TOON document")) {
+                return;
+            }
+            if (i == sz || p[i] == '\n') {
+                size_t lend = i;
+                // exclude single CR before LF/EOF (§12 step 2)
+                if (lend > lstart && p[lend - 1] == '\r') {
+                    --lend;
+                }
+                // strip trailing SP (U+0020 ONLY) from line (§12 step 3)
+                while (lend > lstart && p[lend - 1] == ' ') {
+                    --lend;
+                }
+                // §5.1 comment line: 0+ leading SP (no tabs!) followed by '#'
+                size_t k = lstart;
+                int spaces = 0;
+                while (k < lend && p[k] == ' ') {
+                    ++spaces;
+                    ++k;
+                }
+                if (k < lend && p[k] == '#') {
+                    // drop comment line completely (§5.1); preserve any pending_blank before it
+                    ++line_no;
+                    lstart = i + 1;
+                    ++i;
+                    continue;
+                }
+                // continue scanning leading run of SP and HTAB (§12)
+                int tabs = 0;
+                while (k < lend && (p[k] == ' ' || p[k] == '\t')) {
+                    if (p[k] == '\t') {
+                        ++tabs;
+                    } else {
+                        ++spaces;
+                    }
+                    ++k;
+                }
+                if (k == lend) {
+                    // only SP/HTAB on this line: record first blank line number without storing
+                    if (tabs > 0 && strict) {
+                        err(line_no, "tabs are not allowed in indentation");
+                        return;
+                    }
+                    if (!pending_blank) {
+                        pending_blank = line_no;
+                    }
+                } else {
+                    ToonLine44 tl;
+                    tl.line_no = line_no;
+                    tl.indent = spaces;
+                    tl.first_blank_before = pending_blank;
+                    pending_blank = 0;
+                    if (strict) {
+                        if (tabs > 0) {
+                            err(line_no, "tabs are not allowed in indentation");
+                            return;
+                        }
+                        if (indent_size > 0 && (spaces % indent_size) != 0) {
+                            err(line_no, "indentation must be an exact multiple of the indent width");
+                            return;
+                        }
+                        tl.depth = indent_size > 0 ? (spaces / indent_size) : 0;
+                    } else {
+                        // §14.4 recovery #3: T + floor(S / indentSize)
+                        tl.depth = tabs + (indent_size > 0 ? (spaces / indent_size) : 0);
+                    }
+                    tl.content.assign(p + k, lend - k);
+                    lines.push_back(std::move(tl));
+                }
+                ++line_no;
+                lstart = i + 1;
+            }
+            ++i;
+        }
+    }
+
+    // O(1) look-ahead to the next content line at pos; reports whether any blank line preceded it
+    DLLLOCAL size_t peekNonBlank(bool& saw_blank, int& blank_line_no) const {
+#ifdef DEBUG
+        ++toon_dbg_peek_steps;
+#endif
+        if (pos >= lines.size()) {
+            saw_blank = false;
+            blank_line_no = 0;
+            return pos;
+        }
+        blank_line_no = lines[pos].first_blank_before;
+        saw_blank = (blank_line_no != 0);
+        return pos;
+    }
+
+    // §5.2 quoted-span scan: '"' opens a quoted span anywhere in s
+    DLLLOCAL static size_t firstUnquoted(const std::string& s, char ch, size_t from = 0) {
+        bool inq = false;
+        for (size_t i = from; i < s.size(); ++i) {
+            char c = s[i];
+            if (inq) {
+                if (c == '\\') {
+                    ++i;
+                    continue;
+                }
+                if (c == '"') {
+                    inq = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inq = true;
+                continue;
+            }
+            if (c == ch) {
+                return i;
+            }
+        }
+        return std::string::npos;
+    }
+
+    // §5.2 class 4: array-header line iff content has an unquoted ':' and first unquoted '[' precedes it
+    DLLLOCAL static bool isHeaderLine(const std::string& s) {
+        size_t uc = firstUnquoted(s, ':');
+        if (uc == std::string::npos) {
+            return false;
+        }
+        size_t ub = firstUnquoted(s, '[');
+        return ub != std::string::npos && ub < uc;
+    }
+
+    // §12 token trimming: strips SP (U+0020) ONLY
+    DLLLOCAL static void trimSpacesRange(const std::string& s, size_t from, size_t end, size_t& a, size_t& b) {
+        a = from;
+        b = end;
+        while (a < b && s[a] == ' ') {
+            ++a;
+        }
+        while (b > a && s[b - 1] == ' ') {
+            --b;
+        }
+    }
+
+    DLLLOCAL static int hexDigit(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return 10 + (c - 'a');
+        }
+        if (c >= 'A' && c <= 'F') {
+            return 10 + (c - 'A');
+        }
+        return -1;
+    }
+
+    DLLLOCAL static void appendUtf8(std::string& out, uint32_t cp) {
+        if (cp <= 0x7F) {
+            out += static_cast<char>(cp);
+        } else if (cp <= 0x7FF) {
+            out += static_cast<char>(0xC0 | (cp >> 6));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            out += static_cast<char>(0xE0 | (cp >> 12));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    }
+
+    // parse a quoted string starting at s[p] == '"', advancing p past the closing '"';
+    // returns false (and raises TOON-PARSE-ERROR) on invalid escape, surrogate \uXXXX, or unterminated quote
+    DLLLOCAL bool parseQuotedSpan(const char* s, size_t len, size_t& p, int line_no, std::string& out) {
+        assert(p < len && s[p] == '"');
+        out.clear();
+        ++p;
+        while (p < len) {
+            char c = s[p];
+            if (c == '\\') {
+                if (p + 1 >= len) {
+                    errc(line_no, static_cast<int>(p) + 1, "unterminated string: missing closing quote");
+                    return false;
+                }
+                char n = s[p + 1];
+                switch (n) {
+                    case '\\': out += '\\'; p += 2; break;
+                    case '"': out += '"'; p += 2; break;
+                    case 'n': out += '\n'; p += 2; break;
+                    case 'r': out += '\r'; p += 2; break;
+                    case 't': out += '\t'; p += 2; break;
+                    case 'u': {
+                        if (p + 6 > len) {
+                            errc(line_no, static_cast<int>(p) + 1, "invalid \\u escape sequence");
+                            return false;
+                        }
+                        uint32_t cp = 0;
+                        for (int k = 0; k < 4; ++k) {
+                            int d = hexDigit(s[p + 2 + k]);
+                            if (d < 0) {
+                                errc(line_no, static_cast<int>(p) + 1, "invalid hex digit in \\u escape sequence");
+                                return false;
+                            }
+                            cp = (cp << 4) | static_cast<uint32_t>(d);
+                        }
+                        if (cp >= 0xD800 && cp <= 0xDFFF) {
+                            errc(line_no, static_cast<int>(p) + 1,
+                                "surrogate code point not allowed in \\u escape sequence");
+                            return false;
+                        }
+                        appendUtf8(out, cp);
+                        p += 6;
+                        break;
+                    }
+                    default:
+                        errc(line_no, static_cast<int>(p) + 1, "invalid escape sequence in quoted string");
+                        return false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                ++p;
+                return true;
+            }
+            out += c;
+            ++p;
+        }
+        errc(line_no, static_cast<int>(len), "unterminated string: missing closing quote");
+        return false;
+    }
+
+    // parse a key token from s[from..end) per §7.4 (SP-trimmed; quoted must end cleanly; NUL rejected)
+    DLLLOCAL bool parseKeyToken(const std::string& s, size_t from, size_t end, int line_no, std::string& key_out) {
+        size_t a, b;
+        trimSpacesRange(s, from, end, a, b);
+        if (a == b) {
+            key_out.clear();
+            return true;
+        }
+        if (s[a] == '"') {
+            size_t p = a;
+            if (!parseQuotedSpan(s.c_str(), b, p, line_no, key_out)) {
+                return false;
+            }
+            if (p != b) {
+                errc(line_no, static_cast<int>(p) + 1, "unexpected characters after closing quote in key");
+                return false;
+            }
+        } else {
+            key_out.assign(s, a, b - a);
+        }
+        if (QoreHashNode::checkKey(key_out.data(), key_out.size(), "TOON-PARSE-ERROR", "TOON key", xsink)) {
+            return false;
+        }
+        return true;
+    }
+
+    // parse a field group "{ ... }" starting at s[q] == '{'; advances q past matching '}'
+    DLLLOCAL bool parseFieldGroup(const std::string& s, size_t& q, ToonHeader44& hdr,
+            std::vector<ToonField44>& out, int line_no, int header_depth, int group_depth) {
+        if (group_depth > TOON_MAX_HEADER_GROUP_DEPTH) {
+            err(line_no, "maximum nested field group depth (32) exceeded");
+            return false;
+        }
+        if (group_depth > 0 && (header_depth + 1 + group_depth) >= max_depth) {
+            depthErr(line_no);
+            return false;
+        }
+        if (q_check_stack(xsink)) {
+            return false;
+        }
+        assert(q < s.size() && s[q] == '{');
+        ++q;
+
+        // check empty field list "{}"
+        {
+            size_t peek = q;
+            while (peek < s.size() && s[peek] == ' ') {
+                ++peek;
+            }
+            if (peek < s.size() && s[peek] == '}') {
+                errc(line_no, static_cast<int>(q) + 1, "empty field list in header");
+                return false;
+            }
+        }
+
+        qore_keyed_string_set seen;
+        QORE_KEYED_HASH_SITE("json-2", seen);
+        while (true) {
+            if (checkCancel("parsing TOON header")) {
+                return false;
+            }
+            // trim leading SP before field entry (§12)
+            while (q < s.size() && s[q] == ' ') {
+                ++q;
+            }
+            if (q >= s.size()) {
+                errc(line_no, static_cast<int>(q), "unterminated field list (missing '}')");
+                return false;
+            }
+            if (s[q] == '}' || s[q] == hdr.delim) {
+                errc(line_no, static_cast<int>(q) + 1, "empty field entry in header");
+                return false;
+            }
+            if (s[q] == '{') {
+                errc(line_no, static_cast<int>(q) + 1, "nameless nested field group in header");
+                return false;
+            }
+            if (s[q] == ',' || s[q] == '\t' || s[q] == '|') {
+                // delimiter other than hdr.delim
+                errc(line_no, static_cast<int>(q) + 1, "field list delimiter does not match bracket delimiter");
+                return false;
+            }
+
+            ToonField44 entry;
+            if (s[q] == '"') {
+                if (!parseQuotedSpan(s.c_str(), s.size(), q, line_no, entry.name)) {
+                    return false;
+                }
+                if (QoreHashNode::checkKey(entry.name.data(), entry.name.size(), "TOON-PARSE-ERROR",
+                        "TOON field name", xsink)) {
+                    return false;
+                }
+                if (q < s.size() && s[q] == '{') {
+                    // nested field group immediately after quoted field name
+                    hdr.has_nested_groups = true;
+                    if (!parseFieldGroup(s, q, hdr, entry.children, line_no, header_depth, group_depth + 1)) {
+                        return false;
+                    }
+                } else {
+                    size_t sp_start = q;
+                    while (q < s.size() && s[q] == ' ') {
+                        ++q;
+                    }
+                    if (q < s.size() && s[q] == '{') {
+                        errc(line_no, static_cast<int>(sp_start) + 1,
+                            "whitespace not allowed between field name and nested field group");
+                        return false;
+                    }
+                    if (q < s.size() && s[q] != hdr.delim && s[q] != '}') {
+                        if (s[q] == ',' || s[q] == '\t' || s[q] == '|') {
+                            errc(line_no, static_cast<int>(q) + 1,
+                                "field list delimiter does not match bracket delimiter");
+                        } else {
+                            errc(line_no, static_cast<int>(q) + 1, "unexpected characters after quoted field name");
+                        }
+                        return false;
+                    }
+                    ++hdr.leaf_count;
+                }
+            } else {
+                // unquoted field name (respecting mid-token quoted spans per §5.2)
+                size_t name_start = q;
+                bool inq = false;
+                while (q < s.size()) {
+                    char c = s[q];
+                    if (inq) {
+                        if (c == '\\') {
+                            q += (q + 1 < s.size()) ? 2 : 1;
+                            continue;
+                        }
+                        if (c == '"') {
+                            inq = false;
+                        }
+                        ++q;
+                        continue;
+                    }
+                    if (c == '"') {
+                        inq = true;
+                        ++q;
+                        continue;
+                    }
+                    if (c == hdr.delim || c == '{' || c == '}') {
+                        break;
+                    }
+                    if (c == ',' || c == '\t' || c == '|') {
+                        errc(line_no, static_cast<int>(q) + 1,
+                            "field list delimiter does not match bracket delimiter");
+                        return false;
+                    }
+                    ++q;
+                }
+                if (q >= s.size()) {
+                    errc(line_no, static_cast<int>(q), "unterminated field list (missing '}')");
+                    return false;
+                }
+                if (s[q] == '{') {
+                    // no SP or HTAB allowed immediately before '{' (§6)
+                    if (q > name_start && (s[q - 1] == ' ' || s[q - 1] == '\t')) {
+                        errc(line_no, static_cast<int>(q),
+                            "whitespace not allowed between field name and nested field group");
+                        return false;
+                    }
+                    entry.name.assign(s, name_start, q - name_start);
+                    if (QoreHashNode::checkKey(entry.name.data(), entry.name.size(), "TOON-PARSE-ERROR",
+                            "TOON field name", xsink)) {
+                        return false;
+                    }
+                    hdr.has_nested_groups = true;
+                    if (!parseFieldGroup(s, q, hdr, entry.children, line_no, header_depth, group_depth + 1)) {
+                        return false;
+                    }
+                } else {
+                    size_t ne = q;
+                    while (ne > name_start && s[ne - 1] == ' ') {
+                        --ne;
+                    }
+                    if (ne == name_start) {
+                        errc(line_no, static_cast<int>(name_start) + 1, "empty field entry in header");
+                        return false;
+                    }
+                    entry.name.assign(s, name_start, ne - name_start);
+                    if (QoreHashNode::checkKey(entry.name.data(), entry.name.size(), "TOON-PARSE-ERROR",
+                            "TOON field name", xsink)) {
+                        return false;
+                    }
+                    ++hdr.leaf_count;
+                }
+            }
+
+            // duplicate field name check within the same sibling field list (§9.3, §14.2, §14.4 #2)
+            if (!seen.insert(entry.name).second) {
+                if (strict) {
+                    errc(line_no, static_cast<int>(q), "duplicate field name in header");
+                    return false;
+                }
+                hdr.has_dup_fields = true;
+            }
+            out.push_back(std::move(entry));
+
+            // skip trailing SP after field entry / nested group (§12)
+            while (q < s.size() && s[q] == ' ') {
+                ++q;
+            }
+            if (q >= s.size()) {
+                errc(line_no, static_cast<int>(q), "unterminated field list (missing '}')");
+                return false;
+            }
+            if (s[q] == hdr.delim) {
+                ++q;
+                continue;
+            }
+            if (s[q] == '}') {
+                ++q;
+                return true;
+            }
+            if (s[q] == ',' || s[q] == '\t' || s[q] == '|') {
+                errc(line_no, static_cast<int>(q) + 1, "field list delimiter does not match bracket delimiter");
+            } else {
+                errc(line_no, static_cast<int>(q) + 1, "unexpected character in field list");
+            }
+            return false;
+        }
+    }
+
+    // parse a §6 header or keyed-header line (precondition: isHeaderLine(s) == true)
+    DLLLOCAL bool parseHeader(const std::string& s, int line_no, int header_depth,
+            ToonHeader44& hdr, size_t& after_colon) {
+        hdr = ToonHeader44();
+        size_t ub = firstUnquoted(s, '[');
+        assert(ub != std::string::npos);
+
+        // key prefix before '['
+        if (ub > 0) {
+            if (s[0] == '"') {
+                size_t p = 0;
+                if (!parseQuotedSpan(s.c_str(), ub, p, line_no, hdr.key)) {
+                    return false;
+                }
+                if (p != ub) {
+                    errc(line_no, static_cast<int>(p) + 1,
+                        "unexpected characters or whitespace between quoted key and bracket segment");
+                    return false;
+                }
+            } else {
+                if (s[ub - 1] == ' ' || s[ub - 1] == '\t') {
+                    errc(line_no, static_cast<int>(ub), "whitespace not allowed between key and bracket segment");
+                    return false;
+                }
+                hdr.key.assign(s, 0, ub);
+            }
+            if (QoreHashNode::checkKey(hdr.key.data(), hdr.key.size(), "TOON-PARSE-ERROR", "TOON key", xsink)) {
+                return false;
+            }
+            hdr.has_key = true;
+        }
+
+        // bracket segment: "[" length [ ":" ] [ delimsym ] "]"
+        size_t q = ub + 1;
+        if (q >= s.size() || !qore_isdigit(s[q])) {
+            errc(line_no, static_cast<int>(q) + 1, "malformed header bracket segment: missing length");
+            return false;
+        }
+        if (s[q] == '0' && q + 1 < s.size() && qore_isdigit(s[q + 1])) {
+            errc(line_no, static_cast<int>(q) + 1, "malformed header length: leading zero not allowed");
+            return false;
+        }
+        uint64_t n = 0;
+        bool overflow = false;
+        while (q < s.size() && qore_isdigit(s[q])) {
+            uint64_t d = static_cast<uint64_t>(s[q] - '0');
+            if (!overflow) {
+                if (n > (std::numeric_limits<uint64_t>::max() - d) / 10) {
+                    overflow = true;
+                } else {
+                    n = n * 10 + d;
+                }
+            }
+            ++q;
+        }
+        hdr.length = n;
+        hdr.length_overflow = overflow;
+
+        if (q < s.size() && s[q] == ':') {
+            hdr.keyed = true;
+            ++q;
+        }
+        if (q < s.size() && (s[q] == '\t' || s[q] == '|')) {
+            hdr.delim = s[q];
+            ++q;
+        }
+        if (q >= s.size() || s[q] != ']') {
+            errc(line_no, static_cast<int>(q) + 1, "malformed header bracket segment: expected ']'");
+            return false;
+        }
+        ++q;
+
+        // optional field list immediately after ']' (no whitespace allowed, §6)
+        if (q < s.size() && s[q] == '{') {
+            if (!parseFieldGroup(s, q, hdr, hdr.fields, line_no, header_depth, 0)) {
+                return false;
+            }
+            hdr.has_fields = true;
+        } else if (hdr.keyed) {
+            errc(line_no, static_cast<int>(q) + 1, "keyed tabular header requires a field list");
+            return false;
+        }
+
+        // ':' MUST immediately follow ']' or '}' (§6)
+        if (q >= s.size() || s[q] != ':') {
+            errc(line_no, static_cast<int>(q) + 1, "expected ':' immediately after header");
+            return false;
+        }
+        ++q;
+
+        // fields-bearing headers MUST NOT have content after ':' (§6, §14.2)
+        if (hdr.has_fields && q < s.size()) {
+            // trailing SP was stripped in buildLines(), so any remaining char is invalid content
+            errc(line_no, static_cast<int>(q) + 1, "fields-bearing header must not have inline content");
+            return false;
+        }
+        after_colon = q;
+        return true;
+    }
+
+    // split content by active delimiter, honoring quoted spans (§5.2, §11.2);
+    // trims SP ONLY (§12); empty tokens preserved as empty strings
+    DLLLOCAL bool splitDelimited(const std::string& s, size_t from, char delim,
+            std::vector<std::string>& out) {
+        out.clear();
+        std::string cur;
+        bool inq = false;
+        for (size_t i = from; i < s.size(); ++i) {
+            if (i != from && ((i - from) & 0x3FF) == 0 && checkCancel("parsing TOON row")) {
+                return false;
+            }
+            char c = s[i];
+            if (inq) {
+                cur += c;
+                if (c == '\\' && i + 1 < s.size()) {
+                    cur += s[i + 1];
+                    ++i;
+                } else if (c == '"') {
+                    inq = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inq = true;
+                cur += c;
+                continue;
+            }
+            if (c == delim) {
+                size_t a, b;
+                trimSpacesRange(cur, 0, cur.size(), a, b);
+                out.push_back(cur.substr(a, b - a));
+                cur.clear();
+                if (checkCancel("parsing TOON row")) {
+                    return false;
+                }
+                continue;
+            }
+            cur += c;
+        }
+        size_t a, b;
+        trimSpacesRange(cur, 0, cur.size(), a, b);
+        out.push_back(cur.substr(a, b - a));
+        return true;
+    }
+
+    // parse a scalar token (already SP-trimmed) -> Qore value (§4)
+    DLLLOCAL QoreValue parseScalar(const char* tok, size_t len, int line_no) {
+        if (len == 0) {
+            return new QoreStringNode("", QCS_UTF8);
+        }
+        if (tok[0] == '"') {
+            std::string out;
+            size_t p = 0;
+            if (!parseQuotedSpan(tok, len, p, line_no, out)) {
+                return QoreValue();
+            }
+            if (p != len) {
+                errc(line_no, static_cast<int>(p) + 1, "unexpected characters after closing quote");
+                return QoreValue();
+            }
+            return new QoreStringNode(out.c_str(), out.size(), QCS_UTF8);
+        }
+        if (len == 4 && !memcmp(tok, "true", 4)) {
+            return true;
+        }
+        if (len == 5 && !memcmp(tok, "false", 5)) {
+            return false;
+        }
+        if (len == 4 && !memcmp(tok, "null", 4)) {
+            return QoreValue();
+        }
+        if (toon_match_json_number(tok, len)) {
+            bool has_dot = false;
+            bool has_e = false;
+            for (size_t i = 0; i < len; ++i) {
+                if (tok[i] == '.') {
+                    has_dot = true;
+                } else if (tok[i] == 'e' || tok[i] == 'E') {
+                    has_e = true;
+                }
+            }
+            std::string t(tok, len);
+            if (has_dot || has_e) {
+                double d = q_strtod(t.c_str());
+                // -0.0 -> +0.0 (§2, §4), preserving float return type consistent with parse_json()
+                if (d == 0.0) {
+                    return 0.0;
+                }
+                return d;
+            }
+            errno = 0;
+            long long iv = strtoll(t.c_str(), nullptr, 10);
+            if (errno == ERANGE) {
+                return new QoreNumberNode(t.c_str());
+            }
+            return static_cast<int64>(iv);
+        }
+        return new QoreStringNode(tok, len, QCS_UTF8);
+    }
+
+    DLLLOCAL QoreValue parseScalar(const std::string& s, int line_no) {
+        return parseScalar(s.c_str(), s.size(), line_no);
+    }
+
+    // row vs key-value disambiguation for tabular rows (§9.3)
+    DLLLOCAL static bool isTabularRow(const std::string& s, char delim) {
+        bool inq = false;
+        for (size_t i = 0; i < s.size(); ++i) {
+            char c = s[i];
+            if (inq) {
+                if (c == '\\') {
+                    ++i;
+                } else if (c == '"') {
+                    inq = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inq = true;
+            } else if (c == delim) {
+                return true;
+            } else if (c == ':') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // what each row makes of the header: the names, and a hash for each nested field group
+    DLLLOCAL static uint64_t getRowBytes(const std::vector<ToonField44>& fields) {
+        uint64_t rv = 0;
+        for (const ToonField44& field : fields) {
+            rv += field.name.size();
+            if (!field.children.empty()) {
+                // header groups have at most 32 levels
+                rv += TOON_TABLE_GROUP_BYTES + getRowBytes(field.children);
+            }
+        }
+        return rv;
+    }
+
+    // materialize a row's cells into a QoreHashNode following the recursive field tree
+    DLLLOCAL QoreHashNode* materializeFields(const std::vector<ToonField44>& fields,
+            const std::vector<std::string>& cells, size_t& cell_idx, int line_no) {
+        ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
+        for (size_t f = 0; f < fields.size(); ++f) {
+            if (checkCancel("parsing TOON row")) {
+                return nullptr;
+            }
+            const ToonField44& fld = fields[f];
+            if (fld.children.empty()) {
+                QoreValue cv = parseScalar(cells[cell_idx++], line_no);
+                if (*xsink) {
+                    return nullptr;
+                }
+                rh->setKeyValue(fld.name.c_str(), cv, xsink);
+            } else {
+                QoreHashNode* sub = materializeFields(fld.children, cells, cell_idx, line_no);
+                if (*xsink) {
+                    return nullptr;
+                }
+                rh->setKeyValue(fld.name.c_str(), sub, xsink);
+            }
+            if (*xsink) {
+                return nullptr;
+            }
+        }
+        return rh.release();
+    }
+
+    // compute child ScopeCtx44 for entering a nested scope whose expected logical
+    // content depth is `c` under parent `parent_sc`.
+    // Returns true if the scope has at least one line (and advances `pos` to it,
+    // enforcing blank-line-in-header-span and depth-jump rules); returns false if empty.
+    DLLLOCAL bool enterNestedScope(int c, const ScopeCtx44& parent_sc, bool allow_plus_one_compat,
+            ScopeCtx44& child_sc) {
+        int exp_raw = c + parent_sc.raw_offset;
+        bool saw_blank = false;
+        int blank_line_no = 0;
+        size_t next = peekNonBlank(saw_blank, blank_line_no);
+        if (next >= lines.size() || lines[next].depth < exp_raw) {
+            return false;
+        }
+        // note: if next is at exp_raw or deeper, it belongs to this nested scope
+        if (saw_blank && strict && active_header_spans > 0) {
+            err(blank_line_no, "blank line inside header span");
+            return false;
+        }
+        if (lines[next].depth == exp_raw) {
+            child_sc = {parent_sc.raw_offset, exp_raw, exp_raw};
+            pos = next;
+            return true;
+        }
+        // lines[next].depth > exp_raw
+        if (allow_plus_one_compat && lines[next].depth == exp_raw + 1) {
+            // Documented Qore extension: 3.0 make_toon() indents keyless list-item array bodies
+            // by depth+2 instead of depth+1
+            if (lines[next].depth >= max_depth) {
+                depthErr(lines[next].line_no);
+                return false;
+            }
+            child_sc = {parent_sc.raw_offset + 1, exp_raw + 1, exp_raw};
+            pos = next;
+            return true;
+        }
+        if (strict) {
+            err(lines[next].line_no, "unexpected indentation");
+            return false;
+        }
+        // §14.4 recovery #5: adopt jumped first line's depth
+        int jump = lines[next].depth - exp_raw;
+        child_sc = {parent_sc.raw_offset + jump, lines[next].depth, exp_raw};
+        pos = next;
+        return true;
+    }
+
+    // parse a keyed tabular object (header already parsed; pos is on header line) (§9.5)
+    DLLLOCAL QoreValue parseKeyedValue(const ToonHeader44& hdr, const ToonLine44& hline,
+            int header_depth, const ScopeCtx44& parent_sc) {
+        if (header_depth >= max_depth) {
+            depthErr(hline.line_no);
+            return QoreValue();
+        }
+        if (q_check_stack(xsink)) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        ++pos;  // consume header line
+
+        int body_depth = header_depth + 1;
+        ScopeCtx44 body_sc;
+        if (!enterNestedScope(body_depth, parent_sc, false, body_sc)) {
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                err(hline.line_no, "keyed tabular entry count does not match declared length");
+                return QoreValue();
+            }
+            return h.release();
+        }
+        if (body_depth >= max_depth) {
+            depthErr(lines[pos].line_no);
+            return QoreValue();
+        }
+
+        // entered keyed header span (first entry line is at pos)
+        ++active_header_spans;
+        struct SpanGuard {
+            int& ref;
+            ~SpanGuard() { --ref; }
+        } span_guard{active_header_spans};
+
+        const uint64_t row_bytes = getRowBytes(hdr.fields);
+        uint64_t entries = 0;
+        std::vector<std::string> cells;
+        bool first_iter = true;
+        while (true) {
+            if (checkCancel("parsing TOON keyed table")) {
+                return QoreValue();
+            }
+            if (!first_iter) {
+                bool saw_blank = false;
+                int blank_line_no = 0;
+                size_t next = peekNonBlank(saw_blank, blank_line_no);
+                if (next >= lines.size() || lines[next].depth < body_sc.parent_end) {
+                    break;
+                }
+                if (lines[next].depth < body_sc.raw_floor) {
+                    err(lines[next].line_no, "indentation shallower than adopted scope depth");
+                    return QoreValue();
+                }
+                int ldepth = lines[next].depth - body_sc.raw_offset;
+                if (ldepth > body_depth) {
+                    err(lines[next].line_no, "unexpected indentation");
+                    return QoreValue();
+                }
+                if (saw_blank && strict) {
+                    err(blank_line_no, "blank line inside keyed tabular object");
+                    return QoreValue();
+                }
+                pos = next;
+            }
+            first_iter = false;
+
+            const ToonLine44& cl = lines[pos];
+            size_t uc = firstUnquoted(cl.content, ':');
+            if (uc == std::string::npos) {
+                err(cl.line_no, "expected ':' in keyed tabular entry row");
+                return QoreValue();
+            }
+            std::string ek;
+            if (!parseKeyToken(cl.content, 0, uc, cl.line_no, ek)) {
+                return QoreValue();
+            }
+            if (strict && h->existsKey(ek.c_str())) {
+                err(cl.line_no, "duplicate entry key in keyed tabular object");
+                return QoreValue();
+            }
+            // bare "alice:" has 0 cells -> always width error (leaf_count >= 1) (§9.5)
+            if (uc + 1 >= cl.content.size()) {
+                err(cl.line_no, "keyed entry row value count does not match field count");
+                return QoreValue();
+            }
+            if (!splitDelimited(cl.content, uc + 1, hdr.delim, cells)) {
+                return QoreValue();
+            }
+            if (cells.size() != hdr.leaf_count) {
+                err(cl.line_no, "keyed entry row value count does not match field count");
+                return QoreValue();
+            }
+            if (countRow(row_bytes, cl.line_no)) {
+                return QoreValue();
+            }
+            QoreHashNode* rh;
+            if (!hdr.has_nested_groups && !hdr.has_dup_fields) {
+                ReferenceHolder<QoreHashNode> flat(new QoreHashNode(autoTypeInfo), xsink);
+                for (size_t f = 0; f < hdr.fields.size(); ++f) {
+                    if (checkCancel("parsing TOON keyed table")) {
+                        return QoreValue();
+                    }
+                    QoreValue cv = parseScalar(cells[f], cl.line_no);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    flat->setKeyValue(hdr.fields[f].name.c_str(), cv, xsink);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                }
+                rh = flat.release();
+            } else {
+                size_t ci = 0;
+                rh = materializeFields(hdr.fields, cells, ci, cl.line_no);
+                if (*xsink) {
+                    return QoreValue();
+                }
+            }
+            h->setKeyValue(ek.c_str(), rh, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            ++entries;
+            ++pos;
+        }
+        if (strict && (hdr.length_overflow || entries != hdr.length)) {
+            err(hline.line_no, "keyed tabular entry count does not match declared length");
+            return QoreValue();
+        }
+        return h.release();
+    }
+
+    // parse an array given its header (pos is on header line)
+    DLLLOCAL QoreValue parseArrayValue(const ToonHeader44& hdr, const ToonLine44& hline, size_t after_colon,
+            int header_depth, const ScopeCtx44& parent_sc, bool allow_plus_one_compat) {
+        if (header_depth >= max_depth) {
+            depthErr(hline.line_no);
+            return QoreValue();
+        }
+        if (q_check_stack(xsink)) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+
+        // inline primitive values on header line? (trailing SP already stripped)
+        size_t ia, ib;
+        trimSpacesRange(hline.content, after_colon, hline.content.size(), ia, ib);
+        if (ia != ib) {
+            std::vector<std::string> toks;
+            if (!splitDelimited(hline.content, after_colon, hdr.delim, toks)) {
+                return QoreValue();
+            }
+            for (size_t i = 0; i < toks.size(); ++i) {
+                if (checkCancel("parsing TOON array")) {
+                    return QoreValue();
+                }
+                QoreValue v = parseScalar(toks[i], hline.line_no);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                l->push(v, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+            }
+            if (strict && (hdr.length_overflow || static_cast<uint64_t>(l->size()) != hdr.length)) {
+                err(hline.line_no, "inline array element count does not match declared length");
+                return QoreValue();
+            }
+            ++pos;  // consume header line
+            return l.release();
+        }
+
+        // header consumed; body (if any) is at header_depth + 1
+        ++pos;
+        int body_depth = header_depth + 1;
+
+        if (hdr.has_fields) {
+            // tabular rows (§9.3)
+            ScopeCtx44 body_sc;
+            // Peek before entering scope: a non-row line at exp_raw is NOT a row (it ends 0-row tabular!)
+            {
+                int exp_raw = body_depth + parent_sc.raw_offset;
+                bool saw_blank = false;
+                int blank_line_no = 0;
+                size_t next = peekNonBlank(saw_blank, blank_line_no);
+                if (next < lines.size() && lines[next].depth == exp_raw
+                        && !isTabularRow(lines[next].content, hdr.delim)) {
+                    // key-value line at row depth ends empty tabular array; caller handles over-indentation
+                    if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                        err(hline.line_no, "tabular row count does not match declared length");
+                        return QoreValue();
+                    }
+                    return l.release();
+                }
+            }
+            if (!enterNestedScope(body_depth, parent_sc, allow_plus_one_compat, body_sc)) {
+                if (*xsink) {
+                    return QoreValue();
+                }
+                if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                    err(hline.line_no, "tabular row count does not match declared length");
+                    return QoreValue();
+                }
+                return l.release();
+            }
+            // If depth-jumped in non-strict mode, first line must still be a row
+            if (!isTabularRow(lines[pos].content, hdr.delim)) {
+                if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                    err(hline.line_no, "tabular row count does not match declared length");
+                    return QoreValue();
+                }
+                return l.release();
+            }
+            if (body_depth >= max_depth) {
+                depthErr(lines[pos].line_no);
+                return QoreValue();
+            }
+
+            ++active_header_spans;
+            struct SpanGuard {
+                int& ref;
+                ~SpanGuard() { --ref; }
+            } span_guard{active_header_spans};
+
+            const uint64_t row_bytes = getRowBytes(hdr.fields);
+            uint64_t rows = 0;
+            std::vector<std::string> cells;
+            bool first_iter = true;
+            while (true) {
+                if (checkCancel("parsing TOON tabular array")) {
+                    return QoreValue();
+                }
+                if (!first_iter) {
+                    bool saw_blank = false;
+                    int blank_line_no = 0;
+                    size_t next = peekNonBlank(saw_blank, blank_line_no);
+                    if (next >= lines.size() || lines[next].depth < body_sc.parent_end) {
+                        break;
+                    }
+                    if (lines[next].depth < body_sc.raw_floor) {
+                        err(lines[next].line_no, "indentation shallower than adopted scope depth");
+                        return QoreValue();
+                    }
+                    int ldepth = lines[next].depth - body_sc.raw_offset;
+                    if (ldepth > body_depth) {
+                        err(lines[next].line_no, "unexpected indentation");
+                        return QoreValue();
+                    }
+                    if (!isTabularRow(lines[next].content, hdr.delim)) {
+                        // key-value line ends tabular rows; do NOT consume it or preceding blanks
+                        break;
+                    }
+                    if (saw_blank && strict) {
+                        err(blank_line_no, "blank line inside tabular array");
+                        return QoreValue();
+                    }
+                    pos = next;
+                }
+                first_iter = false;
+
+                const ToonLine44& cl = lines[pos];
+                if (!splitDelimited(cl.content, 0, hdr.delim, cells)) {
+                    return QoreValue();
+                }
+                // row width mismatch is an error in BOTH strict and non-strict modes (§14.1, §14.4 #1)
+                if (cells.size() != hdr.leaf_count) {
+                    err(cl.line_no, "tabular row value count does not match field count");
+                    return QoreValue();
+                }
+                if (countRow(row_bytes, cl.line_no)) {
+                    return QoreValue();
+                }
+                if (!hdr.has_nested_groups && !hdr.has_dup_fields) {
+                    ReferenceHolder<QoreHashNode> rh(new QoreHashNode(autoTypeInfo), xsink);
+                    for (size_t f = 0; f < hdr.fields.size(); ++f) {
+                        if (checkCancel("parsing TOON tabular array")) {
+                            return QoreValue();
+                        }
+                        QoreValue cv = parseScalar(cells[f], cl.line_no);
+                        if (*xsink) {
+                            return QoreValue();
+                        }
+                        rh->setKeyValue(hdr.fields[f].name.c_str(), cv, xsink);
+                        if (*xsink) {
+                            return QoreValue();
+                        }
+                    }
+                    l->push(rh.release(), xsink);
+                } else {
+                    size_t ci = 0;
+                    QoreHashNode* rh = materializeFields(hdr.fields, cells, ci, cl.line_no);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    l->push(rh, xsink);
+                }
+                if (*xsink) {
+                    return QoreValue();
+                }
+                ++rows;
+                ++pos;
+            }
+            if (strict && (hdr.length_overflow || rows != hdr.length)) {
+                err(hline.line_no, "tabular row count does not match declared length");
+                return QoreValue();
+            }
+            return l.release();
+        }
+
+        // expanded list of items (§9.4)
+        ScopeCtx44 body_sc;
+        // Peek first non-blank line: if at exp_raw and NOT a list-item line, 0 items (caller sees over-indent)
+        {
+            int exp_raw = body_depth + parent_sc.raw_offset;
+            bool saw_blank = false;
+            int blank_line_no = 0;
+            size_t next = peekNonBlank(saw_blank, blank_line_no);
+            if (next < lines.size() && lines[next].depth == exp_raw && !isListItemContent(lines[next].content)) {
+                if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                    err(hline.line_no, "list array item count does not match declared length");
+                    return QoreValue();
+                }
+                return l.release();
+            }
+        }
+        if (!enterNestedScope(body_depth, parent_sc, allow_plus_one_compat, body_sc)) {
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                err(hline.line_no, "list array item count does not match declared length");
+                return QoreValue();
+            }
+            return l.release();
+        }
+        if (!isListItemContent(lines[pos].content)) {
+            // non-list-item line at jumped item depth -> ends list scope; caller reports over-indentation
+            if (strict && (hdr.length_overflow || hdr.length != 0)) {
+                err(hline.line_no, "list array item count does not match declared length");
+                return QoreValue();
+            }
+            return l.release();
+        }
+
+        ++active_header_spans;
+        struct SpanGuard {
+            int& ref;
+            ~SpanGuard() { --ref; }
+        } span_guard{active_header_spans};
+
+        uint64_t items = 0;
+        bool first_iter = true;
+        while (true) {
+            if (checkCancel("parsing TOON array")) {
+                return QoreValue();
+            }
+            if (!first_iter) {
+                bool saw_blank = false;
+                int blank_line_no = 0;
+                size_t next = peekNonBlank(saw_blank, blank_line_no);
+                if (next >= lines.size() || lines[next].depth < body_sc.parent_end) {
+                    break;
+                }
+                if (lines[next].depth < body_sc.raw_floor) {
+                    err(lines[next].line_no, "indentation shallower than adopted scope depth");
+                    return QoreValue();
+                }
+                int ldepth = lines[next].depth - body_sc.raw_offset;
+                if (ldepth > body_depth) {
+                    err(lines[next].line_no, "unexpected indentation");
+                    return QoreValue();
+                }
+                if (!isListItemContent(lines[next].content)) {
+                    // non-list-item line at item depth ends list scope; do NOT consume it or preceding blanks
+                    break;
+                }
+                if (saw_blank && strict) {
+                    err(blank_line_no, "blank line inside array");
+                    return QoreValue();
+                }
+                pos = next;
+            }
+            first_iter = false;
+
+            QoreValue iv = parseListItem(body_depth, body_sc);
+            if (*xsink) {
+                return QoreValue();
+            }
+            l->push(iv, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            ++items;
+        }
+        if (strict && (hdr.length_overflow || items != hdr.length)) {
+            err(hline.line_no, "list array item count does not match declared length");
+            return QoreValue();
+        }
+        return l.release();
+    }
+
+    // §5.2 class 2: bare "-" or "-" followed by one or more SP (NOT tab!)
+    DLLLOCAL static bool isListItemContent(const std::string& s) {
+        return s == "-" || (s.size() >= 2 && s[0] == '-' && s[1] == ' ');
+    }
+
+    // parse a list item at logical item_depth (pos is on the "- ..." line) (§9.2, §9.4, §10)
+    DLLLOCAL QoreValue parseListItem(int item_depth, const ScopeCtx44& sc) {
+        if (item_depth >= max_depth) {
+            depthErr(lines[pos].line_no);
+            return QoreValue();
+        }
+        if (q_check_stack(xsink)) {
+            return QoreValue();
+        }
+        const ToonLine44& l = lines[pos];
+        const std::string& s = l.content;
+        if (s == "-") {
+            // bare "-" -> empty object list item (§10); trailing spaces already stripped in buildLines()
+            ++pos;
+            return new QoreHashNode(autoTypeInfo);
+        }
+        // skip '-' and one or more SP (extra spaces allowed after hyphen, §5.2)
+        size_t p = 1;
+        while (p < s.size() && s[p] == ' ') {
+            ++p;
+        }
+        std::string rest = s.substr(p);
+        if (rest.empty()) {
+            ++pos;
+            return new QoreHashNode(autoTypeInfo);
+        }
+        // "- []" -> empty inner array (§9.2)
+        if (rest == "[]") {
+            ++pos;
+            return new QoreListNode(autoTypeInfo);
+        }
+
+        // build synthetic line for remainder anchored at item_depth
+        ToonLine44 sub;
+        sub.indent = l.indent;
+        sub.depth = l.depth;
+        sub.line_no = l.line_no;
+        sub.content = rest;
+
+        // array-header or keyed-header line? (§5.2 class 4)
+        if (isHeaderLine(rest)) {
+            ToonHeader44 hdr;
+            size_t after_colon = 0;
+            // determine effective header depth: keyless header stands at item_depth (§10),
+            // keyed first field stands at item_depth + 1 (§10)
+            bool keyless = (!rest.empty() && rest[0] == '[');
+            int hdr_depth = keyless ? item_depth : (item_depth + 1);
+            if (!parseHeader(rest, l.line_no, hdr_depth, hdr, after_colon)) {
+                return QoreValue();
+            }
+            if (!hdr.has_key) {
+                if (hdr.keyed) {
+                    err(l.line_no, "keyless keyed header is only valid at document root");
+                    return QoreValue();
+                }
+                // keyless non-keyed header: both "- [M]:" (standard §9.2/§9.4) and
+                // "- [M]{...}:" (documented Qore extension for 3.0 make_toon() compatibility)
+                return parseArrayValue(hdr, sub, after_colon, item_depth, sc, true);
+            }
+            // keyed first field of a list-item object: body at item_depth + 2, siblings at item_depth + 1 (§10)
+            ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+            ValueHolder fv(hdr.keyed
+                ? parseKeyedValue(hdr, sub, item_depth + 1, sc)
+                : parseArrayValue(hdr, sub, after_colon, item_depth + 1, sc, false), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            h->setKeyValue(hdr.key.c_str(), fv.release(), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            ScopeCtx44 sib_sc{sc.raw_offset, (item_depth + 1) + sc.raw_offset, (item_depth + 1) + sc.raw_offset};
+            parseObjectInto(*h, item_depth + 1, sib_sc);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return h.release();
+        }
+
+        // key-value first field of a list-item object? (§5.2 class 5)
+        size_t uc = firstUnquoted(rest, ':');
+        if (uc != std::string::npos) {
+            std::string k;
+            if (!parseKeyToken(rest, 0, uc, l.line_no, k)) {
+                return QoreValue();
+            }
+            ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+            size_t va, vb;
+            trimSpacesRange(rest, uc + 1, rest.size(), va, vb);
+            if (va == vb) {
+                // nested or empty object: body at item_depth + 2 (§10)
+                ++pos;
+                ScopeCtx44 child_sc;
+                if (enterNestedScope(item_depth + 2, sc, false, child_sc)) {
+                    ReferenceHolder<QoreHashNode> sub_obj(parseObject(item_depth + 2, child_sc), xsink);
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    h->setKeyValue(k.c_str(), sub_obj.release(), xsink);
+                } else {
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                    h->setKeyValue(k.c_str(), new QoreHashNode(autoTypeInfo), xsink);
+                }
+            } else if (vb - va == 2 && rest[va] == '[' && rest[va + 1] == ']') {
+                // "- key: []" (§9.1)
+                h->setKeyValue(k.c_str(), new QoreListNode(autoTypeInfo), xsink);
+                ++pos;
+            } else {
+                QoreValue pv = parseScalar(rest.c_str() + va, vb - va, l.line_no);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                h->setKeyValue(k.c_str(), pv, xsink);
+                ++pos;
+            }
+            if (*xsink) {
+                return QoreValue();
+            }
+            // remaining sibling fields at item_depth + 1 (no depth jump allowed, §14.4 #5)
+            ScopeCtx44 sib_sc{sc.raw_offset, (item_depth + 1) + sc.raw_offset, (item_depth + 1) + sc.raw_offset};
+            parseObjectInto(*h, item_depth + 1, sib_sc);
+            if (*xsink) {
+                return QoreValue();
+            }
+            return h.release();
+        }
+
+        // primitive list item (§9.4)
+        ++pos;
+        size_t ta, tb;
+        trimSpacesRange(rest, 0, rest.size(), ta, tb);
+        return parseScalar(rest.c_str() + ta, tb - ta, l.line_no);
+    }
+
+    DLLLOCAL QoreHashNode* parseObject(int depth, const ScopeCtx44& sc) {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        parseObjectInto(*h, depth, sc);
+        if (*xsink) {
+            return nullptr;
+        }
+        return h.release();
+    }
+
+    DLLLOCAL void parseObjectInto(QoreHashNode* h, int depth, const ScopeCtx44& sc) {
+        if (depth >= max_depth) {
+            depthErr(pos < lines.size() ? lines[pos].line_no : 0);
+            return;
+        }
+        if (q_check_stack(xsink)) {
+            return;
+        }
+        while (true) {
+            if (checkCancel("parsing TOON object")) {
+                return;
+            }
+            bool saw_blank = false;
+            int blank_line_no = 0;
+            size_t next = peekNonBlank(saw_blank, blank_line_no);
+            if (next >= lines.size() || lines[next].depth < sc.parent_end) {
+                return;
+            }
+            if (lines[next].depth < sc.raw_floor) {
+                err(lines[next].line_no, "indentation shallower than adopted scope depth");
+                return;
+            }
+            int ldepth = lines[next].depth - sc.raw_offset;
+            if (ldepth < depth) {
+                return;
+            }
+            if (ldepth > depth) {
+                err(lines[next].line_no, "unexpected indentation");
+                return;
+            }
+            if (saw_blank && strict && active_header_spans > 0) {
+                err(blank_line_no, "blank line inside header span");
+                return;
+            }
+            pos = next;
+            const ToonLine44& l = lines[pos];
+            const std::string& s = l.content;
+
+            // §5.2 class 4: array-header or keyed-header line
+            if (isHeaderLine(s)) {
+                ToonHeader44 hdr;
+                size_t after_colon = 0;
+                if (!parseHeader(s, l.line_no, depth, hdr, after_colon)) {
+                    return;
+                }
+                if (!hdr.has_key) {
+                    err(l.line_no, "keyless header is not allowed in object field position");
+                    return;
+                }
+                if (strict && h->existsKey(hdr.key.c_str())) {
+                    err(l.line_no, "duplicate object key");
+                    return;
+                }
+                ValueHolder av(hdr.keyed
+                    ? parseKeyedValue(hdr, l, depth, sc)
+                    : parseArrayValue(hdr, l, after_colon, depth, sc, false), xsink);
+                if (*xsink) {
+                    return;
+                }
+                h->setKeyValue(hdr.key.c_str(), av.release(), xsink);
+                if (*xsink) {
+                    return;
+                }
+                continue;
+            }
+
+            // §5.2 class 5: key-value line
+            size_t uc = firstUnquoted(s, ':');
+            if (uc == std::string::npos) {
+                err(l.line_no, "missing colon after key");
+                return;
+            }
+            std::string key;
+            if (!parseKeyToken(s, 0, uc, l.line_no, key)) {
+                return;
+            }
+            if (strict && h->existsKey(key.c_str())) {
+                err(l.line_no, "duplicate object key");
+                return;
+            }
+            size_t va, vb;
+            trimSpacesRange(s, uc + 1, s.size(), va, vb);
+            if (va == vb) {
+                // nested or empty object (body at depth + 1)
+                ++pos;
+                ScopeCtx44 child_sc;
+                if (enterNestedScope(depth + 1, sc, false, child_sc)) {
+                    ReferenceHolder<QoreHashNode> sub(parseObject(depth + 1, child_sc), xsink);
+                    if (*xsink) {
+                        return;
+                    }
+                    h->setKeyValue(key.c_str(), sub.release(), xsink);
+                } else {
+                    if (*xsink) {
+                        return;
+                    }
+                    h->setKeyValue(key.c_str(), new QoreHashNode(autoTypeInfo), xsink);
+                }
+            } else if (vb - va == 2 && s[va] == '[' && s[va + 1] == ']') {
+                // "key: []" (§9.1)
+                h->setKeyValue(key.c_str(), new QoreListNode(autoTypeInfo), xsink);
+                ++pos;
+            } else {
+                QoreValue pv = parseScalar(s.c_str() + va, vb - va, l.line_no);
+                if (*xsink) {
+                    return;
+                }
+                h->setKeyValue(key.c_str(), pv, xsink);
+                ++pos;
+            }
+            if (*xsink) {
+                return;
+            }
+        }
+    }
+};
+
 /** @defgroup toon_functions TOON Functions
  */
 ///@{
@@ -2145,8 +4497,10 @@ string sql_toon = make_toon(rows, {"sort_keys": True});
 
     TOON is a line-oriented, indentation-based notation for the JSON data model
     that is particularly compact for arrays of uniform objects (tabular form).
-    See the <a href="https://github.com/toon-format/spec">TOON specification</a>
-    (version 3.0).
+    See the <a href="https://github.com/toon-format/spec">TOON specification</a>:
+    supports versions \c "3.0" (Working Draft, 2025-11-24; default for
+    \c make_toon()) and \c "4.4" (Working Draft, 2026-10-08).  The TOON
+    specification is a Working Draft and later drafts may differ.
 
     TOON serializes plain Qore data, not objects. To exchange DataFrame data,
     serialize row records with \c DataFrame::toRecords() and construct a new
@@ -2157,21 +4511,39 @@ string sql_toon = make_toon(rows, {"sort_keys": True});
 
     @param data the data to serialize to a TOON string
     @param options an optional hash of serialization options:
+    - \c spec_version: (string, default \c "3.0") TOON specification version to
+      emit: \c "3.0" (default, preserving existing output; strings starting with
+      \c "#", leading-\c "+" numeric-like strings, and root strings starting with
+      U+FEFF are always quoted so newer readers do not lose data) or \c "4.4"
+      (enables nested field groups up to 32 levels, keyed tabular objects,
+      \c key: \c [] / \c [] empty arrays, \c \\uXXXX control-character escapes,
+      and 4.4 list-item nesting)
     - \c indent: (int, default \c 2) number of spaces per indentation level
+    - \c delimiter: (string, default \c ",") document delimiter for headers,
+      inline arrays, tabular rows, and keyed entry rows: \c ",", \c "\t", or
+      \c "|"
     - \c tabular_arrays: (bool, default \c True) when \c True, lists of uniform
-      objects (same key set, all primitive values) are serialized in TOON
-      tabular form
+      objects (and in \c "4.4", uniform nested-object columns and keyed tabular
+      objects) are serialized in tabular form; headers have at most 32 levels of
+      nested field groups, with deeper structures falling back to list or
+      nested-object form
     - \c sort_keys: (bool, default \c False) when \c True, object keys and
       tabular field names are sorted lexically for deterministic output;
       otherwise insertion order is preserved
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays
+      may be nested, counted as parse_toon() does: an array directly in an
+      array is two levels deeper with \c spec_version \c "3.0" and one level
+      deeper with \c "4.4"; in a sandbox, at most 256 levels are allowed, and a
+      greater value has the same effect as 256 (since json 3.0)
 
     @return the TOON string corresponding to the arguments passed (UTF-8
     encoding, LF line endings, no trailing newline)
 
     @throw TOON-SERIALIZATION-ERROR cannot serialize the value passed (ex:
-    object), the value contains a control character that standard TOON cannot
-    represent, an invalid option was passed, or the maximum nesting depth was
-    exceeded
+    object), the value contains a control character that TOON 3.0 cannot
+    represent (when \c spec_version is \c "3.0"), an unpaired surrogate (when
+    \c spec_version is \c "4.4"), an invalid option was passed, or the maximum
+    nesting depth was exceeded
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 
     @note Values outside the strict JSON data model are normalized exactly as
@@ -2188,7 +4560,7 @@ string sql_toon = make_toon(rows, {"sort_keys": True});
 
     @see parse_toon()
 
-    @since json 1.12
+    @since json 1.12; \c spec_version and \c delimiter options added in json 3.0
 */
 string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // pre-operation cancellation check (cooperative-cancellation.md Pattern 1)
@@ -2198,8 +4570,48 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
     int indent = 2;
     bool tabular = true;
     bool sort_keys = false;
+    bool v44 = false;
+    char delim = ',';
+    int max_depth = TOON_MAX_NESTING_DEPTH;
     if (options) {
-        QoreValue v = options->getKeyValue("indent");
+        if (json_get_max_depth_option(options, "TOON-SERIALIZATION-ERROR", max_depth, xsink)) {
+            return QoreValue();
+        }
+        QoreValue v = options->getKeyValue("spec_version");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                    "'spec_version' option must be a string (\"3.0\" or \"4.4\")");
+                return QoreValue();
+            }
+            // a short string can be stored in the value itself, without a node
+            QoreStringDataHelper sv(v);
+            if (sv == "3.0") {
+                v44 = false;
+            } else if (sv == "4.4") {
+                v44 = true;
+            } else {
+                xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv.c_str());
+                return QoreValue();
+            }
+        }
+        v = options->getKeyValue("delimiter");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                    "'delimiter' option must be a string (\",\", \"\\t\", or \"|\")");
+                return QoreValue();
+            }
+            QoreStringDataHelper dv(v);
+            if (dv.size() != 1 || (dv.c_str()[0] != ',' && dv.c_str()[0] != '\t' && dv.c_str()[0] != '|')) {
+                xsink->raiseException("TOON-SERIALIZATION-ERROR",
+                    "'delimiter' option must be \",\", \"\\t\", or \"|\"");
+                return QoreValue();
+            }
+            delim = dv.c_str()[0];
+        }
+        v = options->getKeyValue("indent");
         if (!v.isNothing()) {
             if (v.getType() != NT_INT || v.getAsBigInt() < 1 || v.getAsBigInt() > 32) {
                 xsink->raiseException("TOON-SERIALIZATION-ERROR",
@@ -2231,7 +4643,7 @@ string make_toon(auto data, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARG
     QoreStringNodeHolder str(new QoreStringNode(QCS_UTF8));
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    ToonEncCtx ctx(*(*str), indent, tabular, sort_keys, smh.get(), xsink);
+    ToonEncCtx ctx(*(*str), indent, tabular, sort_keys, v44, delim, max_depth, smh.get(), xsink);
     if (toon_emit_document(ctx, data)) {
         return QoreValue();
     }
@@ -2258,19 +4670,36 @@ list<hash<auto>> rows = parse_toon(toon);
 DataFrame::DataFrame df(rows);
     @endcode
 
+    Implements TOON specification versions \c "3.0" (Working Draft, 2025-11-24;
+    default) and \c "4.4" (Working Draft, 2026-10-08); see
+    <a href="https://github.com/toon-format/spec">https://github.com/toon-format/spec</a>.
+    The TOON specification is a Working Draft and later drafts may differ.
+
     @param toon_str the TOON string to parse
     @param options an optional hash of parsing options:
+    - \c spec_version: (string, default \c "3.0") TOON specification version to
+      parse: \c "3.0" (default; exact TOON 3.0 behavior, preserving compatibility
+      with existing TOON 3.0 documents including unquoted \c # lines) or \c "4.4"
+      (opt-in; supports nested field groups, keyed tabular objects, \c #
+      full-line comments, \c \\uXXXX escapes, \c key: \c [] / \c [] empty
+      arrays, strict duplicate-key checking, and §14.4 non-strict recoveries)
     - \c strict: (bool, default \c True) when \c True, enforce TOON strict-mode
-      validation per the specification: declared array/row counts must match,
-      tabular row widths must match the field count, indentation must be an
-      exact multiple of the indent width, and blank lines are not allowed
-      inside arrays/tabular blocks
+      validation per the specification; when \c False under \c "4.4", apply the
+      five recoveries of §14.4 (declared counts, duplicate keys/fields,
+      tab/misaligned indentation, blank lines in header spans, and first-line
+      depth jumps)
     - \c indent: (int, default \c 2) number of spaces per indentation level
       used to compute nesting depth
     - \c max_depth: (int, default 256) how many levels deep objects and arrays
-      may be nested, counted by the indentation: an array directly in an array
-      is two levels deeper; in a sandbox, at most 256 levels are allowed, and a
-      greater value has the same effect as 256 (since json 3.0)
+      may be nested, counting indentation depth and nested field groups
+      together; in a sandbox, at most 256 levels are allowed, and a greater
+      value has the same effect as 256 (since json 3.0).  Additionally, a single
+      tabular or keyed header may have at most 32 levels of nested field groups.
+    - \c max_table_bytes: (int, default 268435456 (256 MB), or 16 times the size of the document if that is more) the
+      highest number of bytes that the rows of all tables in the document can make of the field names in their headers:
+      each row makes a hash with all the names, which count by their size; a nested field group counts 256 bytes for
+      its hash, and a cell that is missing in a row 128 bytes; \c 0 = no limit.  In a sandbox, the default is the
+      highest limit, and \c 0 or a greater value has the same effect as the default (since json 3.0)
 
     @return the %Qore data structure corresponding to the input string; TOON
     \c null is returned as %Qore \c NOTHING (consistent with parse_json() and
@@ -2279,28 +4708,39 @@ DataFrame::DataFrame df(rows);
     a \c DataFrame.
 
     @throw TOON-PARSE-ERROR syntax error parsing the TOON string (with line and
-    column where available), the maximum nesting depth was exceeded, or a key has a NUL character, which a hash key
-    cannot hold
+    column where available), the maximum nesting depth, 32-level header group
+    limit, or the \c max_table_bytes limit was exceeded, or a key has a NUL character, which a hash key cannot
+    hold
     @throw INVALID-ENCODING the TOON string is not valid in its encoding; the description has the byte offset of the
     first invalid byte sequence (since json 3.0)
     @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
 
     @note
-    - TOON is always UTF-8 (TOON specification §1.2, §18.2); if \a toon_str is
+    - TOON is always UTF-8 (TOON specification §1.2, §17); if \a toon_str is
       not in UTF-8 encoding it is transcoded to UTF-8 before parsing, and all
       returned strings are in UTF-8 encoding
-    - dotted keys (ex: \c user.name) are treated as single literal keys; key
-      folding / path expansion are not enabled (the TOON specification default)
-    - duplicate object keys follow last-value-wins semantics, consistent with
+    - dotted keys (ex: \c user.name) are always treated as single literal keys
+    - under \c spec_version \c "4.4", lines whose first non-space character is
+      \c # are stripped as full-line comments (§5.1); under default \c "3.0",
+      unquoted \c # lines are parsed as literal data
+    - under \c spec_version \c "4.4", Qore includes one documented extension so
+      that output of Qore's default \c "3.0" \c make_toon() parses under
+      \c "4.4": keyless tabular headers under a list item (\c "- [N]{...}:") and
+      3.0 depth+2 indentation under keyless list-item headers are accepted in
+      both strict and non-strict modes
+    - under \c spec_version \c "4.4", duplicate sibling object keys error in
+      strict mode and follow last-value-wins (keeping first-occurrence position)
+      in non-strict mode; under default \c "3.0", duplicate keys follow
+      last-value-wins
+    - tabs are not permitted in indentation in strict mode
+    - unquoted numeric tokens matching RFC 8259 §6 without a fractional or
+      exponent part are returned as \c int, or as \c number if they are outside
+      the range of an \c int, otherwise as \c float, consistent with
       parse_json()
-    - tabs are not permitted in indentation
-    - unquoted numeric tokens without a fractional or exponent part are
-      returned as \c int, or as \c number if they are outside the range of an
-      \c int, otherwise as \c float, consistent with parse_json()
 
     @see make_toon()
 
-    @since json 1.12
+    @since json 1.12; TOON 4.4 support and \c spec_version option added in json 3.0
 */
 auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // pre-operation cancellation check (cooperative-cancellation.md Pattern 1)
@@ -2310,11 +4750,33 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
     bool strict = true;
     int indent = 2;
     int max_depth = TOON_MAX_NESTING_DEPTH;
+    // the default
+    int64 max_table_bytes = -1;
+    bool v44 = false;
     if (options) {
         if (json_get_max_depth_option(options, "TOON-PARSE-ERROR", max_depth, xsink)) {
             return QoreValue();
         }
-        QoreValue v = options->getKeyValue("strict");
+        QoreValue v = options->getKeyValue("spec_version");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("TOON-PARSE-ERROR",
+                    "'spec_version' option must be a string (\"3.0\" or \"4.4\")");
+                return QoreValue();
+            }
+            // a short string can be stored in the value itself, without a node
+            QoreStringDataHelper sv(v);
+            if (sv == "3.0") {
+                v44 = false;
+            } else if (sv == "4.4") {
+                v44 = true;
+            } else {
+                xsink->raiseException("TOON-PARSE-ERROR",
+                    "'spec_version' option must be \"3.0\" or \"4.4\" (got \"%s\")", sv.c_str());
+                return QoreValue();
+            }
+        }
+        v = options->getKeyValue("strict");
         if (!v.isNothing()) {
             if (v.getType() != NT_BOOLEAN) {
                 xsink->raiseException("TOON-PARSE-ERROR", "'strict' option must be a boolean");
@@ -2331,6 +4793,15 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
             }
             indent = static_cast<int>(v.getAsBigInt());
         }
+        v = options->getKeyValue("max_table_bytes");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_INT || v.getAsBigInt() < 0) {
+                xsink->raiseException("TOON-PARSE-ERROR",
+                    "'max_table_bytes' option must be an integer greater than or equal to 0");
+                return QoreValue();
+            }
+            max_table_bytes = v.getAsBigInt();
+        }
     }
 
     // the text is valid in its encoding where it enters the program (qore#6604)
@@ -2338,7 +4809,7 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
             "TOON text", xsink)) {
         return QoreValue();
     }
-    // TOON documents are always UTF-8 (TOON spec §1.2, §18.2); transcode the
+    // TOON documents are always UTF-8 (TOON spec §1.2, §17); transcode the
     // input to UTF-8 before parsing so that non-UTF-8 source strings produce
     // correctly-encoded results
     TempEncodingHelper utf8(toon_str, QCS_UTF8, xsink);
@@ -2348,7 +4819,15 @@ auto parse_toon(string toon_str, *hash<auto> options) [flags=RET_VALUE_ONLY,NAME
 
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    ToonParser parser(**utf8, strict, indent, max_depth, smh.get(), xsink);
+    if (v44) {
+        ToonParser44 parser(**utf8, strict, indent, max_depth, max_table_bytes, smh.get(), xsink);
+        QoreValue rv = parser.parse();
+        if (*xsink) {
+            return QoreValue();
+        }
+        return rv;
+    }
+    ToonParser30 parser(**utf8, strict, indent, max_depth, max_table_bytes, smh.get(), xsink);
     QoreValue rv = parser.parse();
     if (*xsink) {
         return QoreValue();

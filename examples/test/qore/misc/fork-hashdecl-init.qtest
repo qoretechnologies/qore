@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while another thread holds the lock of a hashdecl, and the hashes that the child creates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A child process of fork() can create hashes of a hashdecl whose list of members with initializers that are code
+# another thread of the parent was making (see design/fork-handlers.md).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ForkHashDeclInitTest
+
+class ForkHashDeclInitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("fork hashdecl init", "1.0", \ARGV) {
+        addTestCase("a child creates hashes of a hashdecl that another thread was preparing", \childTest());
+        set_return_value(main());
+    }
+
+    childTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+
+        Program decl(PO_NEW_STYLE);
+        decl.parse("
+            our int calls = 0;
+            int sub next_val() {
+                return ++calls;
+            }
+            public hashdecl ForkInit {
+                int a = 1;
+                int b = next_val();
+                int c = next_val();
+            }
+            public int sub get_calls() { return calls; }
+            public sub export_to(Program dst) { dst.importHashDecl('ForkInit'); }
+        ", "fork-hashdecl-init-decl");
+        decl.run();
+
+        Program caller(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);
+        decl.callFunction("export_to", caller);
+        caller.parse("
+            # the initializers of 'b' and 'c' run
+            public string sub f(int n) {
+                hash<ForkInit> h = <ForkInit>{'a': n};
+                return sprintf('%d %d %d', h.a, h.b, h.c);
+            }
+            # no initializer that is code runs
+            public string sub g(int n) {
+                hash<ForkInit> h = <ForkInit>{'b': n, 'c': n + 1};
+                return sprintf('%d %d %d', h.a, h.b, h.c);
+            }
+        ", "fork-hashdecl-init-caller");
+        caller.run();
+
+        Queue result();
+        # the hold is armed by the thread that is to be held, so that no other one reaches the point first
+        background sub () {
+            try {
+                call_function("dbg_prepare_hold", "hashdecl_code_init");
+                result.push(caller.callFunction("f", 7));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # a child that waits is ended after 30 seconds, and its status is then -1
+        hash<auto> r = call_function("dbg_fork_while_prepare_held", int sub () {
+            # the list has both members: neither initializer runs if both have values
+            if (caller.callFunction("g", 5) != "1 5 6") {
+                return 1;
+            }
+            if (decl.callFunction("get_calls") != 0) {
+                return 2;
+            }
+            if (caller.callFunction("f", 8) != "8 1 2") {
+                return 3;
+            }
+            return decl.callFunction("get_calls") == 2 ? 0 : 4;
+        });
+        assertEq(0, r.status, "the child creates hashes of the hashdecl");
+        assertFalse(r.waited, "fork() does not wait for the thread that prepares the hashdecl");
+        assertEq("7 1 2", result.get(60s), "the parent's thread goes on");
+        assertEq("1 3 4", caller.callFunction("g", 3), "the parent's list has both members");
+        assertEq(2, decl.callFunction("get_calls"), "each initializer ran once in the parent");
+    }
+}

@@ -180,6 +180,16 @@ class HttpClientIoSocketAccess {
         stream.markReservationHeld(token);
     }
 
+    #! Records that the connection manager processes the result of the operation of a connection
+    static setManagerHasResult(HttpClientConnection conn) {
+        conn.setManagerHasResultFor(token);
+    }
+
+    #! Lets a new stream hold the connection manager that made it
+    static setManager(HttpClientStreamHandle stream, HttpClientConnectionManager manager) {
+        stream.setManager(token, manager);
+    }
+
     #! Sets if the connection of a new stream must have TLS, as the URL of its request says
     static setTlsRequired(HttpClientStreamHandle stream, bool required) {
         stream.setTlsRequired(token, required);
@@ -287,7 +297,15 @@ class HttpClientCallerExemption {
     }
 
     #! Removes the exemption if it was not taken
+    /** Also if the calling code has used up the time that its cleanups have after a limit of its sandbox: the lock
+        would raise the limit again, and the exemption would stay for a later call of the thread
+    */
     destructor() {
+        defer_thread_cancel(\removeIntern());
+    }
+
+    #! Removes the exemption if it was not taken; called with interrupts deferred
+    private:internal removeIntern() {
         AutoLock al(lock);
         if (active{tid}.token === token) {
             remove active{tid};

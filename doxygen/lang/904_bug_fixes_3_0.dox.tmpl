@@ -134,6 +134,9 @@
     - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
       %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
+    - the constants of the parent classes of a class that a %Program took from another one stay usable after the other
+      %Program is deleted, and an access to a static variable of such a parent class raises \c PROGRAM-ERROR then;
+      see @ref Qore::Program::importClass() "Program::importClass()"
     - a concurrent class import copies a consistent value and initialization state for each
       @ref static_class_variables "static class variable", including one whose initializer is running
       (issues #7843 and #7876)
@@ -592,6 +595,8 @@
       arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
       parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
       assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
+    - the type @ref code_type "code" is matched once for each level of nested @ref softlist_complex_type "softlist<...>"
+      types and unions with them
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
@@ -1135,7 +1140,8 @@
       href="https://github.com/qoretechnologies/qore/issues/8413">issue 8413</a>)
     - a child process that a thread other than the main thread created with @ref fork() "fork()" ends when its last
       thread that %Qore started ends; the signal handling thread and the library's other helper threads kept it
-      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>)
+      running (<a href="https://github.com/qoretechnologies/qore/issues/7613">issue 7613</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10408">issue 10408</a>)
     - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
       that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
       "thread resources" saved; use a global variable for a value that handlers share
@@ -1192,6 +1198,9 @@
       @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" that another thread of its parent held waited
       for ever, and wake-ups there could be lost to waiting threads of the parent; taking such a lock now raises
       \c LOCK-ERROR at once (see @ref Qore::fork() "fork()")
+    - a child process of @ref Qore::fork() "fork()" could wait for ever for a lock or a
+      @ref Qore::Thread::Queue "Queue" that another thread of its parent was just using; such a lock is free, and such a
+      queue raises \c QUEUE-ERROR until it is cleared (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -1224,6 +1233,8 @@
     - data of any size can be written to an encrypting or decrypting
       @ref Qore::TransformOutputStream "TransformOutputStream" in one call,
       with each cipher that processes data in parts
+    - a cancellation, a program interrupt or a sandbox limit ends the wait of the \c history_save() and \c history_load()
+      functions of the \c linenoise module for the other end of a named pipe (see @ref cancel_open "Cancellation Points")
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 
@@ -1473,8 +1484,8 @@
       @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" called from a task of the same pool raise
       \c THREADPOOL-ERROR; they waited for the worker running the calling task and never returned (issue #6242)
     - a task of a @ref Qore::Thread::ThreadPool "ThreadPool" that releases the last reference to the pool no longer
-      hangs: the pool's manager thread stops the pool instead of the task's worker, which waited for itself
-      (issue #6253)
+      hangs: the pool's manager thread stops the pool instead of the task's worker, which waited for itself, also if
+      the constructor of the pool's object failed (issue #6253)
     - a list or hash nested more deeply than the thread's stack allows no longer crashes the process when it is passed
       to a parameter of type \c list or \c hash, removed or deleted from a container, or given to
       @ref Qore::auto_cast() "auto_cast()", @ref Qore::get_value_byte_size() "get_value_byte_size()" or
@@ -1546,6 +1557,9 @@
       @ref Qore::Thread::Mutex "Mutex", @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" woken
       without what it waited for (another waiter took it first, or another %Program's interrupt woke it) waited for
       its whole timeout again; it now waits only for the rest of it
+    - a thread that waits on a @ref Qore::Thread::Counter "Counter", @ref Qore::Thread::Queue "Queue",
+      @ref Qore::Thread::Mutex "Mutex", @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" is also woken
+      if the object ends without its destructor (see @ref copy_failure "Exceptions in copy() Methods")
     - @ref Qore::Thread::Queue::clear() "Queue::clear()", @ref Qore::Thread::Queue::setError() "Queue::setError()" and
       @ref Qore::TreeMap::put() "TreeMap::put()" released values while holding the container's lock, so a destructor of
       a released value that used the same container could deadlock or break the lock; values are now released after it
@@ -1599,6 +1613,8 @@
     - fixed an exception rethrown by an \c on_error handler being lost when another \c on_error handler of the same
       block ran after it, so that the function returned normally
     - fixed a crash when a thread exited while another thread deleted a @ref Qore::Program "Program" it had run code in
+    - an object that another thread deletes while the constructor or the copy method of a builtin base class runs is
+      deleted completely: a constructor or \c copy() method that ran before can have given the object to that thread
     - <b>security</b>: fixed a use of freed @ref Qore::Program "Program" data at the end of a thread started with the
       @ref background "background operator": the destructors of its thread-local data, which run after the thread has
       released the Program that started it, used that Program and the location of the thread's code in it, which
@@ -1804,7 +1820,11 @@
       deleting one during a step can no longer crash the process (issue #6505)
     - deleting a submitted poll operation implemented in %Qore (a subclass of
       @ref Qore::AbstractPollOperation "AbstractPollOperation") cancels it as well, instead of ending it with
-      \c OBJECT-ALREADY-DELETED at its next step (issue #6531)
+      \c OBJECT-ALREADY-DELETED at its next step (issue #6531); each of these operations is also canceled if the
+      constructor of the deleted object failed
+    - an object of a class derived from @ref Qore::Socket "Socket", @ref Qore::HTTPClient "HTTPClient" or
+      @ref Qore::FtpClient "FtpClient" is also closed when it is deleted if its constructor failed, so a thread that
+      waits in one of its methods ends with an exception
     - an FTP PORT accept poll operation keeps the accept operation that it is given, so one created with a temporary
       accept operation accepts a connection instead of failing its first step, and a socket accept or HTTP keep-alive
       poll operation step no longer returns poll information together with an exception (issue #6525)
@@ -2860,6 +2880,10 @@
     - fixed the documentation build of external modules: the shared HTML template files outside the %Qore prefix,
       \c qore_wrap_dox() leaving an empty output file after a failed conversion, \c qore_external_user_module(), and
       build directories with spaces
+    - a class derived from a lock helper (ex: @ref Qore::Thread::AutoLock "AutoLock"),
+      @ref Qore::Thread::Promise "Promise", @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource" or
+      @ref Qore::SQL::Datasource "Datasource" whose constructor raises an exception gives back what the builtin class
+      holds, as when the object is deleted
     - key-value data set with the C++ API function QoreClass::setKeyValue() was never released for a class without
       static variables
     - in the C++ API, \c QoreString::replace() clamps an offset past the end of the string to its end instead of

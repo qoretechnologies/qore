@@ -801,6 +801,10 @@ bool QoreDataFrame::scanValues(QorePrivateDataScanner& scanner) {
 
 void setDataFramePrivate(QoreObject& obj, QoreDataFrame* df) {
     assert(df);
+    // a reference for this function: other code that has the object already can delete it at any time
+    ExceptionSink xsink;
+    df->ref();
+    ReferenceHolder<QoreDataFrame> ref(df, &xsink);
     obj.setPrivate(CID_DATAFRAME, df);
     df->attach(obj);
 }
@@ -3854,6 +3858,12 @@ QoreDataFrame* QoreDataFrame::valueCounts(const std::string& column, bool dropna
     df->columns.push_back(std::move(count_col));
 
     return df;
+}
+
+bool QoreDataFrame::hasMissingValue(const std::string& column, ExceptionSink* xsink) const {
+    std::lock_guard<std::mutex> lk(mtx);
+    int idx = getColIdx(column, xsink);
+    return idx >= 0 && columns[idx].data->hasNull(xsink);
 }
 
 int64_t QoreDataFrame::nunique(const std::string& column, bool dropna,

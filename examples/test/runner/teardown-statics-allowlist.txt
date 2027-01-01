@@ -15,14 +15,11 @@ lib/QoreAOTExprSlotRegistry.cpp | const QoreAOTExprSlotKindInfo AOT_EXPR_SLOT_KI
 lib/QoreAOTInstRegistry.cpp | const QoreIRInstGroupInfo AOT_INST_GROUP_REGISTRY[ | names, integers and function pointers
 include/qore/intern/qore_program_private.h | static const QoreParseOptions may_set | holds two 64-bit integers
 include/qore/intern/qore_program_private.h | static const QoreParseOptions may_disable | holds two 64-bit integers
-lib/ModuleManager.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
 lib/QC_CallContext.qpp | static const QoreParseOptions domains | holds two 64-bit integers
 lib/QC_HttpFastRoutes.qpp | static const std::pair<const char*, HttpFastOp> ops[] | names and an enumeration
 lib/QC_Program.qpp | static const std::pair<q_method_t, q_method_t> forwarding[] | function pointers
 lib/QoreLib.cpp | static locale_t classic | a pointer (a locale that is never freed)
-lib/QoreProgram.cpp | static const QoreParseOptions not_inherited | holds two 64-bit integers
 lib/QoreProgram.cpp | static const QoreModernOptionName names[] | pointers and integers
-lib/QoreProgram.cpp | static const QoreParseOptions modern_related | holds two 64-bit integers
 lib/QoreSandboxLimits.cpp | static LostBudgets lost | holds pointers; the budgets are never freed
 lib/QoreSocket.cpp | static const struct ares_socket_functions_ex funcs | a C structure of function pointers
 lib/charset.cpp | static const UnicodeForm forms[] | an enumeration
@@ -31,8 +28,6 @@ lib/ql_debug.cpp | static const Case cases[] | bools and names
 lib/ql_debug.cpp | static HookState state | holds a pointer and integers
 lib/ql_misc.qpp | static const std::pair<q_func_t, q_func_t> forwarding[] | function pointers
 lib/ql_object.qpp | static const std::pair<q_func_t, q_func_t> forwarding[] | function pointers
-lib/thread.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
-lib/thread.cpp | static const QoreParseOptions access_options | holds two 64-bit integers
 # the objects at namespace scope of the rest of the library (qore#8458) that have no destructor; the object code of
 # each has no call of __cxa_atexit
 lib/AbstractSmartLock.cpp | constinit qore_smart_lock_sites_mutex qore_smart_lock_sites_lock | a union that does not destroy its mutex

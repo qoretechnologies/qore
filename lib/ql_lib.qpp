@@ -792,17 +792,18 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     if (q_check_no_nul(command->c_str(), command->size(), "command", "commands", "SYSTEM-ERROR", xsink)) {
         return -1;
     }
-    // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
-    // ends the whole command; this is not a policy check, and a system-policy capability does not change it
-    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
-    const bool use_pgroup = (bool)governing;
 #ifndef _Q_WINDOWS
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !smh->checkFilesystemAccess("/bin/sh", QSEC_EXECUTE, xsink)) {
         return -1;
     }
 #endif
-#if defined(QORE_SYSTEM_POSIX_SPAWN) || (defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING))
+#ifdef QORE_SYSTEM_POSIX_SPAWN
+    // the child runs in its own process group when a sandbox governs the thread, so that interrupting the sandbox
+    // ends the whole command; this is not a policy check, and a system-policy capability does not change it
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    const bool use_pgroup = (bool)governing;
+
     // waits for the process to exit; the wait ends at once when the thread is cancelled or the Program is interrupted
     auto wait_for_process = [&xsink, use_pgroup](pid_t pid, bool pgroup_ok) -> int {
         int status = 0;
@@ -813,9 +814,7 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
         }
         return qore_child_exit_code(status);
     };
-#endif
 
-#ifdef QORE_SYSTEM_POSIX_SPAWN
     pid_t spawn_pid = -1;
     int spawn_rc = 0;
     posix_spawnattr_t attr;
@@ -862,45 +861,6 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     // command was executed (calling setpgid() here instead fails once the child has ended, ESRCH on macOS, and would
     // kill only the child)
     return wait_for_process(spawn_pid, use_pgroup);
-#elif defined(HAVE_FORK) && defined(HAVE_SIGNAL_HANDLING)
-    // fallback for platforms without posix_spawn(): fork(), enable all signals, then execl(); in a multithreaded
-    // process, the child of fork() may only call async-signal-safe functions before the command is executed
-    pid_t pid;
-    bool pgroup_ok = false;
-    // the child gets a copy of the environment, which it passes to the command: the library's fork handlers hold
-    // the environment lock while the process is copied
-    pid = fork();
-    if (!pid) {
-        if (use_pgroup) {
-            setpgid(0, 0);
-        }
-
-        sigset_t empty;
-        sigemptyset(&empty);
-        sigprocmask(SIG_SETMASK, &empty, nullptr);
-        signal(SIGINT, SIG_DFL);
-        signal(SIGQUIT, SIG_DFL);
-
-        // exec pgm like system(): sh -c "command"
-        execl("/bin/sh", "sh", "-c", command->c_str(), NULL);
-        qore_stderr_printf("execl() failed in child process for target '/bin/sh' with error code %d: %s\n", errno,
-            strerror(errno));
-        _Exit(-1);
-        //qore_exit_process(-1);
-    }
-    if (pid == -1) {
-        xsink->raiseErrnoException("SYSTEM-ERROR", errno, "cannot start '/bin/sh' to execute the command");
-        return -1;
-    }
-    // the child makes itself the leader of a new process group as well, so that the group exists whichever of the
-    // two calls is made first: EACCES means the child has executed the command, and ESRCH (macOS) that it has ended,
-    // after its own call
-    if (use_pgroup && (setpgid(pid, pid) == 0 || errno == EACCES || errno == ESRCH)) {
-        pgroup_ok = true;
-    }
-
-    // wait for child to exit with interrupt checking
-    return wait_for_process(pid, pgroup_ok);
 #elif defined(HAVE_SYSTEM)
     // the command gets a copy of the environment, which must not change while it is copied; the C library's
     // system() copies it and waits for the command, so the environment cannot change until the command exits
@@ -1248,13 +1208,15 @@ if (pid = fork()) {
       that another thread was using at that moment cannot be used in the child
     - a @ref Qore::Thread::Mutex "Mutex", an @ref Qore::Thread::RWLock "RWLock", a @ref Qore::Thread::Gate "Gate" or the
       lock of a @ref synchronized "synchronized" method that another thread held at that moment is never released in the
-      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once, unless another thread
-      was just taking or releasing the lock at that moment, when the child can wait for it for ever.  The locks that the
+      child: a thread of the child that would wait for it gets a \c LOCK-ERROR exception at once.  A lock that
+      another thread was just taking or releasing at that moment is free in the child, or raises \c LOCK-ERROR there in
+      the same way; an @ref Qore::Thread::RWLock "RWLock" with readers raises it on each use.  The locks that the
       thread that called fork() holds are held by it in the child as well
-    - a @ref Qore::Thread::Queue "Queue" can be used in the child, unless another thread was inside one of its methods
-      other than in a wait at that moment; the threads of the parent that waited for it do not exist in the child, and a
-      thread of the child that waits for a value that only a thread of the parent would have pushed waits for ever, or
-      until its timeout
+    - a @ref Qore::Thread::Queue "Queue" can be used in the child.  If another thread was inside one of its methods at
+      that moment, other than in a wait, it has lost its values there, and reads and writes raise \c QUEUE-ERROR until
+      @ref Qore::Thread::Queue::clearError() "Queue::clearError()" is called.  The threads of the parent that
+      waited for it do not exist in the child, and a thread of the child that waits for a value that only a thread of
+      the parent would have pushed waits for ever, or until its timeout
     - in a child process created while another thread was compiling code to native code, code is not compiled to
       native code and runs in the IR tier
     - the database connections of the parent (of @ref Qore::SQL::Datasource "Datasource",
@@ -1283,7 +1245,9 @@ if (pid = fork()) {
       currently disabled in the child process after a fork() on all platforms but Linux and macOS
     - a child process created by a thread other than the main thread (the thread that initialized the library, which
       ends the process when it returns), or by a thread of such a child that %Qore started, ends when its last thread
-      that %Qore started has ended, with exit status 0, as @ref exit() "exit()" ends a process; if another thread is
+      that %Qore started has ended, with exit status 0, as @ref exit() "exit()" ends a process (the threads of the
+      @ref Qore::AsyncIoController "AsyncIoController" do not keep the child alive, but the callbacks and tasks that
+      are queued or running then are run first); if another thread is
       still finishing or a signal handler is running then, the process ends at once, after the buffers of its
       standard output and error are written.  A thread of an embedding application or of a module's library that
       runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end

@@ -2818,6 +2818,35 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     return -1;
 }
 
+void qore_socket_object_ended(QoreObject* self, QoreSocketObject* s, ExceptionSink* xsink) {
+    // the private data can be shared by the connection socket of a server and its alias (qore#7338): it is
+    // invalidated with its last object; while the alias exists, the private data holds a reference to the
+    // connection socket, which is released with the alias
+    my_socket_priv* priv = my_socket_priv::getPriv(*s);
+    QoreObject* owner_ref = nullptr;
+    bool last;
+    {
+        AutoLocker al(priv->m);
+        if (priv->server_owned.load(std::memory_order_acquire) == self) {
+            priv->server_owned.store(nullptr, std::memory_order_release);
+        }
+        if (priv->server_alias == self) {
+            priv->server_alias = nullptr;
+            owner_ref = priv->server_owner_ref;
+            priv->server_owner_ref = nullptr;
+        }
+        assert(priv->obj_count > 0);
+        last = !--priv->obj_count;
+    }
+    if (last) {
+        s->invalidate(xsink);
+    }
+    // released outside the lock: the connection socket's destructor takes it
+    if (owner_ref) {
+        owner_ref->deref(xsink);
+    }
+}
+
 //! The Socket class allows %Qore programs safe access to network sockets
 /** @note This class is not available with the @ref PO_NO_NETWORK parse option.
 
@@ -2996,32 +3025,7 @@ Socket::copy() {
 /**
 */
 Socket::destructor() {
-    // the private data can be shared by the connection socket of a server and its alias (qore#7338): it is
-    // invalidated with its last object; while the alias exists, the private data holds a reference to the
-    // connection socket, which is released with the alias
-    my_socket_priv* priv = my_socket_priv::getPriv(*s);
-    QoreObject* owner_ref = nullptr;
-    bool last;
-    {
-        AutoLocker al(priv->m);
-        if (priv->server_owned.load(std::memory_order_acquire) == self) {
-            priv->server_owned.store(nullptr, std::memory_order_release);
-        }
-        if (priv->server_alias == self) {
-            priv->server_alias = nullptr;
-            owner_ref = priv->server_owner_ref;
-            priv->server_owner_ref = nullptr;
-        }
-        assert(priv->obj_count > 0);
-        last = !--priv->obj_count;
-    }
-    if (last) {
-        s->invalidate(xsink);
-    }
-    // released outside the lock: the connection socket's destructor takes it
-    if (owner_ref) {
-        owner_ref->deref(xsink);
-    }
+    qore_socket_object_ended(self, s, xsink);
     s->deref(xsink);
 }
 
@@ -3426,6 +3430,10 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
     - If \c getState() returns \c "header-complete": \c getOutput() returns a hash with \c "hdr" (parsed
       headers) and \c "info" (header info) keys
     - If \c getState() returns \c "timeout": the idle timeout expired; connection should be closed
+    - If the operation fails, \c getState() returns \c "send-error" if the response was not sent completely, and
+      \c "error" if the error came after it (while waiting for the next request or reading it)
+    - While the operation sends the response of a fast route to a later request itself, \c getState() returns
+      \c "sending-fast" instead of \c "sending"
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
@@ -3510,6 +3518,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     @return an @ref Qore::AbstractPollOperation object; when goal is reached:
     - If \c getState() returns \c "stream-complete": \c getOutput() returns a hash with \c "hdr" and \c "info" keys
     - If \c getState() returns \c "timeout": the idle timeout expired
+    - If the operation fails, \c getState() returns \c "send-error" if the response was not sent completely, and
+      \c "error" if the error came after it (while waiting for the next request or reading it)
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
@@ -3616,7 +3626,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
     @param body the InputStream to read the response body from; EOF signals end of chunks
     @param idle_timeout keep-alive idle timeout after the response is sent
 
-    @return an @ref Qore::AbstractPollOperation object
+    @return an @ref Qore::AbstractPollOperation object; if it fails, \c getState() returns \c "send-error" if the
+    response was not sent completely, and \c "error" if the error came after it (while waiting for the next request or
+    reading it)
 
     @since %Qore 3.0
 
@@ -3713,7 +3725,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
     @param body the InputStream to read the response body from
     @param content_length the total number of bytes to stream from the InputStream
 
-    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
+    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete";
+    if it fails, \c getState() returns \c "send-error"
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
@@ -3813,7 +3826,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
     @param headers optional HTTP headers to include in the response
     @param body the InputStream to read the response body from
 
-    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
+    @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete";
+    if it fails, \c getState() returns \c "send-error"
 
     @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
@@ -12715,9 +12729,12 @@ nothing Socket::setQuicStreamSendLimit(int session_id, int stream_id, int limit)
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active or parameters are invalid
     @throw QUIC-DATAGRAM-NOT-SUPPORTED if the remote peer does not support QUIC datagrams
-    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload exceeds the maximum datagram size
-    @throw QUIC-STREAM-CLOSED if the stream is an extended CONNECT stream that this server cancelled with
-    @ref cancelQuicStream()
+    @throw QUIC-DATAGRAM-SIZE-ERROR if the payload is larger than @ref getQuicMaxDatagramSize()
+    @throw QUIC-DATAGRAM-BUFFER-FULL if 4096 datagrams or 4 MiB already wait to be sent on the connection, as when the
+    peer acknowledges nothing; the datagram is not sent, and the others and the connection are not affected. The sender
+    leaves it out, as a datagram can be lost anyway, and goes on with a later one
+    @throw QUIC-STREAM-CLOSED if the connection is closed, or if the stream is an extended CONNECT stream that this
+    server cancelled with @ref cancelQuicStream()
 
     @since %Qore 3.0
 
@@ -12876,7 +12893,12 @@ nothing Socket::unregisterQuicDatagramQueue(int session_id, int stream_id) [flag
 
 //! Get the maximum datagram payload size for a QUIC session (RFC 9221)
 /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,
-    accounting for quarter-stream-ID encoding overhead and path MTU.
+    accounting for quarter-stream-ID encoding overhead and the largest packet that the connection can use.
+
+    A connection starts with packets of 1200 bytes and finds out if the network path carries larger ones. A datagram
+    that is larger than the packets of the path at the moment waits until larger ones are found, without delaying
+    others; it is dropped if more than 16 such datagrams wait or the connection ends, so a datagram of the maximum size
+    is accepted, but not sent on every path. A datagram of up to 1100 bytes fits on every path.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (for overhead calculation)

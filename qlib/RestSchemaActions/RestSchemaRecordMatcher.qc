@@ -108,6 +108,11 @@ class RestSchemaRecordMatcher {
         return eval(root, record) ?? False;
     }
 
+    # returns True if the record fits the condition, False if it does not, or nothing if that is unknown; see matches()
+    *bool getResult(hash<auto> record) {
+        return eval(root, record);
+    }
+
     # returns the node for a part of the condition; each one has the part itself under "value"
     private:internal hash<auto> getNode(auto value) {
         hash<auto!> rv = {"value": value};
@@ -225,19 +230,14 @@ class RestSchemaRecordMatcher {
         return False;
     }
 
-    # returns the value of a field, or nothing if the record does not have the field
-    private:internal static auto getFieldValue(hash<auto> record, hash<DataProviderFieldReference> ref) {
-        string key = (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field))[0];
-        return record.hasKey(key) ? AbstractDataProvider::evalGenericExpressionValue(record, ref) : NOTHING;
-    }
-
     # returns True if a comparison of a search has a field for a date without a value, and a number or a boolean value:
     # a missing value is not a number that could be compared
     private:internal static bool isUnitUnknown(hash<auto> node, hash<auto> record) {
         bool missing = False;
         bool numbers = False;
         foreach hash<auto> i in (node.refs) {
-            bool unset = RestSchemaRecordMatcher::isUnset(RestSchemaRecordMatcher::getFieldValue(record, i.ref));
+            bool unset = RestSchemaRecordMatcher::isUnset(
+                AbstractDataProvider::evalGenericConditionOperand(record, i.ref));
             if (i.date) {
                 missing = missing || unset;
             } else if (!unset) {
@@ -255,13 +255,11 @@ class RestSchemaRecordMatcher {
             return;
         }
         auto first = node.in_args[0];
-        if (RestSchemaRecordMatcher::isUnset(first instanceof hash<DataProviderFieldReference>
-            ? RestSchemaRecordMatcher::getFieldValue(record, first)
-            : AbstractDataProvider::evalGenericExpressionValue(record, first))) {
+        if (RestSchemaRecordMatcher::isUnset(AbstractDataProvider::evalGenericConditionOperand(record, first))) {
             return;
         }
         list<auto> values = select node.in_args[1..], !(getValueTypes($1){NT_DATE}
-            && RestSchemaRecordMatcher::isUnset(RestSchemaRecordMatcher::getFieldValue(record, $1)));
+            && RestSchemaRecordMatcher::isUnset(AbstractDataProvider::evalGenericConditionOperand(record, $1)));
         if (!values) {
             return;
         }
@@ -278,7 +276,7 @@ class RestSchemaRecordMatcher {
         bool numbers = False;
         # a value in a field is of the type that the field declares, also if it is text
         foreach hash<auto> i in (node.refs) {
-            auto value = RestSchemaRecordMatcher::getFieldValue(record, i.ref);
+            auto value = AbstractDataProvider::evalGenericConditionOperand(record, i.ref);
             dates = dates || i.date;
             if (RestSchemaRecordMatcher::isUnset(value)) {
                 continue;
@@ -406,7 +404,7 @@ class RestSchemaRecordMatcher {
     private:internal static list<auto> getArguments(list<auto> args, hash<auto> record) {
         list<auto!> rv = ();
         foreach auto arg in (args) {
-            push rv, AbstractDataProvider::evalGenericExpressionValue(record, arg);
+            push rv, AbstractDataProvider::evalGenericConditionOperand(record, arg);
         }
         return rv;
     }
@@ -474,7 +472,7 @@ class RestSchemaRecordMatcher {
             }
         }
         if (node.ref) {
-            auto value = AbstractDataProvider::evalGenericExpressionValue(record, node.ref);
+            auto value = AbstractDataProvider::evalGenericConditionOperand(record, node.ref);
             if (!isUnset(value)) {
                 list<auto> bounds = node.bounds ?? getBounds(node.op, getArguments(node.args, record));
                 bool text = value.typeCode() == NT_STRING;
@@ -496,8 +494,8 @@ class RestSchemaRecordMatcher {
                 }
             }
         }
-        # a value or an expression without a result is false, as in the DataProvider module
-        return AbstractDataProvider::evalGenericExpressionValue(record, node.value).val();
+        # a missing value makes the result unknown, as in the DataProvider module
+        return AbstractDataProvider::evalGenericCondition(record, node.value);
     }
 }
 

@@ -534,9 +534,6 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         if (nread == 0) {
             return 0;
         }
-#ifdef DEBUG
-        qore_quic_test_note_received(fd, reinterpret_cast<const struct sockaddr*>(&src_addr), 1);
-#endif
 
         // Route to the correct session via dispatcher; drop packets
         // with unrecognized DCIDs rather than misrouting them.  Pin the session
@@ -817,9 +814,6 @@ static int quic_client_recv_packet(QuicSession& session, int fd, uint8_t* buf, s
         return 0;
     }
 
-#ifdef DEBUG
-    qore_quic_test_note_received(fd, reinterpret_cast<const struct sockaddr*>(&src_addr), 1);
-#endif
     // Use the cached getsockname() address directly — the client socket is
     // connect()ed, so the local address is always local_addr.  Do NOT call
     // extractPktinfoAddr(): on macOS, IP_RECVDSTADDR on connected UDP sockets
@@ -3015,9 +3009,6 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
     if (nread == 0) {
         return 0;
     }
-#ifdef DEBUG
-    qore_quic_test_note_received(fd, reinterpret_cast<const struct sockaddr*>(&src_addr), 1);
-#endif
 
     // Start from cached local address (has correct family + port), then
     // overwrite the IP from pktinfo for actual per-packet destination

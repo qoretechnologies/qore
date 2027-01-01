@@ -246,14 +246,15 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)

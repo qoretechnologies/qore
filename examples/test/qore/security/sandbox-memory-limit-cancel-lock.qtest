@@ -36,8 +36,13 @@ sub starter() {
         # cancelled here by the trusted side
         go.waitForZero();
     } catch (hash<ExceptionInfo> ex) {
-        # the memory of the Program is over its limit, and a new thread is cancelled at its start
-        background child();
+        # the memory of the Program is over its limit, and a new thread is cancelled at its start; the first start is
+        # the place where the limit is found and raised, the next one is a part of the cleanup
+        try {
+            background child();
+        } catch (hash<ExceptionInfo> ex0) {
+            background child();
+        }
     }
 }
 sub fill() {
@@ -67,10 +72,11 @@ background starter();
         # the starter waits to be cancelled
         Counter waiting = pgm.getGlobalVariable("waiting");
         waiting.waitForZero();
-        # the Program keeps 16 MiB, under its limit; then the limit is lowered under it
+        # the Program keeps 16 MiB, under its limit; then the limit is lowered to a little less than it uses: far over
+        # its limit, its cleanup could start no thread
         pgm.callFunction("fill");
         assertEq(16 * 1024 * 1024, pgm.getGlobalVariable("hold")[0].size());
-        sm.setMemoryLimit(1024 * 1024);
+        sm.setMemoryLimit(sm.getMemoryUsage() - 64 * 1024);
 
         # the starter is cancelled, and starts the child, which cancels itself at its start over the limit
         pgm.cancelThreads("the test cancels");
@@ -121,13 +127,13 @@ background starter();
         }
         # the starter and the child ended
         assertEq(2, finished.size(), sprintf("%y", finished));
-        # the starter completed in its catch block; the child, whose wait only its cancellation or the memory limit
-        # can end, was flagged by the memory charges made over the limit, including the one of its cancellation at
-        # its start, and a cancellation point raises the limit before a request to cancel
+        # the starter completed in its catch block; every memory charge of the child is made over the limit and flags
+        # it, including the one of its cancellation at its start. The limit was raised where the starter found it, and
+        # the child runs in the cleanup after it, so its cancellation ends its wait
         hash<auto> starter = (select finished.iterator(), $1.parent_tid == 1)[0];
         hash<auto> child = (select finished.iterator(), $1.parent_tid == starter.tid)[0];
         assertEq("COMPLETED", starter.outcome);
-        assertEq("INTERRUPTED", child.outcome, sprintf("%y", child));
-        assertEq("SANDBOX-MEMORY-LIMIT", child.error.err, sprintf("%y", child.error));
+        assertEq("CANCELLED", child.outcome, sprintf("%y", child));
+        assertEq("THREAD-CANCELLED", child.error.err, sprintf("%y", child.error));
     }
 }

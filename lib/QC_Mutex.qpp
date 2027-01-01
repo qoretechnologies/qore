@@ -33,6 +33,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QC_Mutex.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
+#include "qore/intern/QoreObjectPrivateData.h"
 
 //! A class providing an implementation for a simple thread lock
 /** @par Overview
@@ -65,8 +66,8 @@
     In a child process created with @ref Qore::fork() "fork()", a lock that a thread of the parent process held at that
     moment is never released, as that thread does not exist in the child: a thread there that would wait
     for it gets a \c LOCK-ERROR exception at once, with or without a timeout.
-    The one exception is a lock that a thread of the parent was just taking or releasing at that moment: a thread of
-    the child can wait for it for ever.
+    A lock that a thread of the parent was just taking or releasing at that moment is free in the child, or raises
+    \c LOCK-ERROR there as a lock that such a thread holds does.
     The locks that the thread that called @ref Qore::fork() "fork()" holds are held by it in the child as well, and it
     can release them there.
 
@@ -81,7 +82,7 @@ Mutex mutex();
     @endcode
  */
 Mutex::constructor() {
-    self->setPrivate(CID_MUTEX, new SmartMutex);
+    self->setPrivate(CID_MUTEX, new QoreObjectPrivateData<SmartMutex>);
 }
 
 //! Destroys the object
@@ -106,7 +107,7 @@ Mutex nm = m.copy();
     @endcode
 */
 Mutex::copy() {
-    self->setPrivate(CID_MUTEX, new SmartMutex);
+    self->setPrivate(CID_MUTEX, new QoreObjectPrivateData<SmartMutex>);
 }
 
 //! Locks the Mutex object; blocks if the lock is already held

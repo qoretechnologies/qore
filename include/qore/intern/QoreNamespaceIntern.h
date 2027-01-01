@@ -984,8 +984,14 @@ public:
     //! Releases the values of the constants and of the properties that clearConstants() clears, at once and without
     //! allocating, for a Program whose construction fails, whose code has not run (qore#8772)
     DLLLOCAL void releaseConstants(ExceptionSink* xsink);
+    //! Adds the references to the constants of classes that the class lists of the namespace tree hold to \a holds
+    DLLLOCAL void countClassConstantHolds(class_const_holds_t& holds) const;
     //! Appends references to the values of the constants that clearConstants() would clear, leaving them (qore#8590)
-    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
+    /** @param l the values
+        @param holds the references of the whole Program, given by countClassConstantHolds(); see
+        qore_class_private::collectConstantValues()
+    */
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const;
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
 
@@ -5137,7 +5143,15 @@ public:
 
     //! Appends references to the values of all constants of the namespace tree to \a l, leaving them (qore#8590)
     DLLLOCAL static void collectConstantValues(const RootQoreNamespace& ns, std::vector<QoreValue>& l) {
-        ns.priv->collectConstantValues(l);
+        // the references of all class lists are counted before the values of any are read
+        class_const_holds_t holds;
+        ns.priv->countClassConstantHolds(holds);
+        std::vector<const qore_class_private*> held = holds.addParents();
+        ns.priv->collectConstantValues(l, holds);
+        // the parent classes that only other classes hold for the Program
+        for (const qore_class_private* qc : held) {
+            qc->collectConstantValues(l, holds);
+        }
     }
 
     DLLLOCAL static void clearData(RootQoreNamespace& ns, ExceptionSink* xsink) {

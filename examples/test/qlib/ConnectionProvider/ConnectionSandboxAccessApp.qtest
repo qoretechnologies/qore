@@ -1,0 +1,608 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../DataProvider"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires ConnectionProvider
+%requires ProviderIndexUtil
+%requires RestClient
+%requires CatalogOwnerRollbackFixture
+
+%exec-class ConnectionSandboxAccessAppTest
+
+#! Tests the app that a connection class gives with AbstractConnection::setSandboxAccessApp()
+/** Each case makes a module of its own, whose connection classes give the app that the case names, and whose
+    initialization registers the apps of the case (see CatalogOwnerRollbackFixture)
+*/
+public class ConnectionSandboxAccessAppTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        #! app -> number of runs of its initialization
+        hash<string, int> runs = {};
+        Mutex runs_lck();
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+
+        const Denied = "APP-SANDBOX-ACCESS-DENIED";
+
+        #! the declarations of an app whose I/O the sandbox does not control
+        const Uncontrolled = {"external_io": True};
+
+        #! the calls that make the check, for the connection of each class
+        const Calls = {
+            "Connection": ("get", "getAsync", "getPollImpl", "ping", "getFileLocationHandler",
+                "getFileLocationRedirect", "getDataProvider"),
+            "Rest": ("startPollConnect", "startPollRequest"),
+        };
+    }
+
+    constructor() : Test("ConnectionSandboxAccessApp", "1.0") {
+        addTestCase("a pending app with the statement is initialized by the first use", \pendingTest());
+        addTestCase("an app whose declarations differ from the statement is refused", \contradictionTest());
+        addTestCase("an app whose start fails is refused", \failedStartTest());
+        addTestCase("an app that is not registered is refused", \unknownTest());
+        addTestCase("an app whose start fails is refused also if the index allows it", \failedStartIndexTest());
+        addTestCase("an app that only the index describes is decided by the index", \indexTest());
+        addTestCase("the error of the check tells nothing of a failed start", \errorTest());
+        addTestCase("a caller serving a sandboxed user", \explicitTest());
+        addTestCase("the app is set once", \setOnceTest());
+        addTestCase("the app is set by two threads at once", \concurrentSetTest());
+        foreach hash<auto> i in (Calls.pairIterator()) {
+            map addTestCase(sprintf("a derived class does not replace the check: %s, %s()", i.key, $1),
+                \derivedTest(), (i.key, $1)), i.value;
+        }
+        addTestCase("a copy keeps the app", \copyTest());
+        addTestCase("a deserialized connection", \restoreTest());
+        addTestCase("serialized data does not give the app", \dataTest());
+        addTestCase("the start of an app waits for a use of its connection", \startWaitsTest(), NOTHING);
+        addTestCase("the start of an app with uncontrolled I/O waits for a use of its connection", \startWaitsTest(),
+            Uncontrolled);
+        set_return_value(main());
+    }
+
+    pendingTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app); });
+        AbstractConnection conn = getConnection(mod, app);
+        assertEq(0, getRuns(app), "creating the connection does not initialize the app");
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        assertEq(1, getRuns(app));
+        assertTrue(isRegistered(app));
+        assertEq("MODClient", used(mod, sandboxed("get", conn)), "the second use");
+        assertEq(1, getRuns(app), "the app is initialized once");
+
+        # the host's own use does not initialize an app
+        app = newApp();
+        mod = loadModule(sub () { pending(app); });
+        conn = getConnection(mod, app);
+        assertEq("MODClient", used(mod, call("get", conn)));
+        assertEq(0, getRuns(app));
+        assertFalse(isRegistered(app));
+    }
+
+    contradictionTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app, Uncontrolled); });
+        # a connection without an app is decided by the module: the statement counts
+        assertEq("MODClient", used(mod, sandboxed("get", getConnection(mod))), "premise");
+        assertEq(0, getRuns(app));
+        AbstractConnection conn = getConnection(mod, app);
+        assertEq(Denied, sandboxed("get", conn));
+        assertEq(1, getRuns(app));
+        assertEq(0, getClients(conn), "no client was created");
+        assertEq("MODClient", used(mod, call("get", conn)), "the host is not refused");
+    }
+
+    failedStartTest() {
+        string app = newApp();
+        string mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                count(app);
+                throw "TEST-ERROR", "the start fails";
+            }, NOTHING, True);
+        });
+        assertEq("MODClient", used(mod, sandboxed("get", getConnection(mod))), "premise: the statement counts");
+        AbstractConnection conn = getConnection(mod, app);
+        assertEq(Denied, sandboxed("get", conn));
+        assertEq(Denied, sandboxed("get", conn));
+        assertEq(1, getRuns(app), "a failed initialization is not run again");
+        assertEq(0, getClients(conn));
+        # registered again, and started
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); }, getPath(mod), True);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+    }
+
+    unknownTest() {
+        string app = newApp();
+        string mod = loadModule(sub () {});
+        AbstractConnection conn = getConnection(mod, app);
+        assertEq(Denied, sandboxed("get", conn));
+        regApp(app);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        # the name is the exact one of the catalog
+        assertEq(Denied, sandboxed("get", getConnection(mod, app.upr())));
+        # an app that was removed
+        app = newApp();
+        regApp(app, {"dynamic": True});
+        conn = getConnection(mod, app);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertEq(Denied, sandboxed("get", conn));
+    }
+
+    #! The provider index describes the app as one that sandboxed code can use
+    failedStartIndexTest() {
+        # the start raises an error, or returns without registering the app
+        foreach bool raises in ((True, False)) {
+            string label = raises ? "error" : "not registered";
+            string app = newApp();
+            string mod = loadModule(sub () {
+                DataProviderActionCatalog::registerPendingApp(app, sub () {
+                    count(app);
+                    if (raises) {
+                        throw "TEST-ERROR", "the start fails";
+                    }
+                }, NOTHING, True);
+            });
+            ProviderIndexUtil::addAppToCache(getApp(app));
+            AbstractConnection conn = getConnection(mod, app);
+            assertEq(Denied, sandboxed("get", conn), label);
+            assertEq(1, getRuns(app), label);
+            # the index alone would allow it
+            DataProviderActionCatalog::checkSandboxAccess(app, True);
+            assertEq(Denied, sandboxed("get", conn), label + ": the second use");
+            assertEq(0, getClients(conn), label);
+            # registered now
+            regApp(app);
+            assertEq("MODClient", used(mod, sandboxed("get", conn)), label);
+        }
+
+        # the declarations of the app that is started count, not those of the index
+        string app = newApp();
+        string mod = loadModule(sub () { pending(app, Uncontrolled); });
+        ProviderIndexUtil::addAppToCache(getApp(app));
+        assertEq(Denied, sandboxed("get", getConnection(mod, app)));
+        assertEq(1, getRuns(app));
+    }
+
+    #! The app is not registered in the process, and no start of it failed
+    indexTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () {});
+        ProviderIndexUtil::addAppToCache(getApp(apps[0]));
+        ProviderIndexUtil::addAppToCache(getApp(apps[1], Uncontrolled));
+        AbstractConnection conn = getConnection(mod, apps[0]);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        assertFalse(isRegistered(apps[0]), "nothing is loaded or registered");
+        conn = getConnection(mod, apps[1]);
+        assertEq(Denied, sandboxed("get", conn));
+        assertEq(0, getClients(conn));
+    }
+
+    #! Sandboxed code gets the same error for an app whose start failed as for one that does not exist
+    errorTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerPendingApp(app, sub () { throw "TEST-ERROR", "private text"; }, "");
+        list<string> texts = ();
+        foreach string name in ((app, newApp())) {
+            Program p = getSandboxed();
+            try {
+                p.callFunction("check", name);
+                push texts, "not refused";
+            } catch (hash<ExceptionInfo> ex) {
+                push texts, ex.err + ": " + replace(ex.desc, name, "APP");
+            }
+        }
+        assertRegex("^APP-SANDBOX-ACCESS-DENIED: .*APP.* is not registered", texts[0]);
+        assertEq(texts[1], texts[0], "a failed start and an unknown app");
+    }
+
+    explicitTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { DataProviderActionCatalog::registerApp(getApp(app, Uncontrolled), True); });
+        AbstractConnection conn = getConnection(mod, app);
+        # a server thread that serves a sandboxed user: no sandbox governs it
+        assertThrows(Denied, app, \conn.requireSandboxAccess(), True);
+        conn.requireSandboxAccess(False);
+        conn.requireSandboxAccess();
+        # the claim of the module counts for its other connections
+        getConnection(mod).requireSandboxAccess(True);
+    }
+
+    setOnceTest() {
+        list<string> apps = map newApp(), xrange(2);
+        string mod = loadModule(sub () { map DataProviderActionCatalog::registerApp(getApp($1)), apps; });
+        AbstractConnection conn = getConnection(mod, apps[0]);
+        ConnectionSandboxAccessAppTest::give(conn, apps[0]);
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "cannot be changed",
+            \ConnectionSandboxAccessAppTest::give(), (conn, apps[1]));
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "is empty", \ConnectionSandboxAccessAppTest::give(), (conn, ""));
+        # the first one still decides
+        DataProviderActionCatalog::registerApp(getApp(newApp()));
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        # given later
+        conn = getConnection(mod);
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "is empty", \ConnectionSandboxAccessAppTest::give(), (conn, ""));
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        ConnectionSandboxAccessAppTest::give(conn, newApp());
+        assertEq(Denied, sandboxed("get", conn));
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "cannot be changed",
+            \ConnectionSandboxAccessAppTest::give(), (conn, apps[0]));
+        assertEq(Denied, sandboxed("get", conn));
+    }
+
+    concurrentSetTest() {
+        string mod = loadModule(sub () {});
+        const int Threads = 8;
+        for (int round = 0; round < 20; ++round) {
+            AbstractConnection conn = getConnection(mod);
+            Counter ready(Threads);
+            Counter done(Threads);
+            Queue results();
+            for (int i = 0; i < Threads; ++i) {
+                background sub (string app) {
+                    on_exit done.dec();
+                    ready.dec();
+                    ready.waitForZero(WaitLimit);
+                    try {
+                        ConnectionSandboxAccessAppTest::give(conn, app);
+                        results.push("set");
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err);
+                    }
+                }("App" + i);
+            }
+            assertEq(0, done.waitForZero(WaitLimit), "the threads end");
+            hash<string, int> counts = {};
+            while (!results.empty()) {
+                string rv = results.get();
+                counts{rv} = (counts{rv} ?? 0) + 1;
+            }
+            assertEq({"set": 1, "SANDBOX-ACCESS-APP-ERROR": Threads - 1}, counts{"set", "SANDBOX-ACCESS-APP-ERROR"});
+        }
+    }
+
+    #! A class that replaces checkSandboxAccess() and accepts every caller
+    derivedTest(string cls, string method) {
+        list<string> apps = map newApp(), xrange(2);
+        # the module claims that it refuses the app itself, so the check of the module accepts its connections
+        string mod = loadModule(sub () {
+            DataProviderActionCatalog::registerApp(getApp(apps[0], Uncontrolled), True);
+            DataProviderActionCatalog::registerApp(getApp(apps[1]));
+        });
+        Program p(PO_NEW_STYLE);
+        p.loadModule("ConnectionProvider");
+        p.loadModule(getPath(mod));
+        p.parse(replace("class Accepting inherits MOD" + cls + " {
+    constructor(string app) : MOD" + cls + "(app) {
+    }
+
+    checkSandboxAccess(*bool sandboxed) {
+    }
+}
+AbstractConnection sub make(string app) { return new Accepting(app); }
+", "MOD", mod), "sandbox-access-app-derived");
+        AbstractConnection conn = p.callFunction("make", apps[0]);
+        assertEq(Denied, sandboxed(method, conn));
+        assertEq(0, getClients(conn), "no client was created");
+        # the same call for an app that sandboxed code can use is not refused by the check
+        assertNeq(Denied, sandboxed(method, p.callFunction("make", apps[1])));
+    }
+
+    copyTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { DataProviderActionCatalog::registerApp(getApp(app, Uncontrolled), True); });
+        AbstractConnection conn = getConnection(mod, app).copy();
+        assertEq(Denied, sandboxed("get", conn));
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "cannot be changed",
+            \ConnectionSandboxAccessAppTest::give(), (conn, newApp()));
+        conn = getConnection(mod).copy();
+        assertEq("MODClient", used(mod, sandboxed("get", conn)), "a copy of a connection without an app");
+    }
+
+    restoreTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { DataProviderActionCatalog::registerApp(getApp(app, Uncontrolled), True); });
+        # the class does not give the app again: only the module decides, as before the connection was serialized
+        # without an app
+        AbstractConnection conn = Serializable::deserialize(Serializable::serialize(getConnection(mod, app)));
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+        # the class gives it in the initializer of a transient member
+        conn = Serializable::deserialize(Serializable::serialize(
+            Class::forName(mod + "Restored").newObject(app)));
+        assertEq(app, cast<object>(conn).own_app);
+        assertEq(Denied, sandboxed("get", conn));
+        assertEq(0, getClients(conn));
+        assertThrows("SANDBOX-ACCESS-APP-ERROR", "cannot be changed",
+            \ConnectionSandboxAccessAppTest::give(), (conn, newApp()));
+        assertEq("MODClient", used(mod, call("get", conn)), "the host is not refused");
+    }
+
+    dataTest() {
+        string app = newApp();
+        string mod = loadModule(sub () { DataProviderActionCatalog::registerApp(getApp(app)); });
+        hash<SerializationInfo> data = Serializable::serializeToData(getConnection(mod, newApp()));
+        string text = sprintf("%N", data);
+        assertNRegex("sandbox_access_app", text, "the app is not in the data");
+        # data that names an app
+        string root = data._data._index;
+        string cls = "ConnectionProvider::AbstractConnection";
+        assertEq("mod", data._index{root}._class_data{cls}.name, "premise: the data of the class was found");
+        data._index{root}._class_data{cls}.sandbox_access_app = "NoSuchApp";
+        AbstractConnection conn = Serializable::deserialize(data);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)), "the app in the data is not used");
+        # so the class can give its own
+        ConnectionSandboxAccessAppTest::give(conn, app);
+        assertEq("MODClient", used(mod, sandboxed("get", conn)));
+    }
+
+    #! The code that starts an app waits for a thread that uses a connection of the app as sandboxed code
+    /** The app is registered then, so the use does not wait for the start, and the declarations decide
+    */
+    startWaitsTest(*hash<auto> attributes) {
+        string app = newApp();
+        string mod;
+        Queue result();
+        *string seen;
+        code start = sub () {
+            count(app);
+            DataProviderActionCatalog::registerApp(getApp(app, attributes), exists attributes);
+            background sub () { result.push(sandboxed("get", getConnection(mod, app))); }();
+            seen = result.get(WaitLimit);
+        };
+        mod = loadModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, start, NOTHING, True);
+        });
+        *string rv = sandboxed("get", getConnection(mod, app));
+        assertEq(attributes ? Denied : mod + "Client", seen, "the use during the start");
+        assertEq(attributes ? Denied : mod + "Client", rv, "the use that began the start");
+        assertEq(1, getRuns(app));
+    }
+
+    #! Returns the name of a result with the name of the module replaced
+    private static *string used(string mod, *string result) {
+        return exists result ? replace(result, mod, "MOD") : NOTHING;
+    }
+
+    #! Returns a connection of the module that trusted code created
+    private AbstractConnection getConnection(string mod, *string app) {
+        return Class::forName(mod + "Connection").newObject(app);
+    }
+
+    #! Has the class of the connection give the app
+    private static give(object conn, string app) {
+        conn.give(app);
+    }
+
+    #! Returns the number of clients that the connection has created
+    private static int getClients(object conn) {
+        return conn.clients;
+    }
+
+    #! Calls a method that makes the check; returns the class of the result, or the error
+    private static *string call(string method, object conn) {
+        try {
+            auto rv;
+            switch (method) {
+                case "get": rv = conn.get(); break;
+                case "getAsync": rv = conn.getAsync(); break;
+                case "getPollImpl": rv = conn.getPollImpl(); break;
+                case "ping": rv = conn.ping(PF_THROW_EXCEPTION); break;
+                case "getFileLocationHandler": rv = conn.getFileLocationHandler(); break;
+                case "getFileLocationRedirect": rv = conn.getFileLocationRedirect("x", False); break;
+                case "getDataProvider": rv = conn.getDataProvider(); break;
+                case "startPollConnect": rv = conn.startPollConnect(); break;
+                case "startPollRequest": rv = conn.startPollRequest("GET", "/"); break;
+                default: throw "TEST-ERROR", method;
+            }
+            return rv.typeCode() == NT_OBJECT ? rv.className() : rv.type();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! As call(), for a sandboxed Program
+    private static *string sandboxed(string method, AbstractConnection conn) {
+        Program p = ConnectionSandboxAccessAppTest::getSandboxed();
+        return p.callFunction("through", *string sub () {
+            return ConnectionSandboxAccessAppTest::call(method, conn);
+        });
+    }
+
+    #! Returns a Program with a sandbox that calls the code it is given, and the check of an app
+    private static Program getSandboxed() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("DataProvider");
+        p.parse("auto sub through(code c) { return c(); }\n"
+            "sub check(string app) { DataProviderActionCatalog::checkDeferredSandboxAccess(app); }",
+            "sandbox-access-app-sandbox");
+        return p;
+    }
+
+    #! Returns if the app is registered; initializes nothing
+    private static bool isRegistered(string app) {
+        return inlist(app, (map $1.name, DataProviderActionCatalog::getAllAppsNoInit()) ?? ());
+    }
+
+    private string newApp() {
+        return sprintf("SandboxAccess%dApp%d", getpid(), ++seq);
+    }
+
+    private count(string app) {
+        AutoLock al(runs_lck);
+        runs{app} = (runs{app} ?? 0) + 1;
+    }
+
+    #! Returns how often the initialization of the app has run
+    private int getRuns(string app) {
+        AutoLock al(runs_lck);
+        return runs{app} ?? 0;
+    }
+
+    #! Registers a pending app with the statement that its declarations let sandboxed code use it
+    private pending(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            count(app);
+            regApp(app, attributes);
+        }, NOTHING, True);
+    }
+
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(getApp(app, attributes));
+    }
+
+    private static hash<DataProviderAppInfo> getApp(string app, *hash<auto> attributes) {
+        return cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes);
+    }
+
+    private string getPath(string mod) {
+        return dir.path + DirSep + mod + ".qm";
+    }
+
+    #! Makes and loads a module with connection classes; returns its name
+    /** @param init the code that its initialization runs
+    */
+    private string loadModule(code init) {
+        string mod = sprintf("SandboxAccess%dMod%d", getpid(), ++seq);
+        CatalogOwnerRollbackFixture::setHook(mod, init);
+        File f();
+        f.open2(getPath(mod), O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(ModuleSource, "MOD", mod));
+        f.close();
+        load_module(getPath(mod));
+        return mod;
+    }
+
+    private {
+        #! The source of a module of the test
+        const ModuleSource = "%requires DataProvider
+%requires ConnectionProvider
+%requires RestClient
+%requires CatalogOwnerRollbackFixture
+module MOD {
+    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";
+    init = sub () { CatalogOwnerRollbackFixture::runHook(\"MOD\"); };
+}
+
+public class MODClient {
+}
+
+public class MODConnection inherits AbstractConnection {
+    public {
+        int clients = 0;
+    }
+
+    constructor(*string app) : AbstractConnection({
+        \"name\": \"mod\", \"desc\": \"test\", \"url\": \"sandboxaccess://127.0.0.1\",
+    }) {
+        if (exists app) {
+            setSandboxAccessApp(app);
+        }
+    }
+
+    # gives the app later
+    give(string app) {
+        setSandboxAccessApp(app);
+    }
+
+    string getType() {
+        return \"sandboxaccess\";
+    }
+
+    AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        getLentDataProviderSource(constructor_options);
+        throw \"TEST-NO-PROVIDER\", \"the check was passed\";
+    }
+
+    private MODClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++clients;
+        return new MODClient();
+    }
+
+    private MODClient getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        ++clients;
+        return new MODClient();
+    }
+
+    private *hash<FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
+        ++clients;
+        return <FileLocationRedirect>{\"scheme\": \"file\", \"location\": \"file:///\" + path};
+    }
+
+    private object getFileLocationHandlerImpl() {
+        ++clients;
+        return new MODClient();
+    }
+}
+
+# gives the app again when it is deserialized
+public class MODRestored inherits MODConnection {
+    public {
+        string own_app;
+    }
+
+    private:internal {
+        transient bool given = giveOwn();
+    }
+
+    constructor(string app) : MODConnection(app) {
+        own_app = app;
+    }
+
+    private:internal bool giveOwn() {
+        # a connection that is being created has no value yet
+        if (exists own_app) {
+            setSandboxAccessApp(own_app);
+        }
+        return True;
+    }
+}
+
+public class MODRest inherits RestConnection {
+    public {
+        int clients = 0;
+    }
+
+    constructor(string app) : RestConnection({
+        # nothing listens at this port
+        \"name\": \"mod\", \"desc\": \"test\", \"url\": \"rest://127.0.0.1:1\",
+    }) {
+        setSandboxAccessApp(app);
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++clients;
+        return RestConnection::getImpl(connect, rtopts);
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        ++clients;
+        return RestConnection::getAsyncImpl(connect, rtopts);
+    }
+}
+";
+    }
+}

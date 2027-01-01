@@ -120,6 +120,36 @@ class MyWsHandler inherits WebSocketHandler {
     }
 }
 
+#! a handler that starts its connection only when the stop of the listener has called its stop()
+/** The server calls start() when the listener has counted the connection, and start() counts it in the handler: until
+    then, the stop of the listener finds no connection of the handler
+*/
+class HeldStartWsHandler inherits MyWsHandler {
+    public {
+        #! gets an entry when the server starts a connection
+        Queue started();
+        #! True if the stop of the listener came while the start was held
+        bool stopped_before_start = False;
+    }
+
+    private {
+        #! gets an entry when the stop of the listener has marked the listener in the handler
+        Queue stops();
+    }
+
+    bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        started.push(True);
+        # the timeout is only a hang guard
+        stopped_before_start = stops.get(60s) ?? False;
+        return MyWsHandler::start(lid, cx, hdr, s);
+    }
+
+    stop(softstring lid) {
+        MyWsHandler::stop(lid);
+        stops.push(True);
+    }
+}
+
 class HealthHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, "OK", {"Content-Type": "text/plain"});
@@ -277,27 +307,26 @@ class WebSocketClientTest inherits QUnit::Test {
           \c WebSocketConnection::stop()) releases the handler thread's \c done Counter
           without depending on the async wake path, which can be lost during teardown.
 
-        The \c QORE_WS_PRESTART_DELAY_MS hook (debug builds only) widens the pre-start
-        window so the listener stop reliably lands in it; without the fixes the stop
-        deadlocks and the assertion below times out. */
+        The handler's own start() holds the connection in the window until the stop of the
+        listener has called the handler's stop() (see HeldStartWsHandler), so the stop is
+        always in the window; without the fixes the stop deadlocks and the assertion below
+        times out. */
     listenerStopDuringTeardownTest() {
-        setenv("QORE_WS_PRESTART_DELAY_MS", "1000");
-        on_exit {
-            unsetenv("QORE_WS_PRESTART_DELAY_MS");
-        }
-
         HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": True});
-        MyWsHandler h();
+        HeldStartWsHandler h();
         server.setDefaultHandler("ws-handler", h);
         hash<auto> tl = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
 
-        # the 101 is sent before the pre-start delay, so connect() returns while the
-        # server is parked in the window
+        # the 101 is sent before start() is called, so connect() returns while the
+        # server is held in the window
         WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + tl.port, "logger": logger});
         wsc.connect();
         on_exit {
             try { wsc.disconnect(); } catch () {}
         }
+
+        # the listener has counted the connection, and the handler has not
+        assertTrue(h.started.get(60s), "the server starts the handler of the connection");
 
         # stop the listener from a background thread so the assertion can detect a
         # deadlock via a bounded wait rather than hanging the suite
@@ -309,6 +338,7 @@ class WebSocketClientTest inherits QUnit::Test {
             } catch () {}
         }();
         int rc = stopped.waitForZero(20s);
+        assertTrue(h.stopped_before_start, "the listener's stop came before the start of the connection");
         assertEq(0, rc,
             "a listener stop during WebSocket connection setup completes without deadlock");
         # only fully stop the server if the listener stop actually completed; otherwise

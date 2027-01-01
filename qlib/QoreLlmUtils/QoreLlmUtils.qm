@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -182,7 +182,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync({"messages": messages}, <Llm
 %modern
 %requires QoreLlmUtils
 
-LlmBackend llm({"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
+LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
 hash<LlmCompletionResult> result = llm.complete(
     "You are a helpful assistant.",
     "Summarize this document: ...",
@@ -266,6 +266,11 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_9 QoreLlmUtils Module Version 1.9
+    - non-streaming \c complete() and \c chat() end-telemetry now emit @ref nothing for \c usage and \c raw_usage when
+      the provider omits token usage, matching streaming and error telemetry
+      (<a href="https://github.com/qoretechnologies/qore/issues/10478">issue 10478</a>)
 
     @subsection qorellmutils_1_8 QoreLlmUtils Module Version 1.8
     - added per-physical-attempt reporting (@ref QoreLlmUtils::LlmAttemptTracker "LlmAttemptTracker",

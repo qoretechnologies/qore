@@ -92,8 +92,7 @@ int qore_logger_check_appender_copy(const QoreObject* old, ExceptionSink* xsink)
     return qore_logger_check_change(old, QRCK_ATTACH, nullptr, 0, "copy", xsink);
 }
 
-int QoreLoggerAppender::copyState(QoreLoggerAppender& old, ExceptionSink* xsink) {
-    QoreLoggerAppenderCopyState state(xsink);
+int QoreLoggerAppender::copyState(QoreLoggerAppender& old, QoreLoggerAppenderCopyState& state, ExceptionSink* xsink) {
     {
         QoreAutoRWReadLocker arl(old.lock);
         old.getCopyStateLocked(state);

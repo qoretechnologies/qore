@@ -1,0 +1,865 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class DatasourcePoolIdleTimeoutTest
+
+#! Tests for DatasourcePool idle_timeout_ms option (qore#9913)
+class DatasourcePoolIdleTimeoutTest inherits QUnit::Test {
+    public {
+        const DbiTestBase = "dbitest:u/p@db";
+        const DbiEventWarning = 1;
+    }
+
+    private {
+        bool has_dbg = False;
+        *Datasource monitor;
+    }
+
+    constructor() : QUnit::Test("DatasourcePoolIdleTimeoutTest", "1.0", \ARGV) {
+        addTestCase("option parsing, validation, config, masking, and copy/newPool", \testOptionAndConfig());
+        addTestCase("sqlite3 burst, idle close to min, and re-growth", \testSqliteIdleClose());
+        addTestCase("dbitest burst, idle close to min, never below min, and re-growth", \testDbitestIdleClose());
+        addTestCase("MRU reuse keeps excess connections idle under light traffic", \testMruReuse());
+        addTestCase("connections in use or in transaction are never closed", \testInTransactionProtected());
+        addTestCase("delete pool while idle connection is closing", \testDeleteWhileClosing());
+        addTestCase("waiter woken when last free connection finishes idle close (max = min + 1)",
+            \testWaiterWhileClosing());
+        addTestCase("pool growth (reserveStorage) while idle connection is closing outside pool lock",
+            \testGrowthWhileClosing());
+        addTestCase("fork with running idle reaper thread", \testForkWithReaper());
+        addTestCase("program exit with open pool and active reaper", \testProgramExitWithOpenPool());
+        addTestCase("q_start_thread failure falls back to lazy idle close", \testStartThreadFailureFallback());
+        addTestCase("reaper runs without Program and without sandbox", \testReaperNoProgramNoSandbox());
+        addTestCase("idle close error is reported as DBI warning event, not lost", \testCloseErrorReported());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoDbiTest
+        monitor = new Datasource(DbiTestBase);
+        monitor.open();
+        DatasourcePool probe(DbiTestBase + "{min=1,max=1}");
+        try {
+            call_function("dbg_dsp_idle_info", probe);
+            has_dbg = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "NO-FUNCTION" && ex.err != "UNDEFINED-FUNCTION-CALL") {
+                rethrow;
+            }
+        }
+        delete probe;
+%endif
+    }
+
+    globalTearDown() {
+        if (monitor) {
+            monitor.close();
+            delete monitor;
+        }
+    }
+
+    private int liveConnections() {
+        return monitor.getOption("live-connections");
+    }
+
+    private bool waitOpenConnections(DatasourcePool pool, int expected, int timeout_ms = 5000) {
+        int deadline = clock_getmicros() + timeout_ms * 1000;
+        while (pool.getUsageInfo().open_connections != expected) {
+            if (clock_getmicros() >= deadline) {
+                return False;
+            }
+            usleep(10ms);
+        }
+        return True;
+    }
+
+    #! waits until \c count idle connections are closed, after which \c open connections of the pool are left
+    /** A release build has no hook for it: there the numbers of the open connections of the pool and of the driver are
+        read until they are right; both are needed, as the pool does not count a connection from the start of its close.
+        The time limit only ends a test that would never end.
+    */
+    private bool waitClosed(DatasourcePool pool, int count, int open, int live) {
+        if (has_dbg) {
+            return waitIdleClosed(pool, count, 60000);
+        }
+        int deadline = clock_getmicros() + 60000000;
+        while (pool.getUsageInfo().open_connections != open || liveConnections() != live) {
+            if (clock_getmicros() >= deadline) {
+                return False;
+            }
+            usleep(10ms);
+        }
+        return True;
+    }
+
+    private hash<auto> idleInfo(DatasourcePool pool) {
+        # debug-builtin-guard: the callers check has_dbg first
+        return call_function("dbg_dsp_idle_info", pool);
+    }
+
+    private bool waitIdleClosed(DatasourcePool pool, int count, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
+        return call_function("dbg_dsp_idle_wait", pool, 0, count, timeout_ms);
+    }
+
+    private nothing pauseIdleClose(DatasourcePool pool, bool pause) {
+        # debug-builtin-guard: the callers check has_dbg first
+        call_function("dbg_dsp_idle_ctrl", pool, 0, pause ? 1 : 0);
+    }
+
+    private bool waitIdleClosing(DatasourcePool pool, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
+        return call_function("dbg_dsp_idle_wait", pool, 1, 0, timeout_ms);
+    }
+
+    private bool waitReaperStop(DatasourcePool pool, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
+        return call_function("dbg_dsp_idle_wait", pool, 2, 0, timeout_ms);
+    }
+
+    private nothing failReaperStart(DatasourcePool pool, bool fail) {
+        # debug-builtin-guard: the callers check has_dbg first
+        call_function("dbg_dsp_idle_ctrl", pool, 1, fail ? 1 : 0);
+    }
+
+    private nothing ageIdle(DatasourcePool pool, int us) {
+        # debug-builtin-guard: the callers check has_dbg first
+        call_function("dbg_dsp_idle_ctrl", pool, 2, us);
+    }
+
+    private bool waitForWaiters(DatasourcePool pool, int count, int timeout_ms = 5000) {
+        # debug-builtin-guard: the callers check has_dbg first
+        return call_function("dbg_dsp_wait_for_waiters", pool, count, timeout_ms);
+    }
+
+    #! Burst N concurrent connections on a pool and release them cleanly
+    private burstPool(DatasourcePool pool, int count, *code<nothing(DatasourcePool, int)> inside_cb) {
+        Counter ready(count);
+        Counter go(1);
+        Counter done(count);
+        list<*hash<ExceptionInfo>> errs = ();
+        Mutex m();
+        for (int i = 0; i < count; ++i) {
+            int idx = i;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    pool.beginTransaction();
+                    on_exit pool.rollback();
+                    if (inside_cb) {
+                        inside_cb(pool, idx);
+                    }
+                    ready.dec();
+                    go.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    ready.dec();
+                    AutoLock al(m);
+                    errs += ex;
+                }
+            }();
+        }
+        ready.waitForZero();
+        go.dec();
+        done.waitForZero();
+        if (errs) {
+            throw errs[0].err, errs[0].desc;
+        }
+    }
+
+    testOptionAndConfig() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        # Default: off (0)
+        DatasourcePool def_pool(DbiTestBase + "{min=1,max=3}");
+        on_exit delete def_pool;
+        assertEq(0, def_pool.getIdleTimeout(), "default idle timeout is 0");
+        hash<auto> def_usage = def_pool.getUsageInfo();
+        assertEq(0, def_usage.idle_timeout_ms, "getUsageInfo().idle_timeout_ms defaults to 0");
+        assertEq(1, def_usage.open_connections, "getUsageInfo().open_connections equals min initially");
+        assertFalse(exists def_usage.idle_closed, "getUsageInfo() has no idle_closed key");
+        assertFalse(exists def_pool.getConfigHash().options.idle_timeout_ms,
+            "default getConfigHash() omits idle_timeout_ms");
+        assertEq(-1, def_pool.getConfigString().find("idle_timeout_ms"),
+            "default getConfigString() omits idle_timeout_ms");
+
+        # Option-only: no setIdleTimeout() method on DatasourcePool
+        assertThrows("METHOD-DOES-NOT-EXIST", sub () {
+            call_object_method(def_pool, "setIdleTimeout", 1000);
+        });
+
+        # Connection string form and config round-trip
+        DatasourcePool str_pool(DbiTestBase + "{min=2,max=5,idle_timeout_ms=250}");
+        on_exit delete str_pool;
+        assertEq(250, str_pool.getIdleTimeout(), "connection string sets idle_timeout_ms");
+        assertEq(250, str_pool.getUsageInfo().idle_timeout_ms, "usage info reports idle_timeout_ms");
+        assertEq(2, str_pool.getUsageInfo().open_connections, "usage info reports open_connections");
+        hash<auto> cfg = str_pool.getConfigHash();
+        assertEq(250, cfg.options.idle_timeout_ms, "getConfigHash() includes idle_timeout_ms");
+        string cfg_str = str_pool.getConfigString();
+        assertNeq(-1, cfg_str.find("idle_timeout_ms=250"), "getConfigString() includes idle_timeout_ms");
+
+        DatasourcePool rt_str(cfg_str);
+        on_exit delete rt_str;
+        assertEq(250, rt_str.getIdleTimeout(), "getConfigString() round-trips idle_timeout_ms");
+        DatasourcePool rt_hash(cfg);
+        on_exit delete rt_hash;
+        assertEq(250, rt_hash.getIdleTimeout(), "getConfigHash() round-trips idle_timeout_ms");
+
+        # Hash option forms: int, string, relative date, 0/NOTHING/NULL
+        foreach hash<auto> row in ((
+            {"label": "int 500", "val": 500, "exp": 500},
+            {"label": "string 750", "val": "750", "exp": 750},
+            {"label": "relative date 2s", "val": 2s, "exp": 2000},
+            {"label": "relative date 150ms", "val": 150ms, "exp": 150},
+            {"label": "zero disables", "val": 0, "exp": 0},
+            {"label": "string zero disables", "val": "0", "exp": 0},
+            {"label": "NOTHING disables", "val": NOTHING, "exp": 0},
+            {"label": "NULL disables", "val": NULL, "exp": 0},
+        )) {
+            DatasourcePool p({
+                "type": "dbitest",
+                "user": "u",
+                "pass": "p",
+                "db": "db",
+                "options": {"min": 1, "max": 2, "idle_timeout_ms": row.val},
+            });
+            on_exit delete p;
+            assertEq(row.exp, p.getIdleTimeout(), row.label);
+        }
+
+        # Invalid option values rejected with DATASOURCEPOOL-CONSTRUCTOR-ERROR
+        foreach hash<auto> bad in ((
+            {"label": "negative int", "val": -1},
+            {"label": "negative string", "val": "-5"},
+            {"label": "non-numeric string", "val": "abc"},
+            {"label": "empty string", "val": ""},
+            {"label": "trailing chars", "val": "100ms"},
+            {"label": "absolute date", "val": 2026-01-01T00:00:00Z},
+            {"label": "negative relative date", "val": -5s},
+            {"label": "bool", "val": True},
+            {"label": "list", "val": (100,)},
+            {"label": "overflow", "val": 9223372036854775807},
+        )) {
+            assertThrows("DATASOURCEPOOL-CONSTRUCTOR-ERROR", sub () {
+                DatasourcePool p({
+                    "type": "dbitest",
+                    "user": "u",
+                    "pass": "p",
+                    "db": "db",
+                    "options": {"min": 1, "max": 2, "idle_timeout_ms": bad.val},
+                });
+                delete p;
+            }, NOTHING, "invalid idle_timeout_ms: " + bad.label);
+        }
+
+        # Connection string with invalid idle_timeout_ms
+        assertThrows("DATASOURCEPOOL-CONSTRUCTOR-ERROR", sub () {
+            DatasourcePool p(DbiTestBase + "{min=1,max=2,idle_timeout_ms=bad}");
+            delete p;
+        }, NOTHING, "invalid idle_timeout_ms in connection string");
+
+        # copy() and newPool() preserve idle_timeout_ms; newDatasource() succeeds without driver error
+        DatasourcePool cp = str_pool.copy();
+        on_exit delete cp;
+        assertEq(250, cp.getIdleTimeout(), "copy() preserves idle_timeout_ms");
+        DatasourcePool np = str_pool.newPool(1, 3);
+        on_exit delete np;
+        assertEq(250, np.getIdleTimeout(), "newPool() preserves idle_timeout_ms");
+        AbstractDatasource nds = str_pool.newDatasource();
+        on_exit delete nds;
+        assertEq("dbitest", nds.getDriverName(), "newDatasource() skips idle_timeout_ms");
+
+        # Masking: valid non-negative integer/digit string shown; invalid value masked
+        hash<auto> masked = mask_datasource_options("dbitest", {
+            "min": 1,
+            "max": 4,
+            "idle_timeout_ms": 5000,
+        });
+        assertEq("5000", masked.idle_timeout_ms, "valid idle_timeout_ms is shown unmasked");
+        hash<auto> masked_bad = mask_datasource_options("dbitest", {
+            "idle_timeout_ms": "secret-value",
+        });
+        assertEq("****", masked_bad.idle_timeout_ms, "non-numeric idle_timeout_ms is masked");
+    }
+
+    testSqliteIdleClose() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 driver not available");
+%endif
+        string dbpath = tmp_location() + DirSep + sprintf("qore-9913-idle-%d-%d.sqlite", getpid(), clock_getmicros());
+        on_exit {
+            unlink(dbpath);
+            unlink(dbpath + "-wal");
+            unlink(dbpath + "-shm");
+        }
+        string conn_str = sprintf("sqlite3:@%s{min=1,max=4,idle_timeout_ms=50}", dbpath);
+        DatasourcePool pool(conn_str);
+        on_exit delete pool;
+        assertEq(50, pool.getIdleTimeout(), "sqlite3 connection string sets idle_timeout_ms");
+        assertEq(1, pool.getUsageInfo().open_connections, "sqlite3 starts at min=1");
+
+        pool.exec("create table t9913 (id integer)");
+        pool.commit();
+
+        # Burst to 3 concurrent SQLite connections
+        Counter ready(3);
+        Counter go(1);
+        Counter done(3);
+        for (int i = 0; i < 3; ++i) {
+            int val = i + 1;
+            background sub () {
+                on_exit done.dec();
+                pool.beginTransaction();
+                on_exit pool.rollback();
+                pool.select("select count(*) from t9913");
+                ready.dec();
+                go.waitForZero();
+            }();
+        }
+        ready.waitForZero();
+        assertEq(3, pool.getUsageInfo().open_connections, "sqlite3 burst opens 3 connections");
+        go.dec();
+        done.waitForZero();
+
+        if (has_dbg) {
+            assertTrue(waitIdleClosed(pool, 2, 5000), "sqlite3 idle reaper closed 2 excess connections");
+        } else {
+            assertTrue(waitOpenConnections(pool, 1, 5000), "sqlite3 open_connections dropped back to min");
+        }
+        assertEq(1, pool.getUsageInfo().open_connections, "sqlite3 keeps min=1 connection open");
+
+        # Pool remains fully functional after idle close
+        pool.exec("insert into t9913 values (42)");
+        pool.commit();
+        assertEq(42, pool.selectRow("select id from t9913").id, "sqlite3 query works after idle close");
+    }
+
+    testDbitestIdleClose() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=2,max=5,idle_timeout_ms=50}");
+        on_exit delete pool;
+        assertEq(2, pool.getUsageInfo().open_connections, "starts with min=2 open");
+        assertEq(base_live + 2, liveConnections(), "driver sees 2 live connections");
+        if (has_dbg) {
+            assertFalse(idleInfo(pool).reaper_running, "no reaper thread started at min");
+        }
+
+        # Burst to 4 connections and assert peak == 4 while all 4 are held
+        int peak_open = 0;
+        {
+            Counter ready(4);
+            Counter go(1);
+            Counter done(4);
+            for (int i = 0; i < 4; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    pool.beginTransaction();
+                    on_exit pool.rollback();
+                    ready.dec();
+                    go.waitForZero();
+                }();
+            }
+            ready.waitForZero();
+            peak_open = pool.getUsageInfo().open_connections;
+            assertEq(4, peak_open, "peak open_connections is 4");
+            assertEq(base_live + 4, liveConnections(), "driver sees 4 live connections at peak");
+            go.dec();
+            done.waitForZero();
+        }
+
+        assertTrue(waitClosed(pool, 2, 2, base_live + 2), "reaper closed 2 excess connections");
+        assertEq(2, pool.getUsageInfo().open_connections, "open_connections stays at min=2");
+        assertEq(base_live + 2, liveConnections(), "driver sees min=2 live connections");
+
+        # Verify min=2 stays open and reaper exits cleanly
+        if (has_dbg) {
+            int deadline = clock_getmicros() + 2000 * 1000;
+            while (idleInfo(pool).reaper_running && clock_getmicros() < deadline) {
+                usleep(5ms);
+            }
+            assertFalse(idleInfo(pool).reaper_running, "reaper exited once open_connections == min");
+        }
+        assertEq(2, pool.getUsageInfo().open_connections, "min=2 never closed");
+        assertEq(base_live + 2, liveConnections(), "driver still has min=2 live connections");
+
+        # Re-grow after idle close
+        {
+            Counter ready(4);
+            Counter go(1);
+            Counter done(4);
+            for (int i = 0; i < 4; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    pool.beginTransaction();
+                    on_exit pool.rollback();
+                    ready.dec();
+                    go.waitForZero();
+                }();
+            }
+            ready.waitForZero();
+            assertEq(4, pool.getUsageInfo().open_connections, "pool re-grew to 4 after idle close");
+            assertEq(base_live + 4, liveConnections(), "driver sees 4 live connections on re-growth");
+            go.dec();
+            done.waitForZero();
+        }
+    }
+
+    testMruReuse() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=60}");
+        on_exit delete pool;
+        # Burst to 3 connections and verify peak == 3 while all 3 are held
+        {
+            Counter ready(3);
+            Counter go(1);
+            Counter done(3);
+            for (int i = 0; i < 3; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    pool.beginTransaction();
+                    on_exit pool.rollback();
+                    ready.dec();
+                    go.waitForZero();
+                }();
+            }
+            ready.waitForZero();
+            assertEq(3, pool.getUsageInfo().open_connections, "3 open at burst peak");
+            go.dec();
+            done.waitForZero();
+        }
+
+        # Keep 1 connection busy repeatedly; MRU reuse must let the 2 excess connections expire
+        Counter stop(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            while (stop.getCount() > 0) {
+                pool.select("select 1");
+                usleep(5ms);
+            }
+        }();
+        on_exit {
+            stop.dec();
+            done.waitForZero();
+        }
+        assertTrue(waitClosed(pool, 2, 1, base_live + 1),
+            "MRU reuse allowed 2 excess connections to expire under light load");
+        assertEq(1, pool.getUsageInfo().open_connections, "down to min=1 under steady single-thread load");
+    }
+
+    testInTransactionProtected() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=50}");
+        on_exit delete pool;
+
+        # Hold 2 connections in transactions, burst a 3rd and release only the 3rd
+        Counter tx_ready(2);
+        Counter tx_release(1);
+        Counter tx_done(2);
+        list<bool> tx_still_in_tx = ();
+        Mutex m();
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                on_exit tx_done.dec();
+                pool.beginTransaction();
+                pool.exec("insert into t values (1)");
+                tx_ready.dec();
+                tx_release.waitForZero();
+                bool in_tx = pool.currentThreadInTransaction();
+                pool.commit();
+                AutoLock al(m);
+                tx_still_in_tx += in_tx;
+            }();
+        }
+        tx_ready.waitForZero();
+
+        # Acquire a 3rd connection, verify all 3 are open while held, then release only the 3rd
+        pool.beginTransaction();
+        assertEq(3, pool.getUsageInfo().open_connections, "3 open while 2 in transaction and 1 held");
+        pool.rollback();
+
+        # Only the 1 free excess connection can be closed; both in-transaction connections must stay alive
+        assertTrue(waitClosed(pool, 1, 2, base_live + 2), "only the 1 free excess connection closed");
+        assertEq(2, pool.getUsageInfo().open_connections, "2 in-transaction connections remain open");
+        assertEq(base_live + 2, liveConnections(), "driver confirms 2 live connections remain open");
+
+        # Commit both transactions; now 1 of the 2 released connections is excess and closes down to min=1
+        tx_release.dec();
+        tx_done.waitForZero();
+        assertEq((True, True), tx_still_in_tx, "both threads stayed in transaction throughout");
+        assertTrue(waitClosed(pool, 2, 1, base_live + 1), "excess connection closed after transactions ended");
+        assertEq(1, pool.getUsageInfo().open_connections, "back to min=1 after transactions ended");
+        assertEq(base_live + 1, liveConnections(), "driver confirms min=1 live connection");
+    }
+
+    testDeleteWhileClosing() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for close-window pause hook");
+        }
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=40}");
+        # Mode 2: pause reaper in its unlocked close window until destructor() sets reaper_stop, then proceed
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
+        call_function("dbg_dsp_idle_ctrl", pool, 0, 2);
+        burstPool(pool, 2);
+
+        # Wait until reaper is paused inside the unlocked close window
+        assertTrue(waitIdleClosing(pool, 5000), "reaper entered idle close window");
+        assertEq(0, idleInfo(pool).idle_closed, "idle close has not finished yet");
+        assertEq(base_live + 2, liveConnections(), "excess connection is still open at close-window entry");
+
+        # Delete pool while the reaper is inside the unlocked close window; destructor() sets reaper_stop,
+        # which releases the reaper to execute pool[idx]->close() concurrently while destructor() waits in
+        # stopIdleReaperLocked() until close() and reaper exit complete cleanly
+        delete pool;
+        assertEq(base_live, liveConnections(), "all connections closed cleanly after delete during idle close");
+    }
+
+    testWaiterWhileClosing() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for close-window pause hook");
+        }
+        # max = 1 above min (min=1, max=2)
+        DatasourcePool pool(DbiTestBase + "{min=1,max=2,idle_timeout_ms=40}");
+        on_exit delete pool;
+
+        # Thread 1 holds connection 0 in a transaction
+        Counter t1_ready(1);
+        Counter t1_release(1);
+        Counter t1_done(1);
+        background sub () {
+            on_exit t1_done.dec();
+            pool.beginTransaction();
+            on_exit pool.rollback();
+            t1_ready.dec();
+            t1_release.waitForZero();
+        }();
+        on_exit {
+            if (t1_release.getCount() > 0) {
+                t1_release.dec();
+            }
+            t1_done.waitForZero();
+        }
+        t1_ready.waitForZero();
+
+        # Pause reaper in close window, then open and release connection 1 (the only free slot)
+        pauseIdleClose(pool, True);
+        on_exit pauseIdleClose(pool, False);
+        pool.select("select 1");
+        assertTrue(waitIdleClosing(pool, 5000), "reaper is closing the last free connection");
+
+        # Thread 2 requests a connection while slot 0 is in use and slot 1 is being closed -> must block
+        Counter t2_done(1);
+        *hash<ExceptionInfo> t2_err;
+        int t2_open = 0;
+        background sub () {
+            on_exit t2_done.dec();
+            try {
+                pool.beginTransaction();
+                on_exit pool.rollback();
+                pool.select("select 1");
+                t2_open = pool.getUsageInfo().open_connections;
+            } catch (hash<ExceptionInfo> ex) {
+                t2_err = ex;
+            }
+        }();
+        assertTrue(waitForWaiters(pool, 1, 15000), "waiter blocked while last free connection was closing");
+
+        # Let reaper finish closing slot 1 -> waiter must wake, reopen slot 1, and complete its query
+        pauseIdleClose(pool, False);
+        t2_done.waitForZero();
+        assertNothing(t2_err, "waiter succeeded after last free connection finished idle close");
+        assertEq(2, t2_open, "slot 1 reopened cleanly for the waiter");
+        t1_release.dec();
+    }
+
+    testGrowthWhileClosing() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for close-window pause and storage-info hooks");
+        }
+        # min=1, max=4: initial capacity grows to 2 on first burst, then concurrent growth to 3 triggers
+        # reserveStorage(4) swapping and freeing pool[] while the reaper is paused inside closeIdleSlotsUnlocked()
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=4,idle_timeout_ms=40}");
+        on_exit delete pool;
+
+        pauseIdleClose(pool, True);
+        on_exit pauseIdleClose(pool, False);
+        burstPool(pool, 2);
+
+        # Wait until the reaper is paused in its unlocked close window for slot 1
+        assertTrue(waitIdleClosing(pool, 15000), "reaper entered unlocked close window on slot 1");
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
+        hash<auto> st_before = call_function("dbg_dsp_storage_info", pool);
+        assertEq(2, st_before.connections, "cmax is 2 before concurrent growth");
+        assertEq(2, st_before.capacity, "capacity is 2 so next growth must reallocate pool[]");
+
+        # Hold 3 concurrent connections (slot 0 + new slots 2 and 3) so reserveStorage() reallocates and frees
+        # the old pool[] array while slot 1 is still parked in closeIdleSlotsUnlocked()
+        Counter ready(3);
+        Counter go(1);
+        Counter done(3);
+        for (int i = 0; i < 3; ++i) {
+            background sub () {
+                on_exit done.dec();
+                pool.beginTransaction();
+                on_exit pool.rollback();
+                ready.dec();
+                go.waitForZero();
+            }();
+        }
+        on_exit {
+            if (go.getCount() > 0) {
+                go.dec();
+            }
+            done.waitForZero();
+        }
+        ready.waitForZero();
+        # debug-builtin-guard: the check of has_dbg above skips the case without library debugging
+        hash<auto> st_after = call_function("dbg_dsp_storage_info", pool);
+        assertEq(4, st_after.connections, "pool grew to 4 slots during idle close");
+        assertGe(4, st_after.capacity, "reserveStorage() grew and replaced pool[] while reaper was paused");
+
+        # Release the reaper so it calls ds->close() on the captured Datasource* after old pool[] was freed
+        pauseIdleClose(pool, False);
+        assertTrue(waitIdleClosed(pool, 1, 15000), "reaper closed captured Datasource* cleanly after reserveStorage()");
+        go.dec();
+        done.waitForZero();
+
+        # All remaining excess connections close back down to min=1 cleanly
+        assertTrue(waitIdleClosed(pool, 3, 15000), "all 3 excess connections closed back to min=1");
+        assertEq(1, pool.getUsageInfo().open_connections, "down to min=1 after growth-while-closing");
+        assertEq(base_live + 1, liveConnections(), "driver confirms min=1 live connection");
+    }
+
+    testForkWithReaper() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for reaper state inspection");
+        }
+%ifdef HAVE_FORK
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=1000}");
+        on_exit delete pool;
+        burstPool(pool, 2);
+        assertTrue(idleInfo(pool).reaper_running, "reaper running in parent before fork()");
+
+        hash<PipeInfo> pipe = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            pipe.read.close();
+            string res = "ok";
+            try {
+                if (idleInfo(pool).reaper_running) {
+                    res = "reaper_running_in_child";
+                } else {
+                    pool.select("select 1");
+                    burstPool(pool, 2);
+                    if (!waitIdleClosed(pool, 1, 15000)) {
+                        res = "child_reaper_timeout";
+                    } else if (pool.getUsageInfo().open_connections != 1) {
+                        res = sprintf("child_open=%d", pool.getUsageInfo().open_connections);
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                res = sprintf("exception:%s:%s", ex.err, ex.desc);
+            }
+            delete pool;
+            pipe.write.write(res);
+            Qore::exit(0);
+        }
+        pipe.write.close();
+        assertGt(0, pid, "fork() returned child pid");
+        string child_res;
+        try {
+            while (*binary data = pipe.read.readBinary(4096, 60s)) {
+                child_res += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        assertEq("ok", child_res, "child ran cleanly after fork() with running reaper");
+        # Parent's reaper must still finish closing the parent's excess connection
+        assertTrue(waitIdleClosed(pool, 1, 15000), "parent reaper continued after fork()");
+        assertEq(1, pool.getUsageInfo().open_connections, "parent down to min=1 after fork()");
+%else
+        testSkip("fork() not available");
+%endif
+    }
+
+    testProgramExitWithOpenPool() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        # Sub-Program with an open pool whose reaper has a long timeout (60s) must destroy promptly on exit
+        int t0 = clock_getmicros();
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("
+%requires dbitest
+our *DatasourcePool g_pool;
+sub run() {
+    g_pool = new DatasourcePool('dbitest:u/p@db{min=1,max=3,idle_timeout_ms=60000}');
+    Counter ready(2);
+    Counter go(1);
+    Counter done(2);
+    for (int i = 0; i < 2; ++i) {
+        background sub () {
+            on_exit done.dec();
+            g_pool.beginTransaction();
+            on_exit g_pool.rollback();
+            ready.dec();
+            go.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    go.dec();
+    done.waitForZero();
+}
+", "open-pool-exit");
+            p.callFunction("run");
+            # Program destroyed here while g_pool still holds 2 open connections and a 60s reaper thread
+        }
+        int elapsed_ms = (clock_getmicros() - t0) / 1000;
+        assertLt(5000, elapsed_ms, sprintf("Program exit with active 60s reaper finished promptly (%d ms)", elapsed_ms));
+    }
+
+    testStartThreadFailureFallback() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for q_start_thread failure injection");
+        }
+        int base_live = liveConnections();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=50}");
+        on_exit delete pool;
+        failReaperStart(pool, True);
+
+        burstPool(pool, 2);
+        assertFalse(idleInfo(pool).reaper_running, "reaper did not start when q_start_thread failed");
+        assertEq(2, pool.getUsageInfo().open_connections, "both connections open right after release");
+
+        # Age the idle connection past idle_timeout_ms and trigger lazy fallback on next pool operation
+        ageIdle(pool, 100000);
+        pool.select("select 1");
+        assertEq(1, pool.getUsageInfo().open_connections, "lazy fallback closed expired excess connection");
+        assertEq(base_live + 1, liveConnections(), "driver confirms lazy fallback closed excess connection");
+        assertGe(1, idleInfo(pool).idle_closed, "fallback recorded idle close");
+    }
+
+    testReaperNoProgramNoSandbox() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        if (!has_dbg) {
+            testSkip("requires debug build for reaper program/sandbox verification");
+        }
+        # Lend a pool to a sandboxed Program and burst it from inside the sandboxed threads so the reaper
+        # thread is launched from a thread with both a Program and a SandboxManager; verify the reaper runs
+        # with neither a Program nor a SandboxManager (QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT)
+        DatasourcePool pool(DbiTestBase + "{min=1,max=3,idle_timeout_ms=40}");
+        on_exit delete pool;
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+sub burst_lent(DatasourcePool pool) {
+    Counter ready(2);
+    Counter go(1);
+    Counter done(2);
+    for (int i = 0; i < 2; ++i) {
+        background sub () {
+            on_exit done.dec();
+            pool.beginTransaction();
+            on_exit pool.rollback();
+            ready.dec();
+            go.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    go.dec();
+    done.waitForZero();
+}
+", "sandboxed-pool");
+        p.callFunction("burst_lent", pool);
+        assertTrue(waitIdleClosed(pool, 1, 5000), "reaper closed excess connection launched from sandboxed thread");
+        hash<auto> info = idleInfo(pool);
+        assertTrue(info.reaper_no_program, "reaper thread ran without a Program");
+        assertTrue(info.reaper_no_sandbox, "reaper thread ran without a SandboxManager");
+    }
+
+    testCloseErrorReported() {
+%ifdef NoDbiTest
+        testSkip("dbitest driver not available");
+%endif
+        Queue events();
+        DatasourcePool pool(DbiTestBase + "{min=1,max=2,idle_timeout_ms=40,fault=close}", events, "idle-tag");
+        on_exit {
+            try {
+                delete pool;
+            } catch (hash<ExceptionInfo> ex) {
+                # closing slot 0 during pool destruction also triggers the injected close fault
+            }
+        }
+
+        # Burst to 2 connections so connection 1 is opened and then idle-closed with the injected close fault
+        burstPool(pool, 2);
+
+        # Verify the close error was delivered as a DBI warning event (not swallowed silently); the event itself is what
+        # the test waits for, and the time limit only ends a test that would never get it
+        bool saw_warning = False;
+        while (!saw_warning) {
+            hash<auto> ev = events.get(60s);
+            if (ev.eventtype == DbiEventWarning && ev.warning == "DBI-TEST-CLOSE-ERROR") {
+                saw_warning = True;
+                assertEq("idle-tag", ev.arg, "warning event carries pool event queue arg");
+                assertEq("injected failure closing the connection", ev.desc, "warning event carries close error desc");
+                break;
+            }
+        }
+        assertTrue(saw_warning, "idle close error was reported as QDBI_EVENT_WARNING on event queue");
+
+        # Pool remains usable after failed idle close
+        pool.select("select 1");
+        assertEq(1, pool.getUsageInfo().open_connections, "pool remains healthy after idle close error");
+    }
+}

@@ -33,6 +33,8 @@
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #ifdef DEBUG
 #include "qore/intern/ql_debug.h"
 #endif
@@ -1562,6 +1564,8 @@ struct BufferTrack {
 
 struct BufferTrackState {
     std::mutex mutex;
+    // a child process created with fork() can take the lock (see QoreForkHandlers.h)
+    QoreForkStdMutex fork_handler{mutex, QFLR_SIDE_TABLES, "buffer_tracks"};
     std::unordered_map<const QoreBufferNode*, BufferTrack> map;
 };
 
@@ -1569,9 +1573,10 @@ struct BufferTrackState {
 constinit std::atomic<size_t> buffer_track_count{0};
 
 // never destroyed, so that a buffer that a static object releases at exit finds it
+QoreNeverDestroyed<BufferTrackState> buffer_track_state_storage;
+
 BufferTrackState& buffer_track_state() {
-    static BufferTrackState* st = new BufferTrackState;
-    return *st;
+    return buffer_track_state_storage.value;
 }
 
 using BufferTrackMap = std::unordered_map<const QoreBufferNode*, BufferTrack>;
@@ -2206,6 +2211,13 @@ void qore_buffer_node_private::resizeStorageImpl(QoreBufferNode* b, size_t n_len
 int qore_buffer_node_private::materializeDeviceStorageSlowImpl(QoreBufferNode* b, ExceptionSink* xsink) {
 
     assert(b->external_device_data);
+    size_t data_size = qore_buffer_node_private(b).dataByteSize(b->length);
+    size_t validity_size = b->nullable_elements ? qore_buffer_bitmap_bytes(b->length) : 0;
+    // host storage that was made before can be used without an exception sink
+    if (b->data_buffer.size() == data_size
+            && (!b->nullable_elements || b->validity_buffer.size() == validity_size)) {
+        return 0;
+    }
     if (!xsink) {
         return -1;
     }
@@ -2216,33 +2228,27 @@ int qore_buffer_node_private::materializeDeviceStorageSlowImpl(QoreBufferNode* b
         return -1;
     }
 
-    size_t data_size = qore_buffer_node_private(b).dataByteSize(b->length);
-    size_t validity_size = b->nullable_elements ? qore_buffer_bitmap_bytes(b->length) : 0;
-    if (b->data_buffer.size() == data_size
-            && (!b->nullable_elements || b->validity_buffer.size() == validity_size)) {
-        return 0;
-    }
-
-    qore_aligned_byte_buffer_ops(b->data_buffer).resize(data_size, false);
+    // the host storage is made and checked apart and becomes the storage of the buffer when it is complete
+    QoreBufferNode::AlignedByteBuffer data;
+    QoreBufferNode::AlignedByteBuffer validity;
+    int64 null_count = b->nullable_elements ? b->null_count : 0;
+    qore_aligned_byte_buffer_ops(data).resize(data_size);
     uint8_t* validity_dest = nullptr;
     if (b->nullable_elements) {
-        qore_aligned_byte_buffer_ops(b->validity_buffer).resize(validity_size, false);
+        qore_aligned_byte_buffer_ops(validity).resize(validity_size);
         if (b->external_device_validity) {
-            validity_dest = b->validity_buffer.data();
-        } else if (validity_size) {
-            memset(b->validity_buffer.data(), 0xff, validity_size);
-            b->null_count = 0;
+            validity_dest = validity.data();
+        } else {
+            if (validity_size) {
+                memset(validity.data(), 0xff, validity_size);
+            }
+            null_count = 0;
         }
-    } else {
-        qore_aligned_byte_buffer_ops(b->validity_buffer).clear();
-        b->null_count = 0;
     }
 
-    int rc = b->external_device_copy_to_host(b->data_buffer.data(), validity_dest, b->length,
-        b->external_device_data, b->external_device_validity, b->external_device_info, b->external_device_owner.get(), xsink);
+    int rc = b->external_device_copy_to_host(data.data(), validity_dest, b->length, b->external_device_data,
+        b->external_device_validity, b->external_device_info, b->external_device_owner.get(), xsink);
     if (rc) {
-        qore_aligned_byte_buffer_ops(b->data_buffer).clear();
-        qore_aligned_byte_buffer_ops(b->validity_buffer).clear();
         if (!*xsink) {
             xsink->raiseException("BUFFER-DEVICE-STORAGE-ERROR",
                 "copy-to-host callback failed while materializing external device buffer<%s> storage",
@@ -2250,12 +2256,16 @@ int qore_buffer_node_private::materializeDeviceStorageSlowImpl(QoreBufferNode* b
         }
         return -1;
     }
-    if (b->nullable_elements && b->external_device_validity && b->null_count < 0) {
-        b->null_count = qore_buffer_count_nulls_bitmap(b->validity_buffer.data(), 0, b->length, xsink);
+    if (validity_dest && null_count < 0) {
+        null_count = qore_buffer_count_nulls_bitmap(validity_dest, 0, b->length, xsink);
         if (*xsink) {
             return -1;
         }
     }
+    // the data last: hasHostStorage() takes it as the sign that the host storage is there
+    qore_aligned_byte_buffer_ops(b->validity_buffer).swap(validity);
+    b->null_count = null_count;
+    qore_aligned_byte_buffer_ops(b->data_buffer).swap(data);
     return 0;
 }
 
@@ -2336,7 +2346,7 @@ int qore_buffer_node_private::assignStringStorageImpl(QoreBufferNode* b, const s
 
     size_t total = 0;
     for (size_t i = 0; i < values.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "building string buffer offsets")) {
+        if (xsink && i && !(i % 100) && qore_check_cancel(xsink, "building string buffer offsets")) {
             return -1;
         }
         if (!nulls.empty() && nulls[i]) {
@@ -2354,14 +2364,23 @@ int qore_buffer_node_private::assignStringStorageImpl(QoreBufferNode* b, const s
         xsink->raiseException("BUFFER-RANGE-ERROR", "buffer<string> storage size overflow");
         return -1;
     }
-    qore_aligned_byte_buffer_ops(b->data_buffer).resize(offsets_size + total, true);
+    // the storage is made apart and becomes the storage of the buffer when it is complete: the buffer is unchanged if
+    // the memory cannot be allocated or if the work is stopped
+    QoreBufferNode::AlignedByteBuffer data;
+    QoreBufferNode::AlignedByteBuffer validity;
+    int64 null_count = 0;
+    qore_aligned_byte_buffer_ops(data).resize(offsets_size + total);
+    if (b->nullable_elements) {
+        qore_aligned_byte_buffer_ops(validity).resize(qore_buffer_bitmap_bytes(b->length));
+    }
 
-    uint64_t* offsets = qore_buffer_node_private(b).stringOffsets();
-    offsets[0] = 0;
+    // new storage is zeroed: the first offset is 0, and no element is valid
+    uint64_t* offsets = reinterpret_cast<uint64_t*>(data.data());
+    char* bytes = reinterpret_cast<char*>(data.data() + offsets_size);
+    uint8_t* validity_bytes = validity.data();
     size_t pos = 0;
-    char* bytes = qore_buffer_node_private(b).stringBytes();
     for (size_t i = 0; i < values.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "building string buffer data")) {
+        if (xsink && i && !(i % 100) && qore_check_cancel(xsink, "building string buffer data")) {
             return -1;
         }
         if (nulls.empty() || !nulls[i]) {
@@ -2370,22 +2389,20 @@ int qore_buffer_node_private::assignStringStorageImpl(QoreBufferNode* b, const s
                 memcpy(bytes + pos, value.data(), value.size());
                 pos += value.size();
             }
+            if (validity_bytes) {
+                validity_bytes[i / 8] |= uint8_t(1) << (i % 8);
+            }
+        } else {
+            ++null_count;
         }
         offsets[i + 1] = static_cast<uint64_t>(pos);
     }
+    assert(pos == total);
+    assert(b->nullable_elements || !null_count);
 
-    if (b->nullable_elements) {
-        memset(b->validity_buffer.data(), 0, b->validity_buffer.size());
-        b->null_count = static_cast<int64>(b->length);
-        for (size_t i = 0; i < b->length; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "building string buffer validity")) {
-                return -1;
-            }
-            if (nulls.empty() || !nulls[i]) {
-                qore_buffer_node_private(b).setValidityBit(i, true);
-            }
-        }
-    }
+    qore_aligned_byte_buffer_ops(b->data_buffer).swap(data);
+    qore_aligned_byte_buffer_ops(b->validity_buffer).swap(validity);
+    b->null_count = null_count;
     return 0;
 }
 
@@ -2403,7 +2420,7 @@ int qore_buffer_node_private::assignStringRangeImpl(QoreBufferNode* b, const Qor
     const uint64_t* offsets = qore_buffer_node_private::view(&source).stringOffsets();
     const char* bytes = qore_buffer_node_private::view(&source).stringBytes();
     for (size_t i = 0; i < count; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "copying string buffer data")) {
+        if (xsink && i && !(i % 100) && qore_check_cancel(xsink, "copying string buffer data")) {
             return -1;
         }
         size_t source_index = reverse ? offset - i : offset + i;
@@ -2853,25 +2870,47 @@ QoreBufferNode* QoreBufferNode::copy(ExceptionSink* xsink) const {
     return qore_buffer_node_private(this).copy(nullable_elements, xsink);
 }
 
+QoreBufferNode* qore_buffer_node_private::copyDeviceStorageImpl(QoreBufferNode* b, bool n_nullable_elements) {
+
+    QoreBufferNode* root = qore_buffer_node_private(b).storageRoot();
+    ReferenceHolder<QoreBufferNode> rv(nullptr);
+    {
+        std::lock_guard<std::mutex> lock(root->storage_mutex);
+        if (!root->external_device_data) {
+            return nullptr;
+        }
+        rv = new QoreBufferNode(root->element_type, n_nullable_elements, root->length, root->external_device_data,
+            root->external_device_validity, root->external_device_owner, root->null_count, root->external_device_info,
+            root->external_device_copy_to_host, root->decimal_precision, root->decimal_scale);
+    }
+    // the view holds a reference to its root
+    return b->isView() ? new QoreBufferNode(*rv, b->view_offset, b->length) : rv.release();
+}
+
 QoreBufferNode* qore_buffer_node_private::copyImpl(QoreBufferNode* b, bool n_nullable_elements, ExceptionSink* xsink) {
 
     assert(n_nullable_elements || !b->nullable_elements);
     if (b->ensureHostStorage(xsink)) {
-        return nullptr;
+        if (xsink) {
+            return nullptr;
+        }
+        QoreBufferNode* rv = copyDeviceStorageImpl(b, n_nullable_elements);
+        if (rv) {
+            return rv;
+        }
+        // another thread made the host storage meanwhile
     }
 
-    QoreBufferNode* rv = b->element_type == QoreBufferElementType::Decimal128
+    ReferenceHolder<QoreBufferNode> rv(b->element_type == QoreBufferElementType::Decimal128
         ? new QoreBufferNode(b->element_type, n_nullable_elements, b->length, b->decimal_precision, b->decimal_scale)
-        : new QoreBufferNode(b->element_type, n_nullable_elements, b->length);
+        : new QoreBufferNode(b->element_type, n_nullable_elements, b->length), nullptr);
     if (b->element_type == QoreBufferElementType::String) {
         if (qore_buffer_node_private(rv).assignStringRange(*b, 0, b->length, false, xsink)) {
-            rv->deref(nullptr);
             return nullptr;
         }
     } else if (b->element_type == QoreBufferElementType::Bool) {
         for (size_t i = 0; i < b->length; ++i) {
             if (xsink && i && !(i % 100) && qore_check_cancel(xsink, "buffer copy")) {
-                rv->deref(nullptr);
                 return nullptr;
             }
             qore_buffer_node_private(rv).setBoolBit(i, qore_buffer_node_private(b).getBoolBit(i));
@@ -2879,27 +2918,25 @@ QoreBufferNode* qore_buffer_node_private::copyImpl(QoreBufferNode* b, bool n_nul
     } else if (b->length) {
         size_t element_size = qore_buffer_element_storage_size(b->element_type);
         // the const getRawData() reads external storage (Arrow); the non-const form gives nullptr for it
-        memcpy(rv->data_buffer.data(), static_cast<const uint8_t*>(static_cast<const QoreBufferNode*>(b)->getRawData()),
-            b->length * element_size);
+        memcpy((*rv)->data_buffer.data(), static_cast<const QoreBufferNode*>(b)->getRawData(), b->length * element_size);
     }
 
     if (n_nullable_elements && b->element_type != QoreBufferElementType::String) {
         if (b->nullable_elements) {
             for (size_t i = 0; i < b->length; ++i) {
                 if (xsink && i && !(i % 100) && qore_check_cancel(xsink, "buffer copy validity")) {
-                    rv->deref(nullptr);
                     return nullptr;
                 }
                 qore_buffer_node_private(rv).setValidityBit(i, !b->isElementNull(i));
             }
         } else {
             if (b->length) {
-                memset(rv->validity_buffer.data(), 0xff, rv->validity_buffer.size());
+                memset((*rv)->validity_buffer.data(), 0xff, (*rv)->validity_buffer.size());
             }
-            rv->null_count = 0;
+            (*rv)->null_count = 0;
         }
     }
-    return rv;
+    return rv.release();
 }
 
 const QoreTypeInfo* QoreBufferNode::getTypeInfo() const {
@@ -3105,28 +3142,95 @@ int QoreBufferNode::fill(QoreValue value, ExceptionSink* xsink) {
     if (element_type == QoreBufferElementType::String) {
         return qore_buffer_node_private(this).fillString(value, xsink);
     }
+    int32_t scale = decimal_scale;
     if (element_type == QoreBufferElementType::Decimal128 && !(value.isNothing() || value.getType() == NT_NULL)) {
         qore_buffer_decimal_parse_result_t parsed;
         if (qore_buffer_parse_decimal_value(value, parsed, "fill value", xsink, decimal_precision,
-                decimal_scale == QORE_BUFFER_DECIMAL128_DEFAULT_SCALE ? -1 : decimal_scale)) {
+                scale == QORE_BUFFER_DECIMAL128_DEFAULT_SCALE ? -1 : scale)) {
             return -1;
         }
-        if (decimal_scale == QORE_BUFFER_DECIMAL128_DEFAULT_SCALE && parsed.scale > decimal_scale) {
-            decimal_scale = parsed.scale;
+        if (scale == QORE_BUFFER_DECIMAL128_DEFAULT_SCALE && parsed.scale > scale) {
+            scale = parsed.scale;
         }
-        if (qore_buffer_decimal_validate_metadata(decimal_precision, decimal_scale, xsink)) {
-            return -1;
-        }
-    }
-    for (size_t i = 0; i < length; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "buffer filled construction")) {
-            return -1;
-        }
-        if (setEntry(i, value, xsink)) {
+        if (qore_buffer_decimal_validate_metadata(decimal_precision, scale, xsink)) {
             return -1;
         }
     }
+    if (!length) {
+        decimal_scale = scale;
+        return 0;
+    }
+
+    // the value is converted and checked once, in a buffer of one element; nothing can fail or stop the work after the
+    // first element of this buffer is changed.  The time of the loops below is that of the allocation of the storage
+    ReferenceHolder<QoreBufferNode> element(new QoreBufferNode(element_type, nullable_elements, 1, decimal_precision,
+        scale), xsink);
+    if (element->setEntry(0, value, xsink)
+            || (length > 100 && qore_check_cancel(xsink, "buffer filled construction"))
+            || qore_buffer_node_private(this).ensureOwnedStorage(xsink)) {
+        return -1;
+    }
+    decimal_scale = scale;
+    qore_buffer_node_private(this).fillElements(**element);
     return 0;
+}
+
+//! Sets \a count bits from bit \a start
+static void qore_buffer_fill_bits(uint8_t* bytes, size_t start, size_t count, bool value) {
+    auto set_bit = [bytes, value](size_t i) {
+        uint8_t mask = uint8_t(1) << (i % 8);
+        if (value) {
+            bytes[i / 8] |= mask;
+        } else {
+            bytes[i / 8] &= ~mask;
+        }
+    };
+    for (; count && start % 8; ++start, --count) {
+        set_bit(start);
+    }
+    if (size_t whole = count / 8) {
+        memset(bytes + start / 8, value ? 0xff : 0, whole);
+        start += whole * 8;
+        count -= whole * 8;
+    }
+    for (; count; ++start, --count) {
+        set_bit(start);
+    }
+}
+
+void qore_buffer_node_private::fillElementsImpl(QoreBufferNode* b, const QoreBufferNode& element) {
+
+    assert(b->length);
+    assert(element.length == 1 && !element.isView());
+    assert(b->element_type == element.element_type && b->element_type != QoreBufferElementType::String);
+    assert(b->nullable_elements == element.nullable_elements);
+    qore_buffer_node_private dst(b);
+    bool valid = !element.isElementNull(0);
+    if (valid) {
+        size_t start = dst.physicalIndex(0);
+        if (b->element_type == QoreBufferElementType::Bool) {
+            qore_buffer_fill_bits(dst.dataBytes(), start, b->length, view(&element).getBoolBit(0));
+        } else {
+            size_t width = qore_buffer_element_storage_size(b->element_type);
+            uint8_t* p = dst.dataBytes() + start * width;
+            const uint8_t* value = element.data_buffer.data();
+            for (size_t i = 0; i < b->length; ++i, p += width) {
+                memcpy(p, value, width);
+            }
+        }
+    }
+    if (!b->nullable_elements) {
+        return;
+    }
+    if (b->isView()) {
+        // counts the null elements of the root that are changed
+        for (size_t i = 0; i < b->length; ++i) {
+            dst.setValidityBit(i, valid);
+        }
+        return;
+    }
+    qore_buffer_fill_bits(dst.validityBytes(), 0, b->length, valid);
+    b->null_count = valid ? 0 : static_cast<int64>(b->length);
 }
 
 QoreListNode* QoreBufferNode::toList(ExceptionSink* xsink) const {
@@ -3166,6 +3270,47 @@ size_t QoreBufferNode::countValid(ExceptionSink* xsink) const {
         }
     }
     return rv;
+}
+
+int64 qore_buffer_node_private::payloadBytesImpl(const QoreBufferNode* b, size_t start, size_t count,
+        ExceptionSink* xsink) {
+    assert(start <= b->length);
+    assert(count <= b->length - start);
+    // strings are the only elements with a variable length, and their storage is always in the host's memory
+    if (!count || b->element_type != QoreBufferElementType::String) {
+        return 0;
+    }
+
+    const qore_buffer_node_private p = view(b);
+    const uint64_t* offsets = p.stringOffsets();
+    const size_t first = b->view_offset + start;
+    const size_t end = first + count;
+    uint64_t rv = offsets[end] - offsets[first];
+
+    // an element that was set to NOTHING keeps the bytes of its old value until the storage is built again
+    const uint8_t* validity = b->nullable_elements && p.storageRoot()->null_count ? p.validityBytes() : nullptr;
+    if (!validity || !rv) {
+        return static_cast<int64>(rv);
+    }
+    size_t checks = 0;
+    for (size_t i = first; i < end;) {
+        if (++checks == 100) {
+            checks = 0;
+            if (qore_check_cancel(xsink, "buffer payload size")) {
+                return 0;
+            }
+        }
+        // eight elements at a time where none is null
+        if (!(i % 8) && end - i >= 8 && validity[i / 8] == 0xff) {
+            i += 8;
+            continue;
+        }
+        if (!(validity[i / 8] & (uint8_t(1) << (i % 8)))) {
+            rv -= offsets[i + 1] - offsets[i];
+        }
+        ++i;
+    }
+    return static_cast<int64>(rv);
 }
 
 QoreValue QoreBufferNode::sum(ExceptionSink* xsink) const {

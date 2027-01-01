@@ -72,13 +72,7 @@ QoreListNode* qore_channel_check_values(AbstractPrivateData* pd) {
     return nullptr;
 }
 
-static const QoreTypeInfo* get_channel_value_type(const QoreTypeInfo* channel_type_info) {
-    const QoreParameterizedClassTypeInfo* channel_type = QoreTypeInfo::getParameterizedClassType(channel_type_info);
-    return channel_type && channel_type->getArgCount() ? channel_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
-static const TypedHashDecl* get_channel_try_result_hashdecl(const QoreTypeInfo* channel_type_info) {
-    const QoreTypeInfo* value_type = get_channel_value_type(channel_type_info);
+static const TypedHashDecl* get_channel_try_result_hashdecl(const QoreTypeInfo* value_type) {
     if (!QoreTypeInfo::hasType(value_type)) {
         value_type = autoTypeInfo;
     }
@@ -398,7 +392,8 @@ if (exists result) {
     if (!has_value) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(get_channel_try_result_hashdecl(self->getInstantiatedTypeInfo()),
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(
+        get_channel_try_result_hashdecl(qore_get_object_base_type_arg(self, QC_CHANNEL)),
         xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -496,8 +491,7 @@ foreach auto val in (ch.iterator()) {
     @endcode
  */
 ChannelIterator<T> Channel::iterator() {
-    const QoreParameterizedClassTypeInfo* channel_type
-        = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo());
+    const QoreParameterizedClassTypeInfo* channel_type = qore_get_object_base_type(self, QC_CHANNEL);
     // the iterator is created for the code that calls this method (qore#9565)
     QoreReceiverCallerCreationScope creation_scope(self);
     if (channel_type && channel_type->getArgCount()) {

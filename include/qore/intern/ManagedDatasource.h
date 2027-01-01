@@ -44,6 +44,7 @@
 #include "qore/intern/DbiForkRegistry.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/qore_ds_private.h"
 
 #include <atomic>
 #include <memory>
@@ -57,8 +58,8 @@ struct SqlMutationDeclarationTicket;
 // default timeout set to 120 seconds
 #define DEFAULT_TL_TIMEOUT 120000
 
-class ManagedDatasource : public AbstractThreadResource, public Datasource, public DatasourceStatementHelper,
-        public QoreDbiForkObject {
+class ManagedDatasource : public AbstractThreadResource, public AbstractDestructorPrivateData, public Datasource,
+        public DatasourceStatementHelper, public QoreDbiForkObject {
     friend class DatasourceActionHelper;
     friend class DatasourceLockHelper;
 
@@ -244,7 +245,7 @@ public:
     }
 
     //! initializes the lock and its condition again in a child process created with fork(); see QoreDbiForkObject
-    DLLLOCAL virtual void forkChild() noexcept {
+    DLLLOCAL virtual void forkChild() noexcept override {
         // the waiters are threads of the parent; the TID of a lock that one of them held is forgotten when the
         // datasource is next used (see forkCheckUnlocked())
         qore_condition_ops(cond).reinitAfterFork();
@@ -255,10 +256,16 @@ public:
         waiting = 0;
     }
 
-    DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override;
     DLLLOCAL virtual void destructor(ExceptionSink* xsink);
-    DLLLOCAL virtual void deref(ExceptionSink* xsink);
-    DLLLOCAL virtual void deref();
+    //! Does the same as the destructor for an object that ends without it, for example as its constructor failed
+    /** A transaction that the constructor of a derived class has left open is rolled back with the same exception
+    */
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override;
+    DLLLOCAL virtual void deref() override;
 
     DLLLOCAL QoreValue select(const QoreString *query_str, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* selectRow(const QoreString *query_str, const QoreListNode* args, ExceptionSink* xsink);
@@ -345,7 +352,7 @@ public:
     }
 
     DLLLOCAL bool currentThreadInTransaction() const {
-        return lockTidInProcess() == q_gettid();
+        return lockTidInProcess() == q_gettid() || qore_ds_private::get(*this)->hasLostTransaction();
     }
 
     DLLLOCAL int64 currentThreadTransactionId() const {
@@ -361,7 +368,7 @@ public:
         child is a lock of the parent until the child gives it up (see lockTidInProcess()); both are atomic
     */
     DLLLOCAL bool inTransactionInProcess() const {
-        return isInTransaction() && lockTidInProcess() != -1;
+        return (isInTransaction() && lockTidInProcess() != -1) || qore_ds_private::get(*this)->hasLostTransaction();
     }
 
     DLLLOCAL QoreHashNode* getOptionHash(ExceptionSink* xsink);
@@ -371,17 +378,17 @@ public:
     DLLLOCAL QoreValue getOption(const char* opt, ExceptionSink* xsink);
 
     // functions supporting DatasourceStatementHelper
-    DLLLOCAL virtual DatasourceStatementHelper* helperRefSelfImpl() {
+    DLLLOCAL virtual DatasourceStatementHelper* helperRefSelfImpl() override {
         ref();
         return this;
     }
 
     // implementing DatasourceStatementHelper virtual functions
-    DLLLOCAL virtual void helperDestructorImpl(QoreSQLStatement* s, ExceptionSink* xsink) {
+    DLLLOCAL virtual void helperDestructorImpl(QoreSQLStatement* s, ExceptionSink* xsink) override {
         deref(xsink);
     }
 
-    DLLLOCAL virtual Datasource* helperStartActionImpl(ExceptionSink* xsink, bool& new_transaction) {
+    DLLLOCAL virtual Datasource* helperStartActionImpl(ExceptionSink* xsink, bool& new_transaction) override {
         if (!startDBAction(xsink, new_transaction))
             return this;
 
@@ -390,7 +397,7 @@ public:
     }
 
     DLLLOCAL virtual Datasource* helperStartActionNoConnectImpl(ExceptionSink* xsink, bool& new_transaction,
-            bool& connected) {
+            bool& connected) override {
         int rc = startDBAction(xsink, new_transaction, false);
         if (!rc) {
             return this;
@@ -404,14 +411,32 @@ public:
         return lockTid() == q_gettid() ? this : nullptr;
     }
 
-    DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) {
+    //! returns true if a commit or rollback ends a lost transaction of this thread without using the connection
+    /** False if the driver connected again itself and the thread still has the connection in a transaction, which is
+        rolled back then
+    */
+    DLLLOCAL bool endsLostTransaction() const;
+
+    DLLLOCAL virtual bool helperHasLostTransactionImpl() override {
+        return qore_ds_private::get(*this)->hasLostTransaction();
+    }
+
+    DLLLOCAL virtual bool helperEndsLostTransactionImpl() override {
+        return endsLostTransaction();
+    }
+
+    DLLLOCAL virtual const qore_ds_identity_t& helperGetIdentityImpl() const override {
+        return qore_ds_private::get(*this)->identity;
+    }
+
+    DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) override {
         assert(ds == this);
         // exact without ds_lock: a thread always reads its own last write
         return lockTidInProcess() == q_gettid();
     }
 
     //! the connection values in use are changed with ds_lock held (qore#6142)
-    DLLLOCAL virtual bool helperHoldsConnectionValuesLockImpl() const {
+    DLLLOCAL virtual bool helperHoldsConnectionValuesLockImpl() const override {
 #ifdef DEBUG
         return dbgHoldsDsLock();
 #else
@@ -419,7 +444,7 @@ public:
 #endif
     }
 
-    DLLLOCAL virtual void helperEndActionNoConnectImpl(bool new_transaction) {
+    DLLLOCAL virtual void helperEndActionNoConnectImpl(bool new_transaction) override {
         // the lock is released only if the action acquired it
         if (new_transaction) {
             releaseLock();
@@ -427,7 +452,7 @@ public:
     }
 
     DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink,
-            bool not_started) {
+            bool not_started) override {
         // execute a commit if auto-commit is enabled and the resource is being released
         // and the connection was not aborted
         if (cmd == DAH_RELEASE && !not_started) {

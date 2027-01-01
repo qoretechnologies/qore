@@ -990,8 +990,8 @@ try {
                     "request": request,
                     "response": LlmTelemetry::completionResponseSummary(response),
                     "stop_reason": response.stop_reason,
-                    "usage": LlmTelemetry::normalizeUsage(response.usage),
-                    "raw_usage": response.usage,
+                    "usage": response.usage ? LlmTelemetry::normalizeUsage(response.usage) : NOTHING,
+                    "raw_usage": response.usage ?: NOTHING,
                     "status": "ok",
                     "latency_ms": elapsedMs(started),
                 });
@@ -1089,8 +1089,8 @@ try {
         notifyTelemetry(observer, "end", "chat", opts, {
             "request": request,
             "response": LlmTelemetry::chatResponseSummary(response),
-            "usage": LlmTelemetry::normalizeUsage(response.usage),
-            "raw_usage": response.usage,
+            "usage": response.usage ? LlmTelemetry::normalizeUsage(response.usage) : NOTHING,
+            "raw_usage": response.usage ?: NOTHING,
             "status": "ok",
             "stop_reason": response.stop_reason,
             "response_id": response.id,
@@ -1596,10 +1596,12 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
     */
     LlmAsyncOperation chatAsync(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
             *hash<LlmRequestOptions> opts, hash<LlmAsyncCallOptions> async_opts) {
+        *LlmAttemptTracker shared_attempt_tracker = takeAttemptTracker(\opts);
         hash<LlmRequestOptions> call_opts = opts ?? <LlmRequestOptions>{};
         # Resolve observer and attempt tracker on the caller's thread so SandboxManager::isObjectOwnedByCaller(self)
         # checks the caller's Program rather than the executor thread (qore#9838, qore#10152)
-        *LlmAttemptTracker attempt_tracker = createAttemptTracker(getTelemetryObserver(call_opts), "chat", call_opts);
+        *LlmAttemptTracker attempt_tracker = shared_attempt_tracker
+            ?? createAttemptTracker(getTelemetryObserver(call_opts), "chat", call_opts);
         LlmAsyncOperation op = LlmAsyncOperation::forCall(\call_opts, async_opts);
         op.post(sub () {
             startChatStep(op, messages, tools, call_opts, sub (hash<ChatResponse> response) {
@@ -1629,9 +1631,10 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
     LlmAsyncOperation chatStreamAsync(list<hash<ChatMessage>> messages,
             code<nothing(hash<ChatStreamEvent>)> callback, *list<hash<ToolDefinition>> tools,
             *hash<LlmRequestOptions> opts, hash<LlmAsyncCallOptions> async_opts) {
+        *LlmAttemptTracker shared_attempt_tracker = takeAttemptTracker(\opts);
         hash<LlmRequestOptions> call_opts = opts ?? <LlmRequestOptions>{};
-        *LlmAttemptTracker attempt_tracker = createAttemptTracker(getTelemetryObserver(call_opts),
-            "chat_stream", call_opts);
+        *LlmAttemptTracker attempt_tracker = shared_attempt_tracker
+            ?? createAttemptTracker(getTelemetryObserver(call_opts), "chat_stream", call_opts);
         LlmAsyncOperation op = LlmAsyncOperation::forCall(\call_opts, async_opts);
         op.post(sub () {
             startChatStreamStep(op, messages, callback, tools, call_opts, sub () {

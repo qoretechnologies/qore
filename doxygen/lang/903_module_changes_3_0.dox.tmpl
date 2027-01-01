@@ -512,6 +512,9 @@
         href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered (see
         @ref http1_16 "HttpServer 1.16"; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - @ref HttpServer::HttpServer::setLogCallback() "setLogCallback()" gives the messages about connections to a
+        callback, with a value that the application sets for each request (see @ref http1_47 "HttpServer 1.47"; <a
+        href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
       - see @ref http1_18 "HttpServer 1.18", @ref http1_17 "HttpServer 1.17", @ref http1_16 "HttpServer 1.16",
         @ref http1_15 "HttpServer 1.15", @ref http1_14 "HttpServer 1.14", @ref http1_13 "HttpServer 1.13",
         @ref http1_12 "HttpServer 1.12", @ref http1_11 "HttpServer 1.11", @ref http1_10 "HttpServer 1.10",
@@ -649,6 +652,9 @@
         href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
       - only methods that are meant as REST actions are called: declare the return type of every action, for example
         \c hash<HttpHandlerResponseInfo> (see @ref resthandler_actions "Methods That Are REST Actions")
+      - @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()" tells the REST class
+        and the method that a request is for without serving it (see @ref resthandler_static_target
+        "The Target of a Request Without Serving It")
     - @ref serversenteventclientintro "ServerSentEventClient" module
       - a host that can hold credentials is masked in the errors of the client and its connection error log
         (@ref serversenteventclient_v1_10 "ServerSentEventClient 1.10"; <a
@@ -969,7 +975,7 @@
     - @ref sqlutilintro "SqlUtil" module
       - a column's data field supplies the literal default value without SQL quotes or casts (see
         @ref sqlutilv3_36 "SqlUtil v3.36", <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
-      - a mapper can omit a nullable column of a database-specific type such as `uuid` from a batch (see
+      - a mapper can omit a nullable column of a database-specific type such as \c uuid from a batch (see
         @ref sqlutilv3_38 "SqlUtil v3.38", <a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection (see
         @ref sqlutilv3_33 "SqlUtil v3.33"; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue
@@ -1043,7 +1049,7 @@
         between batches (see @ref tablemapperv1_11 "TableMapper v1.11", <a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
       - when the input omits a field, the database computes the column's default expression (see
         @ref tablemapper_missing_fields "missing fields", <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
-      - a mapping can specify the `mand` option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
+      - a mapping can specify the \c mand option for a column (see @ref tablemapperv1_12 "TableMapper v1.12")
       - @ref tablemapperv1_10 "Input record discovery" executes a generated select only when required by the driver
         and skips validation of raw SQL input fields when prepared metadata is unavailable
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see
@@ -1504,6 +1510,8 @@
     - @ref producercloseintro "ProducerClose": the close contract of event producers: one close request, admission
       of callbacks and threads, and completion reported to the host that registered the producer
     - @ref restclientiointro "RestClientIo": REST client over HTTP/1.1, HTTP/2 and HTTP/3 with asynchronous I/O
+    - @ref servicelifecycleintro "ServiceLifecycle": HTTP \c /livez and \c /readyz fast routes and orderly shutdown for
+      services
     - @ref sshutilintro "sshutil": SSH client identity and host-key trust provider contracts
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -1536,6 +1544,7 @@
 
     - @ref avroutilintro "AvroUtil": maps @ref avrointro "avro" schemas to data provider types
     - @ref awseventstreamintro "AwsEventStream": encoding and decoding of the AWS event-stream binary format
+    - @ref chartsintro "Charts" builds Vega-Lite bar, line and scatter charts and plain text tables from records
     - @ref datastreamutilintro "DataStreamUtil": data stream framing and serialization (from module-yaml)
     - @ref edifactutilintro "EdifactUtil": parsing and generation of UN/EDIFACT messages
       - the read provider starts each file or data search at the beginning (see @ref edifactutil_v1_3 "EdifactUtil 1.3")
@@ -1820,11 +1829,13 @@
     - @ref qlsintro "QLS": Language Server Protocol (LSP) server for %Qore
     - @ref qoreapimetadataintro "QoreApiMetadata": structured API metadata extraction for %Qore
     - @ref qorecodecompletionintro "QoreCodeCompletion": code completion engine for %Qore tools
+    - @ref obligationsintro "Obligations" tracks expected deliveries and reports missing or late arrivals
     - @ref qorecodeformatintro "QoreCodeFormat": %Qore source code formatting
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
     - @ref qorereplintro "QoreRepl": reusable REPL for %Qore
     - @ref sandboxpublicationintro "SandboxPublication": explains why the publication of a value to every
       %Program was refused, naming the module that declares its class and the remedy
     - @ref terminalformatintro "TerminalFormat": rendering of markdown and rich text on ANSI terminals
+    - @ref workcalendarintro "WorkCalendar" counts working days and resolves local deadlines across time zone changes
 
 */

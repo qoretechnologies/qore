@@ -35,7 +35,7 @@
 %requires json
 
 module DropboxRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Dropbox REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -112,6 +112,12 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section dropboxrestclientrelnotes Release Notes
+
+    @subsection dropboxrestclientv1_5 DropboxRestClient v1.5
+    - added @ref DropboxRestClient::DropboxRestClientIo::contentRequestStream() "contentRequestStream()" for incremental
+      streaming downloads from the Dropbox content endpoint; a transfer cut after the response headers are received is
+      raised to the reader rather than retried, \c max_response_body_size does not apply to streamed downloads, and an
+      open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
 
     @subsection dropboxrestclientv1_4 DropboxRestClient v1.4
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -479,6 +485,28 @@ public class DropboxRestClientIo inherits RestClientIo::RestClientIo, DropboxRes
             DropboxRestClientBase::getContentHeaders(arg, body ? (content_type ?? MimeTypeOctetStream) : NOTHING),
             raw_response ? {"raw_response": True} : NOTHING);
         return resp + {"api_result": DropboxRestClientBase::getApiResult(resp.headers)};
+    }
+
+    #! Sends a request to a Dropbox content endpoint and returns the response body as an input stream
+    /** The response headers and status are checked before returning; the body is read incrementally from the
+        content host as the returned stream is read, so files larger than memory can be downloaded without holding
+        them in memory.
+
+        @param path the content endpoint path (e.g. \c "/2/files/download")
+        @param arg the operation arguments, placed in the \c Dropbox-API-Arg header
+        @param body the request body, if any
+        @param content_type the body's content type; defaults to \c application/octet-stream when a body is given
+
+        @return a hash with the keys of @ref RestClientIo::RestInputStreamInfo plus \c api_result holding the
+        decoded \c Dropbox-API-Result response header, if present
+
+        @throw DROPBOX-RESPONSE-ERROR the \c Dropbox-API-Result response header could not be parsed as JSON
+    */
+    hash<auto> contentRequestStream(string path, auto arg, *binary body, *string content_type) {
+        DropboxRestClientIo client = getContentClient();
+        hash<RestClientIo::RestInputStreamInfo> resp = client.restDoRawRequestInputStream("POST", path, body,
+            DropboxRestClientBase::getContentHeaders(arg, body ? (content_type ?? MimeTypeOctetStream) : NOTHING));
+        return resp + {"api_result": DropboxRestClientBase::getApiResult(resp.info.headers)};
     }
 
     #! Returns a caller-driven poll operation for a request to a Dropbox content endpoint

@@ -37,13 +37,7 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreObjectIntern.h"
 
-static const QoreTypeInfo* get_queue_value_type(const QoreTypeInfo* queue_type_info) {
-    const QoreParameterizedClassTypeInfo* queue_type = QoreTypeInfo::getParameterizedClassType(queue_type_info);
-    return queue_type && queue_type->getArgCount() ? queue_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
-static const TypedHashDecl* get_queue_try_result_hashdecl(const QoreTypeInfo* queue_type_info) {
-    const QoreTypeInfo* value_type = get_queue_value_type(queue_type_info);
+static const TypedHashDecl* get_queue_try_result_hashdecl(const QoreTypeInfo* value_type) {
     if (!QoreTypeInfo::hasType(value_type)) {
         value_type = autoTypeInfo;
     }
@@ -103,6 +97,11 @@ hashdecl Qore::Thread::QueueTryResult<T> {
     write operations on the Queue to fail with the error information provided with this call.  Calling
     Queue::clearError() causes the error status to be removed and allows the Queue to be usable again.
 
+    @note
+    In a child process created with @ref Qore::fork() "fork()" while another thread was inside a method of the Queue,
+    other than in a wait, the values are lost, and reads and writes raise a \c QUEUE-ERROR exception until
+    Queue::clearError() is called, which makes it an empty Queue.
+
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
 qclass Queue<T> [dom=THREAD_CLASS; arg=Queue *q; ns=Qore::Thread; legacy_raw; flags=registrable; values_visitor=qore_queue_check_values];
@@ -125,7 +124,7 @@ Queue::constructor(int max_size = -1) [flags=NAMED_ARGS] {
     if (!max_size || (max_size < 0 && max_size != -1) || max_size > 0x7fffffff)
         xsink->raiseException("QUEUE-SIZE-ERROR", QLLD" is an invalid size for a Queue", max_size);
     else
-        self->setPrivate(CID_QUEUE, new Queue(max_size));
+        self->setPrivate(CID_QUEUE, new QoreObjectQueue(static_cast<int>(max_size)));
 }
 
 //! Destroys the Queue object
@@ -143,7 +142,7 @@ Queue::destructor() {
 /**
  */
 Queue::copy() {
-    ReferenceHolder<Queue> nq(new Queue(*q), xsink);
+    ReferenceHolder<Queue> nq(new QoreObjectQueue(*q), xsink);
     // the copy holds the values with the new object, which has to be scanned for cycles through them
     qore_queue_private::get(**nq)->countValues(*self);
     self->setPrivate(CID_QUEUE, nq.release());
@@ -367,7 +366,8 @@ if (exists result) {
         // Queue is empty
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(get_queue_try_result_hashdecl(self->getInstantiatedTypeInfo()),
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(
+        get_queue_try_result_hashdecl(qore_get_object_base_type_arg(self, QC_QUEUE)),
         xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -416,7 +416,8 @@ if (exists result) {
         // Queue is empty
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(get_queue_try_result_hashdecl(self->getInstantiatedTypeInfo()),
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(
+        get_queue_try_result_hashdecl(qore_get_object_base_type_arg(self, QC_QUEUE)),
         xsink), xsink);
     if (*xsink) {
         return QoreValue();

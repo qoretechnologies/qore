@@ -147,6 +147,38 @@ class OuterRestClass inherits EchoRestClass {
     }
 }
 
+#! Has its own handler process a message body that is refused, for the request that the class is called with
+class BadBodyRestClass inherits EchoRestClass {
+    constructor() : EchoRestClass("badbody") {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        hash<auto> own_cx = cx + {
+            "raw_path": "/plain",
+            "hdr": cx.hdr + {"content-type": MimeTypeJson},
+        };
+        *hash<HttpHandlerResponseInfo> err = rh.processRequestBody(\own_cx, "{\"b\": \"INNER-BODY-TEXT\"}");
+        return RestHandler::makeResponse(200, err ? err.code : 200);
+    }
+}
+
+#! Makes an internal call to the class "badbody" before it handles the request
+class PlainOuterRestClass inherits EchoRestClass {
+    public {
+        auto answer;
+    }
+
+    constructor() : EchoRestClass("callbad") {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        answer = rh.handleExternalRequest("POST", "badbody", {"c": 3});
+        return EchoRestClass::handleRequest(listener, rh, s, cl, mn, cx, args);
+    }
+}
+
 #! A validator that records the field "x-number" of each request that it parses with a body
 class RecordingSchema inherits OpenApi3Schema {
     private {
@@ -184,6 +216,32 @@ class QuotingSchema inherits OpenApi3Schema {
             return OpenApi3Schema::parseRequestImpl(method, path, http_body, \hdr);
         } catch (hash<ExceptionInfo> ex) {
             throw ex.err, sprintf("%s (cookies: %y)", ex.desc, http_get_field(hdr, "cookie"));
+        }
+    }
+}
+
+#! A validator whose errors quote the query parameter "token" of the field "referer", without its name
+class RefererSchema inherits OpenApi3Schema {
+    public {
+        #! the parameter in each request with a body that is refused
+        Queue tokens();
+    }
+
+    constructor(hash<auto> schema) : OpenApi3Schema("", schema) {
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        hash<auto> hdr = headers;
+        *string referer = http_get_field(hdr, "referer");
+        try {
+            return OpenApi3Schema::parseRequestImpl(method, path, http_body, \hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            string token = (referer =~ x/token=(.*)$/)[0] ?? "none";
+            if (exists http_body) {
+                tokens.push(token);
+            }
+            throw ex.err, sprintf("%s (sent from: %s)", ex.desc, token);
         }
     }
 }
@@ -291,6 +349,10 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                 \lateBodyGateTest(), (way.value,));
             addTestCase(way.key + ": re-parse with withheld fields logs field names only",
                 \lateBodyReparseWithheldTest(), (way.value,));
+            addTestCase(way.key + ": re-parse with an address as received logs no part of it",
+                \lateBodyRefererTest(), (way.value,));
+            addTestCase(way.key + ": body refused in an internal call logs no text", \internalBodyLogTest(),
+                (way.value,));
             addTestCase(way.key + ": call inside the class", \requiredTest(),
                 (way.value, ("/nested", {"Cookie": "session=SECRET"})));
             addTestCase(way.key + ": field as received", \numberTest(), (way.value, "/number", "+5", "\"+5\"", 5));
@@ -524,12 +586,53 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             "the re-parse parse error must not log the withheld cookie value:\n" + on);
     }
 
-    #! Runs a withheld-credential request with a bad late body through a DEBUG server and returns its captured log
-    private static string gateLog(list<auto> way, string bad, bool log_recv_body, *OpenApi3Schema schema) {
+    #! The value of a query parameter that is withheld from the field "referer" is in no log message and not in the
+    #! answer if the message body is refused, also if the listener enables log_recv_body
+    lateBodyRefererTest(list<auto> way) {
+        RefererSchema schema(getSchema());
+        hash<auto> response;
+        string log = gateLog(way, BadBody, True, schema, "/plain",
+            {"Referer": "https://a.example/d?token=SECRET"}, \response);
+        # the request is parsed with the field as received, then as the class has it
+        assertEq(2, schema.tokens.size(), "number of refused parses");
+        assertEq("SECRET", schema.tokens.get(1s), "the field as received");
+        assertEq("none", schema.tokens.get(1s), "the field of the class");
+        assertRegex("REST DBG: SCHEMA-VALIDATION-ERROR \\(content type .*with-held fields: [^)]*query:token", log,
+            "code and names");
+        assertEq(-1, log.find("SECRET"), "value in the log:\n" + log);
+        assertEq(-1, log.find("sent from:"), "text of the error in the log:\n" + log);
+        assertEq(400, response.status_code, "status");
+        assertEq(-1, response.body.find("SECRET"), "value in the answer");
+        assertEq(True, response.body.find(NeutralText) >= 0, "text of the answer");
+    }
+
+    #! The log option of the listener is for the body of its request, not for one that an internal call processes
+    internalBodyLogTest(list<auto> way) {
+        PlainOuterRestClass outer();
+        string log = gateLog(way, BadBody, True, NOTHING, "/callbad", {}, NOTHING, outer);
+        assertEq(400, outer.answer, "status of the internal call");
+        list<string> errors = log.split("\n");
+        errors = select errors, $1 =~ /REST DBG: .*SCHEMA-VALIDATION-ERROR/;
+        assertEq(2, errors.size(), "number of refused bodies:\n" + log);
+        # the class makes the internal call before the body of the request is read
+        assertRegex("REST DBG: SCHEMA-VALIDATION-ERROR \\(content type .*, 24 bytes\\)", errors[0],
+            "the body of the internal call");
+        assertRegex("REST DBG: User exception:", errors[1], "the body of the request");
+        assertEq(-1, log.find("INNER-BODY-TEXT"), "text of the internal call");
+    }
+
+    #! Runs a request with a bad late body and a withheld part through a DEBUG server and returns its captured log
+    private static string gateLog(list<auto> way, string bad, bool log_recv_body, *OpenApi3Schema schema,
+            string path = "/cookie", hash<auto> fields = {"Cookie": "session=SECRET"},
+            *reference<hash<auto>> response, *PlainOuterRestClass outer) {
         LateBodyCapturingAppender appender();
         Logger logger("gate", LoggerLevel::getLevel(LoggerLevel::DEBUG));
         logger.addAppender(appender);
         RestHandler rest = getHandler(schema ?? new OpenApi3Schema("", getSchema()));
+        if (outer) {
+            rest.addClass(outer);
+            rest.addClass(new BadBodyRestClass());
+        }
         rest.setLogger(logger);
         HttpServer server(<HttpServerOptionInfo>{"logger": logger});
         server.setDefaultHandler("rest", rest);
@@ -545,7 +648,7 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             server.setListenerLogOptionsID(0, HttpServer::LLO_RECV_BODY);
         }
         server.waitForAsyncIo();
-        send(sprintf("https://127.0.0.1:%d", port), way, "/cookie", {"Cookie": "session=SECRET"}, bad);
+        response = send(sprintf("https://127.0.0.1:%d", port), way, path, fields, bad);
         return appender.getLog();
     }
 
@@ -747,6 +850,7 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                 "/header": {"post": operation + {"parameters": (key,)}},
                 "/query": {"post": operation + {"parameters": ({"name": "token", "in": "query"} + text,)}},
                 "/plain": {"post": operation},
+                "/callbad": {"post": operation},
                 "/refuse": {"post": operation},
                 "/path": {"post": operation + {"parameters": (key,)}},
                 "/token": {"post": operation + {"parameters": (

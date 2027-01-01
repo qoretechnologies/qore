@@ -33,6 +33,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -50,7 +51,42 @@ DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 DLLLOCAL size_t qore_http_stream_value_body_size(const QoreValue& v);
 
 //! Wakes the async I/O controller thread that serves the socket with the given hash, if it still exists
-DLLLOCAL void qore_http_stream_wake_socket(const std::string& sock_hash);
+/** Can be called in every thread, also in the step of an operation: the wake is only queued.  Without memory to queue
+    it, the thread runs all of its operations again (AsyncIoControllerPriv::wakeSocket()), so that no wake is lost.
+*/
+DLLLOCAL void qore_http_stream_wake_socket(const std::string& sock_hash) noexcept;
+
+//! Has the async I/O controller run the operations of all sockets again, if it exists; needs no memory
+/** For a caller that has no memory for the hash of its socket
+*/
+DLLLOCAL void qore_http_stream_wake_all_sockets() noexcept;
+
+//! A wake of a socket that is noted with a lock held and made after the lock is released; nothing here throws
+class HttpStreamPendingWake {
+public:
+    //! Notes the socket with the given I/O identity hash; without memory for the hash, all sockets are woken
+    DLLLOCAL void set(const std::string& sock_hash) noexcept {
+        try {
+            hash = sock_hash;
+        } catch (const std::bad_alloc&) {
+            all = true;
+        }
+    }
+
+    //! Makes the wake, if a socket was noted
+    DLLLOCAL void wake() const noexcept {
+        if (all) {
+            qore_http_stream_wake_all_sockets();
+        } else {
+            // does nothing without a hash
+            qore_http_stream_wake_socket(hash);
+        }
+    }
+
+private:
+    std::string hash;
+    bool all = false;
+};
 
 #ifdef DEBUG
 //! Adds bytes reported as consumed after their session was gone to the debug accounting
@@ -75,11 +111,7 @@ public:
         if (room) {
             room->store(true, std::memory_order_seq_cst);
         }
-        try {
-            qore_http_stream_wake_socket(route_key);
-        } catch (...) {
-            // the drain runs with the next event on the connection
-        }
+        qore_http_stream_wake_socket(route_key);
     }
 
 private:
@@ -110,9 +142,11 @@ public:
     DLLLOCAL ~HttpStreamWakeDeferral();
 
     //! Records a wake-up if a deferral is active on the thread
-    /** @return True if it was recorded (or dropped), False if the caller must wake the socket itself
+    /** Without memory to record it, all sockets are woken when the deferral ends.
+
+        @return True if it was recorded (or dropped), False if the caller must wake the socket itself
     */
-    DLLLOCAL static bool defer(const std::string& sock_hash);
+    DLLLOCAL static bool defer(const std::string& sock_hash) noexcept;
 
 private:
     bool outer;
@@ -433,6 +467,193 @@ public:
 private:
     mutable std::mutex m;
     mutable std::unordered_map<const void*, std::pair<std::shared_ptr<QoreConsumeHook>, size_t>> sizes;
+};
+
+class AbstractAsyncAction;
+
+//! Installs a consume hook on a client streaming action; returns false if the action takes none
+DLLLOCAL bool qore_http_action_set_consume_hook(AbstractAsyncAction* action,
+        const std::shared_ptr<QoreConsumeHook>& hook);
+
+//! Bounds unread streaming response body bytes on an HTTP/1.1 client connection
+/** Tracks bytes delivered by the I/O thread to the streaming action and bytes consumed by the reader via
+    @ref Http1StreamConsumeHook.  Once unread bytes reach @ref HIGH_WATER, the HTTP/1.1 poll operation stops
+    reading from the socket (letting TCP flow control apply backpressure) without busy-looping; once the reader
+    drains unread bytes below @ref LOW_WATER, the consume hook wakes the I/O thread to resume reading.
+*/
+class Http1RecvBackpressure {
+public:
+    //! Pause socket reads once unread buffered bytes reach 1 MiB (matching HTTP/2's initial stream window)
+    static constexpr size_t HIGH_WATER = 1024 * 1024;
+    //! Resume socket reads once unread buffered bytes drop below 512 KiB
+    static constexpr size_t LOW_WATER = 512 * 1024;
+
+    DLLLOCAL explicit Http1RecvBackpressure(std::string sock_hash)
+            : sock_hash(std::move(sock_hash)) {
+    }
+
+    //! Records bytes delivered to the streaming action on the I/O thread (called before action->execute())
+    DLLLOCAL void onDelivered(size_t bytes) {
+        std::lock_guard<std::mutex> lg(m);
+        unread_bytes += bytes;
+    }
+
+    //! Checks whether socket reads should pause; called on the I/O thread before advancing a body receive state
+    DLLLOCAL bool checkPause() {
+        std::lock_guard<std::mutex> lg(m);
+        if (deactivated) {
+            return false;
+        }
+        if (unread_bytes >= HIGH_WATER) {
+            paused = true;
+            return true;
+        }
+        paused = false;
+        return false;
+    }
+
+    //! Returns true while socket reads are paused for backpressure
+    DLLLOCAL bool isPaused() const {
+        std::lock_guard<std::mutex> lg(m);
+        return paused && !deactivated;
+    }
+
+    //! Deactivates wake-ups when the stream completes, cancels, or fails
+    DLLLOCAL void deactivate() {
+        std::lock_guard<std::mutex> lg(m);
+        deactivated = true;
+        paused = false;
+    }
+
+    //! Reports bytes consumed by the reader; wakes the I/O thread when unread bytes drop below LOW_WATER
+    /** Note: when installSseState() is called with an initial body already taken from the channel, those bytes are
+        reported once more when the parser emits their event; unread_bytes clamps at 0 without stalling.
+    */
+    DLLLOCAL void onConsumed(size_t bytes) {
+        bool wake = false;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            size_t repay = std::min(bytes, closed_advance);
+            closed_advance -= repay;
+            size_t net = bytes - repay;
+            unread_bytes = (net >= unread_bytes) ? 0 : (unread_bytes - net);
+            if (!closed_advance && open_pending) {
+                open_advance += open_pending;
+                unread_bytes = (open_pending >= unread_bytes) ? 0 : (unread_bytes - open_pending);
+                open_pending = 0;
+            }
+            if (paused && !deactivated && unread_bytes < LOW_WATER) {
+                paused = false;
+                wake = true;
+            }
+        }
+        if (wake) {
+            wakeIo();
+        }
+    }
+
+    //! Reports bytes parsed into an in-progress SSE/event-stream item so items larger than HIGH_WATER do not stall
+    DLLLOCAL void onProgress(size_t bytes) {
+        bool wake = false;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            open_pending += bytes;
+            if (!closed_advance) {
+                open_advance += open_pending;
+                unread_bytes = (open_pending >= unread_bytes) ? 0 : (unread_bytes - open_pending);
+                open_pending = 0;
+                if (paused && !deactivated && unread_bytes < LOW_WATER) {
+                    paused = false;
+                    wake = true;
+                }
+            }
+        }
+        if (wake) {
+            wakeIo();
+        }
+    }
+
+    DLLLOCAL void onCloseItem() {
+        std::lock_guard<std::mutex> lg(m);
+        closed_advance += open_advance;
+        open_advance = 0;
+        open_pending = 0;
+    }
+
+    DLLLOCAL void onEndStream() {
+        std::lock_guard<std::mutex> lg(m);
+        open_advance = 0;
+        open_pending = 0;
+    }
+
+private:
+    DLLLOCAL void wakeIo() {
+        try {
+            if (!HttpStreamWakeDeferral::defer(sock_hash)) {
+                qore_http_stream_wake_socket(sock_hash);
+            }
+        } catch (...) {
+            // Restore paused so a subsequent consumption retries the wake; never throw from consume hooks
+            std::lock_guard<std::mutex> lg(m);
+            if (!deactivated) {
+                paused = true;
+            }
+        }
+    }
+
+    mutable std::mutex m;
+    std::string sock_hash;
+    size_t unread_bytes = 0;
+    size_t closed_advance = 0;
+    size_t open_advance = 0;
+    size_t open_pending = 0;
+    bool paused = false;
+    bool deactivated = false;
+};
+
+//! Consume hook for HTTP/1.1 streaming responses; reports consumed body bytes to @ref Http1RecvBackpressure
+class Http1StreamConsumeHook : public QoreConsumeHook {
+public:
+    DLLLOCAL explicit Http1StreamConsumeHook(std::weak_ptr<Http1RecvBackpressure> bp)
+            : bp(std::move(bp)) {
+    }
+
+    DLLLOCAL size_t measure(const QoreValue& v) const override {
+        return qore_http_stream_value_body_size(v);
+    }
+
+    DLLLOCAL void consumed(size_t bytes) override {
+        if (!bytes) {
+            return;
+        }
+        if (std::shared_ptr<Http1RecvBackpressure> p = bp.lock()) {
+            p->onConsumed(bytes);
+        }
+    }
+
+    DLLLOCAL void progress(size_t bytes) override {
+        if (!bytes) {
+            return;
+        }
+        if (std::shared_ptr<Http1RecvBackpressure> p = bp.lock()) {
+            p->onProgress(bytes);
+        }
+    }
+
+    DLLLOCAL void closeItem() override {
+        if (std::shared_ptr<Http1RecvBackpressure> p = bp.lock()) {
+            p->onCloseItem();
+        }
+    }
+
+    DLLLOCAL void endStream() override {
+        if (std::shared_ptr<Http1RecvBackpressure> p = bp.lock()) {
+            p->onEndStream();
+        }
+    }
+
+private:
+    std::weak_ptr<Http1RecvBackpressure> bp;
 };
 
 #endif

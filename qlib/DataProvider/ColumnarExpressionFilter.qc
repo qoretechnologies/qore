@@ -68,15 +68,127 @@ class ColumnarArgument {
     }
 }
 
+#! The columns of a block that have a row without a value
+/** Each column is asked once for a filter, when its answer is first needed, and the answer is kept here.  The type of a
+    buffer of a ColumnarResult tells if it can have missing values; the values of any other column are looked at.
+*/
+class ColumnarMissingValues {
+    private:internal {
+        #! The DataFrame or ColumnarResult block
+        auto block;
+
+        #! The number of rows of the block
+        int rows;
+
+        #! The answers for the columns that have been asked for
+        hash<string, bool> answers();
+    }
+
+    #! Creates the object for the given block
+    constructor(auto block) {
+        self.block = block;
+        rows = block.numRows();
+    }
+
+    #! Returns @ref True if the column has a row without a value
+    bool has(string field) {
+        if (!answers.hasKey(field)) {
+            answers{field} = ask(field);
+        }
+        return answers{field};
+    }
+
+    #! Uses a filtered block for the columns with missing values, as the rows without a value can have been removed
+    /** @param filtered the block with the remaining rows; it cannot have a missing value in any other column
+
+        @return @ref True if rows have been removed, so that a column can have another answer than before
+    */
+    bool update(auto filtered) {
+        if (filtered.numRows() == rows) {
+            return False;
+        }
+        block = filtered;
+        rows = filtered.numRows();
+        foreach string field in (keys answers) {
+            if (answers{field}) {
+                remove answers{field};
+            }
+        }
+        return True;
+    }
+
+    #! Finds out if the column has a row without a value
+    private:internal bool ask(string field) {
+        if (!AbstractDataProcessor::isColumnarResult(block)) {
+            return block.hasMissingValue(field);
+        }
+        auto column = block.getColumn(field);
+        if (column.typeCode() == NT_BUFFER && !column.fullType().equalPartial("buffer<*")) {
+            return False;
+        }
+        return block.nullMask(field).sum() > 0;
+    }
+}
+
 #! Shared DPQL/DataProviderExpression filter engine for columnar data
 /** Applies @ref DataProviderExpression "DataProviderExpression" trees to DataFrame and
     @ref Qore::SQL::ColumnarResult "ColumnarResult" blocks.  Common predicates are compiled to DataFrame row masks
     or dense \c buffer<bool> masks; unsupported but valid expressions fall back to row evaluation so callers keep
     DPQL correctness even when a predicate cannot be vectorized yet.
 
+    A condition on a missing value is unknown, as in @ref AbstractDataProvider::evalGenericCondition(), and a row for
+    which the condition is unknown is not in the result.  If a column of the condition has missing values, comparisons
+    of a column with constant values, and \c and, \c or and \c not over them, use masks; other conditions are
+    evaluated for each row.  A field that is not a column of the block is an error.
+
+    A column of numbers is much cheaper to filter by a number than a column of texts, as each text has to be converted.
+
     @since DataProvider 3.5
 */
 public class ColumnarExpressionFilter {
+    private:internal {
+        #! A float holds each integer below this one
+        const MaxFloatInt = 9007199254740992;
+
+        #! The number of texts that are checked together (see getShortNumbers())
+        const TextCheckSize = 1000;
+
+        #! What texts are joined with for the check; UTF-8, as the texts are converted to the encoding of the separator
+        const TextSeparator = binary_to_string(<0a>, "UTF-8");
+
+        #! Operations that can have no value even if all their arguments have one, and the one that needs no column
+        const MissingResultOps = {
+            DP_OP_LIST_CONTAINS: True,
+            DP_OP_LIST_CONTAINS_ANY: True,
+            DP_OP_EXISTS: True,
+            DP_FUNC_NULLIF: True,
+            DP_FUNC_INDEX: True,
+            DP_FUNC_SLICE: True,
+            DP_FUNC_KEY: True,
+        };
+
+        #! Comparisons of a column with constant values that use a mask if the column has missing values
+        const KnownMaskOps = {
+            DP_SEARCH_OP_EQ: True,
+            DP_SEARCH_OP_NE: True,
+            DP_SEARCH_OP_LT: True,
+            DP_SEARCH_OP_LE: True,
+            DP_SEARCH_OP_GT: True,
+            DP_SEARCH_OP_GE: True,
+            DP_SEARCH_OP_BETWEEN: True,
+            DP_OP_RANGE: True,
+            DP_SEARCH_OP_IN: True,
+            DP_OP_NOT_IN: True,
+            DP_OP_CONTAINS: True,
+            DP_OP_CONTAINS_ANY: True,
+            DP_OP_STARTS_WITH: True,
+            DP_OP_ENDS_WITH: True,
+            DP_OP_LIKE: True,
+            DP_OP_REGEX_MATCH: True,
+            DP_OP_REGEX_NMATCH: True,
+        };
+    }
+
     #! Filters a DataFrame block by an expression
     /** @param df the DataFrame block to filter
         @param expr prepared or unprepared filter expression
@@ -90,7 +202,7 @@ public class ColumnarExpressionFilter {
     */
     static auto filterDataFrame(auto df, hash<DataProviderExpression> expr) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
-        return filterDataFrameExpression(df, expr);
+        return filterDataFrameCondition(df, expr, new ColumnarMissingValues(df));
     }
 
     #! Filters a ColumnarResult block by an expression
@@ -106,22 +218,334 @@ public class ColumnarExpressionFilter {
     */
     static auto filterBufferColumns(auto records, hash<DataProviderExpression> expr) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
-        *auto mask = buildBufferMask(records, expr);
+        ColumnarMissingValues columns(records);
+        *auto mask;
+        try {
+            mask = buildValueMask(records, expr, columns, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isDecidedByRecord(columns, expr, ex.err)) {
+                rethrow;
+            }
+        }
         if (exists mask) {
             return records.filter(mask);
         }
+        # if no part can have no value, the mask was asked for above, and there is none
+        bool missing = hasMissingValue(columns, expr);
+        if (missing) {
+            mask = buildKnownMask(records, expr, columns);
+            if (exists mask) {
+                return records.filter(mask);
+            }
+        }
 
-        auto df = AbstractDataProcessor::getDataFrameClass().newObject(records.toColumnHash());
-        return filterDataFrameExpression(df, expr).toColumnarResult();
+        # rows are evaluated with the values of the columns; a buffer of dates has integers
+        auto df = AbstractDataProcessor::getDataFrameClass().newObject(missing
+            ? records.toMaterializedColumnHash()
+            : records.toColumnHash());
+        return (missing
+            ? filterWithMissingValues(df, expr, columns)
+            : filterDataFrameExpression(df, expr)).toColumnarResult();
+    }
+
+    #! Filters a DataFrame block by one condition of a filter
+    private static auto filterDataFrameCondition(auto df, hash<DataProviderExpression> expr,
+            ColumnarMissingValues columns) {
+        *auto mask;
+        try {
+            mask = buildValueMask(df, expr, columns, False);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isDecidedByRecord(columns, expr, ex.err)) {
+                rethrow;
+            }
+        }
+        if (exists mask) {
+            return df.filter(mask);
+        }
+        return hasMissingValue(columns, expr)
+            ? filterWithMissingValues(df, expr, columns)
+            : filterDataFrameWithoutMask(df, expr);
+    }
+
+    #! Builds the mask of an expression if no part of it can have no value for a row of the block
+    /** Most conditions compare a column with a constant.  Such a comparison knows both, so they are looked at here;
+        any other condition is asked on its own just before its mask is made.
+
+        @param block the DataFrame or ColumnarResult block
+        @param expr the expression
+        @param columns the columns with missing values
+        @param columnar @ref True if the block is a ColumnarResult
+
+        @return the mask, or @ref nothing if a part can have no value or has no mask
+    */
+    private static *auto buildValueMask(auto block, hash<DataProviderExpression> expr,
+            ColumnarMissingValues columns, bool columnar) {
+        string op = OperatorAliasMap{expr.exp} ?? expr.exp;
+        switch (op) {
+            case DP_OP_AND:
+            case DP_OP_OR: {
+                *auto combined;
+                foreach auto arg in (expr.args) {
+                    if (!(arg instanceof hash<DataProviderExpression>)) {
+                        return;
+                    }
+                    *auto mask = buildValueMask(block, arg, columns, columnar);
+                    if (!exists mask) {
+                        return;
+                    }
+                    if (!exists combined) {
+                        combined = mask;
+                    } else if (columnar) {
+                        combined = block.combineMasks(combined, mask, op);
+                    } else {
+                        combined = op == DP_OP_AND ? combined.intersect(mask) : combined.unionWith(mask);
+                    }
+                }
+                return combined;
+            }
+
+            case DP_SEARCH_OP_NOT: {
+                if (expr.args.size() != 1 || !(expr.args[0] instanceof hash<DataProviderExpression>)) {
+                    return;
+                }
+                *auto mask = buildValueMask(block, expr.args[0], columns, columnar);
+                if (!exists mask) {
+                    return;
+                }
+                return columnar ? block.invertMask(mask) : mask.invert();
+            }
+
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+                break;
+
+            default:
+                return buildCompleteMask(block, expr, columns, columnar);
+        }
+
+        if (expr.args.size() != 2) {
+            return buildCompleteMask(block, expr, columns, columnar);
+        }
+        auto ref = expr.args[0];
+        auto value = expr.args[1];
+        if (value instanceof hash<DataProviderFieldReference>) {
+            ref = value;
+            value = expr.args[0];
+            op = invertComparisonOperator(op);
+        }
+        switch (value.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_LIST:
+            case NT_HASH:
+                return buildCompleteMask(block, expr, columns, columnar);
+        }
+        if (!isTopLevelFieldReference(ref)) {
+            return buildCompleteMask(block, expr, columns, columnar);
+        }
+        if (columns.has(ref.field)) {
+            return;
+        }
+        return columnar
+            ? buildBufferComparisonMask(block, ref.field, op, value)
+            : buildDataFrameComparisonMask(block, ref.field, op, value);
+    }
+
+    #! Returns @ref True if an error raised while a mask was made does not count, as each record is asked instead
+    /** If a part of the expression can have no value, the evaluation of each record decides: it takes the parts in
+        their order, and does not reach one that raises an error if an earlier one already gives the result.  An error
+        that ended the work of the thread, or a lack of memory, always counts.
+
+        @param columns the columns with missing values
+        @param expr the expression
+        @param err the code of the error; code of an application can throw one that is not a string
+    */
+    private static bool isDecidedByRecord(ColumnarMissingValues columns, hash<DataProviderExpression> expr,
+            auto err) {
+        if (err.typeCode() == NT_STRING && (AbstractDataProviderType::isCheckEnded(err) || err == "OUT-OF-MEMORY"
+            || err == "MEMORY-ALLOCATION-ERROR")) {
+            return False;
+        }
+        return hasMissingValue(columns, expr);
+    }
+
+    #! Builds the mask of one condition if no part of it can have no value for a row of the block
+    private static *auto buildCompleteMask(auto block, hash<DataProviderExpression> expr,
+            ColumnarMissingValues columns, bool columnar) {
+        if (hasMissingValue(columns, expr)) {
+            return;
+        }
+        return columnar ? buildBufferMask(block, expr) : buildDataFrameMask(block, expr);
+    }
+
+    #! Returns @ref True if a part of the expression can have no value for a row of the block
+    private static bool hasMissingValue(ColumnarMissingValues columns, auto arg) {
+        if (isTopLevelFieldReference(arg)) {
+            return columns.has(arg.field);
+        }
+        if (arg instanceof hash<DataProviderExpression>) {
+            if (MissingResultOps{OperatorAliasMap{arg.exp} ?? arg.exp}) {
+                return True;
+            }
+            foreach auto sub_arg in (arg.args) {
+                switch (sub_arg.typeCode()) {
+                    # the fields of an argument that is evaluated for each item of a list are not columns
+                    case NT_NOTHING:
+                    case NT_NULL:
+                    case NT_LIST:
+                    case NT_HASH:
+                        if (!DpqlParser::isItemScopedArg(arg, $#) && hasMissingValue(columns, sub_arg)) {
+                            return True;
+                        }
+                }
+            }
+            return False;
+        }
+        if (arg instanceof hash<DataProviderFieldReference>) {
+            return True;
+        }
+        return hasMissingConstant(arg);
+    }
+
+    #! Returns @ref True if a constant argument has no value, or is a list with an element without a value
+    private static bool hasMissingConstant(auto arg) {
+        auto value = unwrapComparisonValue(arg);
+        return value.typeCode() == NT_LIST ? (any dp_is_missing($1), value) : dp_is_missing(value);
+    }
+
+    #! Filters a DataFrame block for which a part of the expression has no value in some rows
+    private static auto filterWithMissingValues(auto df, hash<DataProviderExpression> expr,
+            ColumnarMissingValues columns) {
+        *auto mask = buildKnownMask(df, expr, columns);
+        if (exists mask) {
+            return df.filter(mask);
+        }
+        if (isConjunction(expr)) {
+            auto filtered = df;
+            foreach hash<DataProviderExpression> condition in (getConditions(expr)) {
+                filtered = filterDataFrameCondition(filtered, condition, columns);
+            }
+            return filtered;
+        }
+        # the evaluation by rows is much slower than looking at the columns again, if an earlier condition removed rows
+        if (columns.update(df)) {
+            return filterDataFrameCondition(df, expr, columns);
+        }
+        return filterDataFrameViaRows(df, expr);
+    }
+
+    #! Returns @ref True if the expression is an "and" of expressions
+    private static bool isConjunction(hash<DataProviderExpression> expr) {
+        return (OperatorAliasMap{expr.exp} ?? expr.exp) == DP_OP_AND
+            && !(any !($1 instanceof hash<DataProviderExpression>), expr.args);
+    }
+
+    #! Returns the conditions of an "and" in their order, with those of each "and" in it
+    private static list<hash<DataProviderExpression>> getConditions(hash<DataProviderExpression> expr) {
+        list<hash<DataProviderExpression>> conditions();
+        foreach hash<DataProviderExpression> arg in (expr.args) {
+            if (isConjunction(arg)) {
+                conditions += getConditions(arg);
+            } else {
+                push conditions, arg;
+            }
+        }
+        return conditions;
+    }
+
+    #! Builds the mask of the rows for which the expression is @ref True, if it is made of supported comparisons
+    /** @param block the DataFrame or ColumnarResult block
+        @param expr the expression
+        @param columns the columns with missing values
+        @param negated @ref True to build the mask of the rows for which the expression is @ref False; a row for which
+        it is unknown is in neither mask
+
+        @return the mask, or @ref nothing if the expression has a part that is evaluated for each row
+    */
+    private static *auto buildKnownMask(auto block, hash<DataProviderExpression> expr, ColumnarMissingValues columns,
+            bool negated = False) {
+        string op = OperatorAliasMap{expr.exp} ?? expr.exp;
+        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
+            *auto combined;
+            foreach auto arg in (expr.args) {
+                *auto mask = arg instanceof hash<DataProviderExpression>
+                    ? buildKnownMask(block, arg, columns, op == DP_SEARCH_OP_NOT ? !negated : negated)
+                    : NOTHING;
+                if (!exists mask) {
+                    return;
+                }
+                combined = exists combined ? combineKnownMasks(block, combined, mask, (op == DP_OP_AND) != negated)
+                    : mask;
+            }
+            return combined;
+        }
+
+        ColumnarArgument leaf(expr);
+        *string field = getNullCheckField(leaf, op);
+        if (field) {
+            return getValueMask(block, field, (op == DP_OP_IS_NOT_NULL) != negated);
+        }
+        if (!KnownMaskOps{op} || expr.args.size() < 2) {
+            return;
+        }
+        # a calculation with a value that is missing has no value; only the evaluation by rows knows that
+        if (any ($1 instanceof hash<DataProviderExpression> && hasMissingValue(columns, $1)), expr.args) {
+            return;
+        }
+        *hash<auto> comparison = isComparisonOperator(op) ? getDataFrameComparison(leaf, op) : NOTHING;
+        if (comparison) {
+            field = comparison.field;
+            if (dp_is_missing(comparison.value)) {
+                # only "==" and "!=" ask if there is a value
+                return comparison.op == DP_SEARCH_OP_EQ || comparison.op == DP_SEARCH_OP_NE
+                    ? getValueMask(block, field, (comparison.op == DP_SEARCH_OP_NE) != negated)
+                    : NOTHING;
+            }
+        } else {
+            if (!isTopLevelFieldReference(expr.args[0])
+                || (any !isScalarComparisonArg($1) || hasMissingConstant($1.arg), leaf.getArgs()[1..])) {
+                return;
+            }
+            field = expr.args[0].field;
+        }
+        bool columnar = AbstractDataProcessor::isColumnarResult(block);
+        *auto mask = columnar ? buildBufferMask(block, expr) : buildDataFrameMask(block, expr);
+        if (!exists mask) {
+            return;
+        }
+        if (negated) {
+            mask = columnar ? block.invertMask(mask) : mask.invert();
+        }
+        return combineKnownMasks(block, mask, getValueMask(block, field, True), True);
+    }
+
+    #! Returns the mask of the rows that have a value in a column, or of the rows that have none
+    private static auto getValueMask(auto block, string field, bool has_value) {
+        return AbstractDataProcessor::isColumnarResult(block)
+            ? block.nullMask(field, has_value)
+            : block.column(field).compare(has_value ? "!=" : "==", NOTHING);
+    }
+
+    #! Combines two masks of a block
+    private static auto combineKnownMasks(auto block, auto lhs, auto rhs, bool both) {
+        if (AbstractDataProcessor::isColumnarResult(block)) {
+            return block.combineMasks(lhs, rhs, both ? DP_OP_AND : DP_OP_OR);
+        }
+        return both ? lhs.intersect(rhs) : lhs.unionWith(rhs);
     }
 
     #! Filters a DataFrame block by one expression
     private static auto filterDataFrameExpression(auto df, hash<DataProviderExpression> expr) {
         *auto mask = buildDataFrameMask(df, expr);
-        if (exists mask) {
-            return df.filter(mask);
-        }
+        return exists mask ? df.filter(mask) : filterDataFrameWithoutMask(df, expr);
+    }
 
+    #! Filters a DataFrame block by an expression for which buildDataFrameMask() has no mask
+    private static auto filterDataFrameWithoutMask(auto df, hash<DataProviderExpression> expr) {
         *auto columnar_filtered = filterDataFrameWithBufferMask(df, expr);
         if (exists columnar_filtered) {
             return columnar_filtered;
@@ -188,43 +612,84 @@ public class ColumnarExpressionFilter {
             return;
         }
 
+        # each check is only for operators of its own; what it does not support is a comparison or has no mask
         ColumnarArgument leaf(expr);
-        *auto truthy_mask = buildDataFrameTruthyMask(df, leaf, op);
-        if (exists truthy_mask) {
-            return truthy_mask;
-        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_OP_ABSOLUTE_EQ:
+            case DP_OP_ABSOLUTE_NE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+                break;
 
-        *string null_field = getNullCheckField(leaf, op);
-        if (null_field) {
-            return df.column(null_field).compare(op == DP_OP_IS_NULL ? "==" : "!=", NOTHING);
-        }
+            case DP_OP_IS_NULL:
+            case DP_OP_IS_NOT_NULL: {
+                *string null_field = getNullCheckField(leaf, op);
+                if (null_field) {
+                    return df.column(null_field).compare(op == DP_OP_IS_NULL ? "==" : "!=", NOTHING);
+                }
+                break;
+            }
 
-        *hash<auto> range = getRangeComparison(leaf, op);
-        if (range) {
-            return buildDataFrameRangeMask(df, range{"expr"}, range{"low"}, range{"high"});
-        }
+            case DP_OP_RANGE: {
+                *hash<auto> range = getRangeComparison(leaf, op);
+                if (range) {
+                    return buildDataFrameRangeMask(df, range{"expr"}, range{"low"}, range{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> between = getBetweenComparison(leaf, op);
-        if (between) {
-            return buildDataFrameBetweenMask(df, between{"expr"}, between{"low"}, between{"high"});
-        }
+            case DP_SEARCH_OP_BETWEEN: {
+                *hash<auto> between = getBetweenComparison(leaf, op);
+                if (between) {
+                    return buildDataFrameBetweenMask(df, between{"expr"}, between{"low"}, between{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> in_comparison = getInComparison(leaf, op);
-        if (in_comparison) {
-            return buildDataFrameInMask(df, in_comparison{"expr"}, in_comparison{"values"},
-                in_comparison{"negated"});
-        }
+            case DP_SEARCH_OP_IN:
+            case DP_OP_NOT_IN: {
+                *hash<auto> in_comparison = getInComparison(leaf, op);
+                if (in_comparison) {
+                    return buildDataFrameInMask(df, in_comparison{"expr"}, in_comparison{"values"},
+                        in_comparison{"negated"});
+                }
+                break;
+            }
 
-        *hash<auto> string_predicate = getStringPredicate(leaf, op);
-        if (string_predicate) {
-            return buildDataFrameStringMask(df, string_predicate.expr, string_predicate.op,
-                string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
-        }
+            case DP_OP_CONTAINS:
+            case DP_OP_CONTAINS_ANY:
+            case DP_OP_STARTS_WITH:
+            case DP_OP_ENDS_WITH: {
+                *hash<auto> string_predicate = getStringPredicate(leaf, op);
+                if (string_predicate) {
+                    return buildDataFrameStringMask(df, string_predicate.expr, string_predicate.op,
+                        string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
+                }
+                break;
+            }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
-        if (pattern_predicate) {
-            return buildDataFramePatternMask(df, pattern_predicate.expr, pattern_predicate.pattern,
-                pattern_predicate.options, pattern_predicate.negated);
+            case DP_OP_LIKE:
+            case DP_OP_REGEX_MATCH:
+            case DP_OP_REGEX_NMATCH: {
+                *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
+                if (pattern_predicate) {
+                    return buildDataFramePatternMask(df, pattern_predicate.expr, pattern_predicate.pattern,
+                        pattern_predicate.options, pattern_predicate.negated);
+                }
+                break;
+            }
+
+            default: {
+                *auto truthy_mask = buildDataFrameTruthyMask(df, leaf, op);
+                if (exists truthy_mask) {
+                    return truthy_mask;
+                }
+                break;
+            }
         }
 
         *hash<auto> comparison = getDataFrameComparison(leaf, op);
@@ -259,9 +724,70 @@ public class ColumnarExpressionFilter {
                 if (value.typeCode() == NT_NUMBER) {
                     return;
                 }
+                if (value.typeCode() == NT_STRING) {
+                    value = getDataFrameTextValue(df, field, value);
+                }
+                if (isComparedByValue(df, field, value)) {
+                    return makeDataFrameRowMaskFromMask(compareVectorToMask(df.getColumn(field), op, value, True));
+                }
                 return df.column(field).compare(op, value);
         }
         return;
+    }
+
+    #! Returns the number that short text stands for if it is compared with a column of numbers; otherwise the text
+    /** The text is converted once, and the column is compared in native code
+    */
+    private static auto getDataFrameTextValue(auto df, string field, string value) {
+        *hash<auto> numbers = dp_text_numbers(value);
+        if (!numbers) {
+            return value;
+        }
+        *string type = getDataFrameColumnType(df, field);
+        if (type != "float64" && type != "int64") {
+            return value;
+        }
+        auto n = getColumnNumber(numbers, type == "float64");
+        return n.typeCode() == NT_NUMBER ? value : n;
+    }
+
+    #! Returns the number to compare with a column of floats or integers
+    /** Short text has too few digits to be a whole number as a float if it has a fraction, so a column of integers can
+        be compared with the float
+
+        @param numbers the result of dp_text_numbers()
+        @param floating @ref True for a column of floats
+    */
+    private static auto getColumnNumber(hash<auto> numbers, bool floating) {
+        return floating || (numbers.exact.typeCode() == NT_NUMBER && numbers.floating.typeCode() == NT_FLOAT)
+            ? numbers.floating
+            : numbers.exact;
+    }
+
+    #! Returns the name of the type of a column of a DataFrame, or @ref nothing if there is no such column
+    private static *string getDataFrameColumnType(auto df, string field) {
+        list<string> types = df.dtypes();
+        return (map {$1: types[$#]}, df.columnNames()){field};
+    }
+
+    #! Returns @ref True if a DataFrame would compare a column with a value differently from a single record
+    /** A DataFrame compares text with a number as the operators of the language do.  A single record takes longer text
+        and text with an exponent as a number, and short text as the number that it stands for; such text can be the
+        value, or be in the column.  A column of numbers is compared with short text in native code (see
+        getDataFrameTextValue()).
+    */
+    private static bool isComparedByValue(auto df, string field, auto value) {
+        bool text = value.typeCode() == NT_STRING;
+        if (text ? !DataProvider::isNumberText(value)
+            : (value.typeCode() != NT_INT && value.typeCode() != NT_FLOAT)) {
+            return False;
+        }
+        *string type = getDataFrameColumnType(df, field);
+        if (!text) {
+            return type == "string";
+        }
+        return type == "auto" || (dp_cmp_text(value, 0).typeCode() != NT_STRING
+            && (type == "float64" || type == "int64"));
     }
 
     #! Builds a DataFrame row mask for one between expression, if supported
@@ -492,11 +1018,9 @@ public class ColumnarExpressionFilter {
                         }
                     }
                     return NOTHING;
-                case DP_FUNC_NULLIF: {
-                    auto value = evalDataFrameExpressionValue(df, arg.args[0], row, \column_cache);
-                    return dp_eq(value, evalDataFrameExpressionValue(df, arg.args[1], row, \column_cache))
-                        ? NOTHING : value;
-                }
+                case DP_FUNC_NULLIF:
+                    return dp_nullif(evalDataFrameExpressionValue(df, arg.args[0], row, \column_cache),
+                        evalDataFrameExpressionValue(df, arg.args[1], row, \column_cache));
                 case DP_FUNC_CONCAT:
                     return concatValues(evalDataFrameExpressionValues(df, arg.args, row, \column_cache));
                 case DP_OP_TERNARY:
@@ -568,43 +1092,84 @@ public class ColumnarExpressionFilter {
             return;
         }
 
+        # each check is only for operators of its own; what it does not support is a comparison or has no mask
         ColumnarArgument leaf(expr);
-        *auto truthy_mask = buildBufferTruthyMask(records, leaf, op);
-        if (exists truthy_mask) {
-            return truthy_mask;
-        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+            case DP_OP_ABSOLUTE_EQ:
+            case DP_OP_ABSOLUTE_NE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+                break;
 
-        *string null_field = getNullCheckField(leaf, op);
-        if (null_field) {
-            return records.nullMask(null_field, op == DP_OP_IS_NOT_NULL);
-        }
+            case DP_OP_IS_NULL:
+            case DP_OP_IS_NOT_NULL: {
+                *string null_field = getNullCheckField(leaf, op);
+                if (null_field) {
+                    return records.nullMask(null_field, op == DP_OP_IS_NOT_NULL);
+                }
+                break;
+            }
 
-        *hash<auto> range = getRangeComparison(leaf, op);
-        if (range) {
-            return buildBufferRangeMask(records, range{"expr"}, range{"low"}, range{"high"});
-        }
+            case DP_OP_RANGE: {
+                *hash<auto> range = getRangeComparison(leaf, op);
+                if (range) {
+                    return buildBufferRangeMask(records, range{"expr"}, range{"low"}, range{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> between = getBetweenComparison(leaf, op);
-        if (between) {
-            return buildBufferBetweenMask(records, between{"expr"}, between{"low"}, between{"high"});
-        }
+            case DP_SEARCH_OP_BETWEEN: {
+                *hash<auto> between = getBetweenComparison(leaf, op);
+                if (between) {
+                    return buildBufferBetweenMask(records, between{"expr"}, between{"low"}, between{"high"});
+                }
+                break;
+            }
 
-        *hash<auto> in_comparison = getInComparison(leaf, op);
-        if (in_comparison) {
-            return buildBufferInMask(records, in_comparison{"expr"}, in_comparison{"values"},
-                in_comparison{"negated"});
-        }
+            case DP_SEARCH_OP_IN:
+            case DP_OP_NOT_IN: {
+                *hash<auto> in_comparison = getInComparison(leaf, op);
+                if (in_comparison) {
+                    return buildBufferInMask(records, in_comparison{"expr"}, in_comparison{"values"},
+                        in_comparison{"negated"});
+                }
+                break;
+            }
 
-        *hash<auto> string_predicate = getStringPredicate(leaf, op);
-        if (string_predicate) {
-            return buildBufferStringMask(records, string_predicate.expr, string_predicate.op,
-                string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
-        }
+            case DP_OP_CONTAINS:
+            case DP_OP_CONTAINS_ANY:
+            case DP_OP_STARTS_WITH:
+            case DP_OP_ENDS_WITH: {
+                *hash<auto> string_predicate = getStringPredicate(leaf, op);
+                if (string_predicate) {
+                    return buildBufferStringMask(records, string_predicate.expr, string_predicate.op,
+                        string_predicate.value, string_predicate.ignore_case, string_predicate.locale_options);
+                }
+                break;
+            }
 
-        *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
-        if (pattern_predicate) {
-            return buildBufferPatternMask(records, pattern_predicate.expr, pattern_predicate.pattern,
-                pattern_predicate.options, pattern_predicate.negated);
+            case DP_OP_LIKE:
+            case DP_OP_REGEX_MATCH:
+            case DP_OP_REGEX_NMATCH: {
+                *hash<auto> pattern_predicate = getPatternPredicate(leaf, op);
+                if (pattern_predicate) {
+                    return buildBufferPatternMask(records, pattern_predicate.expr, pattern_predicate.pattern,
+                        pattern_predicate.options, pattern_predicate.negated);
+                }
+                break;
+            }
+
+            default: {
+                *auto truthy_mask = buildBufferTruthyMask(records, leaf, op);
+                if (exists truthy_mask) {
+                    return truthy_mask;
+                }
+                break;
+            }
         }
 
         *hash<auto> comparison = getDataFrameComparison(leaf, op);
@@ -631,10 +1196,11 @@ public class ColumnarExpressionFilter {
             return;
         }
         value = normalizeColumnarComparisonValue(records, field, value);
+        bool by_value = isTextWithNumber(records, <DataProviderFieldReference>{"field": field}, column, value);
         if (value.typeCode() == NT_NUMBER || (value.typeCode() == NT_FLOAT && isDecimalOperand(column))
-                || column.fullType() == "buffer<*decimal128>") {
-            # a float element is compared with a number as DPQL compares them, element by element
-            return compareVectorToMask(column, op, value);
+                || column.fullType() == "buffer<*decimal128>" || by_value) {
+            # a float element is compared with a number as DPQL compares them, element by element; so is text
+            return compareVectorToMask(column, op, value, by_value);
         }
 
         switch (op) {
@@ -651,7 +1217,7 @@ public class ColumnarExpressionFilter {
             case DP_SEARCH_OP_LE:
                 return column <= value;
         }
-        return compareVectorToMask(column, op, value);
+        return compareVectorToMask(column, op, value, False);
     }
 
     #! Builds a boolean buffer mask for one dense between expression
@@ -760,7 +1326,7 @@ public class ColumnarExpressionFilter {
         if (field) {
             value = normalizeColumnarComparisonValue(records, field, value);
         }
-        return compareVectorToMask(vector.value, op, value);
+        return compareVectorToMask(vector.value, op, value, isTextWithNumber(records, value_expr, vector.value, value));
     }
 
     #! Builds a boolean buffer mask for one expression-to-expression comparison
@@ -770,7 +1336,8 @@ public class ColumnarExpressionFilter {
         if (!lhs || !rhs || !lhs.vector || !rhs.vector) {
             return;
         }
-        return compareVectorsToMask(lhs.value, op, rhs.value);
+        return compareVectorsToMask(lhs.value, op, rhs.value, isTextWithNumber(records, lhs_expr, lhs.value, rhs.value,
+            rhs_expr));
     }
 
     #! Evaluates a supported expression against a ColumnarResult, preserving dense buffers when possible
@@ -834,6 +1401,46 @@ public class ColumnarExpressionFilter {
     private static bool isDecimalOperand(auto value) {
         return value.typeCode() == NT_NUMBER || (value.typeCode() == NT_BUFFER
             && inlist(value.fullType(), ("buffer<decimal128>", "buffer<*decimal128>")));
+    }
+
+    #! Returns @ref True if one side of a comparison is text and the other one a number
+    /** The operators of a buffer refuse such a pair; each value is compared as in a single record.  The integers of a
+        column of dates or durations are no numbers of the record, so the pair is still refused for them, also in a
+        calculation.
+    */
+    private static bool isTextWithNumber(auto records, auto lhs_expr, auto lhs, auto rhs, auto rhs_expr = NOTHING) {
+        *bool lhs_text = isText(lhs);
+        *bool rhs_text = isText(rhs);
+        if (!exists lhs_text || !exists rhs_text || lhs_text == rhs_text) {
+            return False;
+        }
+        return !AbstractDataProcessor::isColumnarResult(records)
+            || (!hasTemporalColumn(records, lhs_expr) && !hasTemporalColumn(records, rhs_expr));
+    }
+
+    #! Returns @ref True if a column of the expression has dates or durations as integers
+    private static bool hasTemporalColumn(auto records, auto expr) {
+        if (isTopLevelFieldReference(expr)) {
+            return isDenseTemporalSchema(getColumnarResultFieldSchema(records, expr.field));
+        }
+        return expr instanceof hash<DataProviderExpression> && (any hasTemporalColumn(records, $1), expr.args);
+    }
+
+    #! Returns @ref True for text, @ref False for a number, and @ref nothing for another value; a buffer by its type
+    private static *bool isText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return True;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return False;
+            case NT_BUFFER: {
+                string type = value.fullType();
+                return type.find("string") >= 0 ? True : (type.find("bool") >= 0 ? NOTHING : False);
+            }
+        }
+        return;
     }
 
     private static bool isFloatBuffer(auto value) {
@@ -1026,11 +1633,9 @@ public class ColumnarExpressionFilter {
                         }
                     }
                     return NOTHING;
-                case DP_FUNC_NULLIF: {
-                    auto value = evalBufferExpressionValueAt(records, arg.args[0], row, \column_cache);
-                    return dp_eq(value, evalBufferExpressionValueAt(records, arg.args[1], row, \column_cache))
-                        ? NOTHING : value;
-                }
+                case DP_FUNC_NULLIF:
+                    return dp_nullif(evalBufferExpressionValueAt(records, arg.args[0], row, \column_cache),
+                        evalBufferExpressionValueAt(records, arg.args[1], row, \column_cache));
                 case DP_FUNC_CONCAT:
                     return concatValues(evalBufferExpressionValues(records, arg.args, row, \column_cache));
                 case DP_OP_TERNARY:
@@ -1104,13 +1709,37 @@ public class ColumnarExpressionFilter {
     }
 
     #! Compares a vector against a scalar and returns a dense boolean mask
-    private static *auto compareVectorToMask(auto vector, string op, auto value) {
+    private static *auto compareVectorToMask(auto vector, string op, auto value, bool by_value) {
+        # text is compared with numbers as the number that it stands for: it is converted once
+        *hash<auto> numbers;
+        if (value.typeCode() == NT_STRING && isNativeBufferComparisonOperator(op)
+                && (by_value || vector.typeCode() == NT_LIST)) {
+            numbers = dp_text_numbers(value);
+            if (numbers && vector.typeCode() == NT_BUFFER) {
+                value = isDecimalOperand(vector) ? numbers.exact : getColumnNumber(numbers, isFloatBuffer(vector));
+                numbers = NOTHING;
+                by_value = False;
+            }
+        }
+        # a column of texts that are all short numbers is converted to a column of floats
+        if (by_value && isNativeBufferComparisonOperator(op) && isFloatValue(value)) {
+            list<auto> texts = vector.typeCode() == NT_LIST ? vector : vector.toList();
+            *auto floats = getShortNumbers(texts);
+            if (exists floats) {
+                vector = floats;
+                value = value.toFloat();
+                by_value = False;
+            } else {
+                vector = texts;
+            }
+        }
         # A missing decimal or float has DPQL null semantics even for !=. A native comparison would leave
         # a missing bit in the result and could not supply a boolean DataFrame row mask.
         if (vector.typeCode() == NT_BUFFER && isNativeBufferComparisonOperator(op)
                 && exists value && value.typeCode() != NT_NULL && value.typeCode() != NT_NUMBER
                 && !inlist(vector.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
-                && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))) {
+                && !(value.typeCode() == NT_FLOAT && isDecimalOperand(vector))
+                && !by_value) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return vector == value;
@@ -1130,21 +1759,107 @@ public class ColumnarExpressionFilter {
         if (vector.typeCode() != NT_BUFFER && vector.typeCode() != NT_LIST) {
             return;
         }
+        if (isNativeBufferComparisonOperator(op) && isFloatValue(value)
+                && (by_value || (vector.typeCode() == NT_LIST && vector[0].typeCode() == NT_STRING))) {
+            return new buffer<bool>(compareTextsToNumber(
+                vector.typeCode() == NT_LIST ? vector : vector.toList(), op, value));
+        }
         list<bool> mask = ();
         foreach auto raw in (vector) {
-            push mask, compareScalar(raw, op, value);
+            auto operand = value;
+            if (numbers) {
+                switch (raw.typeCode()) {
+                    case NT_INT:
+                    case NT_NUMBER:
+                        operand = numbers.exact;
+                        break;
+                    case NT_FLOAT:
+                        operand = numbers.floating;
+                        break;
+                }
+            }
+            push mask, compareScalar(raw, op, operand);
         }
         return new buffer<bool>(mask);
     }
 
+    #! Returns @ref True for a number that is the same number as a float
+    private static bool isFloatValue(auto value) {
+        switch (value.typeCode()) {
+            case NT_INT:
+                return value < MaxFloatInt && value > -MaxFloatInt;
+            case NT_FLOAT:
+                # not for NaN and infinite values
+                return value - value == 0.0;
+        }
+        return False;
+    }
+
+    #! Returns a column of texts as a buffer of floats if each of them is a short number, otherwise @ref nothing
+    /** The texts are checked together, as a check of each text costs many times more than the comparison.  They are
+        joined with a line feed, which is in no number, and the pattern looks for one that is not a short number, as
+        dp_text_numbers() takes it.  A text with a line feed gives more parts than there are texts.  A missing value is
+        joined as an empty string, which is no number.
+
+        @param values the texts; a value can be missing
+    */
+    private:internal static *auto getShortNumbers(list<auto> values) {
+        for (int i = 0; i < values.size(); i += TextCheckSize) {
+            list<auto> part = values[i..(min(i + TextCheckSize, values.size()) - 1)];
+            string text = part.join(TextSeparator);
+            if (!text.isEncodingValid()
+                || text =~ /(?:\A|\n)(?!(?=[^\n]{1,15}(?:\n|\z))[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:\n|\z))/
+                || text.split(TextSeparator).size() != part.size()) {
+                return;
+            }
+        }
+        list<softfloat> floats = values;
+        return new buffer<float64>(floats);
+    }
+
+    #! Returns the values with each short text that is a number as a float; all other values are returned unchanged
+    /** This is the text that dp_text_numbers() takes as short text.  It has up to 15 digits, so different numbers are
+        different floats in the same order, and a comparison with a float, or with an integer that a float holds, has
+        the result of the exact comparison.  All checks are in one expression, as a call for each value costs more than
+        the check.
+    */
+    private static list<auto> getTextsAsFloats(list<auto> values) {
+        return map $1.typeCode() == NT_STRING && $1.size() <= 15 && $1.isEncodingValid()
+            && $1 =~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/ ? float($1) : $1, values;
+    }
+
+    #! Compares texts with one number, and returns the result for each text
+    /** @param values the texts; other values in the list are compared as well
+        @param op one of the operators of isNativeBufferComparisonOperator()
+        @param value a number for which isFloatValue() returns @ref True
+    */
+    private static list<bool> compareTextsToNumber(list<auto> values, string op, auto value) {
+        float n = value.toFloat();
+        list<auto> floats = getTextsAsFloats(values);
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+                return map $1.typeCode() == NT_FLOAT ? $1 == n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_NE:
+                return map $1.typeCode() == NT_FLOAT ? $1 != n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_GT:
+                return map $1.typeCode() == NT_FLOAT ? $1 > n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_GE:
+                return map $1.typeCode() == NT_FLOAT ? $1 >= n : compareScalar($1, op, value), floats;
+            case DP_SEARCH_OP_LT:
+                return map $1.typeCode() == NT_FLOAT ? $1 < n : compareScalar($1, op, value), floats;
+        }
+        return map $1.typeCode() == NT_FLOAT ? $1 <= n : compareScalar($1, op, value), floats;
+    }
+
     #! Compares two vectors and returns a dense boolean mask
-    private static *auto compareVectorsToMask(auto lhs, string op, auto rhs) {
+    private static *auto compareVectorsToMask(auto lhs, string op, auto rhs, bool by_value) {
         if (lhs.typeCode() == NT_BUFFER && rhs.typeCode() == NT_BUFFER
                 && isNativeBufferComparisonOperator(op)
                 && !inlist(lhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !inlist(rhs.fullType(), ("buffer<*decimal128>", "buffer<*float64>"))
                 && !(isDecimalOperand(lhs) && isFloatBuffer(rhs))
-                && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))) {
+                && !(isDecimalOperand(rhs) && isFloatBuffer(lhs))
+                && !by_value) {
             switch (op) {
                 case DP_SEARCH_OP_EQ:
                     return lhs == rhs;
@@ -1169,6 +1884,15 @@ public class ColumnarExpressionFilter {
         if (lhs.size() != rhs.size()) {
             throw "EXPRESSION-FILTER-ERROR", sprintf(
                 "cannot compare expression vectors with different lengths: %d and %d", lhs.size(), rhs.size());
+        }
+
+        # an integer or a float is compared with short text as with a float; a decimal number needs the exact number
+        if (by_value && isNativeBufferComparisonOperator(op) && !isDecimalOperand(lhs) && !isDecimalOperand(rhs)) {
+            if (isText(lhs)) {
+                lhs = getTextsAsFloats(lhs.toList());
+            } else {
+                rhs = getTextsAsFloats(rhs.toList());
+            }
         }
 
         list<bool> mask = ();
@@ -1296,7 +2020,12 @@ public class ColumnarExpressionFilter {
 
     #! Creates a DataFrame RowMask from a list<bool> or buffer<bool>
     private static auto makeDataFrameRowMaskFromMask(auto mask) {
-        return makeDataFrameRowMask(mask.typeCode() == NT_BUFFER ? mask.toList() : mask);
+        # the type of most masks says that each element has a value
+        if (mask.typeCode() == NT_BUFFER && !mask.fullType().equalPartial("buffer<*")) {
+            return makeDataFrameRowMask(mask.toList());
+        }
+        # an element without a value is a comparison with a missing value
+        return makeDataFrameRowMask(map $1 ?? False, mask.typeCode() == NT_BUFFER ? mask.toList() : mask);
     }
 
     #! Builds a boolean buffer mask for one string predicate
@@ -2444,10 +3173,8 @@ public class ColumnarExpressionFilter {
                     }
                 }
                 return NOTHING;
-            case DP_FUNC_NULLIF: {
-                auto value = getScalarArgumentValue(expr.args[0]);
-                return value == getScalarArgumentValue(expr.args[1]) ? NOTHING : value;
-            }
+            case DP_FUNC_NULLIF:
+                return dp_nullif(getScalarArgumentValue(expr.args[0]), getScalarArgumentValue(expr.args[1]));
             case DP_FUNC_CONCAT:
                 return concatValues((map getScalarArgumentValue($1), expr.args));
             case DP_OP_TERNARY:
@@ -2545,7 +3272,7 @@ public class ColumnarExpressionFilter {
     private static auto filterDataFrameViaRows(auto df, hash<DataProviderExpression> expr) {
         list<auto> filtered();
         foreach hash<auto> rec in (df.toRecords()) {
-            if (AbstractDataProvider::evalGenericExpression(rec, expr)) {
+            if (AbstractDataProvider::evalConditionPart(rec, expr)) {
                 push filtered, rec;
             }
         }

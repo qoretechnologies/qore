@@ -3,7 +3,7 @@
 ## Status
 
 Implemented in `tools/compile-race-guard.py` and `cmake/QoreCompileRaceGuard.cmake`
-(`qore_compile_race_guard()`), applied to `libqore` and `qore-ir-phase0-smoke` by the
+(`qore_compile_race_guard()`), applied to `libqore` and the programs linked from its objects by the
 top-level `CMakeLists.txt`, controlled by the option `QORE_COMPILE_RACE_GUARD` (ON by
 default); tested by `examples/test/cmake/test_compile_race_guard.py`. Issue #6951.
 

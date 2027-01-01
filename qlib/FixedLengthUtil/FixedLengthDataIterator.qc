@@ -28,7 +28,7 @@ public namespace FixedLengthUtil {
 /**
     @par Example:
     @code{.py}
-string data = "00001AV\n00002BN\00003CZ\n";
+string data = "00001AV\n00002BN\n00003CZ\n";
 
 hash<auto> specs = {
     "type1": {
@@ -51,7 +51,7 @@ hash<auto> global_options = {
 
 FixedLengthDataIterator i(data, specs, global_options);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
     @endcode
 
@@ -81,9 +81,9 @@ hash<auto> global_options = {
     "timezone"    : "Europe/Prague", # used if not overridden in a date field specification
 };
 
-FixedLengthDataIterator i(string, specs, global_options);
+FixedLengthDataIterator i(data, specs, global_options);
 while (i.next()) {
-    operation_with_hash(i.getValue())
+    printf("%y\n", i.getValue());
 }
         @endcode
 

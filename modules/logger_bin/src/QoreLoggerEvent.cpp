@@ -146,6 +146,7 @@ QoreObject* QoreLoggerEvent::copyWithMessage(const QoreStringNode* message, cons
     QoreLoggerEvent* ev = new QoreLoggerEvent(fqcn ? fqcn->stringRefSelf() : new QoreStringNode, *categoryName,
         nullptr, lvl, message, msg_args, 0, locationInfo, hasLocationPids ? &locationPids : nullptr, threadId,
         *timeStamp, throwable);
+    // no other code has the object yet
     rv->setPrivate(CID_LOGGEREVENT, ev);
     if (ev->bind(*rv, xsink)) {
         return nullptr;
@@ -177,6 +178,10 @@ int QoreLoggerEvent::bind(QoreObject* obj, ExceptionSink* xsink) {
     AutoLocker al(m0);
     assert(owns_refs);
     assert(!self);
+    // other code deleted the object since it got the private data, or before
+    if (object_deleted) {
+        return 0;
+    }
     // the members get their own references; only when all are set, the private data drops its references
     if (level && obj->setMemberValue("level", QC_LOGGEREVENT, level->objectRefSelf(), xsink)) {
         return -1;
@@ -197,6 +202,10 @@ int QoreLoggerEvent::bind(QoreObject* obj, ExceptionSink* xsink) {
     if (throwableInfo) {
         throwableInfo->deref(xsink);
     }
+    if (owns_logger) {
+        logger->deref(xsink);
+        owns_logger = false;
+    }
     self = obj;
     owns_refs = false;
     return 0;
@@ -204,7 +213,9 @@ int QoreLoggerEvent::bind(QoreObject* obj, ExceptionSink* xsink) {
 
 void QoreLoggerEvent::destructor(ExceptionSink* xsink) {
     AutoLocker al(m0);
+    object_deleted = true;
     if (owns_refs) {
+        // not bound to the object: the event still has its own references
         return;
     }
     if (level) {

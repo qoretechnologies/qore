@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,11 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_8 QoreLlmTypes 1.8
+    - the shutdown of a \c QoreLlmUtils::LlmThreadPoolExecutor tells the workers to end also if its caller is ended
+      from outside (a cancellation of its thread, or an interrupt or a limit of its sandbox)
+    - the handler of a request in a cancelled thread is removed from its \c QoreLlmUtils::LlmCancellation
 
     @subsection qorellmtypes_1_7 QoreLlmTypes 1.7
     - added @ref QoreLlmUtils::LlmAttemptRecord "LlmAttemptRecord", enums
@@ -531,6 +536,14 @@ public class LlmCancellation {
         (for example because it has already run)
     */
     bool removeHandler(int id) {
+        # also after a cancellation of the thread, which the lock raises again, as it does an interrupt or a limit of
+        # its sandbox for code that the sandbox governs or once the time for cleanups is used up: the token would keep
+        # the handler and the request that it holds
+        return defer_thread_cancel(bool sub () { return removeHandlerIntern(id); });
+    }
+
+    #! Removes a handler; called with interrupts deferred
+    private:internal bool removeHandlerIntern(int id) {
         AutoLock al(m);
         if (!handlers{id}) {
             return False;
@@ -661,8 +674,8 @@ public hashdecl LlmRequestOptions {
     /** @ref QoreLlmUtils::LlmBackend::chatCompletions() "LlmBackend::chatCompletions()" and
         @ref QoreLlmUtils::LlmBackend::chatCompletionsStream() "LlmBackend::chatCompletionsStream()" set it in the options
         that they give to \c chat() and \c chatStream(), so that all requests of one call are reported together; an
-        overriding method passes it on with the other options.  Another backend ignores it, and it is not given to the
-        provider.  Callers do not set it.
+        overriding method passes it on with the other options.  Another backend ignores it and reports its requests as
+        a call of its own, and it is not given to the provider.  Callers do not set it.
 
         @since QoreLlmTypes 1.7
     */
@@ -1643,7 +1656,7 @@ public class AbstractLlmProvider {
     }
 
     #! Returns @ref True if the provider gives @ref LlmBackendConfig::tls_options to the clients that it creates
-    /** The default implementation returns @ref False: a provider that creates no client of its own (ex: a provider
+    /** The default implementation returns @ref False "False": a provider that creates no client of its own (ex: a provider
         that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
@@ -3134,7 +3147,9 @@ public class LlmThreadPoolExecutor inherits LlmAsyncExecutor {
 
     #! Stops the workers once the tasks already handed over have run, and waits for them to end
     /** Tasks handed over afterwards are refused.  Called from a task of the executor, it does not wait for the
-        calling worker.  Calls after the first have no effect.
+        calling worker.  Calls after the first have no effect and do not wait: if the first call is ended from outside
+        while it waits (a cancellation of its thread, or an interrupt or a limit of its sandbox), the workers still end
+        once the tasks have run, but a later call returns at once, also while they run.
     */
     shutdown() {
         state.shutdown();
@@ -3178,6 +3193,7 @@ public hashdecl LlmAsyncSubmission {
 
     @par Example
     @code{.py}
+%requires QoreLlmUtils
 LlmThreadPoolExecutor executor(4);
 LlmCancellation stop();
 LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
@@ -4290,11 +4306,23 @@ class LlmThreadPoolState {
     }
 
     shutdown() {
+        # an interrupt or a cancellation of the calling thread, or a passed limit of its sandbox, ends only the wait:
+        # the workers would never end otherwise
+        if (defer_thread_cancel(\stopWorkers())) {
+            running.waitForZero();
+        }
+    }
+
+    #! Tells the workers to end once the tasks already handed over have run; called with interrupts deferred
+    /** @return @ref True if the caller is to wait for the workers; a worker cannot wait for itself: it ends when its
+        task returns
+    */
+    private:internal bool stopWorkers() {
         bool own_worker;
         {
             AutoLock al(m);
             if (stopped) {
-                return;
+                return False;
             }
             stopped = True;
             own_worker = worker_tids{gettid()} ?? False;
@@ -4302,11 +4330,7 @@ class LlmThreadPoolState {
         for (int i = 0; i < size; ++i) {
             tasks.push(NOTHING);
         }
-        if (own_worker) {
-            # a worker cannot wait for itself; it ends when its task returns
-            return;
-        }
-        running.waitForZero();
+        return !own_worker;
     }
 
     private:internal setWorker(bool active) {

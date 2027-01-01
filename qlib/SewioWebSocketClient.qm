@@ -97,7 +97,7 @@ c.waitForZero();
 
     @subsection swsc_v1_4 v1.4
     - fixed @ref SewioWebSocketClient::SewioWebSocketConnection::startPollConnect() "startPollConnect()" to map
-      \c sewiows and \c sewiowss to \c ws and \c wss (matching @ref SewioWebSocketClient::SewioWebSocketConnection::get() "get()"),
+      \c sewiows and \c sewiowss to \c ws and \c wss (matching @ref ConnectionProvider::AbstractConnection::get() "get()"),
       and overrode @ref SewioWebSocketClient::SewioWebSocketConnection::hasDataProvider() "hasDataProvider()" to return
       @ref False and @ref SewioWebSocketClient::SewioWebSocketConnection::getDataProvider() "getDataProvider()" to throw
       \c DATA-PROVIDER-ERROR instead of failing with \c RUNTIME-CAST-ERROR

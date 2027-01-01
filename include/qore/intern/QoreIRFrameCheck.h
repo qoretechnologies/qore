@@ -42,7 +42,8 @@ class Module;
 }
 
 //! The stack check of compiled functions whose frame is larger than the stack guard allows (qore#6414)
-/** Every compiled function checks the stack in its entry block (qore_rt_check_stack()), after its prologue has
+/** Every compiled function checks the stack in its entry block (qore_rt_check_stack(), or for code that is no call of
+    user code, such as exit handlers and outlined parts, qore_rt_check_stack_reserve() with 0), after its prologue has
     allocated its frame: a frame that does not fit in the stack guard (QORE_STACK_GUARD) can reach past the end of the
     thread's stack before the check runs, and the check's own call then faults.  A function whose frame can be larger
     than getThreshold() is therefore emitted as a thunk with the function's name and signature, which checks the stack

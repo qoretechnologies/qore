@@ -115,8 +115,9 @@ static void Type_deserializer(QoreObject& self, const QoreHashNode* sdata, QoreD
         assert(type);
         // The string representation may reference program-owned classes or hashdecls.
         QoreType* qt = new QoreType(type, lookup_pgm);
-        self.setPrivate(CID_TYPE, qt);
+        // before the object gets the private data: other code that has the object already can delete it then
         qt->setContainer(&self);
+        self.setPrivate(CID_TYPE, qt);
         return;
     }
 
@@ -490,8 +491,9 @@ Type::constructor(string typestr) {
     // keep the current program alive while the Type object exists,
     // as the type may reference user-defined types from this program (issue #4816)
     QoreType* qt = new QoreType(type, lookup_pgm);
-    self->setPrivate(CID_TYPE, qt);
+    // before the object gets the private data: other code that has the object already can delete it then
     qt->setContainer(self);
+    self->setPrivate(CID_TYPE, qt);
 }
 
 //! returns the type's name

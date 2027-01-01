@@ -34,12 +34,6 @@
 
 extern QoreClass* QC_LISTITERATOR;
 
-static const QoreTypeInfo* get_list_reverse_iterator_element_type(const QoreTypeInfo* iterator_type_info) {
-    const QoreParameterizedClassTypeInfo* iterator_type
-        = QoreTypeInfo::getParameterizedClassType(iterator_type_info);
-    return iterator_type && iterator_type->getArgCount() ? iterator_type->getTypeArgs()[0] : autoTypeInfo;
-}
-
 // internal reverse iterator class implementation only for the getName() function - the iterators remain
 // forwards and are used in the reverse sense by the Qore language class implementation below
 class QoreListReverseIterator : public QoreListIterator {
@@ -104,7 +98,7 @@ ListReverseIterator<int> li(l);
  */
 ListReverseIterator::constructor(softlist<T> list_value) [flags=NAMED_ARGS] {
    self->setPrivate(CID_LISTREVERSEITERATOR,
-      new QoreListReverseIterator(list_value, get_list_reverse_iterator_element_type(self->getInstantiatedTypeInfo())));
+      new QoreListReverseIterator(list_value, qore_get_object_base_type_arg(self, QC_LISTREVERSEITERATOR)));
 }
 
 //! Creates a copy of the ListReverseIterator object, iterating the same object as the original and in the same position

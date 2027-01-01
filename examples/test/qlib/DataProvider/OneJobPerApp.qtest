@@ -1,0 +1,487 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class OneJobPerAppTest
+
+#! Gets the deliveries of catalog changes
+class DeliveryListener inherits DataProviderCatalogChangeListener {
+    public {
+        Queue revisions();
+    }
+
+    catalogChanged(int revision) {
+        revisions.push(revision);
+    }
+}
+
+#! The catalog workers run one job for an app at a time
+/** A sandboxed reader of an app waits on its own thread while another thread initializes the app, and while the job of
+    another reader for the app is queued or runs: the other workers are free for other apps.  A job that no reader waits
+    for any more when a worker takes it is not run
+*/
+public class OneJobPerAppTest inherits QUnit::Test {
+    private {
+        #! the bound of the wait of a check
+        const Limit = 60s;
+
+        #! the bound of the time that a registration is held
+        /** Longer than the bound of a check: a check that fails then does so while the others are still held
+        */
+        const HoldLimit = 120s;
+
+        #! the runs of each registration, by app
+        static hash<string, int> runs = {};
+    }
+
+    constructor() : Test("DataProvider catalog jobs of one app", "1.0") {
+        # these three first, as only one worker may run in the process
+        addTestCase("another thread initializes the app", \otherThreadTest());
+        addTestCase("a queued job whose reader gave up", \abandonedJobTest());
+        addTestCase("a queued job whose reader gave up while another one waits for it", \joinedJobTest());
+        addTestCase("the job of another reader runs", \runningJobTest());
+        addTestCase("the job needs an app of a thread that waits for it", \waitedJobTest());
+        addTestCase("the job waits for an app of the thread that reads", \cycleTest());
+        addTestCase("the worker of the job is stopped", \stoppedJobTest());
+        addTestCase("the registration of the job fails", \failedJobTest());
+        set_return_value(main());
+    }
+
+    #! A reader waits itself for the thread that initializes the app: the only worker serves another reader
+    otherThreadTest() {
+%ifdef QoreDebug
+        hash<auto> held = registerHeld("OneJobHeld");
+        string free = registerApp("OneJobFree");
+        registerLater(free);
+        list<hash<auto>> threads = ();
+        on_exit {
+            held.go.push();
+            map cancel($1), threads;
+            map DataProviderActionCatalog::deregisterDynamicApp($1), (held.app, free);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(1);
+        # no sandbox governs the thread that initializes the app
+        threads += start(auto sub () {
+            return map $1.action, DataProviderActionCatalog::getActions(held.app, False);
+        });
+        assertEq(threads[0].tid, held.entered.get(Limit), "premise: the thread runs the registration");
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        threads += startReader(held.app);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(threads[1].tid, held.app, Limit),
+            "the reader waits for the thread");
+        threads += startReader(free);
+        assertEq(("action",), getResult(threads[2]), "the reader of another app");
+        assertEq(queued + 1, DataProviderActionCatalog::getLazyInitsQueued(), "a job for the other app only");
+        held.go.push();
+        assertEq(("action",), getResult(threads[0]), "the thread that initializes the app");
+        assertEq(("action",), getResult(threads[1]), "the reader that waited");
+        assertEq(1, runs{held.app});
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Other readers of the app wait for the running job: the second worker serves another reader, and delivers changes
+    runningJobTest() {
+%ifdef QoreDebug
+        hash<auto> held = registerHeld("OneJobHeld");
+        string free = registerApp("OneJobFree");
+        registerLater(free);
+        DeliveryListener listener();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        list<hash<auto>> threads = ();
+        on_exit {
+            held.go.push();
+            map cancel($1), threads;
+            DataProviderActionCatalog::removeCatalogChangeListener(id);
+            map DataProviderActionCatalog::deregisterDynamicApp($1), (held.app, free);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(2);
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        threads += startReader(held.app);
+        assertTrue(inlist(held.entered.get(Limit), DataProviderActionCatalog::getLazyWorkers()),
+            "premise: a worker runs the registration");
+        # as many as there are workers
+        for (int i = 1; i <= 2; ++i) {
+            threads += startReader(held.app);
+            assertTrue(DataProviderActionCatalog::waitForAppJobWait(threads[i].tid, Limit),
+                "the reader waits for the job");
+        }
+        int revision = DataProviderActionCatalog::getCatalogRevision();
+        threads += startReader(free);
+        assertEq(("action",), getResult(threads[3]), "the reader of another app");
+        while (listener.revisions.get(Limit) <= revision) {
+            # a delivery of an earlier change
+        }
+        assertEq(0, held.entered.size(), "the registration is still held, and ran once");
+        assertEq(queued + 2, DataProviderActionCatalog::getLazyInitsQueued(), "one job for each app");
+        held.go.push();
+        for (int i = 0; i <= 2; ++i) {
+            assertEq(("action",), getResult(threads[i]), "a reader of the app");
+        }
+        assertEq(1, runs{held.app});
+        assertEq(queued + 2, DataProviderActionCatalog::getLazyInitsQueued(), "nothing was left for another job");
+%else
+        testSkip("needs a debug build (waitForAppJobWait())");
+%endif
+    }
+
+    #! The worker drops a job that no reader waits for; its registration stays pending for the next reader
+    abandonedJobTest() {
+%ifdef QoreDebug
+        hash<auto> h = startQueued();
+        on_exit h.cleanup();
+        h.tenant.callFunction("end_scope");
+        assertEq("THREAD-CANCELLED", getResult(h.reader), "premise: the reader gave up");
+        # queued behind the job that is dropped
+        string last = h.last;
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        hash<auto> reader = startReader(last);
+        on_error cancel(reader);
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, Limit), "premise: a later job");
+        h.held.go.push();
+        assertEq(("action",), getResult(reader), "the reader of the later job");
+        assertNothing(runs{h.app}, "the registration did not run");
+        assertEq((), map $1.action, DataProviderActionCatalog::getActionsNoInit(h.app) ?? ());
+        assertEq(("action",), getReader().callFunction("read", h.app), "the next reader");
+        assertEq(1, runs{h.app});
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((h.app,)));
+%else
+        testSkip("needs a debug build (setMaxLazyWorkers())");
+%endif
+    }
+
+    #! The worker runs the job for the reader that waits for it, although the one that queued it has gone
+    joinedJobTest() {
+%ifdef QoreDebug
+        hash<auto> h = startQueued();
+        on_exit h.cleanup();
+        hash<auto> joined = startReader(h.app);
+        on_error cancel(joined);
+        assertTrue(DataProviderActionCatalog::waitForAppJobWait(joined.tid, Limit), "the reader waits for the job");
+        h.tenant.callFunction("end_scope");
+        assertEq("THREAD-CANCELLED", getResult(h.reader), "premise: the reader of the job gave up");
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        h.held.go.push();
+        assertEq(("action",), getResult(joined), "the reader that waited for the job");
+        assertEq(queued, DataProviderActionCatalog::getLazyInitsQueued(), "no other job was needed");
+        assertEq(1, runs{h.app});
+%else
+        testSkip("needs a debug build (setMaxLazyWorkers())");
+%endif
+    }
+
+    #! A thread that initializes an app waits for a running job, whose registration then reads this app without a wait
+    waitedJobTest() {
+%ifdef QoreDebug
+        string app = registerApp("OneJobNeeds");
+        string outer = registerApp("OneJobOuter");
+        Queue entered();
+        Queue go();
+        auto seen;
+        registerLater(app, sub () {
+            entered.push(gettid());
+            go.get(HoldLimit);
+            # what is registered so far: nothing
+            seen = (map $1.action, DataProviderActionCatalog::getActions(outer, False)) ?? ();
+        });
+        Program tenant = getReader();
+        auto result;
+        registerLater(outer, sub () { result = tenant.callFunction("read", app); });
+        list<hash<auto>> threads = ();
+        on_exit {
+            go.push();
+            map cancel($1), threads;
+            map DataProviderActionCatalog::deregisterDynamicApp($1), (app, outer);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(2);
+        threads += startReader(app);
+        entered.get(Limit);
+        threads += start(auto sub () {
+            return map $1.action, DataProviderActionCatalog::getActions(outer, False);
+        });
+        assertTrue(DataProviderActionCatalog::waitForAppJobWait(threads[1].tid, Limit),
+            "the thread that initializes the other app waits for the job");
+        go.push();
+        assertEq(("action",), getResult(threads[0]), "the reader of the job");
+        assertEq(("action",), getResult(threads[1]), "the thread that waited for the job");
+        assertEq((), seen, "the registration of the job did not wait for the thread");
+        assertEq(("action",), result, "what the sandboxed code got");
+        assertEq((1, 1), (runs{app}, runs{outer}));
+%else
+        testSkip("needs a debug build (waitForAppJobWait())");
+%endif
+    }
+
+    #! The running job waits already for an app that the thread initializes: the reader on this thread does not wait
+    cycleTest() {
+%ifdef QoreDebug
+        string app = registerApp("OneJobNeeds");
+        string outer = registerApp("OneJobOuter");
+        Queue entered();
+        registerLater(app, sub () {
+            entered.push(gettid());
+            DataProviderActionCatalog::getActions(outer, False);
+        });
+        Program tenant = getReader();
+        Queue has_outer();
+        Queue go();
+        auto result;
+        registerLater(outer, sub () {
+            has_outer.push(gettid());
+            go.get(HoldLimit);
+            result = tenant.callFunction("read", app);
+        });
+        list<hash<auto>> threads = ();
+        on_exit {
+            go.push();
+            map cancel($1), threads;
+            map DataProviderActionCatalog::deregisterDynamicApp($1), (app, outer);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(2);
+        threads += start(auto sub () {
+            return map $1.action, DataProviderActionCatalog::getActions(outer, False);
+        });
+        has_outer.get(Limit);
+        threads += startReader(app);
+        assertTrue(DataProviderActionCatalog::waitForInitWait(entered.get(Limit), outer, Limit),
+            "premise: the job waits for the thread");
+        go.push();
+        assertEq(("action",), getResult(threads[0]), "the thread that initializes the other app");
+        assertEq(("action",), getResult(threads[1]), "the reader of the job");
+        assertEq((), result ?? (), "the sandboxed code got what was registered then");
+        assertEq((1, 1), (runs{app}, runs{outer}));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! A reader that waited for the job does not get the error of its reader, and has a job of its own
+    stoppedJobTest() {
+%ifdef QoreDebug
+        hash<auto> held = registerHeld("OneJobHeld");
+        list<hash<auto>> threads = ();
+        on_exit {
+            map held.go.push(), (1, 2);
+            map cancel($1), threads;
+            DataProviderActionCatalog::deregisterDynamicApp(held.app);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(2);
+        threads += startReader(held.app);
+        int worker = held.entered.get(Limit);
+        threads += startReader(held.app);
+        assertTrue(DataProviderActionCatalog::waitForAppJobWait(threads[1].tid, Limit), "the reader waits for the job");
+        cancel_thread(worker);
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", getResult(threads[0]), "the reader of the job");
+        # the TID of the worker that ended can be used again
+        assertTrue(inlist(held.entered.get(Limit), DataProviderActionCatalog::getLazyWorkers()),
+            "another worker runs the registration again");
+        held.go.push();
+        assertEq(("action",), getResult(threads[1]), "the reader that waited for the job");
+        assertEq(2, runs{held.app});
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((held.app,)));
+%else
+        testSkip("needs a debug build (waitForAppJobWait())");
+%endif
+    }
+
+    #! The failure is retained once, and the registration does not run again for the reader that waited
+    failedJobTest() {
+%ifdef QoreDebug
+        hash<auto> held = registerHeld("OneJobHeld", sub () { throw "ONE-JOB-ERROR", "the registration fails"; });
+        list<hash<auto>> threads = ();
+        on_exit {
+            held.go.push();
+            map cancel($1), threads;
+            DataProviderActionCatalog::deregisterDynamicApp(held.app);
+        }
+        DataProviderActionCatalog::setMaxLazyWorkers(2);
+        threads += startReader(held.app);
+        held.entered.get(Limit);
+        threads += startReader(held.app);
+        assertTrue(DataProviderActionCatalog::waitForAppJobWait(threads[1].tid, Limit), "the reader waits for the job");
+        held.go.push();
+        foreach hash<auto> thread in (threads) {
+            assertEq((), getResult(thread) ?? (), "a list comes without the action");
+        }
+        assertEq(1, runs{held.app});
+        assertEq(("ONE-JOB-ERROR",),
+            map $1.error, DataProviderActionCatalog::getInitializationFailures((held.app,)));
+%else
+        testSkip("needs a debug build (waitForAppJobWait())");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! Holds the only worker with one app, and has the job of a reader of another app queued behind it
+    /** @return \c app: the app of the queued job; \c reader: the thread of its reader; \c tenant: its Program, whose
+        \c end_scope() ends the wait; \c held: see registerHeld(); \c last: an app that nobody read
+    */
+    private hash<auto> startQueued() {
+        hash<auto> held = registerHeld("OneJobHeld");
+        string app = registerApp("OneJobQueued");
+        registerLater(app);
+        string last = registerApp("OneJobLast");
+        registerLater(last);
+        list<hash<auto>> threads = ();
+        code cleanup = sub () {
+            held.go.push();
+            map cancel($1), threads;
+            map DataProviderActionCatalog::deregisterDynamicApp($1), (held.app, app, last);
+        };
+        on_error cleanup();
+        DataProviderActionCatalog::setMaxLazyWorkers(1);
+        threads += startReader(held.app);
+        held.entered.get(Limit);
+        assertEq(1, DataProviderActionCatalog::getLazyWorkers().size(), "premise: one worker");
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        Program tenant = getReader();
+        hash<auto> reader = start(auto sub () { return tenant.callFunction("read_scope", app); });
+        threads += reader;
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, Limit), "premise: the job is queued");
+        return {
+            "app": app,
+            "last": last,
+            "held": held,
+            "tenant": tenant,
+            "reader": reader,
+            "cleanup": cleanup,
+        };
+    }
+
+    #! Registers an app whose lazy registration tells that it runs, and is held until \c go is set
+    /** @param after called before the action is registered
+    */
+    private static hash<auto> registerHeld(string prefix, *code after) {
+        string app = OneJobPerAppTest::registerApp(prefix);
+        Queue entered();
+        Queue go();
+        OneJobPerAppTest::registerLater(app, sub () {
+            entered.push(gettid());
+            go.get(HoldLimit);
+            if (after) {
+                after();
+            }
+        });
+        return {"app": app, "entered": entered, "go": go};
+    }
+%endif
+
+    #! Registers the action of an app for later
+    /** @param before called before the action is registered
+    */
+    private static registerLater(string app, *code before) {
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            OneJobPerAppTest::recordRun(app);
+            if (before) {
+                before();
+            }
+            OneJobPerAppTest::registerAction(app);
+        });
+    }
+
+    static recordRun(string app) {
+        runs{app} = (runs{app} ?? 0) + 1;
+    }
+
+    #! Starts a thread that reads the app in a sandbox of its own
+    private hash<auto> startReader(string app) {
+        Program p = getReader();
+        return start(auto sub () { return p.callFunction("read", app); });
+    }
+
+    #! Runs code in a thread
+    private hash<auto> start(code c) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return {"tid": tid, "result": result};
+    }
+
+    #! Returns the result of the thread, or a text if it does not end in time
+    private auto getResult(hash<auto> thread) {
+        try {
+            return thread.result.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": the thread has not ended";
+        }
+    }
+
+    #! Cancels a thread that has not ended
+    private static cancel(hash<auto> thread) {
+        try {
+            cancel_thread(thread.tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+        }
+    }
+
+    #! Returns a Program with sandboxed code that reads the catalog
+    private static Program getReader() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+our *CancellationScope scope;
+auto sub read(string app) {
+    try {
+        return map $1.action, DataProviderActionCatalog::getActions(app, False);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub read_scope(string app) {
+    scope = new CancellationScope();
+    on_exit {
+        scope.release();
+        remove scope;
+    }
+    return read(app);
+}
+sub end_scope() {
+    scope.cancel();
+}
+", "one-job-reader");
+        p.setSandboxManager(new SandboxManager());
+        return p;
+    }
+
+    #! Registers an app with a random name
+    private static string registerApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "one job for an app",
+            "desc": "one job for an app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        return app;
+    }
+
+    static registerAction(string app) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "action",
+            "path": "/action",
+            "display_name": "action",
+            "short_desc": "one job for an app",
+            "desc": "one job for an app",
+            "action_code": DPAT_API,
+        });
+    }
+}

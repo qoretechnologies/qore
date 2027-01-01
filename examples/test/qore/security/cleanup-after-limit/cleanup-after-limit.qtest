@@ -51,10 +51,32 @@ class CleanupAfterLimitTest inherits QUnit::Test {
     #! compares each row, so that a failure names it
     private check(string command) {
         list<string> rows = run(command).split("\n");
+        # rows that ended too late once are no failure, but such rows on an idle machine are a reason to look at them
+        list<string> repeated = select rows, $1 =~ /^ran again /;
+        if (repeated) {
+            printf("%s: %s\n", command, foldl $1 + "; " + $2, repeated);
+            rows = select rows, $1 !~ /^ran again /;
+        }
+        # the lines that differ come first: a wrong number of lines alone does not say which ones are too many
+        assertEq({}, CleanupAfterLimitTest::difference(expected, rows), "rows that differ");
         assertEq(expected.size(), rows.size(), "number of rows");
         foreach string row in (expected) {
             assertEq(row, rows[$#] ?? "", (row =~ x/^(.*): /)[0] ?? "end");
         }
+    }
+
+    #! returns the lines that one of the two lists has more often than the other one
+    private static hash<auto> difference(list<string> expected, list<string> rows) {
+        hash<string, int> counts;
+        map counts{$1} = (counts{$1} ?? 0) - 1, expected;
+        map counts{$1} = (counts{$1} ?? 0) + 1, rows;
+        hash<auto> rv = {};
+        foreach hash<auto> line in (counts.pairIterator()) {
+            if (line.value) {
+                rv{line.value > 0 ? "not expected" : "missing"} += (line.key,);
+            }
+        }
+        return rv;
     }
 
     modeTest(string mode) {

@@ -34,7 +34,7 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.26
+%requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.30";
+    version = "2.31";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -535,6 +535,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_31 v2.31
+    - the connection class checks a sandboxed caller with
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
+
     @section wsc_v2_30 v2.30
     - @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
       makes one connection with the new client, and none if it is connected already or if the provider is a delayed one
@@ -798,12 +802,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       with the host's \c "register_producer_close" capability (see @ref websocketclient_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
     - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, which it is called for
-      on every protocol (for a close frame after the close has been processed), so @ref WSC_Continue no longer skips
-      the automatic pong or the close handling, and @ref WSC_Break no longer stops the I/O thread for them (they
+      on every protocol (for a close frame after the close has been processed), so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips
+      the automatic pong or the close handling, and @ref WebSocketClient::WSC_Break "WSC_Break" no longer stops the I/O thread for them (they
       were honored in version 2.3)
       (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
     - the \c raw_callback is called once for a fragmented message, with its frames joined and \c fin set, so
-      @ref WSC_Continue skips the whole message (version 2.3 called it for each frame)
+      @ref WebSocketClient::WSC_Continue "WSC_Continue" skips the whole message (version 2.3 called it for each frame)
       (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
@@ -3217,12 +3221,6 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! The HTTP URL that the client was created with: the login of the options is sent only to its origin
         #! (qore#9832)
         string login_origin_url;
-
-        #! the identity of the object that the connections belong to
-        /** A copy that was refused has the members of the original, also this one, but another identity.  It can be
-            deleted later if other code kept it, and then leaves the connections of the original open (qore#10009)
-        */
-        transient *string holder_id;
     }
 
     #! Creates the WebSocket client object from the arguments
@@ -3357,22 +3355,8 @@ WebSocketClient ws(\event(), {
             self.className());
     }
 
-    #! Returns True if the object is a copy, not the client that the constructor created
-    /** No destructor is called for a copy that is refused (see @ref copy_failure), so a destructor does not have to call
-        this method
-
-        @since WebSocketClient 2.25
-    */
-    private bool isRefusedCopy() {
-        # an object that was deserialized has no identity here, and is not a copy
-        return exists holder_id && holder_id != get_object_unique_hash(self);
-    }
-
     #! disconnects the connection and stops the event thread if connected
     destructor() {
-        if (isRefusedCopy()) {
-            return;
-        }
         # the handles of work of the module cleanup that no delivery task took are released when the destructor
         # ends, also on its early return (qore#7339)
         on_exit {
@@ -5527,7 +5511,6 @@ ws.setEventQueue();
 
     #! Common constructor code
     private constructorInit(hash<auto> opts) {
-        holder_id = get_object_unique_hash(self);
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
         # creates it grants, bound to its target (qore#7262)
         creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(opts.url, {"proxy": opts.proxy});
@@ -10859,7 +10842,8 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
 
         @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
         I/O that the sandbox does not control; see
-        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+        @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+        "AbstractConnection::requireSandboxAccess()"
 
         @see supportsPollingApi()
 
@@ -10868,7 +10852,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
-            checkSandboxAccess(True);
+            requireSandboxAccess(True);
         }
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)

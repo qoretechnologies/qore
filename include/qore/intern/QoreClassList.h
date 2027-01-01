@@ -37,9 +37,14 @@
 
 #include <qore/QoreClass.h>
 
+#include "qore/intern/QoreClassParentRefs.h"
+
 #include <cstdlib>
 #include <cstring>
 
+//! An entry of a class list, with the references to the data of the class that the Program owning the list holds
+/** The references are given back with release(); an entry can only be moved, which leaves one without a class
+*/
 struct cl_rec_t {
     QoreClass* cls = nullptr;
     bool priv = false;
@@ -49,12 +54,44 @@ struct cl_rec_t {
     bool vars = true;
     //! true if the entry holds a reference to the class's static variables; see qore_class_private::data_refs
     bool data = true;
+    //! the references to the parent classes, if the class is not declared by the owner of the list
+    QoreClassParentRefs parents;
 
     DLLLOCAL cl_rec_t() {
     }
 
     DLLLOCAL cl_rec_t(QoreClass* c, bool p, bool v = true) : cls(c), priv(p), vars(v) {
     }
+
+    DLLLOCAL cl_rec_t(cl_rec_t&& old) noexcept : cls(old.cls), priv(old.priv), consts(old.consts), vars(old.vars),
+            data(old.data), parents(std::move(old.parents)) {
+        old.cls = nullptr;
+    }
+
+    //! the entry must not have a class
+    DLLLOCAL cl_rec_t& operator=(cl_rec_t&& old) noexcept {
+        assert(!cls);
+        cls = old.cls;
+        priv = old.priv;
+        consts = old.consts;
+        vars = old.vars;
+        data = old.data;
+        parents = std::move(old.parents);
+        old.cls = nullptr;
+        return *this;
+    }
+
+    cl_rec_t(const cl_rec_t&) = delete;
+    cl_rec_t& operator=(const cl_rec_t&) = delete;
+
+    //! Gives back the references to the constants of the class and of its parent classes, if the entry holds them
+    DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    DLLLOCAL void clearConstants(ExceptionSink* xsink);
+
+    //! Gives back all references that are left, the ones to the class first; the entry has no class afterwards
+    /** @param xsink as for qore_class_private::deref()
+    */
+    DLLLOCAL void release(ExceptionSink* xsink = nullptr);
 };
 
 // we use a vector map as the number of classes is generally relatively small
@@ -111,8 +148,12 @@ private:
     //! inserts the entry of a copy of a class, which then holds the copy; can throw std::bad_alloc before that
     /** The entry takes over the copy's reference to the values, if it has one (see
         qore_class_private::takeWrapperVarRef()); the caller then calls finishInternal() with it
+
+        @param ot the copy
+        @param priv the entry's flag
+        @param xsink the sink of the release of the references to the parent classes if the entry cannot be inserted
     */
-    DLLLOCAL cl_rec_t& insertInternal(QoreClass* ot, bool priv);
+    DLLLOCAL cl_rec_t& insertInternal(QoreClass* ot, bool priv, ExceptionSink& xsink);
 
     //! finishes adding a copy with insertInternal(); \a vars is true if the copy may share the values of its static
     //! variables, or the entry releases its reference to them at once; can throw std::bad_alloc
@@ -168,11 +209,12 @@ public:
     DLLLOCAL reserved_t reserve();
 
     //! adds a class with an entry allocated by reserve(); the class must not be in the list
-    /** Allocates nothing: the entry takes over the reference to the values of the static variables that the class
-        holds (see qore_class_private::takeWrapperVarRef()).  The caller then calls finishAdd() for the class, which
+    /** Allocates nothing: the entry takes over \a parents, the references to the parent classes of the class, and the
+        reference to the values of the static variables that the class holds (see
+        qore_class_private::takeWrapperVarRef()).  The caller then calls finishAdd() for the class, which
         can raise an exception (std::bad_alloc) when the class is in the list already.
     */
-    DLLLOCAL void addReserved(reserved_t&& entry, QoreClass* oc);
+    DLLLOCAL void addReserved(reserved_t&& entry, QoreClass* oc, QoreClassParentRefs&& parents);
 
     //! finishes adding a class with addReserved(): releases the references of the class that the list does not hold
     //! if the Program's data has been released (see releaseAdded())
@@ -245,8 +287,13 @@ public:
     //! releases the static variable values of the classes; \a pgm is the Program owning the list, if any
     DLLLOCAL void clear(ExceptionSink* xsink, const QoreProgram* pgm);
     DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    //! Adds the references to constants that the entries of the list hold to \a holds
+    DLLLOCAL void countConstantHolds(class_const_holds_t& holds) const;
     //! Appends references to the values of the constants of the classes whose constants clearConstants() would clear
-    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
+    /** @param l the values
+        @param holds the references of all class lists of the Program; see qore_class_private::collectConstantValues()
+    */
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l, class_const_holds_t& holds) const;
     DLLLOCAL void clearConstants(ExceptionSink* xsink);
     //! releases the class data held by the Program whose namespace is deleted; see qore_class_private::deleteClassData()
     DLLLOCAL void deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink);

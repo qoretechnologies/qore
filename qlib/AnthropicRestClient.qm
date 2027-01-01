@@ -83,7 +83,7 @@ module AnthropicRestClient {
 %requires AnthropicRestClient
 %requires ConnectionProvider
 
-AnthropicRestClient rest = get_connection("my-anthropic-connection");
+AnthropicRestClient rest = cast<AnthropicRestClient>(get_connection("my-anthropic-connection").get());
 hash<auto> ans = rest.get("/models");
 printf("%Y\n", ans.body);
     @endcode
@@ -1027,7 +1027,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Ht
         return done;
     }
 
-    #! Returns @ref True: the asynchronous chat calls of this provider hold no thread while they wait
+    #! Returns @ref True "True": the asynchronous chat calls of this provider hold no thread while they wait
     bool supportsAsyncChat() {
         return True;
     }

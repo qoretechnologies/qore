@@ -51,6 +51,7 @@ public namespace GraphQLHandler {
 
     @par Example:
     @code{.py}
+%requires HttpServer
 GraphQLExecutor executor(schema, resolvers);
 GraphQLWsHandler ws(executor);
 HttpServer server(<HttpServerOptionInfo>{});

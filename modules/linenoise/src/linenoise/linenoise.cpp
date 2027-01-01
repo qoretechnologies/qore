@@ -4519,7 +4519,8 @@ int linenoiseHistorySave(const char* filename) {
   FILE* fp = fopen(filename, "wt");
 #else
   // close-on-exec, so that no program that another thread starts while the file is open inherits it (qore#8844)
-  int fd = open(filename, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR);
+  // a cancellation ends the open of a named pipe without a reader: errno is then ECANCELED
+  int fd = qore_cancellable_openat(AT_FDCWD, filename, O_CREAT | O_TRUNC | O_WRONLY, S_IRUSR | S_IWUSR, nullptr);
 
   if (fd < 0) {
     return -1;
@@ -4559,7 +4560,8 @@ int linenoiseHistoryLoad(const char* filename) {
   FILE* fp = fopen(filename, "rt");
 #else
   // close-on-exec, so that no program that another thread starts while the file is open inherits it (qore#8844)
-  int fd = open(filename, O_RDONLY | O_CLOEXEC);
+  // a cancellation ends the open of a named pipe without a writer: errno is then ECANCELED
+  int fd = qore_cancellable_openat(AT_FDCWD, filename, O_RDONLY, 0, nullptr);
   if (fd < 0) {
     return -1;
   }

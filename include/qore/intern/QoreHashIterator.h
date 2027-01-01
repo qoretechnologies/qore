@@ -39,10 +39,10 @@ extern QoreClass* QC_HASHITERATOR;
 extern QoreClass* QC_HASHKEYITERATOR;
 extern QoreClass* QC_HASHPAIRITERATOR;
 extern QoreClass* QC_HASHREVERSEITERATOR;
+extern QoreClass* QC_HASHPAIRREVERSEITERATOR;
 
 DLLLOCAL QoreObject* qore_new_hash_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
 DLLLOCAL QoreObject* qore_new_hash_pair_iterator_object(QoreProgram* pgm, const QoreHashNode* h);
-DLLLOCAL const QoreTypeInfo* qore_get_hash_iterator_value_type(const QoreTypeInfo* iterator_type_info);
 DLLLOCAL const TypedHashDecl* qore_get_key_value_info_hashdecl(const QoreTypeInfo* value_type);
 
 // the c++ object
@@ -165,6 +165,27 @@ public:
         pairHash->setKeyValue("key", new QoreStringNode(ConstHashIterator::getKey()), xsink);
         pairHash->setKeyValue("value", ConstHashIterator::getReferenced(), xsink);
         return pairHash->hashRefSelf();
+    }
+
+    //! Returns the pair for HashIterator::getValuePair()
+    /** The key and pair iterators inherit the method from HashIterator<auto>, so that it returns a pair whose value has
+        no declared type for them; getReferencedValuePair() gives the pair of the iterator's own value type
+    */
+    DLLLOCAL QoreHashNode* getReferencedInheritedValuePair(ExceptionSink* xsink) const {
+        if (view == VIEW_VALUE) {
+            return getReferencedValuePair(xsink);
+        }
+        if (checkPtr(xsink)) {
+            return nullptr;
+        }
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(qore_get_key_value_info_hashdecl(autoTypeInfo), xsink),
+            xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        rv->setKeyValue("key", new QoreStringNode(ConstHashIterator::getKey()), xsink);
+        rv->setKeyValue("value", ConstHashIterator::getReferenced(), xsink);
+        return *xsink ? nullptr : rv.release();
     }
 
     DLLLOCAL QoreStringNode* getKey(ExceptionSink* xsink) const {

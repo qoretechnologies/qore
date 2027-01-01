@@ -811,6 +811,7 @@ class RestHandlerActionsTest inherits QUnit::Test {
         addTestCase("handler of a Program with more privileges", \privilegeHandlerTest());
         addTestCase("first request with fewer privileges", \privilegeOrderTest());
         addTestCase("restricted Program", \restrictedTest());
+        addTestCase("base class of a deleted Program", \deletedBaseTest());
         addTestCase("builtin class as second base class", \builtinBaseTest());
         addTestCase("methodGate()", \gateTest());
         addTestCase("stream handlers", \streamTest());
@@ -1247,6 +1248,43 @@ class RestHandlerActionsTest inherits QUnit::Test {
             }
             foreach string name in ("restSchemaValidator", "restClassContext") {
                 assertEq(404, own.http(name), name);
+            }
+        }
+    }
+
+    #! if the Program of a base class is deleted, only requests for the methods of this class fail
+    deletedBaseTest() {
+        # with and without a request for the class before
+        foreach bool before in (False, True) {
+            Program base(PO_NEW_STYLE);
+            base.parse("%requires HttpServer\n%requires RestHandler\nhashdecl BaseArgs { string a; }\n"
+                "class Base inherits AbstractRestClass {\n    string name() { return \"c\"; }\n"
+                "    hash<auto> getBase(hash<auto> cx, *hash<auto> ah) {\n"
+                "        return {\"code\": 200, \"body\": \"base\"};\n    }\n"
+                "    hash<auto> getTyped(hash<auto> cx, *hash<BaseArgs> ah, int i = 1) { return {\"code\": 200}; }\n"
+                "    string getText(hash<auto> cx, *hash<auto> ah) { return \"text\"; }\n}\n"
+                "sub import_base(Program p) { p.importClass(\"Base\"); }\n", "base");
+            Program p(PO_NEW_STYLE);
+            base.callFunction("import_base", p);
+            p.parse("%requires HttpServer\n%requires RestHandler\nclass Own inherits Base {\n"
+                "    string name() { return \"c\"; }\n"
+                "    hash<auto> getOwn(hash<auto> cx, *hash<auto> ah) { return {\"code\": 200, \"body\": \"own\"}; }\n"
+                "    private hash<auto> getPrivate(hash<auto> cx, *hash<auto> ah) { return {\"code\": 200}; }\n}\n"
+                "object sub get_class() { return new Own(); }\n", "own");
+            RestHandler h();
+            h.addClass(p.callFunction("get_class"));
+            if (before) {
+                assertEq("base", h.handleExternalRequest("GET", "c/base"));
+            }
+            delete base;
+            foreach string path in ("c/own", "c?action=own") {
+                assertEq("own", h.handleExternalRequest("GET", path), path);
+            }
+            foreach string path in ("c/private", "c/text", "c/unknown") {
+                assertEq(404, request(h, "GET", path), path);
+            }
+            foreach string path in ("c/base", "c/typed", "c?action=base") {
+                assertEq("PROGRAM-ERROR", requestError(h, path), path);
             }
         }
     }

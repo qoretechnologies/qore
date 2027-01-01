@@ -343,12 +343,13 @@ public class DataSchemaLoader {
 
         @par Example
         @code{.py}
+%requires yaml
 hash<DataSchemaCheckInfo> info = DataSchemaLoader::loadHashChecked(parse_yaml(text));
 foreach hash<DataSchemaIssueInfo> issue in (info.issues) {
     printf("%s %s at %s: %s\n", issue.severity, issue.code, issue.path ?? "<schema>", issue.message);
 }
 if (info.normalized) {
-    DataSchema schema(info.normalized);
+    DataSchema schema(ds, info.normalized);
 }
         @endcode
 

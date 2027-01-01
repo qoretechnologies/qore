@@ -245,6 +245,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - aot-dependency-domains (#6351): its checks load modules from source and compiled with qcc in child
         #   processes, as a module is loaded once in a process
         # - library-module-trust (qore#8287): likewise, each load order of each module in a child process of its own
+        # - restricted-module-dependency: its checks load modules from source and compiled with qcc in child processes
+        #   that set their own execution modes, as a module is loaded once in a process
         # - WebSocketAsyncTextEncoding (#6619): each case runs in a child process with a default encoding of its own
         # - WebSocketHandlerRestrictedTimers (#6836, batch AO): a sandboxed restricted Program loads the modules first
         #   in child processes that set their own execution modes and in a qcc executable, as a module is loaded once
@@ -307,6 +309,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   an execution mode, whose output, standard error and exit it reads, as the report is on the standard error
         # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
         #   execution mode, under a small stack rlimit, as the checks are of the start of the process
+        # - ConcurrentModuleProgramMerge-2: a fresh default-mode child runs the entire import race
         # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
@@ -350,12 +353,15 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         # - diag-format-execution (#10137): its checks run child processes of the qore interpreter started without an
         #   execution mode, as the checks are of which command-line options execute the program
+        # - ColumnarTextEncoding (#10434): its checks run in child processes of the qore interpreter started without an
+        #   execution mode, as a process sets its default encoding (--charset) only from its start
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
+                                 "examples/test/qore/misc/module-loader/ConcurrentModuleProgramMerge-2.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
@@ -387,6 +393,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
+                                 "examples/test/qore/classes/SandboxManager/restricted-module-dependency.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/caller-ambient-repeated.qtest",
@@ -405,6 +412,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/diagnostics/diag-format-execution.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
+                                 "examples/test/qore/threads/fork-child-async-io.qtest",
                                  "examples/test/qore/threads/fork-child-signal-thread.qtest",
                                  "examples/test/qore/classes/Program/self-held-program-module-decls-exit.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_callback_exception_stderr.qtest",
@@ -493,6 +501,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/RestSchemaActions/VendorApiDocumentCheck.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketAsyncTextEncoding.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketClientProcessEnd.qtest",
+                                 "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedLoad.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",
@@ -523,10 +532,12 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/backquote-closed-std-descriptors.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
                                  "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
+                                 "examples/test/qlib/DataProvider/ColumnarTextEncoding.qtest",
                                  "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
                                  "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",
                                  "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest",
+                                 "examples/test/qore/debug/QdbgClientOptions.qtest",
                                  "examples/test/qore/misc/dgc-deleted-member-orphans.qtest"]),
                          sorted(non_harness_children))
 

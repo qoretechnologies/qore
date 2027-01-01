@@ -1057,6 +1057,11 @@ inline ssize_t recvQuicPacket(int fd, void* buf, size_t buflen, int flags,
     if (nread >= 0) {
         *src_addrlen = msg.msg_namelen;
         *cmsg_len = msg.msg_controllen;
+#ifdef DEBUG
+        // Count every datagram dequeued from the socket (including 0-byte and truncated MSG_TRUNC datagrams),
+        // matching the Linux recvmmsg() batch path.
+        qore_quic_test_note_received(fd, src_addr, 1);
+#endif
         // Discard truncated datagrams — ngtcp2 would reject a partial QUIC packet anyway.
         // Use EMSGSIZE (not EAGAIN) so callers can distinguish "truncated" from "no data"
         // and continue draining valid subsequent packets from the socket buffer.

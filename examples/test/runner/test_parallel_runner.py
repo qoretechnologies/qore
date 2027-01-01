@@ -738,6 +738,9 @@ kill -9 $shells
             except ProcessLookupError:
                 return True
             except OSError as e:
+                # the process ends in this moment, or a thread has its ID now
+                if e.errno == errno.EINVAL:
+                    return not self.child_runs(pid, fifo)
                 if e.errno not in (errno.ENOSYS, errno.EPERM):
                     raise
             else:
@@ -870,6 +873,8 @@ kill -9 $shells
                 "examples/test/qlib/SqlUtil/SqlUtilExpressionCast.qtest": "it does not connect",
                 "examples/test/qore/misc/live-provider-optin.qtest": "it does not connect",
                 "examples/test/qlib/SqlUtil/SqlUtilSchemaSections.qtest": "it makes a schema of its own run",
+                "examples/test/qlib/SchemaReverse/SchemaReverseCodeExports.qtest":
+                    "it makes two schemas of its own run (with the process id)",
                 "examples/test/qore/classes/Datasource/Datasource.qtest": no_objects,
                 "examples/test/qore/classes/Datasource/commit-lost-connection.qtest": unique,
                 "examples/test/qore/classes/DatasourcePool/DatasourcePool.qtest": no_objects,
@@ -967,6 +972,191 @@ kill -9 $shells
                                 "declare '# test-parallel: exclusive - <why>'" % test.relative_to(ROOT))
         # the check finds the test that reaches the limit
         self.assertIn(Path("examples/test/qore/threads/max-threads-count.qtest"), found)
+
+    @staticmethod
+    def _load_helper_scan_owned():
+        """Extract read_proc_stat/qore_script_basename/scan_owned from run_tests.sh's TEST_HELPER_SCRIPT."""
+        import ast
+
+        source = (ROOT / "run_tests.sh").read_text(errors="replace")
+        marker = "\nTEST_HELPER_SCRIPT='\n"
+        start = source.index(marker) + len(marker)
+        end = source.index("\n'\n", start)
+        helper_src = source[start:end]
+        tree = ast.parse(helper_src)
+        wanted = {"read_proc_stat", "qore_script_basename", "scan_owned"}
+        body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+        assert {node.name for node in body} == wanted
+        mod = ast.Module(body=body, type_ignores=[])
+        ns = {
+            "os": os,
+            "IS_LINUX": True,
+            "helper_pid": 677838,
+            "child_pid": 677839,
+            "test_outputs": set(),
+            "test_path": "./examples/test/qore/misc/AOTModuleInitLocation.qtest",
+        }
+        exec(compile(mod, "<run_tests.sh:TEST_HELPER_SCRIPT>", "exec"), ns)
+        return ns["scan_owned"]
+
+    def test_helper_rechecks_timeout_with_unreadable_exe(self):
+        """A process named timeout whose /proc/<pid>/exe cannot be read is looked at once more before it counts."""
+        import builtins
+        import io
+        from unittest import mock
+
+        scan_owned = self._load_helper_scan_owned()
+        helper_pid = 677838
+        child_pid = 677839
+        watcher_pid = 677995
+
+        def stat_bytes(pid, comm, state, ppid, pgid, flags, starttime=1234):
+            return (
+                f"{pid} ({comm}) {state} {ppid} {pgid} {pgid} 0 -1 {flags} "
+                f"0 0 0 0 0 0 0 0 20 0 1 0 {starttime} 0 0\n"
+            ).encode()
+
+        cases = [
+            # (name, comm, stat2, exe2, expect_to_kill, expect_watcher, expect_zombie)
+            ("exiting-pf-exiting", "timeout", stat_bytes(watcher_pid, "timeout", "R", helper_pid, child_pid, 0x400104),
+             FileNotFoundError(), False, False, False),
+            ("exiting-zombie", "timeout", stat_bytes(watcher_pid, "timeout", "Z", helper_pid, child_pid, 0x400104),
+             FileNotFoundError(), False, False, True),
+            ("exiting-gone", "timeout", FileNotFoundError(), FileNotFoundError(), False, False, False),
+            ("reused-pid", "timeout", stat_bytes(watcher_pid, "timeout", "S", helper_pid, child_pid, 0x400100, 9999),
+             FileNotFoundError(), False, False, False),
+            ("busybox-on-second-look", "timeout",
+             stat_bytes(watcher_pid, "timeout", "S", helper_pid, child_pid, 0x400100),
+             "/bin/busybox", False, True, False),
+            ("still-running-unreadable-timeout", "timeout",
+             stat_bytes(watcher_pid, "timeout", "S", helper_pid, child_pid, 0x400100),
+             PermissionError(), True, False, False),
+            ("still-running-unreadable-sleep", "sleep",
+             stat_bytes(watcher_pid, "sleep", "S", helper_pid, child_pid, 0x400100),
+             PermissionError(), True, False, False),
+        ]
+
+        for name, comm, stat2, exe2, expect_kill, expect_watcher, expect_zombie in cases:
+            with self.subTest(case=name):
+                stat_reads = {watcher_pid: 0}
+                exe_reads = {watcher_pid: 0}
+                stat1 = stat_bytes(watcher_pid, comm, "S", helper_pid, child_pid, 0x400100)
+
+                def fake_listdir(path):
+                    if path == "/proc":
+                        return [str(helper_pid), str(child_pid), str(watcher_pid)]
+                    if path == f"/proc/{watcher_pid}/fd":
+                        return []
+                    raise FileNotFoundError(path)
+
+                def fake_open(path, mode="r", *args, **kwargs):
+                    if path == f"/proc/{helper_pid}/stat":
+                        return io.BytesIO(stat_bytes(helper_pid, "python3", "S", 1, helper_pid, 0x400100))
+                    if path == f"/proc/{child_pid}/stat":
+                        return io.BytesIO(stat_bytes(child_pid, "qore", "Z", helper_pid, child_pid, 0x400104))
+                    if path == f"/proc/{watcher_pid}/stat":
+                        stat_reads[watcher_pid] += 1
+                        if stat_reads[watcher_pid] == 1:
+                            return io.BytesIO(stat1)
+                        if isinstance(stat2, Exception):
+                            raise stat2
+                        return io.BytesIO(stat2)
+                    if path == "/proc/uptime":
+                        return io.StringIO("100.0 100.0\n")
+                    raise FileNotFoundError(path)
+
+                def fake_readlink(path):
+                    if path in ("/proc/self/ns/user", f"/proc/{watcher_pid}/ns/user"):
+                        return "user:[4026531837]"
+                    if path == f"/proc/{watcher_pid}/exe":
+                        exe_reads[watcher_pid] += 1
+                        if exe_reads[watcher_pid] == 1:
+                            raise FileNotFoundError(path)
+                        if isinstance(exe2, Exception):
+                            raise exe2
+                        return exe2
+                    raise FileNotFoundError(path)
+
+                with mock.patch.object(os, "listdir", side_effect=fake_listdir), \
+                     mock.patch.object(os, "readlink", side_effect=fake_readlink), \
+                     mock.patch.object(builtins, "open", side_effect=fake_open):
+                    to_kill, watchers, _excused, other_zombies = scan_owned()
+
+                self.assertEqual(watcher_pid in to_kill, expect_kill, f"to_kill={to_kill}")
+                self.assertEqual(watcher_pid in watchers, expect_watcher, f"watchers={watchers}")
+                self.assertEqual(watcher_pid in other_zombies, expect_zombie, f"zombies={other_zombies}")
+                if comm == "timeout":
+                    self.assertEqual(exe_reads[watcher_pid], 2)
+                    self.assertEqual(stat_reads[watcher_pid], 2)
+                else:
+                    self.assertEqual(exe_reads[watcher_pid], 1)
+                    self.assertEqual(stat_reads[watcher_pid], 1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX /proc shell helper test")
+    def test_ci_running_processes_rechecks_timeout_with_unreadable_exe(self):
+        """qore_ci_running_processes() looks at a timeout process with an unreadable exe once more before counting."""
+        proc = self.root / "fake_proc"
+        proc.mkdir()
+        state_dir = self.root / "readlink_state"
+        state_dir.mkdir()
+        bin_wrap = self.root / "wrap_bin"
+        bin_wrap.mkdir()
+
+        def write_stat(pid, comm, state, flags, starttime=1234):
+            d = proc / str(pid)
+            d.mkdir(exist_ok=True)
+            (d / "stat").write_text(
+                f"{pid} ({comm}) {state} 1 {pid} {pid} 0 -1 {flags} "
+                f"0 0 0 0 0 0 0 0 20 0 1 0 {starttime} 0 0\n"
+            )
+
+        # 201: timeout exiting on second look (PF_EXITING) -> not counted
+        write_stat(201, "timeout", "S", 0x400100)
+        # 202: timeout resolving to /bin/busybox on second look -> watcher
+        write_stat(202, "timeout", "S", 0x400100)
+        # 203: timeout still alive with unreadable exe on both looks -> still counted as running
+        write_stat(203, "timeout", "S", 0x400100)
+
+        real_readlink = shutil.which("readlink")
+        self.assertIsNotNone(real_readlink)
+        wrapper = bin_wrap / "readlink"
+        wrapper.write_text(f"""#!/bin/sh
+target="$1"
+case "$target" in
+    "{proc}/201/exe")
+        if [ ! -f "{state_dir}/201" ]; then
+            : > "{state_dir}/201"
+            exit 1
+        fi
+        printf '201 (timeout) R 1 201 201 0 -1 4194564 0 0 0 0 0 0 0 0 20 0 1 0 1234 0 0\\n' > "{proc}/201/stat"
+        exit 1
+        ;;
+    "{proc}/202/exe")
+        if [ ! -f "{state_dir}/202" ]; then
+            : > "{state_dir}/202"
+            exit 1
+        fi
+        echo "/bin/busybox"
+        exit 0
+        ;;
+    "{proc}/203/exe")
+        exit 1
+        ;;
+esac
+exec "{real_readlink}" "$@"
+""")
+        wrapper.chmod(0o755)
+
+        script = ROOT / "examples/test/docker_test/ci-job-processes.sh"
+        env = dict(os.environ)
+        env["QORE_CI_PROC"] = str(proc)
+        env["PATH"] = f"{bin_wrap}:{env.get('PATH', os.defpath)}"
+        res = subprocess.run(
+            ["sh", "-c", '. "$0" && qore_ci_running_processes 201 202 203', str(script)],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout, "watcher 202\nrunning 203 timeout\n")
 
 
 if __name__ == "__main__":

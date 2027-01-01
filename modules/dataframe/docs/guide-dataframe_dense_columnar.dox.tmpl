@@ -82,11 +82,14 @@ DataFrame::DataFrame right({"score": new buffer<float64>((90.0, 80.0, 70.0))});
 DataFrame::DataFrame combined = DataFrame::DataFrame::concat((left, right), axis: 1);
     @endcode
 
-    DataFrame kernels still maintain the module's existing internal vectors for
-    compatibility with groupby, joins, window functions, and ML conversion.
-    Therefore source buffers are preserved for columnar export and dense column
-    access. Row filtering preserves primitive buffer-backed columns by creating
-    filtered dense buffers, and contiguous row slicing preserves them with
-    zero-copy buffer views. Operations that reorder, aggregate, or reshape rows
-    may allocate new column storage.
+    Selecting columns with \c select() shares their data until a mutation
+    requires a copy. A contiguous row slice of a buffer-backed column keeps
+    a view of the original dense buffer for columnar export and dense column
+    access. The slice also builds a new vector of typed values and a new null
+    mask for the selected rows. For an \c int64 column, these take nine bytes
+    per row (eight for the value and one for the null flag).
+
+    Filtering noncontiguous rows creates new dense buffers for buffer-backed
+    primitive columns. Reordering, aggregating, or reshaping rows may also
+    allocate new column storage.
 */

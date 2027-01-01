@@ -81,6 +81,37 @@ static int sandbox_pinned_stat(QoreSandboxManagerHelper& smh, const char* path, 
 }
 #endif
 
+// prepares a path for read-only metadata queries (stat/lstat/hstat/hlstat/has_acl): converts to default encoding,
+// rejects NUL characters, and checks sandbox read access
+static bool q_prepare_read_meta_path(const QoreStringNode* path, TempEncodingHelper& npath,
+      QoreSandboxManagerHelper& smh, const char* nul_err, ExceptionSink* xsink) {
+   if (!npath.set(path, QCS_DEFAULT, xsink) || *xsink) {
+      return false;
+   }
+   if (nul_err ? q_check_path(**npath, nul_err, xsink) : q_check_path(**npath)) {
+      return false;
+   }
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
+      return false;
+   }
+   return true;
+}
+
+static int q_stat_prepared_path(QoreSandboxManagerHelper& smh, const QoreString& npath, bool follow,
+      struct stat& sbuf, ExceptionSink* xsink) {
+#ifndef _Q_WINDOWS
+   if (smh) {
+      return sandbox_pinned_stat(smh, npath.c_str(), follow, sbuf, xsink);
+   }
+#endif
+#ifdef HAVE_LSTAT
+   if (!follow) {
+      return lstat(npath.getBuffer(), &sbuf);
+   }
+#endif
+   return stat(npath.getBuffer(), &sbuf);
+}
+
 static bool check_stat(unsigned code, const QoreString& path, ExceptionSink* xsink) {
    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
@@ -1173,24 +1204,16 @@ if (!exists l)
     see @ref path_nul_characters
  */
 *list<auto> stat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-    if (*xsink || q_check_path(**npath)) {
-        return QoreValue();
-    }
+    TempEncodingHelper npath;
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
+    if (!q_prepare_read_meta_path(path, npath, smh, nullptr, xsink)) {
         return QoreValue();
     }
 
     struct stat sbuf;
-#ifndef _Q_WINDOWS
-    if (smh) {
-       if (sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink))
-          return QoreValue();
-    } else
-#endif
-    if (stat(npath->getBuffer(), &sbuf))
+    if (q_stat_prepared_path(smh, **npath, true, sbuf, xsink)) {
         return QoreValue();
+    }
 
     return stat_to_list(sbuf);
 }
@@ -1222,28 +1245,16 @@ if (!exists l)
     see @ref path_nul_characters
  */
 *list<auto> lstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-   if (*xsink || q_check_path(**npath)) {
-      return QoreValue();
-   }
+   TempEncodingHelper npath;
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
+   if (!q_prepare_read_meta_path(path, npath, smh, nullptr, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
-#ifndef _Q_WINDOWS
-   if (smh) {
-      if (sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink))
-         return QoreValue();
-   } else
-#endif
-#ifdef HAVE_LSTAT
-   if (lstat(npath->getBuffer(), &sbuf))
-#else
-   if (stat(npath->getBuffer(), &sbuf))
-#endif
+   if (q_stat_prepared_path(smh, **npath, false, sbuf, xsink)) {
       return QoreValue();
+   }
 
    return stat_to_list(sbuf);
 }
@@ -1274,24 +1285,16 @@ if (!h)
     see @ref path_nul_characters
  */
 *hash<StatInfo> hstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-   if (*xsink || q_check_path(**npath)) {
-      return QoreValue();
-   }
+   TempEncodingHelper npath;
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
+   if (!q_prepare_read_meta_path(path, npath, smh, nullptr, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
-#ifndef _Q_WINDOWS
-   if (smh) {
-      if (sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink))
-         return QoreValue();
-   } else
-#endif
-   if (stat(npath->getBuffer(), &sbuf))
+   if (q_stat_prepared_path(smh, **npath, true, sbuf, xsink)) {
       return QoreValue();
+   }
 
    return stat_to_hash(sbuf);
 }
@@ -1322,28 +1325,16 @@ if (!exists h)
     see @ref path_nul_characters
  */
 *hash<StatInfo> hlstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-   if (*xsink || q_check_path(**npath)) {
-      return QoreValue();
-   }
+   TempEncodingHelper npath;
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
+   if (!q_prepare_read_meta_path(path, npath, smh, nullptr, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
-#ifndef _Q_WINDOWS
-   if (smh) {
-      if (sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink))
-         return QoreValue();
-   } else
-#endif
-#ifdef HAVE_LSTAT
-   if (lstat(npath->getBuffer(), &sbuf))
-#else
-   if (stat(npath->getBuffer(), &sbuf))
-#endif
+   if (q_stat_prepared_path(smh, **npath, false, sbuf, xsink)) {
       return QoreValue();
+   }
 
    return stat_to_hash(sbuf);
 }
@@ -1352,6 +1343,72 @@ if (!exists h)
 /**
  */
 nothing hlstat() [flags=RUNTIME_NOOP;dom=FILESYSTEM] {
+}
+
+//! Returns @ref True "True" if the file or directory at @a path has a non-trivial access control list
+/** @param path the path to inspect
+    @param follow_symlinks if @ref True "True" (the default), symbolic links are followed to their target (as with
+    @ref Qore::hstat() "hstat()"); if @ref False "False", the link itself is inspected (as with
+    @ref Qore::hlstat() "hlstat()")
+
+    @return @ref True "True" if a non-trivial access control list is found; @ref False "False" if no access control
+    list was found that this platform's call inspects
+
+    @par Platform Behavior:
+    - @ref False "False" means "no access control list was found that this platform's call inspects", not "the POSIX
+      mode bits represent all effective rights".
+    - <b>Linux</b>: inspects the \c system.posix_acl_access extended attribute for non-trivial POSIX ACL entries
+      (entries beyond the three base mode tags), and for directories also inspects \c system.posix_acl_default (a
+      directory with a default ACL returns @ref True "True"). Linux NFSv4 ACLs (\c system.nfs4_acl) are not
+      inspected. Filesystems that do not support extended attributes or POSIX ACLs return @ref False "False".
+      Symbolic links cannot hold POSIX ACLs on Linux, so passing @a follow_symlinks = @ref False "False" on an
+      existing symbolic link returns @ref False "False".
+    - <b>macOS</b>: inspects extended ACLs (\c ACL_TYPE_EXTENDED) via \c acl_get_file() / \c acl_get_link_np().
+      Filesystems without extended ACL support return @ref False "False".
+    - <b>Other platforms</b> (including FreeBSD and Windows): performs the same path existence and sandbox access
+      checks as @ref Qore::hstat() "hstat()", then returns @ref False "False".
+
+    @par Example:
+    @code{.py}
+bool acl = has_acl("/tmp/file.txt");
+    @endcode
+
+    @throw FILE-ACL-ERROR the file cannot be accessed or read, the path contains a NUL character (\c EINVAL; see
+    @ref path_nul_characters), or on sandboxed Linux \c /proc/self/fd is not available as procfs (\c ENOTSUP)
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow read
+    access to the path (the same error as @ref Qore::hstat() "hstat()")
+
+    @see
+    - @ref Qore::ReadOnlyFile::hasAcl() "ReadOnlyFile::hasAcl()"
+    - @ref Qore::hstat() "hstat()"
+    - @ref Qore::hlstat() "hlstat()"
+
+    @since %Qore 3.0
+ */
+bool has_acl(string path, bool follow_symlinks = True) [flags=NAMED_ARGS;dom=FILESYSTEM] {
+   TempEncodingHelper npath;
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (!q_prepare_read_meta_path(path, npath, smh, "FILE-ACL-ERROR", xsink)) {
+      return QoreValue();
+   }
+
+   bool result = false;
+   int rc;
+#ifndef _Q_WINDOWS
+   if (smh) {
+      rc = q_sandbox_pinned_has_acl(*smh.get(), npath->c_str(), follow_symlinks, result, xsink);
+      if (*xsink) {
+         return QoreValue();
+      }
+   } else
+#endif
+   rc = q_path_has_acl(npath->getBuffer(), follow_symlinks, result);
+
+   if (rc) {
+      return xsink->raiseErrnoException("FILE-ACL-ERROR", errno, "has_acl('%s') failed",
+         qore_msg_path(**npath).c_str());
+   }
+   return result;
 }
 
 //! Returns a list of files matching the string argument or @ref nothing if the call to glob() fails

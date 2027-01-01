@@ -69,6 +69,12 @@ public class ConnectServerDatagramStream {
     private:internal {
         #! True once the sends of the stream are bounded for restricted code (qore#9253)
         bool m_sends_restricted = False;
+
+        #! The most bytes of an error in an error datagram
+        /** Every QUIC path carries packets of 1200 bytes; this leaves room for the headers of the packet, the frames
+            and the message
+        */
+        const MaxErrorPayloadSize = 1100;
     }
 
     #! Create a server-side datagram stream
@@ -104,6 +110,10 @@ public class ConnectServerDatagramStream {
 
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the serialized message exceeds
         the maximum datagram size
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection (see
+        @ref Qore::Socket::submitQuicDatagram() "Socket::submitQuicDatagram()"); the message is not sent, and the
+        sender leaves it out (see @ref connecttransport_datagram)
+        @throw QUIC-STREAM-CLOSED if the client's connection is closed; the sender ends
     */
     nothing send(auto message) {
         checkRestrictedSend();
@@ -125,12 +135,19 @@ public class ConnectServerDatagramStream {
     }
 
     #! Send an error datagram
-    /** @param error the error info to send
+    /** An error that does not fit into a datagram that every network path carries (about 1100 bytes), or into a smaller
+        one if the peer takes less, is sent with the start of its message and \c "...", or without a message if there is
+        only room for the code
+
+        @param error the error info to send
+
+        @throw CONNECT-DATAGRAM-SIZE-ERROR if the error does not fit without its message either
+        @throw QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the connection; the error is not sent
+        @throw QUIC-STREAM-CLOSED if the client's connection is closed
     */
     nothing sendError(hash<ConnectErrorInfo> error) {
         checkRestrictedSend();
-        string err_json = ConnectError::serializeError(error);
-        binary err_payload = binary(err_json);
+        binary err_payload = serializeError(error);
         binary framed = ConnectHelper::frameDatagramMessage(err_payload,
             CONNECT_FLAG_DATAGRAM_ERROR, m_seq);
         m_seq = (m_seq + 1) & 0xFF;
@@ -138,6 +155,44 @@ public class ConnectServerDatagramStream {
         if (m_io_wake) {
             m_io_wake();
         }
+    }
+
+    #! Returns the payload of an error datagram, with as much of the message as fits
+    private:internal binary serializeError(hash<ConnectErrorInfo> error) {
+        # the peer can take less than the path; the message has two bytes in front of its payload
+        int max_size = m_cached_max_payload_size > 0
+            ? min(MaxErrorPayloadSize, m_cached_max_payload_size - 2)
+            : MaxErrorPayloadSize;
+        binary rv = binary(ConnectError::serializeError(error));
+        if (rv.size() <= max_size) {
+            return rv;
+        }
+        # each character takes at least one byte, and some take more, also as escapes in JSON; so the longest start that
+        # fits is searched for
+        string message = error.message ?? "";
+        int low = -1;
+        int high = min(message.length(), max_size);
+        while (low < high) {
+            int len = (low + high + 1) / 2;
+            binary data = binary(ConnectError::serializeError(<ConnectErrorInfo>{
+                "code": error.code,
+                "message": message.substr(0, len) + "...",
+            }));
+            if (data.size() <= max_size) {
+                rv = data;
+                low = len;
+            } else {
+                high = len - 1;
+            }
+        }
+        if (low < 0) {
+            rv = binary(ConnectError::serializeError(<ConnectErrorInfo>{"code": error.code}));
+        }
+        if (rv.size() > max_size) {
+            throw "CONNECT-DATAGRAM-SIZE-ERROR",
+                sprintf("the error code with %d bytes does not fit into a datagram", error.code.size());
+        }
+        return rv;
     }
 
     #! Bounds the sends of the socket of the request like those of a method of restricted code when restricted code
