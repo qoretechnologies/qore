@@ -48,6 +48,6 @@ class GenericRefParamAotTest inherits QUnit::Test {
             sprintf("%s %s --enable-debug", env, exe));
         assertEq(0, run.rc, sprintf("AOT %s exit code (stdout: %y, stderr: %y)", opt, run.stdout, run.stderr));
         assertEq("", run.stderr, "AOT " + opt + " stderr is clean");
-        assertRegex("Ran 9 test cases, 9 succeeded \\(62 assertions\\)", run.stdout, "AOT " + opt + " output");
+        assertRegex("Ran 10 test cases, 10 succeeded \\(\\d+ assertions\\)", run.stdout, "AOT " + opt + " output");
     }
 }

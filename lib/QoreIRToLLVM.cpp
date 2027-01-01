@@ -11084,7 +11084,8 @@ void QoreIRToLLVM::emitInvokeCleanup(llvm::Module& module) {
     }
 }
 
-void QoreIRToLLVM::emitDiscardTemps(llvm::Module& module, uint32_t scope_id, bool statement_end) {
+void QoreIRToLLVM::emitDiscardTemps(llvm::Module& module, uint32_t scope_id, bool statement_end,
+        const QoreIRInstruction* held_only_check_inst, bool* held_only_check_emitted) {
     TempCleanupMark mark;
     if (!temp_cleanup_marks.empty()) {
         // Select the matching mark by scope id rather than blindly popping the
@@ -11149,6 +11150,13 @@ void QoreIRToLLVM::emitDiscardTemps(llvm::Module& module, uint32_t scope_id, boo
         released = !release.empty() || !held.empty();
         emitTempReleaseSequence(module, release, 0, release.size());
         if (!held.empty()) {
+            const bool flushed_reload = statement_end && local_reload_boundary_cleanup_pending
+                && (!local_reload_trackers.empty() || !local_reload_deferred.empty());
+            const bool inner_check = held_only_check_inst && held_only_check_emitted
+                && release.empty()
+                && pending_ssa_cleanup.size() == mark.pending_ssa_count
+                && !flushed_reload
+                && !(current_ir_func && current_ir_func->reflective_frame);
             llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
             llvm::BasicBlock* release_bb = llvm::BasicBlock::Create(ctx, "element_read_release", llvm_func);
             llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "element_read_released", llvm_func);
@@ -11158,6 +11166,10 @@ void QoreIRToLLVM::emitDiscardTemps(llvm::Module& module, uint32_t scope_id, boo
             builder->SetInsertPoint(release_bb);
             for (llvm::Value* alloca_ptr : held) {
                 emitCleanupSlotRelease(alloca_ptr, helper);
+            }
+            if (inner_check) {
+                emitExceptionCheck(module, llvm_func, held_only_check_inst);
+                *held_only_check_emitted = true;
             }
             builder->CreateBr(done_bb);
             builder->SetInsertPoint(done_bb);
@@ -51867,10 +51879,112 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::DiscardTemps: {
-            emitDiscardTemps(module, inst->temp_scope_id);
+            // Check whether every IR instruction since the matching MarkTempScope in this block is
+            // provably free of unchecked xsink exceptions, so that when only rarely-held reference-read
+            // slots are released, the exception check can live inside element_read_release.
+            bool stmt_safe_for_inner_check = false;
+            if (current_lowering_block_ && inst->temp_scope_id) {
+                size_t cur_idx = current_lowering_block_->instructions.size();
+                for (size_t i = current_lowering_block_->instructions.size(); i > 0; --i) {
+                    if (current_lowering_block_->instructions[i - 1].get() == inst) {
+                        cur_idx = i - 1;
+                        break;
+                    }
+                }
+                if (cur_idx < current_lowering_block_->instructions.size()) {
+                    bool all_safe = true;
+                    bool found_mark = false;
+                    for (size_t i = cur_idx; i > 0; --i) {
+                        const QoreIRInstruction* prev = current_lowering_block_->instructions[i - 1].get();
+                        if (prev->opcode == QoreIROpcode::PushTempMark) {
+                            found_mark = (prev->temp_scope_id == inst->temp_scope_id);
+                            break;
+                        }
+                        if (prev->opcode == QoreIROpcode::PushTempMarkPair) {
+                            found_mark = (prev->temp_scope_id == inst->temp_scope_id
+                                || prev->unwind_inner_temp_scope_id == inst->temp_scope_id);
+                            break;
+                        }
+                        switch (prev->opcode) {
+                            case QoreIROpcode::DebugStatement:
+                            case QoreIROpcode::DebugBlock:
+                            case QoreIROpcode::ConstInt:
+                            case QoreIROpcode::ConstFloat:
+                            case QoreIROpcode::ConstBool:
+                            case QoreIROpcode::ConstBoolBoxed:
+                            case QoreIROpcode::ConstNothing:
+                            case QoreIROpcode::ConstNull:
+                            case QoreIROpcode::ConstString:
+                            case QoreIROpcode::ConstDate:
+                            case QoreIROpcode::ConstChar:
+                            case QoreIROpcode::LoadLocal:
+                            case QoreIROpcode::ToInt:
+                            case QoreIROpcode::ToFloat:
+                            case QoreIROpcode::ToBool:
+                            case QoreIROpcode::AddInt:
+                            case QoreIROpcode::SubInt:
+                            case QoreIROpcode::MulInt:
+                            case QoreIROpcode::DivInt:
+                            case QoreIROpcode::ModInt:
+                            case QoreIROpcode::AddFloat:
+                            case QoreIROpcode::SubFloat:
+                            case QoreIROpcode::MulFloat:
+                            case QoreIROpcode::DivFloat:
+                            case QoreIROpcode::EqInt:
+                            case QoreIROpcode::NeInt:
+                            case QoreIROpcode::LtInt:
+                            case QoreIROpcode::LeInt:
+                            case QoreIROpcode::GtInt:
+                            case QoreIROpcode::GeInt:
+                            case QoreIROpcode::CmpInt:
+                            case QoreIROpcode::AddAssignInt:
+                            case QoreIROpcode::SubAssignInt:
+                            case QoreIROpcode::MulAssignInt:
+                            case QoreIROpcode::AndAssignInt:
+                            case QoreIROpcode::OrAssignInt:
+                            case QoreIROpcode::XorAssignInt:
+                            case QoreIROpcode::ShlAssignInt:
+                            case QoreIROpcode::ShrAssignInt:
+                            case QoreIROpcode::IncrementLocalInt:
+                            case QoreIROpcode::ReleasePlainLocalRead:
+                                break;
+                            case QoreIROpcode::ReleaseOwnedTemp: {
+                                if (prev->operands.empty()
+                                        || !reference_read_slots.count(prev->operands[0].id)
+                                        || invoke_alloca_map.count(prev->operands[0].id)) {
+                                    all_safe = false;
+                                }
+                                break;
+                            }
+                            case QoreIROpcode::StoreLocal: {
+                                const auto* lprev = static_cast<const QoreIRLocalInstruction*>(prev);
+                                const void* pkey = reinterpret_cast<const void*>(lprev->local);
+                                if (!native_int_locals.count(pkey) && !native_float_locals.count(pkey)
+                                        && !native_bool_locals.count(pkey)) {
+                                    all_safe = false;
+                                }
+                                break;
+                            }
+                            default:
+                                all_safe = false;
+                                break;
+                        }
+                        if (!all_safe) {
+                            break;
+                        }
+                    }
+                    stmt_safe_for_inner_check = found_mark && all_safe;
+                }
+            }
+            bool check_emitted_inside = false;
+            emitDiscardTemps(module, inst->temp_scope_id, true,
+                stmt_safe_for_inner_check ? inst : nullptr,
+                stmt_safe_for_inner_check ? &check_emitted_inside : nullptr);
             // A destructor raises in the statement that released its temporary. Without an enclosing handler,
             // propagate it to the caller before the next statement can enter a try block (#7412).
-            emitExceptionCheck(module, llvm_func, inst);
+            if (!check_emitted_inside) {
+                emitExceptionCheck(module, llvm_func, inst);
+            }
             return true;
         }
         case QoreIROpcode::SetCodeParseOptions: {
@@ -52187,6 +52301,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                     return true;
                 }
+                // The slot holds a value only when the local actually held a reference on this read (the rare case);
+                // guard the out-of-line release call inline on expected != 0 (as releaseConsumedCallArgs() does).
+                llvm::Value* has_read = builder->CreateICmpNE(expected, llvm::ConstantInt::get(i64_type, 0));
+                llvm::BasicBlock* ref_rel_bb = llvm::BasicBlock::Create(ctx, "reference_read_slot_release", llvm_func);
+                llvm::BasicBlock* ref_done_bb = llvm::BasicBlock::Create(ctx, "reference_read_slot_done", llvm_func);
+                builder->CreateCondBr(has_read, ref_rel_bb, ref_done_bb,
+                    llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+                builder->SetInsertPoint(ref_rel_bb);
+                bool saved_skip = skip_next_exception_check;
                 if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
                     // a value whose lifetime can be observed stays a temporary of the statement, as the AST
                     // interpreter keeps a value read through a reference in the statement's temp scope
@@ -52196,15 +52319,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     builder->CreateCall(release_fn, {ref_read_it->second, expected});
                 } else if (inst->element_type) {
                     release_replaced(ref_read_it->second, expected, 0);
+                    skip_next_exception_check = false;
+                    emitExceptionCheck(module, llvm_func, inst);
+                    skip_next_exception_check = saved_skip;
                 } else {
                     auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
                         llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
                     builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
-                    if (inst->exception_target) {
-                        skip_next_exception_check = false;
-                        emitExceptionCheck(module, llvm_func, inst);
-                    }
+                    skip_next_exception_check = false;
+                    emitExceptionCheck(module, llvm_func, inst);
+                    skip_next_exception_check = saved_skip;
                 }
+                builder->CreateBr(ref_done_bb);
+                builder->SetInsertPoint(ref_done_bb);
                 // the reference of its own that a read overwritten before its last use took (overwritten_local_reads)
                 auto alloca_it = invoke_alloca_map.find(value_id);
                 if (alloca_it != invoke_alloca_map.end() && alloca_it->second) {

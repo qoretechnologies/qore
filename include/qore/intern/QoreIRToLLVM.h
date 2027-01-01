@@ -4119,7 +4119,8 @@ private:
     //! Releases the temps registered since the mark of \a scope_id; \a statement_end also releases the local
     //! reload state that is kept until the end of a statement (false for DiscardTempsKeep, which closes the scope
     //! of an operand in the middle of a statement)
-    void emitDiscardTemps(llvm::Module& module, uint32_t scope_id = 0, bool statement_end = true);
+    void emitDiscardTemps(llvm::Module& module, uint32_t scope_id = 0, bool statement_end = true,
+        const QoreIRInstruction* held_only_check_inst = nullptr, bool* held_only_check_emitted = nullptr);
 
     // Register an alloca-backed cleanup slot and, for large functions, add it to
     // the cleanup frame tables used by qore_rt_cleanup_run_frame().

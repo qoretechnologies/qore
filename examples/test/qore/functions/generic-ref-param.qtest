@@ -243,6 +243,114 @@ sub forward_to_second_generic<T>(*T x, auto val) {
     write_optional<reference<auto>>(\x, val);
 }
 
+our int ro_global_target;
+
+int sub ro_sum_opt<T>(*T x, int n) {
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        s += int(x);
+    }
+    return s;
+}
+
+int sub ro_sum_req<T>(T x, int n) {
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        s += int(x);
+    }
+    return s;
+}
+
+int sub ro_sum_mutated_global<T>(*T x) {
+    int s = 0;
+    for (int i = 1; i <= 4; ++i) {
+        ro_global_target = i * 10;
+        s += int(x);
+    }
+    return s;
+}
+
+int sub ro_sum_mutated_other_param<T, U>(*T x, U y) {
+    int s = 0;
+    for (int i = 1; i <= 4; ++i) {
+        y = i * 5;
+        s += int(x);
+    }
+    return s;
+}
+
+int sub write_in_one_branch<T>(*T x, bool do_write, int val) {
+    if (do_write) {
+        x = val;
+    }
+    return int(x);
+}
+
+int sub read_in_closure<T>(*T x) {
+    code c = int sub () {
+        return int(x) + 1;
+    };
+    return c();
+}
+
+int sub raise_for_call_test(int v) {
+    throw "CALL-ERR", sprintf("v=%d", v);
+}
+
+sub read_and_replace_in_loop<T>(*T x, reference<*Tracked> target_ref) {
+    for (int i = 0; i < 3; ++i) {
+        string lbl = x.label;
+        push dtor_log, "read:" + lbl;
+        if (i == 1) {
+            target_ref = new Tracked("r2");
+        }
+    }
+}
+
+sub read_throwing_dtor_in_try<T>(*T x, reference<*ThrowingDtor> target_ref) {
+    try {
+        # Reading x holds a temporary ref to the ThrowingDtor; replacing target_ref inside the statement
+        # makes the temporary the last ref, so its destructor throws at statement end.
+        string lbl = (target_ref = NOTHING, x.label)[1];
+        push dtor_log, "seen:" + lbl;
+    } catch (hash<ExceptionInfo> ex) {
+        push dtor_log, "caught:" + ex.err + ":" + ex.desc;
+    }
+    push dtor_log, "after_try";
+}
+
+sub read_throwing_dtor_no_try<T>(*T x, reference<*ThrowingDtor> target_ref) {
+    # Evaluate x first (retaining ref in reference_read slot), then clear target_ref so statement-end release throws
+    auto tmp = x;
+    target_ref = NOTHING;
+    delete tmp;
+}
+
+sub read_throwing_dtor_second_round<T>(*T x, reference<*ThrowingDtor> target_ref) {
+    for (int i = 0; i < 2; ++i) {
+        if (i == 1) {
+            target_ref = new ThrowingDtor("round2");
+        }
+        try {
+            if (exists x) {
+                string lbl = x.label;
+                push dtor_log, "lbl:" + lbl;
+                if (i == 1) {
+                    target_ref = NOTHING;
+                }
+            } else {
+                push dtor_log, "none";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            push dtor_log, "caught:" + ex.err;
+        }
+    }
+}
+
+sub read_and_raising_call<T>(*T x) {
+    raise_for_call_test(int(x));
+}
+
 public class GenericRefParamTest inherits QUnit::Test {
     constructor() : Test("GenericRefParamTest", "1.0") {
         addTestCase("issue forms: generic function and generic method", \testIssueForms());
@@ -254,6 +362,7 @@ public class GenericRefParamTest inherits QUnit::Test {
         addTestCase("destructor during write-through and temp arg take-over", \testDestructorAndTakeOver());
         addTestCase("recursive call, default arg, and fallback cases", \testRecursiveDefaultAndFallbacks());
         addTestCase("IK operators: +=, ++, push, element/member write, remove, forward", \testIkOperatorsAndForward());
+        addTestCase("read-only T/*T, guarded release, and destructor exception order", \testReadOnlyAndReleaseOrder());
         set_return_value(main());
     }
 
@@ -520,5 +629,65 @@ public class GenericRefParamTest inherits QUnit::Test {
         *int fv = 1;
         forward_to_second_generic<reference<*int>>(\fv, 123);
         assertEq(123, fv);
+    }
+
+    testReadOnlyAndReleaseOrder() {
+        # read-only *T and T with plain value
+        assertEq(28, ro_sum_opt<int>(7, 4));
+        assertEq(36, ro_sum_req<int>(9, 4));
+
+        # read-only *T with reference whose target a global assignment changes inside the loop
+        ro_global_target = 0;
+        assertEq(100, ro_sum_mutated_global<reference<int>>(\ro_global_target));
+
+        # read-only *T with reference whose target another parameter changes inside the loop
+        int aliased = 0;
+        assertEq(50, ro_sum_mutated_other_param<reference<int>, reference<int>>(\aliased, \aliased));
+
+        # parameter written in one branch (excluded from read-only)
+        int bv = 10;
+        assertEq(10, write_in_one_branch<reference<int>>(\bv, False, 99));
+        assertEq(10, bv);
+        assertEq(99, write_in_one_branch<reference<int>>(\bv, True, 99));
+        assertEq(99, bv);
+
+        # read-only parameter captured in a closure
+        int cl = 41;
+        assertEq(42, read_in_closure<reference<int>>(\cl));
+        assertEq(42, read_in_closure<int>(41));
+
+        # value replaced by other code during loop: released once at the same point as in ast
+        dtor_log = ();
+        *Tracked tr = new Tracked("r1");
+        read_and_replace_in_loop<reference<*Tracked>>(\tr, \tr);
+        assertEq(("read:r1", "read:r1", "dtor:r1", "read:r2"), dtor_log);
+        delete tr;
+        assertEq(("read:r1", "read:r1", "dtor:r1", "read:r2", "dtor:r2"), dtor_log);
+
+        # throwing destructor on statement-end release: inside try
+        dtor_log = ();
+        *ThrowingDtor td1 = new ThrowingDtor("in_try");
+        read_throwing_dtor_in_try<reference<*ThrowingDtor>>(\td1, \td1);
+        assertTrue(inlist("throw-dtor:in_try", dtor_log));
+        assertTrue(inlist("after_try", dtor_log));
+
+        # throwing destructor on statement-end release: without try (propagates to caller)
+        dtor_log = ();
+        *ThrowingDtor td2 = new ThrowingDtor("no_try");
+        assertThrows("DTOR-ERR", "no_try", sub () {
+            read_throwing_dtor_no_try<reference<*ThrowingDtor>>(\td2, \td2);
+        });
+
+        # loop where only the second round reads a ThrowingDtor through a reference
+        dtor_log = ();
+        *ThrowingDtor td3 = NOTHING;
+        read_throwing_dtor_second_round<reference<*ThrowingDtor>>(\td3, \td3);
+        assertEq(("none", "lbl:round2", "throw-dtor:round2", "caught:DTOR-ERR"), dtor_log);
+
+        # statement with a raising call AND a reference read: the call's exception is preserved
+        int rv = 77;
+        assertThrows("CALL-ERR", "v=77", sub () {
+            read_and_raising_call<reference<int>>(\rv);
+        });
     }
 }
