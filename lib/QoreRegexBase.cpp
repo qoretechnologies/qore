@@ -1095,8 +1095,9 @@ int QoreRegexBase::matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE 
     }
     const LimitedCodes& codes = getLimitedCodes();
     const bool use_windows = codes.use_windows.load(std::memory_order_acquire) && !(options & PCRE2_ANCHORED);
-    if (use_windows && !many_steps && length - start > qore_regex_first_window) {
-        // most matches of a global match are found here: the first window, with nothing else around it
+    if (use_windows && !many_steps && length - start > qore_regex_first_window + 1) {
+        // most matches of a global match are found here: the first window, with nothing else around it; it does not
+        // reach the end of the subject, also if it ends between CR and LF
         const PCRE2_SIZE last = qore_regex_window_end(subject, length, length, start + qore_regex_first_window - 1);
         qore_regex_count_utf_check(length, start, options);
         pcre2_set_offset_limit(mc, last);
@@ -1113,6 +1114,7 @@ int QoreRegexBase::matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE 
         }
     }
 
+    assert(start <= length);
     QoreRegexCalloutData data{xsink, start};
     PCRE2_SIZE offset_limit = PCRE2_UNSET;
     // runs the code with a match limit, and leaves nothing behind for the next match
