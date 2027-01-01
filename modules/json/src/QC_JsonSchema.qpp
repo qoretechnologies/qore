@@ -217,8 +217,8 @@ JsonSchema::constructor(string schema_json) {
     self->setPrivate(CID_JSONSCHEMA, holder.release());
 }
 
-//! Copy constructor
-/** JsonSchema objects cannot be copied
+//! JsonSchema objects cannot be copied
+/** @throw JSONSCHEMA-COPY-ERROR every attempt to copy this object fails
 */
 JsonSchema::copy() {
     xsink->raiseException("JSONSCHEMA-COPY-ERROR", "JsonSchema objects cannot be copied");
