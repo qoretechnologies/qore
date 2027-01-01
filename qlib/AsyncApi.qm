@@ -350,9 +350,8 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     Every value matches a keyword that AsyncAPI does not have, such as \c prefixItems or \c dependentRequired; the
     error of a \c not names those that are directly in its schema.  The result can be undecided because of a \c "$ref"
     to another place or below an \c "$id", a schema that refers back to itself for the same value, a pattern that
-    cannot be used and is only found when a value is checked (such as a name in \c patternProperties), a keyword with
-    an invalid value, or a received date value without a format in the schema that matches only as a day or only as a
-    time.  If it depends on the text of a binary value, or of a sent date value without a format, the value is
+    cannot be used and is only found when a value is checked (such as a name in \c patternProperties), or a keyword with
+    an invalid value.  If it depends on the text of a binary value, or of a date value without a format, the value is
     accepted.
 
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
@@ -474,6 +473,10 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
 
     The formats \c date and \c date-time are not checked, neither for a message that is sent nor for a received one: a
     text is accepted and stays as it is.  Only a \c not compares a text with the format.
+
+    A date value in a received message, which the application has made of a text, is checked for the format \c date or
+    \c date-time as the text that it would be sent as.  The time is written with its offset, so it is not equal to a
+    constant that ends with \c Z.
 
     @section asyncapi_headers Message Headers
     The headers given with a message are checked together with the \c headers schema of the message, including
@@ -2520,6 +2523,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Apply all members of allOf, then the selected alternatives
     private:internal auto getMemberValue(bool serialize, auto value, hash<auto> before) {
+        # Only a direct check of a received value comes here: a message is always checked as for a value to send.
         # A received value retains its wire representation for "not". Only the format of a date
         # can come from the members. Probing a received value here would recursively recheck its own "not".
         if (!serialize) {
