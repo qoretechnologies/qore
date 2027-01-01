@@ -1631,18 +1631,17 @@ string sub ask() {
                     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE | (restricted ? PO_NO_TERMINAL_IO : 0));
                     p.setExecMode(m.value);
                     p.importClass("HostApi");
-                    # the constants of a later parse are initialized when they are read
+                    # the parse that adds the constant runs its initializer
                     p.parse("%modern\nsub first() {}\n", "first.q");
-                    p.parse(sprintf("%%modern\nconst C = f();\nauto sub read() { return C; }\n"
+                    string src = sprintf("%%modern\nconst C = f();\nauto sub read() { return C; }\n"
                         "auto sub f() { HostApi::failGiven({'err': 'GIVEN', 'desc': 'd'%s}); }\n",
-                        placed ? ", 'file': 'given.q', 'line': 7" : ""), "own.q");
-                    code read = sub () { p.callFunction("read"); };
-                    # the first read raises the error itself, whose place counts as one that the hash says
-                    hash<auto> r = HostApi::ask(read);
-                    assertEq("GIVEN", r.origin.err, l + ": first read");
-                    assertHidden(r.origin, l + ": first read");
+                        placed ? ", 'file': 'given.q', 'line': 7" : "");
+                    # the parse raises the error itself, whose place counts as one that the hash says
+                    hash<auto> r = HostApi::ask(sub () { p.parse(src, "own.q"); });
+                    assertEq("GIVEN", r.origin.err, l + ": parse");
+                    assertHidden(r.origin, l + ": parse");
                     # the error that the constant keeps
-                    r = HostApi::ask(read);
+                    r = HostApi::ask(sub () { p.callFunction("read"); });
                     assertEq("GIVEN", r.origin.err, l);
                     # the premise: the catch block gets the place of the constant, or the one that the hash says
                     assertEq(placed ? ("given.q", 7) : ("own.q", 2), (r.seen.file, r.seen.line), l);
