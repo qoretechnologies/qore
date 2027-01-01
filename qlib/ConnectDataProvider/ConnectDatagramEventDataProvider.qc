@@ -355,11 +355,14 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
             }
             notifyObservers(EVENT_CONNECT_DATAGRAM_CLOSED, {});
         } catch (hash<ExceptionInfo> ex) {
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(mx);
                 active = False;
                 m_dg_stream = NOTHING;
                 cond.broadcast();
+            });
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
             }
             notifyObservers(EVENT_CONNECT_DATAGRAM_ERROR, {
                 "err": ex.err,

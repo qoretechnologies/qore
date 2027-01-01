@@ -413,11 +413,14 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                 notifyObservers(EVENT_CONNECT_STREAM_COMPLETE, {});
             }
         } catch (hash<ExceptionInfo> ex) {
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(mx);
                 active = False;
                 m_stream = NOTHING;
                 cond.broadcast();
+            });
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
             }
             notifyObservers(EVENT_CONNECT_STREAM_ERROR, {
                 "err": ex.err,

@@ -35,7 +35,7 @@ module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7.1";
+    version = "1.8.1";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -237,6 +237,12 @@ ConnectConnection conn("orders", "order service", "connects://orders.example.com
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_8_1 ConnectDataProvider Module Version 1.8.1
+    - @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" and
+      @ref ConnectDataProvider::ConnectDatagramEventDataProvider "ConnectDatagramEventDataProvider" clear their
+      active state and wake waiters with thread cancellation deferred when their background loop thread is
+      cancelled (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection connectdataprovider_v1_7 ConnectDataProvider Module Version 1.7
     - the data providers of a method cannot be copied: a copy raises a

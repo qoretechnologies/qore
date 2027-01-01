@@ -39,7 +39,7 @@
 %requires json >= 3.0
 
 module GraphQLHandler {
-    version = "1.3";
+    version = "1.4";
     desc = "User module exposing the GraphQL engine over HTTP and WebSocket";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -131,6 +131,11 @@ int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     restricted while the subscription runs gets the request without its credentials from the next event on.
 
     @section graphqlhandlerrelnotes Release Notes
+
+    @subsection graphqlhandlerv1_4 GraphQLHandler v1.4
+    - WebSocket subscription stream threads remove their active subscription and source entries with thread
+      cancellation deferred, so a cancelled subscription thread does not leak its subscription ID
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection graphqlhandlerv1_3 GraphQLHandler v1.3
     - the result of a query or mutation over Server-Sent Events is sent completely when the server is stopped after the
