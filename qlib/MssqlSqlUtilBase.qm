@@ -110,6 +110,8 @@ module MssqlSqlUtilBase {
     @par Example:
     @code{.py}
 %requires SqlUtil
+
+AbstractDatasource ds;
 Table t(ds, "Order Lines");
 # insert into dbo.[Order Lines] ([Order Date],[order]) values (%v,%v)
 t.insert({"Order Date": now_us(), "order": 1});

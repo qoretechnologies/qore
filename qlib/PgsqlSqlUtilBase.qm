@@ -183,6 +183,9 @@ module PgsqlSqlUtilBase {
     @par Example
     Enforce one active fulfillment per customer while covering the status lookup:
     @code{.py}
+%requires SqlUtil
+
+AbstractTable table;
 table.addIndex("uk_active_fulfillment", True, ("customer_id",), {
     "where": "status NOT IN ('completed', 'cancelled')",
     "include": ("status",),

@@ -106,14 +106,13 @@ module Schema {
 
     @par Example: Creating a schema from a .ysm file
     @code{.py}
-    %modern
-    %requires Schema
+%requires Schema
 
-    Datasource ds("pgsql:user/pass@host/db");
-    on_exit ds.commit();
+AbstractDatasource ds;
+on_exit ds.commit();
 
-    DataSchema schema(ds, "my_schema.ysm");
-    schema.align(True, 1);  # force=True, verbose=1
+DataSchema schema(ds, "my_schema.ysm");
+schema.align(True, 1);  # force=True, verbose=1
     @endcode
 
     @par Example: Using the qschema CLI tool

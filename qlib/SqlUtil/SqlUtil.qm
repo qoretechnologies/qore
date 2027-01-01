@@ -140,6 +140,12 @@ module SqlUtil {
     A driver may reconnect but cannot restore the lost work.
 
     @code{.py}
+%requires SqlUtil
+
+AbstractDatasource ds;
+string key = "order-001";
+number amount = 100.00n;
+
 # orders.request_key has a unique constraint. Keep the same key across attempts.
 *hash<TransactionOutcome> outcome;
 try {
