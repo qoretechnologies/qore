@@ -36,6 +36,8 @@
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
 
+#include "qore/intern/QoreForkHandlers.h"
+
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -70,9 +72,9 @@ DLLLOCAL bool qore_lazy_shared_dbg_wait_waiting(int tid, int64 timeout_ms);
 struct QoreLazySharedEntry {
     //! the TID of the thread that builds the value, or 0
     std::atomic<int> builder_tid{0};
-    //! the PID of the process in which the value is being built: a build of another process (before a fork) is not
-    //! one of this process
-    int builder_pid = 0;
+    //! the process in which the value is being built: a build of another process (before a fork) is not one of this
+    //! process
+    QoreProcessIdentity builder_process;
     //! true once the value is published
     bool built = false;
     //! the value once it is published

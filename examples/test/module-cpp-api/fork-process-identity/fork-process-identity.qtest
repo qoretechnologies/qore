@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ForkProcessIdentityTest
+
+#! State that belongs to one process is not used by a child created with fork() that has its parent's process ID
+/** A child process that is created in a PID namespace of its own has the process ID 1 there, which is also the process
+    ID of its parent if that is the first process of its own namespace.  Each case runs ForkProcessIdentity.qr as the
+    first process of a PID namespace
+*/
+class ForkProcessIdentityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("fork process identity", "1.0", \ARGV) {
+        addTestCase("a network lease of the parent", \testLease());
+        addTestCase("the process-end callbacks of the parent", \testCallbacks());
+        addTestCase("a shared value that the parent builds", \testLazy());
+        addTestCase("the token of the krb5 module", \testKrb5());
+        set_return_value(main());
+    }
+
+    testLease() {
+        checkCase("lease");
+    }
+
+    testCallbacks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the probes are only in debug builds");
+        }
+        string dir = make_tmp_dir("fork-process-identity-");
+        on_exit remove_tree(dir);
+        string file = dir + "/probe.txt";
+        checkCase("callbacks", sprintf("PE_FILE=%s ", quote(file)));
+        list<string> lines = trim(ReadOnlyFile::readTextFile(file)).split("\n");
+        assertEq(("child exit shutdown=0 exit-hooks=0", "parent cleanup shutdown=0 exit-hooks=1"), lines);
+    }
+
+    testLazy() {
+        checkCase("lazy");
+    }
+
+    testKrb5() {
+        # the krb5 module is only built where the Kerberos libraries are found; any other error of the load is a failure
+        try {
+            Program p(PO_NEW_STYLE);
+            p.loadModule("krb5");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "LOAD-MODULE-ERROR"
+                || ex.desc !~ /^feature 'krb5' is not builtin and no module with this name could be found/) {
+                rethrow;
+            }
+            testSkip("the krb5 module is not built");
+        }
+        string dir = make_tmp_dir("fork-process-identity-");
+        on_exit remove_tree(dir);
+        checkCase("krb5", sprintf("TMPDIR=%s ", quote(dir)));
+    }
+
+    #! runs a case of ForkProcessIdentity.qr
+    private checkCase(string name, string env = "") {
+        if (PlatformOS != "Linux") {
+            testSkip("PID namespaces exist only on Linux");
+        }
+        int rc;
+        # a PID namespace in another one, each with a process ID 1
+        string check = trim(backquote("unshare -Urpf --mount-proc unshare -pf sh -c 'echo $$' 2>/dev/null", \rc));
+        if (rc || check != "1") {
+            testSkip("this system does not let the test create PID namespaces");
+        }
+        # -b: no signal handling thread
+        string output = backquote(sprintf("%sunshare -Urpf --mount-proc %s -b --enable-debug %s %s 2>&1", env,
+            quote(TestInterpreter::qore_interpreter()), quote(get_script_dir() + "/ForkProcessIdentity.qr"), name),
+            \rc);
+        assertEq((0, "child 0, parent 1\n"), (rc, output), name);
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}

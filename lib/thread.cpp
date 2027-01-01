@@ -28428,8 +28428,8 @@ void qore_set_process_end_foreign_wait_ms(int64 ms) {
 
 namespace {
 //! The process-end callbacks (qore_register_process_end_callback(), qore#7191)
-/** The process has one (qore_process_end_callbacks()); the unit tests make their own, with their own process ID and
-    wait bound (qore_dbg_process_end_cbs_new())
+/** The process has one (qore_process_end_callbacks()); the unit tests make their own, with their own process
+    identity and wait bound (qore_dbg_process_end_cbs_new())
 */
 class QoreProcessEndCallbacks {
 public:
@@ -28437,13 +28437,13 @@ public:
     explicit QoreProcessEndCallbacks(int64 wait_ms) : wait_ms(wait_ms) {
     }
 
-    //! Registers a callback of the process \a pid; returns its ID, or -1 if the process has started to end
-    int64 add(qore_process_end_callback_t cb, void* arg, pid_t pid) {
+    //! Registers a callback of the process \a process; returns its ID, or -1 if the process has started to end
+    int64 add(qore_process_end_callback_t cb, void* arg, const QoreProcessIdentity& process) {
         std::lock_guard<std::mutex> l(m);
-        if (!isIdleLocked(pid)) {
+        if (!isIdleLocked(process)) {
             return -1;
         }
-        entries.push_back({++next_id, cb, arg, pid, false});
+        entries.push_back({++next_id, cb, arg, process, false});
         return next_id;
     }
 
@@ -28460,17 +28460,17 @@ public:
         return -1;
     }
 
-    //! Runs the callbacks of the process \a pid once, in the reverse order of their registration
+    //! Runs the callbacks of the process \a process once, in the reverse order of their registration
     /** A thread that calls it while another runs the callbacks waits for them at most the wait bound; the thread that
         runs them (a callback that calls exit()) does not wait.
 
         @return true if this call ran the callbacks
     */
-    bool run(qore_process_end_e reason, pid_t pid) {
+    bool run(qore_process_end_e reason, const QoreProcessIdentity& process) {
         std::vector<Entry> snapshot;
         {
             std::unique_lock<std::mutex> l(m);
-            if (!isIdleLocked(pid)) {
+            if (!isIdleLocked(process)) {
                 if (state == Running && !pthread_equal(runner, pthread_self())) {
 #ifdef DEBUG
                     ++waiters;
@@ -28481,10 +28481,10 @@ public:
                 return false;
             }
             state = Running;
-            state_pid = pid;
+            state_process = process;
             runner = pthread_self();
             for (const Entry& e : entries) {
-                if (e.pid == pid) {
+                if (e.process == process) {
                     snapshot.push_back(e);
                 }
             }
@@ -28548,7 +28548,7 @@ private:
         qore_process_end_callback_t cb;
         void* arg;
         //! the process that registered it: a child created with fork() does not run its parent's callbacks
-        pid_t pid;
+        QoreProcessIdentity process;
         //! true once it has run
         bool ran;
     };
@@ -28574,7 +28574,7 @@ private:
     int64 next_id = 0;
     State state = Idle;
     //! the process in which the state was set; a child created with fork() has an idle state of its own
-    pid_t state_pid = 0;
+    QoreProcessIdentity state_process;
     //! the thread that runs the callbacks
     pthread_t runner;
     //! the ID of the callback that runs, if any
@@ -28584,8 +28584,8 @@ private:
     int waiters = 0;
 #endif
 
-    bool isIdleLocked(pid_t pid) const {
-        return state == Idle || state_pid != pid;
+    bool isIdleLocked(const QoreProcessIdentity& process) const {
+        return state == Idle || state_process != process;
     }
 
     Entry* findLocked(int64 id) {
@@ -28625,7 +28625,7 @@ int64_t qore_register_process_end_callback(qore_process_end_callback_t callback,
     if (!callback) {
         return -1;
     }
-    return qore_process_end_callbacks()->add(callback, arg, getpid());
+    return qore_process_end_callbacks()->add(callback, arg, QoreProcessIdentity::current());
 }
 
 int qore_deregister_process_end_callback(int64_t id) {
@@ -28633,7 +28633,7 @@ int qore_deregister_process_end_callback(int64_t id) {
 }
 
 void qore_run_process_end_callbacks(qore_process_end_e reason) {
-    qore_process_end_callbacks()->run(reason, getpid());
+    qore_process_end_callbacks()->run(reason, QoreProcessIdentity::current());
 }
 
 #ifdef DEBUG
@@ -28657,16 +28657,17 @@ void qore_dbg_process_end_cbs_delete(void* cbs) {
     delete static_cast<QoreProcessEndCallbacks*>(cbs);
 }
 
-int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid) {
-    return static_cast<QoreProcessEndCallbacks*>(cbs)->add(cb, arg, pid);
+int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid,
+        unsigned generation) {
+    return static_cast<QoreProcessEndCallbacks*>(cbs)->add(cb, arg, {pid, generation});
 }
 
 int qore_dbg_process_end_cbs_remove(void* cbs, int64 id) {
     return static_cast<QoreProcessEndCallbacks*>(cbs)->remove(id);
 }
 
-bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid) {
-    return static_cast<QoreProcessEndCallbacks*>(cbs)->run(reason, pid);
+bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid, unsigned generation) {
+    return static_cast<QoreProcessEndCallbacks*>(cbs)->run(reason, {pid, generation});
 }
 
 bool qore_dbg_process_end_cbs_wait_started(void* cbs, int64 timeout_ms) {

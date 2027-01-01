@@ -38,8 +38,6 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreWaitGraph.h"
 
-#include <unistd.h>
-
 #include <openssl/evp.h>
 
 #include <chrono>
@@ -610,7 +608,7 @@ bool QoreLazySharedBase::raiseKeptFailure(const std::string& key, ExceptionSink*
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
         const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
     int tid = q_gettid();
-    int pid = getpid();
+    const QoreProcessIdentity process = QoreProcessIdentity::current();
     QoreWaitDeadline deadline(timeout_ms);
     while (true) {
         if (entry->built) {
@@ -618,15 +616,15 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
             return 1;
         }
         int builder_tid = entry->builder_tid.load(std::memory_order_relaxed);
-        // checked before the PID: a builder that forked during its build is refused its own value in the child (a
+        // checked before the process: a builder that forked during its build is refused its own value in the child (a
         // thread of the child whose TID is that of a builder of the parent is refused too; every other thread of the
-        // child builds the value again, as the PID differs)
+        // child builds the value again, as the process differs)
         if (builder_tid == tid) {
             xsink->raiseException("SHARED-INIT-ERROR", "%s is needed by its own builder", what);
             return -1;
         }
         // no build, or one of another process (a fork during a build): this thread builds the value
-        if (!builder_tid || entry->builder_pid != pid) {
+        if (!builder_tid || entry->builder_process != process) {
             // a build that failed is not started again at once for the code of a sandbox, which could otherwise have
             // library code build a value that cannot be built as often as it calls; the host always builds it
             // (qore#7002)
@@ -679,7 +677,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     }
 
     // this thread builds the value
-    entry->builder_pid = pid;
+    entry->builder_process = process;
     entry->builder_tid.store(tid, std::memory_order_release);
     sl.unlock();
     // a process-shared value is built as trusted code: directly when the barrier of a trusted build would hide nothing

@@ -473,6 +473,11 @@ allows it. The object of this kind that every child uses when it ends is created
   call at once.  A function-local static stays right where only a thread that is not copied reaches it, and where its
   first use is before any other thread exists.
 
+State that belongs to one process and is told apart when it is used, not in a fork handler, records a
+`QoreProcessIdentity`: the process ID with the fork generation. The ID alone is not enough, as a child in a PID
+namespace of its own can have the ID of its parent. The process-end callbacks, the network leases of a sandbox
+manager and the builder of a `LazySharedValue` or of a key of a `LazySharedMap` use it.
+
 Results that are made once for one object are too many to register each lock (`QoreRetryableOnce.h`):
 
 - `QoreRetryableOnce` (the lowering of a function or of top-level code to IR, the modules that a builtin hashdecl
