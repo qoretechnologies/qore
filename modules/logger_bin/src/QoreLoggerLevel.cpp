@@ -190,37 +190,67 @@ QoreLoggerLevel* QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel* const& stat
 
 //! Returns closest lower logger level
 /**
+    @param xsink exception sink
     @param level the logger level
-    @return \c Loggerlevel or \c NOTHING if there is no lower level
+    @param found optional output flag set to false instead of raising LOGGER-ERROR when level is not found
+    @return \c LoggerLevel or \c NOTHING if there is no lower level
 
-    @throw LOGGER-ERROR if level not found
+    @throw LOGGER-ERROR if level not found (and \a found is not supplied)
 */
-QoreObject* QoreLoggerLevel::getNextLowerLevel(int64 level) {
-    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
-    limap_t::const_iterator i = limap.find(level);
-    if (i != limap.begin()) {
-        --i;
-        return i->second->objectRefSelf();
+QoreObject* QoreLoggerLevel::getNextLowerLevel(ExceptionSink* xsink, int64 level, bool* found) {
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        limap_t::const_iterator i = limap.find(level);
+        if (i != limap.end()) {
+            if (found) {
+                *found = true;
+            }
+            if (i != limap.begin()) {
+                --i;
+                return i->second->objectRefSelf();
+            }
+            return nullptr;
+        }
     }
+    if (found) {
+        *found = false;
+        return nullptr;
+    }
+    xsink->raiseException("LOGGER-ERROR", new QoreStringNodeMaker("Cannot get valid level for integer level code "
+        "%lld", level));
     return nullptr;
 }
 
 //! Returns closest higher logger level
 /**
+    @param xsink exception sink
     @param level the logger level
-    @return \c Loggerlevel or \c NOTHING if there is no higher level
+    @param found optional output flag set to false instead of raising LOGGER-ERROR when level is not found
+    @return \c LoggerLevel or \c NOTHING if there is no higher level
 
-    @throw LOGGER-ERROR if level not found
+    @throw LOGGER-ERROR if level not found (and \a found is not supplied)
 */
-QoreObject* QoreLoggerLevel::getNextHigherLevel(int64 level) {
-    QoreAutoRWReadLocker al(logger_level_lock_storage.value);
-    limap_t::const_iterator i = limap.find(level);
-    if (i != limap.end()) {
-        ++i;
+QoreObject* QoreLoggerLevel::getNextHigherLevel(ExceptionSink* xsink, int64 level, bool* found) {
+    {
+        QoreAutoRWReadLocker al(logger_level_lock_storage.value);
+        limap_t::const_iterator i = limap.find(level);
         if (i != limap.end()) {
-            return i->second->objectRefSelf();
+            if (found) {
+                *found = true;
+            }
+            ++i;
+            if (i != limap.end()) {
+                return i->second->objectRefSelf();
+            }
+            return nullptr;
         }
     }
+    if (found) {
+        *found = false;
+        return nullptr;
+    }
+    xsink->raiseException("LOGGER-ERROR", new QoreStringNodeMaker("Cannot get valid level for integer level code "
+        "%lld", level));
     return nullptr;
 }
 

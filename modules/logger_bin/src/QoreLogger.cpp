@@ -248,7 +248,12 @@ QoreValue QoreLogger::decLevel(ExceptionSink* xsink) {
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getNextLowerLevel(currentLevel->getValue()), xsink);
+    bool found = true;
+    ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getNextLowerLevel(xsink, currentLevel->getValue(), &found),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (lvl) {
         ReferenceHolder<QoreLoggerLevel> l(lvl->getReferencedPrivateData<QoreLoggerLevel>(CID_LOGGERLEVEL, xsink),
             xsink);
@@ -270,7 +275,12 @@ QoreValue QoreLogger::incLevel(ExceptionSink* xsink) {
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getNextHigherLevel(currentLevel->getValue()), xsink);
+    bool found = true;
+    ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getNextHigherLevel(xsink, currentLevel->getValue(), &found),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (lvl) {
         ReferenceHolder<QoreLoggerLevel> l(lvl->getReferencedPrivateData<QoreLoggerLevel>(CID_LOGGERLEVEL, xsink),
             xsink);
