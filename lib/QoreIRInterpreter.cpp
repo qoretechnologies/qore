@@ -25236,8 +25236,9 @@ load_local_done:
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
                 // list is not dereferenced once it is linked into the graph, as with the AST interpreter; other
                 // compound assignments (ex: *=) do not move their operand into the lvalue, so native code and the IR
-                // interpreter only consume for AddAssign (qore#10035)
-                bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                // interpreter only consume for AddAssign (qore#10035), and not for a variable of a type without
+                // references, whose operand is held until the end of the statement
+                bool consume = path_inst->takesOperandOver()
                     && consumeLValueOperand(path_inst->operands[0], rhs);
                 ValueHolder rhs_holder(consume ? rhs : rhs.refSelf(), xsink);
                 QoreValue res;

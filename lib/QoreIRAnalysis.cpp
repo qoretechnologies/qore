@@ -4073,8 +4073,9 @@ bool qore_ir_find_released_add_operands(const QoreIRFunction& func, std::unorder
                 return inst.operands.size() == 2 && static_cast<const QoreIRInvokeInstruction&>(inst).invoke_opcode
                     == QoreIROpcode::AddAssignAny ? inst.operands[1] : QoreIRValue();
             case QoreIROpcode::LValuePathCompound:
-                return !inst.operands.empty() && static_cast<const QoreIRLValuePathInstruction&>(inst).compound_op
-                    == LVCompoundOp::AddAssign ? inst.operands[0] : QoreIRValue();
+                return !inst.operands.empty()
+                    && static_cast<const QoreIRLValuePathInstruction&>(inst).takesOperandOver()
+                    ? inst.operands[0] : QoreIRValue();
             default:
                 return QoreIRValue();
         }
@@ -4191,7 +4192,7 @@ bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_
                 const auto& store = static_cast<const QoreIRLValuePathInstruction&>(*inst);
                 if (store.path.size() == 1 && store.path.front().kind == LVPathStepKind::LocalVar
                         && (store.opcode == QoreIROpcode::LValuePathAssign ? store.mode == AssignmentMode::Normal
-                            : store.compound_op == LVCompoundOp::AddAssign)) {
+                            : store.takesOperandOver())) {
                     moves.insert(operand.id);
                 }
             }, check_count, "IR invoke store analysis")) {

@@ -55,10 +55,11 @@ class FloatCallbackAddTest inherits QUnit::Test {
         assertEq(40, trim(result).split("\n").size());
         # += with a char adds its one-character string ("A": 0.0), as develop's c14996d15b defines it
         assertTrue(result.contains("KNOWN 2.5 1.5 8.5 1.5 4.0 1.5\n"));
-        assertTrue(result.contains("OWNED False False 1.5 101.5 none [\"call\", \"destroy\", \"observe\"]\n"));
-        assertTrue(result.contains("OWNED True False 1.5 -1.0 EXPECTED-DESTRUCTOR [\"call\", \"destroy\"]\n"));
+        # an owned result is released when the statement ends, as the operand of any += on a float variable
+        assertTrue(result.contains("OWNED False False 1.5 101.5 none [\"call\", \"observe\", \"destroy\"]\n"));
+        assertTrue(result.contains("OWNED True False 1.5 101.5 EXPECTED-DESTRUCTOR [\"call\", \"observe\", \"destroy\"]\n"));
         assertTrue(result.contains("BORROWED 1.5 []\nBORROWED-CLEANUP [\"destroy\"]\n"));
-        assertTrue(result.contains("NESTED True 1.5 [\"call\", \"destroy\", \"EXPECTED-DESTRUCTOR\", \"exit\"]\n"));
+        assertTrue(result.contains("NESTED True 1.5 [\"call\", \"observe\", \"destroy\", \"EXPECTED-DESTRUCTOR\", \"exit\"]\n"));
         return result;
     }
     private source() {

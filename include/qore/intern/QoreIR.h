@@ -3266,6 +3266,32 @@ public:
     */
     bool initial_assignment = false;
 
+    //! For LValuePathCompound: true if the operand's value stays a temporary of the statement
+    /** Set for a change to a variable of a type without references (qore_mutation_operand_has_own_scope()): += does
+        not take its operand over then, so the value is released when the statement ends, as in the AST interpreter
+        and as with the other compound assignments (qore#10035).
+    */
+    bool operand_held = false;
+
+    //! Returns true if the operation is a += that can take the value of its operand over
+    DLLLOCAL bool takesOperandOver() const {
+        return compound_op == LVCompoundOp::AddAssign && !operand_held;
+    }
+
+    //! The bits of ref_rv and operand_held in the byte of ref_rv in AOT modules
+    static constexpr uint8_t RefRvUsed = 1, OperandHeld = 2;
+
+    //! Returns ref_rv and operand_held as one byte, as they are stored in AOT modules
+    DLLLOCAL uint8_t getValueUseByte() const {
+        return (ref_rv ? RefRvUsed : 0) | (operand_held ? OperandHeld : 0);
+    }
+
+    //! Sets ref_rv and operand_held from the byte that getValueUseByte() returned
+    DLLLOCAL void setValueUseByte(uint8_t code) {
+        ref_rv = code & RefRvUsed;
+        operand_held = code & OperandHeld;
+    }
+
     //! Slot ID of the root local variable (for targeted cache invalidation after the operation).
     //! Set by the IR verifier. UINT32_MAX if root is not a local variable.
     static constexpr uint32_t LVALUE_NON_LOCAL = UINT32_MAX;

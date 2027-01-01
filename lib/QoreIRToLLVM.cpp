@@ -53809,8 +53809,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!rhs_val) { return false; }
                     llvm::Value* rhs_boxed = boxValue(rhs_val, inst->operands[0].id);
                     // += appends a value it is handed over to a list, as the AST interpreter does; see
-                    // qore_rt_lv_path_compound_consume()
-                    bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                    // qore_rt_lv_path_compound_consume(); the operand of a += on a variable of a type without
+                    // references is held until the end of the statement
+                    bool consume = path_inst->takesOperandOver()
                         && consume_rhs(inst->operands[0].id);
                     if (direct_self_mutation) {
                         auto ft = llvm::FunctionType::get(i64_type,

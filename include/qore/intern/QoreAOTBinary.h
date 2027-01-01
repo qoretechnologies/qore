@@ -1009,6 +1009,9 @@ constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //!      - native code makes a weak reference with qore_rt_make_designated_weak_value(), which also gives back the
 //!        container that the reference designates; the helpers qore_rt_make_weak_value_from() and
 //!        qore_rt_weak_source_container() of earlier images are gone (qore#9670)
+//!      - bit 1 of the byte of a serialized LValuePath instruction that tells in bit 0 if its value is used is set for a
+//!        compound assignment that holds its operand until the end of the statement
+//!        (QoreIRLValuePathInstruction::operand_held, qore#10035); it is clear in earlier images
 //!        (a v66 reader refuses a v67 image by its version first)
 constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
 //! First format version whose images name the modules that were compiled into an executable (see v67 above, qore#10145)

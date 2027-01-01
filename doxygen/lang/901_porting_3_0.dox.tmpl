@@ -333,6 +333,11 @@
     else holds is taken over by the parameter and released when the call returns, or earlier, when the callee
     overwrites or removes the parameter; see @ref temporary_lifetime "the lifetime of temporary values".
 
+    @par The Operand of a Compound Assignment to an int or float Variable Lives Until the End of the Statement
+    In <tt>r = (sum += f()) + g()</tt> with an \c int, \c float or \c bool variable \c sum, an object returned by
+    \c f() is now destroyed after \c g() has run, and if its destructor raises an exception, \c r has been assigned
+    already; before, it was destroyed when \c += ended; see @ref temporary_lifetime "the lifetime of temporary values".
+
     @anchor porting_3_0_parse_depth
     @par Parse Depth Limit
     Code nested more than 1000 syntax elements deep, such as an expression adding more than about 1000 terms with
