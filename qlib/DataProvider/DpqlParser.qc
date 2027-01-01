@@ -3225,14 +3225,15 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
         auto rv;
         try {
-            list<string> strings = ();
+            list<auto> values = ();
             string prefix = DpqlParser::getLiteralWordPrefix(tok.value);
-            string text = substituteQuotedValues(tok, prefix, \strings);
+            string text = substituteQuotedValues(tok, prefix, \values);
             checkLiteralItems(tok, text);
             if (issues.other) {
                 throwLiteralIssue(tok, issues.other);
             }
-            rv = restoreQuotedValues(tok, parse_to_qore_literal_value(text), prefix, strings);
+            text = DpqlParser::substituteStructuredKeywords(text, prefix, \values);
+            rv = restoreQuotedValues(tok, parse_to_qore_literal_value(text), prefix, values);
         } catch (hash<ExceptionInfo> ex) {
             # a PERMISSION-DENIED error and an error that ended the work of the thread are not syntax errors, and an
             # error that was reported is not reported again
@@ -3331,7 +3332,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         quoted value
     */
     private string substituteQuotedValues(hash<DpqlTokenInfo> tok, string prefix,
-            reference<list<string>> strings) {
+            reference<list<auto>> strings) {
         string text = "";
         string quote = "";
         string content = "";
@@ -3488,23 +3489,147 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
     }
 
-    #! Returns a value read from a list or hash literal with its words replaced by the quoted values
+    #! Replaces unquoted DPQL keyword literals (\c null, \c true, \c false, case-insensitively) with placeholder words
+    /** Uses the exact spellings that @ref DpqlTokenizer::scanIdentifier() and @ref parseValue() accept outside a
+        list or hash literal, so @ref Util::parse_to_qore_literal_value() preserves them and
+        @ref restoreQuotedValues() restores them as @ref nothing, @ref True or @ref False.  Quoted values have already
+        been replaced by placeholder words (and never match these keywords), hash keys (items followed by \c '=') are
+        kept as text, and \c %STR= / \c %EVAL= groups are copied verbatim.
+
+        @param text the literal text after @ref substituteQuotedValues()
+        @param prefix the placeholder prefix, which does not appear in the literal text
+        @param values receives the restored literal values in the order of the placeholder words
+
+        @return the literal text with unquoted keyword values replaced by placeholder words
+    */
+    private static string substituteStructuredKeywords(string text, string prefix, reference<list<auto>> values) {
+        if (text !~ /\b(?:null|true|false)\b/i) {
+            return text;
+        }
+        list<string> chars = map $1, text.iterator();
+        int len = chars.size();
+        string out = "";
+        int i = 0;
+        *int verbatim_depth;
+        int depth = 0;
+        while (i < len) {
+            string c = chars[i];
+            if (exists verbatim_depth) {
+                out += c;
+                if (c == "(" || c == "{" || c == "[") {
+                    ++depth;
+                } else if (c == ")" || c == "}" || c == "]") {
+                    --depth;
+                    if (depth == verbatim_depth) {
+                        remove verbatim_depth;
+                    }
+                }
+                ++i;
+                continue;
+            }
+            if (c == "(" || c == "{" || c == "[") {
+                out += c;
+                ++i;
+                # parse_to_qore_value_intern() recognizes %STR= / %EVAL= only directly at the start of a group
+                if (i + 4 < len && chars[i] == "%"
+                        && (chars[i..(i + 4)].join("") == "%STR=" || (i + 5 < len
+                            && chars[i..(i + 5)].join("") == "%EVAL="))) {
+                    verbatim_depth = depth;
+                }
+                ++depth;
+                continue;
+            }
+            if (c == ")" || c == "}" || c == "]" || c == "," || c == "=") {
+                if (c == ")" || c == "}" || c == "]") {
+                    --depth;
+                }
+                out += c;
+                ++i;
+                continue;
+            }
+            if (c =~ /^\s$/) {
+                out += c;
+                ++i;
+                continue;
+            }
+            int start = i;
+            if (c == "$") {
+                # keep $type<...> placeholders (including base64 '=' padding) intact as one item
+                while (i < len && chars[i] !~ /^[(){}\[\],=<]$/) {
+                    ++i;
+                }
+                if (i < len && chars[i] == "<") {
+                    ++i;
+                    while (i < len && chars[i] != ">") {
+                        ++i;
+                    }
+                    if (i < len) {
+                        ++i;
+                    }
+                }
+            }
+            while (i < len && chars[i] !~ /^[(){}\[\],=]$/) {
+                ++i;
+            }
+            int end = i;
+            while (end > start && chars[end - 1] =~ /^\s$/) {
+                --end;
+            }
+            string raw = chars[start..(end - 1)].join("");
+            string trailing = end < i ? chars[end..(i - 1)].join("") : "";
+            # a hash key is followed by '=' and always stays text
+            if (i >= len || chars[i] != "=") {
+                string lwr = raw.lwr();
+                if (lwr == "null") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, NOTHING;
+                    out += trailing;
+                    continue;
+                }
+                if (lwr == "true") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, True;
+                    out += trailing;
+                    continue;
+                }
+                if (lwr == "false") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, False;
+                    out += trailing;
+                    continue;
+                }
+            }
+            out += raw + trailing;
+        }
+        return out;
+    }
+
+    #! Returns a value read from a list or hash literal with its words replaced by the quoted or keyword values
     /** @param tok the token of the literal
         @param value the value that was read
         @param prefix the start of the words
-        @param strings the quoted values in the order of the words
+        @param values the quoted and keyword values in the order of the words
 
         @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
     */
-    private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<string> strings) {
+    private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<auto> values) {
+        if (!values) {
+            return value;
+        }
         switch (value.typeCode()) {
-            case NT_STRING: return restoreQuotedString(tok, value, prefix, strings);
-            case NT_LIST: return (map restoreQuotedValues(tok, $1, prefix, strings), value);
+            case NT_STRING: return restoreQuotedValue(tok, value, prefix, values);
+            case NT_LIST: {
+                list<auto> rv = ();
+                foreach auto item in (value) {
+                    push rv, restoreQuotedValues(tok, item, prefix, values);
+                }
+                return auto_cast(rv);
+            }
             case NT_HASH: {
                 hash<auto> rv = {};
                 foreach hash<auto> i in (value.pairIterator()) {
-                    rv{restoreQuotedString(tok, i.key, prefix, strings)} = restoreQuotedValues(tok, i.value, prefix,
-                        strings);
+                    rv{restoreQuotedString(tok, i.key, prefix, values)} = restoreQuotedValues(tok, i.value, prefix,
+                        values);
                 }
                 return rv;
             }
@@ -3512,13 +3637,13 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return value;
     }
 
-    #! Returns the quoted value that a word stands for, or the text if no such word is in it
+    #! Returns the quoted or keyword value that a word stands for, or the text if no such word is in it
     /** The prefix of the words is not in the literal, so a text that has a word and more was read as one value from a
         quoted value and the text around it, such as <tt>%STR="x"=</tt>
 
         @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
     */
-    private string restoreQuotedString(hash<DpqlTokenInfo> tok, string text, string prefix, list<string> strings) {
+    private auto restoreQuotedValue(hash<DpqlTokenInfo> tok, string text, string prefix, list<auto> values) {
         int pos = text.find(prefix);
         if (pos < 0) {
             return text;
@@ -3528,7 +3653,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         if (pos || rest !~ /^\d+_\z/) {
             throwQuotedFragmentError(tok);
         }
-        return strings[rest.substr(0, rest.size() - 1).toInt()];
+        return values[rest.substr(0, rest.size() - 1).toInt()];
+    }
+
+    #! Returns the quoted key string that a word stands for, or the text if no such word is in it
+    private string restoreQuotedString(hash<DpqlTokenInfo> tok, string text, string prefix, list<auto> values) {
+        return string(restoreQuotedValue(tok, text, prefix, values));
     }
 
     #! Parses a function call
