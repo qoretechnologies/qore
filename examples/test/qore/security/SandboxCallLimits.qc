@@ -158,6 +158,19 @@ class HostStarter {
         givenStart(stop, q, \now());
     }
 
+    #! as givenStart(), after code of the caller used up what is left to the caller
+    spentStart(code<nothing()> stop, Queue q, code spend, code c) {
+        stop();
+        useUp(spend);
+        givenStart(nothing sub () { }, q, c);
+    }
+
+    #! the same for a binding of the value that this code makes
+    spentBound(code<nothing()> stop, Queue q, code spend, code c) {
+        code bound = SandboxManager::bindCall(c);
+        spentStart(stop, q, spend, bound);
+    }
+
     #! a thread whose first call is a method that a derived class can replace; the queue gets a value when it ended
     replaced(code<nothing()> stop, Queue q) {
         stop();
@@ -1988,6 +2001,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             # a reference to a builtin function that the sandboxed code makes, also bound by the host, or the host's own
             " sub builtin(object h, string kind, code stop, Queue q) { if (kind == 'own') { h.givenOwn(stop, q); }"
             " else if (kind == 'bound') { h.givenBound(stop, q, \\now()); } else { h.givenStart(stop, q, \\now()); } }"
+            " sub spentBuiltin(object h, string kind, code stop, Queue q) { code use = sub () { spend(3000); };"
+            " if (kind == 'bound') { h.spentBound(stop, q, use, \\now()); }"
+            " else { h.spentStart(stop, q, use, \\now()); } }"
             # after the memory limit, whose memory stays in use while code of the host runs
             " sub memory(object h, code stop, Queue q) { list<auto> l = (); int i = 0;"
             " try { while (True) { l += ('x' + ++i); } } catch () { } h.host(stop, q); }"
@@ -2094,6 +2110,25 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertEq((i.value,), started(p, "builtin", (new HostStarter(), i.key, stop, q), q), "builtin: " + i.key);
             sm.clearInterrupt();
             assertEq(0, q.size(), "builtin: " + i.key);
+        }
+        # the same after a time limit: the start takes a call from what is left to the sandboxed code, and is refused
+        # once the sandboxed code has used it up; the host's own reference starts
+        foreach hash<auto> i in ({
+            "made": "SANDBOX-TIMEOUT",
+            "bound": "SANDBOX-TIMEOUT",
+            "own": "started",
+            "made, not used up": "started",
+        }.pairIterator()) {
+            SandboxManager tsm();
+            Program tp = starterTenant(mode, tsm);
+            code<nothing()> ended = LimitWait::get(WallMs);
+            tsm.setWallTimeLimit(WallMs);
+            Queue q();
+            list<auto> l = i.key == "made" || i.key == "bound"
+                ? started(tp, "spentBuiltin", (new HostStarter(), i.key, ended, q), q)
+                : started(tp, "builtin", (new HostStarter(), i.key == "own" ? "own" : "made", ended, q), q);
+            assertEq((i.value,), l, "time: builtin: " + i.key);
+            assertEq(0, q.size(), "time: builtin: " + i.key);
         }
         # a method of a derived class: known only in the thread, which ends without having called it
         object h = p.callFunction("derived");
