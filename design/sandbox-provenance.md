@@ -825,6 +825,7 @@ still being constructed, is one that the constructing code gave the object to; i
 of the construction.
 
 Tests: examples/test/qore/security/lent-member-changes.qtest (the borrower's code in each mode),
+lent-member-changes-alloc.qtest (allocations that fail, in the modes without native code),
 lent-member-changes-host.qtest (host code that a borrower calls, in each mode and compiled by qcc: the objects have only
 `WG_MORE_RULES`, so each refusal shows that the write tests the gate for this bit), lent-member-changes-debugger.qtest
 (data breakpoints use a bit of the same byte), examples/test/module-cpp-api/member-accessors/lent-member-accessors.qtest

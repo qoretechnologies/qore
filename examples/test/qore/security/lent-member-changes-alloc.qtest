@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - runs lent-member-changes-alloc.qr with each execution mode without native code
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentMemberChangesAllocTest
+
+#! Runs the checks of lent objects while allocations fail (qore#9701) in child processes
+class LentMemberChangesAllocTest inherits QUnit::Test {
+    private {
+        #! in the modes without native code: a failed allocation of a text literal in native code ends the process
+        const Modes = ("ast", "ir");
+        #! the test cases of the program, and those of them that need the debugging functions of the library
+        const Cases = 6;
+        const DebugCases = 5;
+    }
+
+    constructor() : QUnit::Test("lent-member-changes-alloc", "1.0", \ARGV) {
+        map addTestCase("allocations fail: " + $1, \allocTest(), $1), Modes;
+        set_return_value(main());
+    }
+
+    #! the program must run all its test cases, and compile nothing to native code
+    allocTest(string mode) {
+        string out = ExecModeHarness::run_stdout(sprintf("%s --enable-debug --exec-mode=%s "
+            "%s/lent-member-changes-alloc.qr", QORE_ARGV[0], mode, get_script_dir()));
+        int skipped = HAVE_LIBRARY_DEBUGGING ? 0 : DebugCases;
+        string expected = sprintf("Ran %d test cases, %d succeeded", Cases, Cases - skipped);
+        if (skipped) {
+            expected += sprintf(", %d skipped", skipped);
+        }
+        assertTrue(out.find(expected) >= 0, sprintf("%s: %s", expected, out));
+    }
+}
