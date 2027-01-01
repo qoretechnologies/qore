@@ -1012,6 +1012,8 @@ const SignalToName = (
     @param signal The signal number to process, see @ref signal_constants for possible values
     @param handler The code to execute when the signal is caught; this should accept an integer argument giving the signal number
 
+    @throw SET-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set a signal handler,
     which is process-wide (see @ref sandbox_process_wide_registries)
 
@@ -1058,6 +1060,8 @@ nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAME
 
     @param signal The signal number to process, see @ref signal_constants for possible values
 
+    @throw REMOVE-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot remove a signal
     handler, which is process-wide (see @ref sandbox_process_wide_registries)
 

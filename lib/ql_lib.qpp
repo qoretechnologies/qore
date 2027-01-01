@@ -1252,6 +1252,7 @@ if (pid = fork()) {
       standard output and error are written.  A thread of an embedding application or of a module's library that
       runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end
       by itself.  The code of the threads can end the child with @ref exit() "exit()", also with another status
+    @throw ILLEGAL-FORK the function was called from a signal handler
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */

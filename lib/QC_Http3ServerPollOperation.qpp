@@ -1522,6 +1522,7 @@ const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
     received (before the full body arrives)
     @param max_request_body_size maximum request body size in bytes; 0 = unlimited
 
+    @throw HTTP3-ERROR the socket is null
     @throw HASH-SECRET-KEY-ERROR no random source works to create the secret key of the keyed hashes of the process
     (see @ref keyed_internal_tables)
 */
