@@ -112,7 +112,7 @@ public class ApolloEnrichPersonDataProvider inherits ApolloDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> result = doPost("people/match", {} + req);
+        hash<auto> result = doPostQuery("people/match", req);
         return result.person ?? result;
     }
 
