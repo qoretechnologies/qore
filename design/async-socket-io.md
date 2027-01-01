@@ -1292,7 +1292,9 @@ A step keeps what it works on for itself.  A value with a reference, or one that
 to these methods with `QorePollOutputLocker` held (`QorePollOutput.h`): a small lock that belongs to the address of the
 operation, as the layout of the exported operation classes cannot change.  Nothing else is done while it is held: no
 other lock is taken, no value is released and no other code runs, so a step that waits in a blocking call or a callback
-never holds up a getter.  An output is given only when it is complete, and the step does not change it afterwards.
+never holds up a getter.  An output is given only when the operation does not change it any more.  It is complete then,
+except that an FTP transfer that ends with an error gives the data that it received until then.  `fork()` waits for the
+holders of these locks (`design/fork-handlers.md`, rank 1095).
 `PollPipeline` publishes its whole state in the same way with a lock of its own (`QC_PollPipeline.h`).
 
 ### Waits that stay guarded

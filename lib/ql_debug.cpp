@@ -4623,7 +4623,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "dbg_start_hold", "dbg_finish_hold", "dbg_fast_release_hold", "type_wait_entry", "type_epoch_holds",
         "type_tombstones", "generic_cache_registry", "type_owner_registry", "type_info_registry", "cache_stripes",
         "function_call_names", "ir_inline_sites", "native_call_names", "class_member_add",
-        "fast_program_entries", "pending_classes", "class_data_registry",
+        "fast_program_entries", "pending_classes", "class_data_registry", "poll_output",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {

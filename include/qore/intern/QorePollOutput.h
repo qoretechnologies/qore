@@ -41,7 +41,8 @@
 
     The lock belongs to the address of the operation, as the layout of the exported operation classes cannot change;
     operations can share a lock.  Therefore nothing else is done while it is held: no other lock is taken, no value is
-    released, and no other code runs.  It can be taken with the lock of a socket or of an operation held.
+    released, and no other code runs; at most memory is allocated for a copy of a text.  It can be taken with the lock
+    of a socket or of an operation held.  fork() waits for the holders (QFLR_POLL_OUTPUT in QoreForkHandlers.h).
 */
 class QorePollOutputLocker {
 public:

@@ -60,6 +60,7 @@
 #include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -19902,11 +19903,52 @@ const char* SocketSendPollOperation::getStateImpl() const {
     return sent ? "sent" : "sending";
 }
 
+//! the number of the locks of what poll operations give to other threads
+static constexpr size_t QorePollOutputLockCount = 64;
+
+// never destroyed: code run at exit can still poll (qore#8450)
+static QoreNeverDestroyed<QoreThreadLock[QorePollOutputLockCount]> qore_poll_output_locks;
+
+namespace {
+//! the fork handler of the locks of QorePollOutputLocker, which are never held together (see QoreForkHandlers.h)
+/** A child process created with fork() makes poll operations of its own, which can share a lock with an operation whose
+    output a thread of the parent sets or reads at that moment
+*/
+class PollOutputForkHandler : public QoreForkHandler {
+public:
+    PollOutputForkHandler() : QoreForkHandler(QFLR_POLL_OUTPUT, "poll_output") {
+    }
+
+    void prepare() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (QoreThreadLock& l : qore_poll_output_locks.value) {
+                l.lock();
+            }
+        }
+    }
+
+    void parent() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (size_t i = QorePollOutputLockCount; i; --i) {
+                qore_poll_output_locks.value[i - 1].unlock();
+            }
+        }
+    }
+
+    void child() noexcept override {
+        for (QoreThreadLock& l : qore_poll_output_locks.value) {
+            new (&l) QoreThreadLock;
+        }
+    }
+};
+
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<PollOutputForkHandler> poll_output_fork_handler;
+}
+
 QoreThreadLock& QorePollOutputLocker::getLock(const void* op) {
-    // never destroyed: code run at exit can still poll (qore#8450)
-    static QoreNeverDestroyedLocal<std::array<QoreThreadLock, 64>> locks;
     // the low bits of the address are the same for all objects
-    return locks.get()[(reinterpret_cast<uintptr_t>(op) >> 6) % 64];
+    return qore_poll_output_locks.value[(reinterpret_cast<uintptr_t>(op) >> 6) % QorePollOutputLockCount];
 }
 
 void SocketRecvPollOperationBase::deref(ExceptionSink* xsink) {
