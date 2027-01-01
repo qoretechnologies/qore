@@ -34,7 +34,7 @@ class ActionRecorder inherits AbstractHttpRequestHandler {
         auto sent;
         if (ct.startsWith("multipart/")) {
             list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(ct, body);
-            sent = map ("name": $1.name, "value": $1.body.toString()), parts;
+            sent = map ("name": $1.name, "filename": $1.filename, "value": binary($1.body)), parts;
         } else if (body) {
             sent = parse_json(body.toString());
         }
@@ -70,7 +70,7 @@ class ExaUnstructuredWire inherits QUnit::Test {
         if (path.startsWith("/batches")) {
             input = input + {"Exa-Beta": "batches-2026-06-06"};
         }
-        addTestCase(name, \exercise(), (name, method, path, input, reply, body, status));
+        addTestCase(name == "run-workflow" && body ? "run-workflow uploads" : name, \exercise(), (name, method, path, input, reply, body, status));
     }
 
     private exercise(string name, string method, string path, hash<auto> input, auto reply, auto body, int status) {
@@ -163,6 +163,12 @@ class ExaUnstructuredWire inherits QUnit::Test {
         row("get-workflow", "GET", wf, workflow, {"id": Id, "name": "sample", "sources": (), "destinations": (),
             "workflow_nodes": (), "status": "active", "created_at": Stamp});
         row("run-workflow", "POST", wf + "/run", workflow, info, NOTHING, 202);
+        row("run-workflow", "POST", wf + "/run", workflow + {"input_files": ("file1", <00ff01>,
+            {"name": "sample.pdf", "content": <2500fe>, "mime_type": "application/pdf"})}, info, (
+                {"name": "input_files", "filename": "input_files", "value": binary("file1")},
+                {"name": "input_files", "filename": "input_files", "value": <00ff01>},
+                {"name": "input_files", "filename": "sample.pdf", "value": <2500fe>},
+            ), 202);
         row("get-job", "GET", jobs, job, info);
         row("get-job-details", "GET", jobs + "/details", job, {"id": Id, "processing_status": "SUCCESS", "node_stats": ()});
         row("download-job-output", "GET", jobs + "/download?file_id=file1", job + {"file_id": "file1"},
