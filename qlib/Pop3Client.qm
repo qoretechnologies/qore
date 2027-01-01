@@ -976,9 +976,12 @@ hash<auto> h = pop3.stat();
 
         @par Example:
         @code{.py}
-*hash<auto> h = pop3.list();
-HashIterator hi(h);
-map printf("%s: %d byte%s\n", $1.getKey(), $1.getValue(), $1.getValue() == 1 ? "" : "s"), hi;
+if (*hash<auto> messages = pop3.list()) {
+    foreach hash<auto> message in (messages.pairIterator()) {
+        int size = message.value.size;
+        printf("%s: %d byte%s\n", message.key, size, size == 1 ? "" : "s");
+    }
+}
         @endcode
 
         @throw POP3-SERVER-ERROR the POP3 server responded with an error message
@@ -1194,9 +1197,10 @@ pop3.clearCapabilities();
     #! Returns a hash of unique IDs for all messages using the \c "UIDL" command
     /** @par Example:
         @code{.py}
-*hash<string, string> uidls = pop3.uidl();
-foreach hash<auto> i in (uidls.pairIterator()) {
-    printf("Message %s has UIDL: %s\n", i.key, i.value);
+if (*hash<string, string> uidls = pop3.uidl()) {
+    foreach hash<auto> i in (uidls.pairIterator()) {
+        printf("Message %s has UIDL: %s\n", i.key, i.value);
+    }
 }
         @endcode
 
@@ -1225,8 +1229,9 @@ foreach hash<auto> i in (uidls.pairIterator()) {
     #! Returns the unique ID for a specific message using the \c "UIDL" command
     /** @par Example:
         @code{.py}
-*string uid = pop3.uidl("1");
-printf("Message 1 has UIDL: %s\n", uid);
+if (*string uid = pop3.uidl("1")) {
+    printf("Message 1 has UIDL: %s\n", uid);
+}
         @endcode
 
         @param msg the message number to get the unique ID for
