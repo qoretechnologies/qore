@@ -5571,17 +5571,77 @@ run_test_attempt() {
 
 retry_output_has_memory_finding() {
     LC_ALL=C grep -Eq \
-        'AddressSanitizer|ThreadSanitizer|LeakSanitizer|MEMORY|[Vv][Aa][Ll][Gg][Rr][Ii][Nn][Dd]|Assertion .* failed|Assertion failed:|ASSERTION-ERROR' \
+        'AddressSanitizer|ThreadSanitizer|LeakSanitizer|MEMORY|[Vv][Aa][Ll][Gg][Rr][Ii][Nn][Dd]|Assertion .* failed|Assertion failed:|ASSERTION-ERROR|Actual: 13[4-9]([^0-9]|$)' \
         "$@" 2>/dev/null
 }
 
+# Returns 0 if the test file or any relative .qc/.qr/.q/.ql file it references (transitively) matches
+# NEVER_RETRY_PATTERNS, cannot be read, or if grep fails (exit >= 2). Only grep exit 1 on every checked file
+# allows a retry (returns 1).
 retry_file_matches_never_retry() {
-    _nr_file="$1"
+    _nr_root="$1"
     # A missing/empty pattern list or unreadable test file fails closed (no retry).
-    if [ -z "$NEVER_RETRY_PATTERNS" ] || [ ! -s "$NEVER_RETRY_PATTERNS" ] || [ ! -r "$_nr_file" ]; then
+    if [ -z "$NEVER_RETRY_PATTERNS" ] || [ ! -s "$NEVER_RETRY_PATTERNS" ] || [ ! -r "$_nr_root" ]; then
         return 0
     fi
-    LC_ALL=C grep -Eq -f "$NEVER_RETRY_PATTERNS" "$_nr_file" 2>/dev/null
+    _nr_queue="$_nr_root"
+    _nr_seen="
+"
+    while [ -n "$_nr_queue" ]; do
+        _nr_cur="${_nr_queue%%
+*}"
+        if [ "$_nr_cur" = "$_nr_queue" ]; then
+            _nr_queue=""
+        else
+            _nr_queue="${_nr_queue#*
+}"
+        fi
+        [ -z "$_nr_cur" ] && continue
+        case "$_nr_seen" in
+            *"
+$_nr_cur
+"*) continue ;;
+        esac
+        _nr_seen="${_nr_seen}${_nr_cur}
+"
+        if [ ! -r "$_nr_cur" ]; then
+            return 0
+        fi
+        LC_ALL=C grep -Eq -f "$NEVER_RETRY_PATTERNS" "$_nr_cur" 2>/dev/null
+        _nr_rc=$?
+        # F2: only exit 1 (clean no-match) may be repeated; 0 (match) or >= 2 (grep error) blocks retry.
+        if [ "$_nr_rc" -ne 1 ]; then
+            return 0
+        fi
+        # F1: follow relative .qc/.qr/.q/.ql references (e.g. %include, %requires, or helper paths beside the test).
+        _nr_dir=$(dirname "$_nr_cur")
+        _nr_refs=$(LC_ALL=C grep -Eo '(^|[[:space:]"'"'"'(])[A-Za-z0-9_./-]+\.(qc|qr|q|ql)([[:space:]"'"'"'),;]|$)' "$_nr_cur" 2>/dev/null \
+            | sed 's/^[[:space:]"'"'"'(]*//; s/[[:space:]"'"'"'),;]*$//' | sort -u)
+        if [ -n "$_nr_refs" ]; then
+            _nr_old_ifs="$IFS"
+            IFS='
+'
+            for _nr_ref in $_nr_refs; do
+                IFS="$_nr_old_ifs"
+                case "$_nr_ref" in
+                    /*|*\$*) continue ;;
+                esac
+                # Only treat as a relative file reference if it looks like a local file path (exists or is
+                # explicitly included/required); check readability directly so an unreadable named file fails closed.
+                _nr_target="$_nr_dir/$_nr_ref"
+                if [ -e "$_nr_target" ] || grep -Eq "^[[:space:]]*%(include|requires)[[:space:]]+.*$_nr_ref" "$_nr_cur" 2>/dev/null; then
+                    if [ -z "$_nr_queue" ]; then
+                        _nr_queue="$_nr_target"
+                    else
+                        _nr_queue="${_nr_queue}
+$_nr_target"
+                    fi
+                fi
+            done
+            IFS="$_nr_old_ifs"
+        fi
+    done
+    return 1
 }
 
 run_test_with_retry() {

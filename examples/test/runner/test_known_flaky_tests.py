@@ -523,6 +523,51 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
                 self.assertIn("not repeated: never-retry pattern list is missing or empty", result.output)
                 self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
 
+    def test_sibling_helper_file_matching_never_retry_blocks_retry(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-sibling-") as d:
+            tree = RunnerTree(d)
+            # Shard .qtest has no never-retry pattern itself, but includes a sibling .qc that uses SandboxManager
+            rel, counter, _ = add_counting_test(
+                tree, "shard-1.qtest", fail_until=1, extra_header="# %include ShardHelper.qc\n"
+            )
+            helper = (tree.root / rel).parent / "ShardHelper.qc"
+            helper.write_text("# helper uses SandboxManager\n", encoding="utf-8")
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "sandbox helper .qc must block retry: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+            self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_unreadable_named_helper_file_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-missing-helper-") as d:
+            tree = RunnerTree(d)
+            _, counter, _ = add_counting_test(
+                tree, "missing-helper.qtest", fail_until=1,
+                extra_header='"""\n%include MissingHelper.qc\n"""\n',
+            )
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "unreadable named helper must fail closed: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+
+    def test_broken_never_retry_pattern_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-badpat-") as d:
+            tree = RunnerTree(d)
+            _, counter, _ = add_counting_test(tree, "ordinary.qtest", fail_until=1)
+            flaky = write_flaky_file(tree, [])
+            bad_pat = tree.root / "broken-patterns.txt"
+            bad_pat.write_text("[unclosed-bracket\n", encoding="utf-8")
+            result = self._run_with_flaky(
+                tree, flaky, ci_job="test-ubuntu-amd64", jobs="1",
+                **{CONTRACT["never_retry_env"]: str(bad_pat)},
+            )
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "broken regex pattern must fail closed: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+            self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
     def test_memory_sanitizer_and_assertion_findings_never_retried(self):
         findings = [
             ("valgrind", "==1234== Invalid read of size 8 (valgrind)"),
@@ -533,6 +578,8 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
             ("cpp_assert_glibc", "qore: lib/foo.cpp:42: Assertion `x > 0' failed."),
             ("cpp_assert_musl", "Assertion failed: x > 0 (lib/foo.cpp:42)"),
             ("qore_assert", "ASSERTION-ERROR: invariant broken"),
+            ("child_crash_134", "Expected: 0, Actual: 134"),
+            ("child_crash_139", "Expected: 0, Actual: 139"),
         ]
         for name, line in findings:
             with self.subTest(finding=name), tempfile.TemporaryDirectory(prefix=f"qore-retry-mem-{name}-") as d:
