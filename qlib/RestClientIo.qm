@@ -300,6 +300,9 @@ resp = rc.restGet("/api/data");
       raises \c REST-RESPONSE-ERROR if the request is not sent again with a new login, as a 401 response does; before,
       it was returned as a success when the renewal of the login failed or was not possible
       (<a href="https://github.com/qoretechnologies/qore/issues/10319">issue 10319</a>)
+    - connection manager methods called during request preparation and OAuth2 token requests (\c getRequestTimeout(),
+      \c hasRemoteProxy()) and the destructors of state replaced in \c takeStateIntern() run without holding
+      \c config_lock (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
 
     @subsection restclientio_v1_45 Version 1.45
     - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
@@ -3524,19 +3527,25 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             }
             # the logger, with which the copy also masks what it logs if it has a mask
             setLoggerIntern(original.logger);
-            AutoWriteLock al(config_lock);
-            # a member without a value in the original is cleared
-            foreach string member in (ChangeableState) {
-                if (exists state{member}) {
-                    self{member} = state{member};
-                } else {
-                    remove self{member};
+            # the values replaced are released after the lock: a destructor of a caller's object runs code of the caller
+            # (qore#10243)
+            hash<auto> old_state;
+            {
+                AutoWriteLock al(config_lock);
+                old_state = self{ChangeableState};
+                # a member without a value in the original is cleared
+                foreach string member in (ChangeableState) {
+                    if (exists state{member}) {
+                        self{member} = state{member};
+                    } else {
+                        remove self{member};
+                    }
                 }
+                # not shared: the authenticator has the state of the exchange with the server
+                basic_auth = exists basic_auth_user
+                    ? new HttpAuthenticator(basic_auth_user, basic_auth_pass ?? "")
+                    : NOTHING;
             }
-            # not shared: the authenticator has the state of the exchange with the server
-            basic_auth = exists basic_auth_user
-                ? new HttpAuthenticator(basic_auth_user, basic_auth_pass ?? "")
-                : NOTHING;
         }
 
         #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
@@ -4033,11 +4042,16 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             manager's default.
         */
         int getTimeout() {
-            AutoReadLock al(config_lock);
-            if (request_timeout_override > 0) {
-                return request_timeout_override;
+            HttpClientIo::HttpClientConnectionManager m;
+            {
+                AutoReadLock al(config_lock);
+                if (request_timeout_override > 0) {
+                    return request_timeout_override;
+                }
+                m = mgr;
             }
-            return mgr.getRequestTimeout();
+            # a manager that the caller gave can be of a subclass: called without the lock (qore#10243)
+            return m.getRequestTimeout();
         }
 
         #! Sets the default connection timeout used for NEW connections
@@ -7821,6 +7835,28 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
         }
 
+        #! Returns the URL of the token endpoint of a non-blocking token request; the caller holds config_lock
+        /** @throw OAUTH2-ERROR no token endpoint URL is configured
+        */
+        private:internal string getPollTokenUrl() {
+            # a token endpoint URL is mandatory; without it there is nothing to POST
+            # to.  Guard the nullable-to-string assignment so a mis-routed refresh
+            # (e.g. a non-OAuth connection that reached here) raises a clear OAuth2
+            # configuration error instead of an opaque RUNTIME-TYPE-ERROR.
+            *string token_url = oauth2_alt_token_url ?? oauth2_token_url;
+            # sealed credentials have a token endpoint of their own (qoretechnologies/qore#7248)
+            if (sealed_creds) {
+                token_url = sealed_creds.getTokenUrl();
+            }
+            if (!token_url.val()) {
+                throw "OAUTH2-ERROR", "cannot perform an OAuth2 token refresh: no token "
+                    "endpoint URL is configured (\"oauth2_token_url\" or "
+                    "\"oauth2_alt_token_url\"); this connection is not configured for "
+                    "OAuth2 authentication";
+            }
+            return token_url;
+        }
+
         #! Starts an async OAuth2 token refresh poll operation
         /** Returns an AbstractPollOperation that drives an HTTP POST to the token endpoint
             using socket-level polling (no background threads, no blocking I/O on the I/O thread).
@@ -11292,9 +11328,11 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see
             @ref RestClient::RestClient::checkTokenRequestEncryption() "RestClient::checkTokenRequestEncryption()"
         */
-        private:internal checkOwnTokenRequest(hash<auto> login, hash<auto> settings) {
-            # a shared connection manager can have another proxy than the options of this client
-            bool remote_proxy = HttpRedirectFollower::isRemoteProxy(saved_opts.proxy) || mgr.hasRemoteProxy();
+        private:internal checkOwnTokenRequest(hash<auto> login, hash<auto> settings, *bool mgr_remote_proxy) {
+            # a shared connection manager can have another proxy than the options of this client; callers that hold
+            # config_lock pass mgr_remote_proxy read before taking the lock (qore#10243)
+            bool remote_proxy = HttpRedirectFollower::isRemoteProxy(saved_opts.proxy)
+                || (mgr_remote_proxy ?? mgr.hasRemoteProxy());
             if (settings.alt_token_url) {
                 RestClient::RestClient::checkTokenRequestEncryption(settings.url, settings.alt_token_url,
                     "oauth2_alt_token_url", remote_proxy);
@@ -11470,6 +11508,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 shared_request = confirmLoginRequest({} + {"oauth2_sealed_credentials": creds}, login);
                 return creds.requestToken(login, saved_opts.proxy);
             }
+            # a manager that the caller gave can be of a subclass: asked without the lock (qore#10243)
+            bool mgr_remote_proxy = mgr.hasRemoteProxy();
             # Read token URL and auth config under config lock
             string token_url;
             bool use_basic_auth;
@@ -11479,7 +11519,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 AutoReadLock al(config_lock);
                 noteTokenPlaceIntern();
                 if (!sealed_creds) {
-                    checkOwnTokenRequest(login, getTokenRequestSettingsIntern());
+                    checkOwnTokenRequest(login, getTokenRequestSettingsIntern(), mgr_remote_proxy);
                 }
                 # Use alt token URL if set (routes through a proxy that holds the real client secret)
                 token_url = oauth2_alt_token_url ?? oauth2_token_url;

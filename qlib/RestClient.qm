@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.59";
+    version = "2.60";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_60 RestClient v2.60
+    - a method of a subclass of the client that overrides a method of @ref Qore::HTTPClient "HTTPClient" no longer
+      runs while the client holds \c origin_tls_lock
+      (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
 
     @section restclientv2_59 RestClient v2.59
     - the connection class checks a sandboxed caller with
@@ -14591,14 +14596,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             origin_tls_lock.unlock();
         }
         # while the client is on an origin that a server gave it, the settings of its configured origin are kept apart
+        # the methods of this class: a method of a subclass would run with origin_tls_lock held (qore#10243)
         return {
-            "url": getURL(),
+            "url": HTTPClient::getURL(),
             "proxy": HTTPClient::getProxyURL(),
             # a signed request does not use the current values: the origins that a server gave the client, on which its
             # opt-out, pin and client certificate do not apply, and its configured URL and TLS options
             "server_given": server_given_origins,
             "configured_url": saved_opts.url,
-            "tls": getTokenSignerCreationOptions() - ("url", "proxy")
+            "tls": RestClient::getTokenSignerCreationOptions() - ("url", "proxy")
                 - (connection_tls_credentials ? ClientCertificateOptions : ()),
         } + (exists configured_origin_tls
             ? {
@@ -16614,8 +16620,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Returns @ref True if the client has TLS settings that apply only to its configured origin
     private:internal bool hasOriginBoundTlsSettings() {
-        return getAcceptAllCertificates() || getSslPinnedCertificate()
-            || (isSslVerifyModeSet() && !(getSslVerifyMode() & SSL_VERIFY_PEER)) || hasOriginBoundClientCertificate();
+        # the methods of HTTPClient: a method of a subclass would run with origin_tls_lock held (qore#10243)
+        return HTTPClient::getAcceptAllCertificates() || HTTPClient::getSslPinnedCertificate()
+            || (HTTPClient::isSslVerifyModeSet() && !(HTTPClient::getSslVerifyMode() & SSL_VERIFY_PEER))
+            || hasOriginBoundClientCertificate();
     }
 
     #! Returns @ref True if the client has a client certificate that is not part of the TLS credentials of a connection
