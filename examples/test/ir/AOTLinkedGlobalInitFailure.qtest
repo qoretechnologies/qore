@@ -3,7 +3,7 @@
 # test-platform: macos - qcc code generation and the initialization of global variables of linked programs
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 
-# Copyright (C) 2027 Qore Technologies, s.r.o.
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
@@ -31,6 +31,12 @@ class AOTLinkedGlobalInitFailureTest inherits QUnit::Test {
             "constructor": "GV-CONSTRUCTOR",
         };
 
+        #! the error of a constant's initializer after which no other initializer runs
+        /** A program compiled in one step sets its global variables in its own code, so they have their values, and the
+            constant raises the error when it is read.
+        */
+        const Stopped = {"stopped": "STACK-LIMIT-EXCEEDED"};
+
         const ProgramSource = "%new-style
 auto sub get(string name) {
     switch (ENV.GV_CASE ?? \"good\") {
@@ -51,6 +57,13 @@ class Box {
         self.value = value;
     }
 }
+int sub get_limit() {
+    if (ENV.GV_CASE === \"stopped\") {
+        throw \"STACK-LIMIT-EXCEEDED\", \"thrown by the initializer of the constant\";
+    }
+    return 1;
+}
+const Limit = get_limit();
 our int first = get(\"first\");
 our int second = first + 1;
 our *int unset;
@@ -111,7 +124,7 @@ sub main() {
         TmpDir tmp("qore-gv-source-");
         string script = writeProgram(tmp.path);
         foreach string mode in (ExecModeHarness::ExecModes) {
-            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", qore_bin, mode, script), mode);
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", qore_bin, mode, script), mode, Stopped);
         }
     }
 
@@ -132,14 +145,14 @@ sub main() {
         string bin = tmp.path + "/prog";
         compile(sprintf("-c --output-dir=%s %s", qo_dir, script));
         compile(sprintf("-o %s %s/*.qo", bin, qo_dir));
-        check(bin, "linked");
+        check(bin, "linked", Stopped);
     }
 
-    private check(string command, string label) {
+    private check(string command, string label, hash<string, string> more = {}) {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(baseEnv("good") + " " + command);
         assertEq(0, r.rc, label + ": " + r.stderr);
         assertEq("5 6 null 6\n", r.stdout, label);
-        foreach hash<auto> i in (Failures.pairIterator()) {
+        foreach hash<auto> i in ((Failures + more).pairIterator()) {
             r = ExecModeHarness::run_command(baseEnv(i.key) + " " + command);
             assertNeq(0, r.rc, sprintf("%s %s: the program fails", label, i.key));
             assertEq("", r.stdout, sprintf("%s %s: main() does not run", label, i.key));
