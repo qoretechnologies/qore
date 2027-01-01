@@ -30,6 +30,23 @@ CI_JOB_PROCESSES = ROOT / "examples/test/docker_test/ci-job-processes.sh"
 CI_STACK_CAPTURE = ROOT / "examples/test/docker_test/ci-stack-capture.sh"
 IS_LINUX = os.path.isdir("/proc/self/task")
 
+# A shell function for the scripts below: prints ORPHAN_ALIVE=0 if the process has ended or ends within 10 seconds.
+# SIGKILL ends a process after kill has returned, and "kill -0" also succeeds for a zombie that PID 1 has not reaped
+# yet; a pidfd is readable as soon as the process has ended
+ORPHAN_STATE = r'''
+orphan_state() {
+    python3 -I -S -c '
+import os, select, sys
+try:
+    fd = os.pidfd_open(int(sys.argv[1]))
+except ProcessLookupError:
+    print("ORPHAN_ALIVE=0")
+else:
+    print("ORPHAN_ALIVE=%d" % (not select.select([fd], [], [], 10)[0]))
+' "$1"
+}
+'''
+
 
 def has_user_pid_ns():
     unshare = shutil.which("unshare")
@@ -107,7 +124,7 @@ class CiJobProcessesBehaviorTest(unittest.TestCase):
     def test_private_pid_namespace_finds_and_kills_setsid_double_fork_orphan(self):
         # Spinster MUST: a child that calls setsid() and whose parent ends MUST be found and killed in a private PID
         # namespace, listed by PID and comm only (no cmdline args), with no CI-LEFTOVER outside-namespace notice.
-        script = r'''
+        script = ORPHAN_STATE + r'''
 set -e
 . "$1"
 python3 -I -S -c '
@@ -127,11 +144,7 @@ qore_ci_end_job_processes || rc=$?
 echo "END_RC=$rc"
 opid=$(cat orphan.pid)
 echo "ORPHAN_PID=$opid"
-if kill -0 "$opid" 2>/dev/null; then
-    echo "ORPHAN_ALIVE=1"
-else
-    echo "ORPHAN_ALIVE=0"
-fi
+orphan_state "$opid"
 '''
         with tempfile.TemporaryDirectory(prefix="qore-ci-ns-") as d:
             res = subprocess.run(
@@ -227,7 +240,7 @@ fi
     def test_private_pid_namespace_spares_preexisting_processes(self):
         # MUST 3: processes that already existed before qore_ci_mark_job_processes() are spared even inside a
         # private PID namespace, while post-mark leaked orphans are still found and killed.
-        script = r'''
+        script = ORPHAN_STATE + r'''
 set -e
 . "$1"
 # Pre-existing process started BEFORE qore_ci_mark_job_processes:
@@ -255,11 +268,7 @@ if kill -0 "$pre_pid" 2>/dev/null; then
 else
     echo "PRE_ALIVE=0"
 fi
-if kill -0 "$opid" 2>/dev/null; then
-    echo "ORPHAN_ALIVE=1"
-else
-    echo "ORPHAN_ALIVE=0"
-fi
+orphan_state "$opid"
 kill -KILL "$pre_pid" 2>/dev/null || true
 wait "$pre_pid" 2>/dev/null || true
 '''
