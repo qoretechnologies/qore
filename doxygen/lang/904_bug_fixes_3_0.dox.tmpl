@@ -12,8 +12,8 @@
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
-    - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
-      error code and description on later unrestricted loads
+    - after a user module fails to initialize, later unrestricted calls to @ref Qore::load_module() "load_module()"
+      raise \c LOAD-MODULE-ERROR with the original error code and message in the exception description
       (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
     - @ref include "%include" in a @ref try-module "%try-module" block no longer ends the block, which refused the
       block's own @ref endtry "%endtry" when the module was not available
