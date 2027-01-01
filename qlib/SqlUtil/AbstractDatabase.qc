@@ -2486,6 +2486,8 @@ if (ok === False) {
         AbstractSqlUtilBase::validateOptionsIntern(err, ropt, \opt, tag);
     }
 
+    /** @throw DATABASE-DRIVER-ERROR the database driver cannot supply a database object
+    */
     static AbstractDatabase getDatabase(AbstractDatasource nds, *hash<auto> opts) {
         string drv;
         string mn = AbstractDatabase::loadModule(nds, \drv);
