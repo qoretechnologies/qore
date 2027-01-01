@@ -820,12 +820,9 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
     private lateNotificationTest() {
         AbstractTurnClient s = openTurnClient("ws");
         ThreadConnection conn = handler.registered_queue.get(HangGuard);
-        # two messages: the notification of the first one can come after the registration of the stream has read it
-        foreach string msg in ("setup", "first") {
-            s.send(msg);
-            assertEq("ECHO:" + msg, s.read());
-            ctrl.waitIdle();
-        }
+        s.send("setup");
+        assertEq("ECHO:setup", s.read());
+        settle();
         ctrl.submitted.clear();
         object proc = Class::forName("WebSocketHandler::WebSocketConnection").getNormalMember("stream_processor")
             .getValue(conn);
@@ -886,7 +883,10 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
     }
 
     #! Holds the only thread with a message until its turn is over, while others wait
-    private AbstractTurnClient holdTurn(string msg = "hold") {
+    /** @param msg the message that holds the thread
+        @param last a message to send after the others
+    */
+    private AbstractTurnClient holdTurn(string msg = "hold", *string last) {
         AbstractTurnClient s = openTurnClient("ws");
         assertEq("ws", handler.registered_queue.get(HangGuard).name);
         s.send("setup");
@@ -897,6 +897,9 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         s.send(msg);
         assertEq("ws:" + msg, handler.messages.get(HangGuard));
         map s.send("m" + $1), xrange(3);
+        if (last) {
+            s.send(last);
+        }
         # the submission of the task that processes the message can still be about to return
         assertEq(0, ctrl.submitting.waitForZero(HangGuard));
         ctrl.submitted.clear();
@@ -955,16 +958,20 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
     }
 
     private turnAllRefusedTest() {
-        AbstractTurnClient s = holdTurn();
+        AbstractTurnClient s = holdTurn("hold", "hold");
         Queue refused();
         ctrl.refused = refused;
         release("ws");
         checkTurnMessages(s);
-        ctrl.waitIdle();
+        # the last message keeps the thread until the pool takes tasks again: a late notification of the messages before
+        # it would need a task of its own otherwise, and the WebSocket ends if the pool refuses that one
+        assertEq(("ws:m0", "ws:m1", "ws:m2", "ws:hold"), (map handler.messages.get(HangGuard), xrange(4)));
         # more than one if the messages take longer than the time after which the thread tries again
         assertGe(1, refused.size(), "the next turn was submitted");
-        assertEq(0, handler.closed.size(), "the WebSocket goes on");
         remove ctrl.refused;
+        release("ws");
+        ctrl.waitIdle();
+        assertEq(0, handler.closed.size(), "the WebSocket goes on");
         endTurnTest(s);
     }
 
@@ -1151,7 +1158,7 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         AbstractTurnClient s = holdTurn();
         release("ws");
         checkTurnMessages(s);
-        ctrl.waitIdle();
+        settle();
         ctrl.submitted.clear();
         s.send("slow");
         assertEq("ECHO:slow", s.read());
@@ -1322,7 +1329,7 @@ object sub get(Queue held, Queue gate) {
 
     private contextTest() {
         StreamHandle s = open("ws");
-        ctrl.waitIdle();
+        settle();
         ctrl.fail_context = True;
         sendText(s, "quiet");
         checkFailed(s);
@@ -1480,6 +1487,20 @@ object sub get(Queue held, Queue gate) {
         map $1.cancel(), h.iterator();
     }
 
+    #! Waits until the messages that were answered take no thread anymore, so that the next message gets the next one
+    /** The data of a stream can be reported twice: by the registration of the stream's listener, which looks for data
+        itself, and by a callback worker.  The second report can come after the message was answered; it takes a thread,
+        which then finds the next message before that one is reported.
+
+        The operation that serves the connection reports the data of a step before its next step begins, so the answer
+        to a request on the same connection shows that all data that came before it is with the callback workers.
+    */
+    private settle() {
+        assertEq(200, request().get(HangGuard), "the request is answered");
+        AsyncIoController::flushCallbacks();
+        ctrl.waitIdle();
+    }
+
     #! Checks that the server has ended a WebSocket with an error, and that its connection goes on
     private checkFailed(StreamHandle s) {
         hash<auto> f = readFrame(s);
@@ -1502,7 +1523,7 @@ object sub get(Queue held, Queue gate) {
 
     private refusedTest() {
         StreamHandle s = open("ws");
-        ctrl.waitIdle();
+        settle();
         ctrl.fail_before = True;
         sendText(s, "quiet");
         checkFailed(s);
@@ -1510,7 +1531,7 @@ object sub get(Queue held, Queue gate) {
 
     private failedLateTest() {
         StreamHandle s = open("ws");
-        ctrl.waitIdle();
+        settle();
         Queue failed();
         ctrl.fail_after = sub () {
             failed.push(handler.messages.get(HangGuard));
@@ -1529,7 +1550,7 @@ object sub get(Queue held, Queue gate) {
     private failedWaitingTest() {
         StreamHandle other = open("other");
         StreamHandle s = open("ws");
-        ctrl.waitIdle();
+        settle();
         sendText(other, "hold");
         assertEq("other:hold", handler.messages.get(HangGuard));
         Queue failed();
@@ -1553,7 +1574,7 @@ object sub get(Queue held, Queue gate) {
 
     private refusedEndTest() {
         StreamHandle s = open("ws");
-        ctrl.waitIdle();
+        settle();
         ctrl.fail_before = True;
         handler.debug_log.clear();
         s.cancel();
