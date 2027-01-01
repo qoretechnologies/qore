@@ -982,7 +982,8 @@ static void qore_warn_binary_module_source_fallback(ExceptionSink& xsink, Except
         std::string missing = qore_binary_load_error_missing_module(binary_xsink, name);
         if (!missing.empty()) {
             bool issue;
-            QoreModuleLoadWarningFrame* frame = qore_module_load_warning_report_frame(caller_wsink, warning_mask, issue);
+            QoreModuleLoadWarningFrame* frame = qore_module_load_warning_report_frame(caller_wsink, warning_mask,
+                issue);
             if (!issue) {
                 return;
             }
