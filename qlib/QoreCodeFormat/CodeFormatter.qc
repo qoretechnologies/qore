@@ -1140,7 +1140,11 @@ public class CodeFormatter {
     }
 
     #! Moves the parentheses around an expression to the prefix and suffix of a wrapped line
-    /** @return the expression without its parentheses
+    /** @param node the expression to wrap
+        @param prefix receives the opening parentheses after its existing text
+        @param suffix receives the closing parentheses before its existing text
+
+        @return the expression without its parentheses
     */
     private hash<auto> moveParens(hash<auto> node, reference<string> prefix, reference<string> suffix) {
         if (node.parens) {
@@ -2805,7 +2809,9 @@ public class CodeFormatter {
     }
 
     #! Returns the comments between the elements of a hash or list literal
-    /** @return a hash with \c leading (a list of comment texts for each element: the comments before it),
+    /** @param node the hash or list literal to inspect
+
+        @return a hash with \c leading (a list of comment texts for each element: the comments before it),
         \c trailing (the comment that follows each element on the line that it ends on, or \c NOTHING) and \c tail
         (the comments after the last element); \c NOTHING if the literal has no such comments, or if an element has
         no location

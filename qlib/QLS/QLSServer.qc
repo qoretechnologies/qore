@@ -3863,7 +3863,10 @@ string param_doc = doc.params[0].description;
     }
 
     #! Returns the innermost function, method or constructor declaration that contains a position
-    /** @return the symbol with its \c name and \c location, or @ref nothing if the position is not in one
+    /** @param doc the document to search
+        @param position the LSP position in the document
+
+        @return the symbol with its \c name and \c location, or @ref nothing if the position is not in one
     */
     static *hash<auto> getEnclosingCallable(Document doc, hash<auto> position) {
         *hash<auto> ret;
@@ -3878,7 +3881,10 @@ string param_doc = doc.params[0].description;
     }
 
     #! Returns the definition of the local variable or parameter at a position
-    /** @return a hash with \c def (the range of the declared name) and \c callable (the function, method or
+    /** @param doc the document to search
+        @param position the LSP position in the document
+
+        @return a hash with \c def (the range of the declared name) and \c callable (the function, method or
         constructor that declares it), or @ref nothing if the identifier at the position is not a local variable
         or parameter
     */
@@ -3924,6 +3930,9 @@ string param_doc = doc.params[0].description;
     #! Returns the ranges of the occurrences of the local variable or parameter at a position
     /** Only occurrences in the same function that refer to the same declaration are returned, so variables with
         the same name in other functions or scopes are not included.
+
+        @param doc the document to search
+        @param position the LSP position in the document
 
         @return the ranges, or @ref nothing if the identifier at the position is not a local variable or parameter
     */
@@ -5869,7 +5878,10 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
     }
 
     #! Stores the semantic tokens returned for a document, for later delta requests
-    /** @return an LSP \c SemanticTokens hash with \c resultId and \c data keys
+    /** @param uri the document URI
+        @param data the encoded semantic tokens for the document
+
+        @return an LSP \c SemanticTokens hash with \c resultId and \c data keys
     */
     private:internal hash<auto> storeSemanticTokens(string uri, list<int> data) {
         hash<auto> result = {"resultId": string(++semanticTokensResultCount), "data": data};
@@ -6110,7 +6122,10 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
     }
 
     #! Build a "Sort imports" code action if %requires directives are unsorted
-    /** @return single-element list with the CodeAction, or NOTHING if already sorted
+    /** @param uri the URI to edit
+        @param text the document text to check for out-of-order imports
+
+        @return single-element list with the CodeAction, or NOTHING if already sorted
     */
     private *list<auto> buildSortImportsAction(string uri, string text) {
         # Extract %requires lines with their positions
@@ -6372,15 +6387,6 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         }
     }
 
-    #! Returns the documents that can contain references to the identifier at the given position
-    /** Returns the other open documents and the indexed files whose source contains the identifier; files that
-        cannot contain a reference are not parsed.
-
-        @param doc the open document
-        @param position the LSP position of the identifier
-
-        @return a hash of URI → Document, in search order
-    */
     #! Invalidates cached overlays that depend on open documents (didOpen / didChange / didClose)
     private:internal invalidateOpenDocCaches() {
         delete cachedUniverseLoadGraph;
@@ -6589,6 +6595,15 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         return g;
     }
 
+    #! Returns candidate documents for a reference search
+    /** @param doc the document containing the identifier
+        @param position the LSP position of the identifier
+        @param scopeInfo the reference scope, or @ref nothing to look up the scope at the position
+        @param openVersions receives the versions recorded for open documents by URI
+        @param searchedStd receives whether the search includes the standard module index
+
+        @return a hash of candidate documents by URI, in search order
+    */
     private:internal hash<string, Document> getReferenceCandidates(Document doc, hash<auto> position,
             *hash<auto> scopeInfo, *reference<hash<string, int>> openVersions,
             *reference<bool> searchedStd) {

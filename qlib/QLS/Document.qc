@@ -356,6 +356,12 @@ public class Document {
     /** @param Position LSP position (line, character)
         @param includeDecl whether to include the declaration
         @param otherDocs hash mapping URI → AstTree for other documents
+        @param relatedTypes the family of types to consider for a member reference
+        @param skippedUntyped receives counts of skipped untyped receivers by URI
+        @param memberOwner the type that declares the member
+        @param searchOpts search options such as known declarations, known types and strict rename matching
+        @param searchStatus receives information about ambiguous matches and the origin of the reference
+
         @return list of {uri, range} locations, or NOTHING
     */
     *list<auto> findReferencesCrossDoc(hash<auto> Position, bool includeDecl,
