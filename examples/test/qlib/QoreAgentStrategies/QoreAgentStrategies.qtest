@@ -161,6 +161,9 @@ class MockChatLlm inherits QoreLlmUtils::LlmBackend {
 
 public class QoreAgentStrategiesTest inherits QUnit::Test {
     constructor() : Test("QoreAgentStrategiesTest", "1.0") {
+        addTestCase("Initial messages preserve history", \initialMessagesTest());
+        addTestCase("Tool dispatch forwards arguments and returns the result", \dispatchTest());
+        addTestCase("Event callbacks can fail, be replaced and be cleared", \callbackTest());
         # SimpleAgentStrategy tests
         addTestCase("SimpleAgent - no tools, text response", \simpleNoToolsTest());
         addTestCase("SimpleAgent - single tool call", \simpleSingleToolTest());
@@ -211,6 +214,60 @@ public class QoreAgentStrategiesTest inherits QUnit::Test {
             \callChatStreamFinishReasonMappingTest());
 
         set_return_value(main());
+    }
+
+    initialMessagesTest() {
+        MockChatLlm mock(());
+        SimpleAgentStrategy agent(mock, {});
+        hash<AgentContext> ctx = <AgentContext>{"message": "", "system_prompt": "日本語"};
+        list<hash<ChatMessage>> messages = agent.buildInitialMessages(ctx);
+        assertEq(2, messages.size());
+        assertEq("system", messages[0].role);
+        assertEq("日本語", messages[0].content);
+        assertEq("user", messages[1].role);
+        assertEq("", messages[1].content);
+        ctx.history = (<ChatMessage>{"role": "assistant", "content": "déjà vu"},);
+        ctx.message = strmul("次", 2048);
+        messages = agent.buildInitialMessages(ctx);
+        assertEq(2, messages.size());
+        assertEq("assistant", messages[0].role);
+        assertEq("déjà vu", messages[0].content);
+        assertEq("user", messages[1].role);
+        assertEq(ctx.message, messages[1].content);
+        assertEq(1, ctx.history.size());
+    }
+
+    dispatchTest() {
+        MockChatLlm mock(());
+        SimpleAgentStrategy agent(mock, {});
+        hash<AgentContext> ctx = <AgentContext>{"message": "test"};
+        assertThrows("AGENT-ERROR", sub () {
+            agent.dispatchTool(ctx, "echo", {});
+        });
+        ctx.tool_dispatch = auto sub (string name, hash<auto> args) {
+            return name + "/" + (args.text ?? "");
+        };
+        assertEq("echo/雪", agent.dispatchTool(ctx, "echo", {"text": "雪"}));
+        assertEq("empty/", agent.dispatchTool(ctx, "empty", {}));
+    }
+
+    callbackTest() {
+        MockChatLlm mock(());
+        SimpleAgentStrategy agent(mock, {});
+        hash<AgentEvent> event = <AgentEvent>{"event_type": "strategy_started", "strategy": "simple"};
+        list<string> seen = ();
+        agent.setEventCallback(sub (hash<AgentEvent> ev) {
+            push seen, ev.strategy;
+            throw "TEST-ERROR", "observer failed";
+        });
+        agent.emitEvent(event);
+        agent.setEventCallback(sub (hash<AgentEvent> ev) {
+            push seen, ev.event_type;
+        });
+        agent.emitEvent(event);
+        agent.setEventCallback(NOTHING);
+        agent.emitEvent(event);
+        assertEq(("simple", "strategy_started"), seen);
     }
 
     # ===================== SimpleAgentStrategy Tests =====================
