@@ -1,0 +1,48 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+#! module for closure-ir-tier.qtest: module code returning and calling closures (qore#10292)
+
+%modern
+
+module ClosureTierMod {
+    version = "1.0";
+    desc = "closure IR tier test module";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ClosureTierMod {
+    #! calls a module closure n times and returns the sum
+    public int sub run_mod_closure(int n) {
+        int base = 3;
+        code c = int sub (int x) {
+            return x + base;
+        };
+        int sum = 0;
+        for (int i = 0; i < n; ++i) {
+            sum += c(i);
+        }
+        return sum;
+    }
+
+    #! creates a closure that is never called
+    public code sub make_unused_closure() {
+        return int sub (int x) {
+            return x * 100;
+        };
+    }
+
+    #! creates a closure whose body contains %old-style so it cannot be lowered to IR
+    public code sub make_old_style_closure() {
+        return int sub (int x) {
+            int y = x + 1;
+%old-style
+            $y += 1;
+%modern
+            return y;
+        };
+    }
+}

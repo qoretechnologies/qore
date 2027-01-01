@@ -27,8 +27,9 @@
     whether the calls through the reference took the native fast entry: the admitted cases must take it in the JIT
     execution mode, and the cases that need binding (a narrowed container, a subclass object, a soft conversion,
     NOTHING, a reference, a default argument), another Program (a module's function), a function that got another
-    variant, and a body parsed with other parse options than its Program has must not, nor the call made
-    right after the native code of the callee was removed; no case takes it in the AST and IR execution modes, which have no native code.
+    variant, and a body parsed with other parse options than the code that calls it must not, nor the call made
+    right after the native code of the callee was removed; no case takes it in the AST and IR execution modes, which
+    have no native code.
 */
 class CallReferenceNativeEntryTest inherits QUnit::Test {
     private {
@@ -54,6 +55,7 @@ class CallReferenceNativeEntryTest inherits QUnit::Test {
             "static method, float and bool arguments",
             "static method, class context",
             "static method, exception",
+            "function, parse options of the Program changed",
             "function, thread entry handler",
             # the calls before the native code is removed
             "function, native code removed",

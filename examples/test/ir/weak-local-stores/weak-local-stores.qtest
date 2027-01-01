@@ -28,7 +28,7 @@ class WeakLocalStoresTest inherits QUnit::Test {
         #! the rows in which the IR interpreter copies a list or a hash that the same statement read before (qore#10130,
         #! qore#10134); native code gives the result of the AST interpreter
         const OpenIR = "^(left_operand_(list|hash)|splice_(offset|length|new|member)"
-            "|extract_(offset|length|member))_(typed|auto)";
+            "|extract_(offset|length|member))_(typed_try|auto)";
 
         #! enough rounds for the functions that become hot to change the tier
         const Rounds = 10;

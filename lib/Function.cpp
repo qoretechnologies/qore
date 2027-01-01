@@ -10720,14 +10720,40 @@ StatementBlock* UserVariantBase::getAOTClosureDebugBlock() const {
     return qore_program_private::get(*pgm)->getAOTClosureDebugBlock(loc ? loc : signature.getParseLocation());
 }
 
-QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) const {
+QORE_INTERN_ALWAYS_INLINE QoreParseOptions UserVariantBase::inlineParseOptions(const QoreParseOptions& po) const {
     if (statements) {
         return statements->pwo.parse_options;
     }
     if (aot_entry_statement) {
         return aot_entry_statement->pwo.parse_options;
     }
-    return po;
+    return is_closure ? getAOTClosureParseOptions(po) : po;
+}
+
+QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) const {
+    return inlineParseOptions(po);
+}
+
+const QoreParseOptions& UserVariantBase::getAOTClosureParseOptions(const QoreParseOptions& po) const {
+    assert(is_closure);
+    const QoreParseOptions* closure_po = static_cast<const UserClosureVariant*>(this)->getAOTParseOptions();
+    return closure_po ? *closure_po : po;
+}
+
+const QoreParseOptions* UserVariantBase::getUniformParseOptions() const {
+    const StatementBlock* block = statements ? statements : aot_entry_statement;
+    if (!block && is_closure) {
+        const auto* closure = static_cast<const UserClosureVariant*>(this);
+        return closure->aotParseOptionsVary() ? nullptr : closure->getAOTParseOptions();
+    }
+    return block && !block->parse_options_vary ? &block->pwo.parse_options : nullptr;
+}
+
+void UserClosureVariant::setAOTParseOptions(const QoreParseOptions& po, bool vary) {
+    assert(!statements && !aot_entry_statement && pgm);
+    aot_parse_options = po | qore_program_private::getAOTInheritedParseOptions(*pgm);
+    aot_parse_options_set = true;
+    aot_parse_options_vary = vary;
 }
 
 void UserVariantBase::registerPrecompiledAOTFunction(
@@ -12386,20 +12412,13 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
     return hold(uvb->pgm);
 }
 
-//! Returns true if the body of a static method can run through a fast entry of the Program (qore#5697)
-/** The call of the bound path runs the body with the parse options of the variant (QoreRtUserCallOverrideHelper and
-    the body's options, qore_set_user_call_runtime_po_override()), which a fast entry does not set: a variant whose
-    body has other parse options than its Program stays on the bound path.  The class must be one of the Program (a
-    class that a module defines runs in the Program of the module).
+//! Returns true if a static method can run through a fast entry of the Program (qore#5697)
+/** The class must be one of the Program (a class that a module defines runs in the Program of the module).  A call
+    takes the fast entry only if the body has the parse options of the calling code, as for a function
+    (qore_ir_call_keeps_parse_options())
 */
 static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, QoreProgram* root_pgm) {
-    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(uvb);
-    if (!method_variant || !uvb->pgm || uvb->pgm != root_pgm) {
-        return false;
-    }
-    // the options of the body are the Program's
-    return uvb->getParseOptions(qore_program_private::getParseOptions(*root_pgm))
-        == qore_program_private::getParseOptions(*root_pgm);
+    return dynamic_cast<const MethodVariantBase*>(uvb) && uvb->pgm && uvb->pgm == root_pgm;
 }
 
 //! Returns true if the body of an instance method can run through a JIT fast entry that does not instantiate its self
@@ -12795,7 +12814,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
                     capture_locals.empty() && !static_method && !call_ref_target ? &ref_fast_entry : nullptr);
                 // a static method is collected only for its fast entry, which a call takes when its arguments need no
-                // binding; its body must also run in its class's context with its own parse options (qore#5697).
+                // binding; its body must also run in its class's context (qore#5697).
                 // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
                 // only in the root's Program, so its fast entry is never called across Programs
                 if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm)
@@ -13736,22 +13755,22 @@ static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) 
 }
 
 // documented in Function.h
-QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, bool lazy_module_code) const {
+QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, bool first_call_ir) const {
     // Re-read rather than reuse the entry-time value: another thread may have
     // published a body since this call started, and that body must promote the tier.
     if (getCachedIR()) {
         // Batch compilation can lower an internal closure without publishing
-        // its IR tier.  Publish that already-cached body once the closure
-        // independently reaches the normal IR threshold.
+        // its IR tier.  Publish that already-cached body once the closure is
+        // promoted to IR (on its first call, or at the IR threshold under qcc).
         current_tier.store(TIER_IR, std::memory_order_release);
     } else {
-        if (!lazy_module_code) {
+        if (!first_call_ir) {
             lowerIR(name);
             return;
         }
-        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code inside the once
-        // flag: one call lowers the function; the calls made at the same time wait in ir_lower_once until it has
-        // published the IR (or failed), and then run on the tier that it left; a lowering that stopped for lack of
+        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code or a closure inside
+        // the once flag: one call lowers the variant; the calls made at the same time wait in ir_lower_once until it
+        // has published the IR (or failed), and then run on the tier that it left; a lowering that stopped for lack of
         // stack is made again by a later call with more stack (qore#8033), and one that a request pending for its
         // thread stopped by a later call (qore#8321)
         QoreIRLazyLowerPairHook* pair_hook = QoreIRLazyLowerPairHook::get(name);
@@ -13814,7 +13833,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 #endif
     // Note: statements can be null for AOT-only functions (deserialized from binary metadata)
     // assert(statements);
-    QoreParseOptions po = getParseOptions(qore_program_private::getParseOptions(*pgm));
+    QoreParseOptions po = inlineParseOptions(qore_program_private::getParseOptions(*pgm));
 
     // the tier that this call found: a call that found the function on the AST tier promotes it (see below)
     const ExecutionTier entry_tier = current_tier.load(std::memory_order_acquire);
@@ -14221,19 +14240,18 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         // If promotion succeeded, dispatch to JIT on next call; for now, continue with IR or AST
     }
 
-    // The code of a user module (a function or a method, not a closure, whose threshold is that of a script's
-    // closures) is not lowered when the module's Program is committed, but on its first call, in the modes that lower a
-    // script's code when its Program is committed (the modes of this path): so that a module that is loaded costs no
-    // lowering of the code that never runs, and its code runs on the IR tier from its first call, as a script's does
-    // (qore#5719).  A failure to lower it leaves it on the AST tier, reported only as an IR fallback, and is not tried
-    // again (ir_lower_once, ir_lower_failed)
-    // The compiler (qcc) keeps the threshold: module code that runs while it compiles (an initializer) must not get
-    // runtime IR that changes the code it generates
-    const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();
+    // The code of a user module (functions and methods) and closures (in scripts or modules) are not lowered when
+    // their Program is committed, so they are lowered on their first call in the modes that lower a script's code when
+    // its Program is committed (the modes of this path): code that never runs costs nothing, and code that does runs
+    // on the IR tier from its first call (qore#5719, qore#10292).  A failure to lower leaves it on the AST tier,
+    // reported only as an IR fallback, and is not tried again (ir_lower_once, ir_lower_failed).
+    // The compiler (qcc) keeps the threshold: module code and closures that run while it compiles (an initializer)
+    // must not get runtime IR that changes the code it generates.
+    const bool first_call_ir = (is_closure || qore_program_is_module_inline(pgm)) && !qore_aot_is_compiler_process();
 
     // promotes the function to the IR tier (out of line: promoteToIRTier())
-    auto promote_to_ir = [this, name, lazy_module_code]() {
-        promoteToIRTier(name, lazy_module_code);
+    auto promote_to_ir = [this, name, first_call_ir]() {
+        promoteToIRTier(name, first_call_ir);
     };
 
     // test hook: promote the function to the IR tier here, whatever the IR threshold, after this call found it on the
@@ -14245,29 +14263,30 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 
     // Check for IR promotion
     // A call that found the function on the AST tier on entry promotes it and then runs on the IR tier itself, as the
-    // following calls do: a function that is not lowered when its Program is committed (ex: a closure) would
-    // otherwise run its first call on the AST tier with an IR threshold of 1; the call is counted once.  Whether the
-    // call is promotable is the tier that it found on entry, not a new load: another thread can promote the function
-    // between the entry load and here (ex: the first calls of a closure run concurrently in several threads), and the
-    // call must then still run on the tier that the function has now.  A call that found the function above the AST
-    // tier and runs here for another reason (an attached debugger, a generic specialization that is not available)
-    // is not promotable and stays here
+    // following calls do: a function that is not lowered when its Program is committed (ex: a closure or module code)
+    // would otherwise run its first call on the AST tier; the call is counted once.  Whether the call is promotable is
+    // the tier that it found on entry, not a new load: another thread can promote the function between the entry load
+    // and here (ex: the first calls of a closure run concurrently in several threads), and the call must then still
+    // run on the tier that the function has now.  A call that found the function above the AST tier and runs here for
+    // another reason (an attached debugger, a generic specialization that is not available) is not promotable and
+    // stays here
     const bool promotable = entry_tier == TIER_AST;
-    // module code is promoted only by a call that found it on the AST tier (its first call): a call that runs here for
-    // another reason (an attached debugger, a generic specialization that is not available) must not move code that
-    // is on the JIT tier (native or AOT code) to the IR tier
-    if ((lazy_module_code ? promotable : count >= QoreJIT::getIRThreshold()) && !ir_lower_failed) {
+    // first-call IR variants (module code and closures) are promoted only by a call that found them on the AST tier
+    // (their first call): a call that runs here for another reason (an attached debugger, a generic specialization
+    // that is not available) must not move code that is on the JIT tier (native or AOT code) to the IR tier
+    if ((first_call_ir ? promotable : count >= QoreJIT::getIRThreshold()) && !ir_lower_failed) {
         promote_to_ir();
     }
     // the tier never returns to the AST tier, and the function can be on the JIT tier already when another thread
     // promoted it further in the meantime: the call then runs on the tier that the function has
     if (promotable && current_tier.load(std::memory_order_acquire) != TIER_AST) {
         exec_count.fetch_sub(1, std::memory_order_relaxed);
-        // a function of a user module that its first call lowered in --exec-mode=jit is queued for native compilation
+        // module code or a closure lowered by its first call in --exec-mode=jit is queued for native compilation
         // before the call runs, as a script's function is on its first call through the fast-call path
-        // (recordFastCallExecution()), which a module function without IR does not take: with synchronous compilation
-        // (QORE_JIT_SYNC_COMPILE) the call runs the native code, otherwise the IR until the code is ready (qore#5719)
-        if (lazy_module_code && pgm->getExecMode() == QEM_JIT && getCachedIR()
+        // (recordFastCallExecution()), which an unlowered variant does not take: with synchronous compilation
+        // (QORE_JIT_SYNC_COMPILE) the call runs the native code, otherwise the IR until the code is ready (qore#5719,
+        // qore#10292)
+        if (first_call_ir && pgm->getExecMode() == QEM_JIT && getCachedIR()
                 && !jit_compile_failed.load(std::memory_order_acquire)) {
             attemptJITCompilation();
         }
@@ -14395,8 +14414,9 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
             // have stale expression slots when called outside tiered mode.
             if (statements && !has_aot
                     && (mode == QEM_TIERED || mode == QEM_JIT || mode == QEM_IR)) {
-                QoreParseOptions po = getParseOptions(qore_program_private::getParseOptions(*pgm));
-                if (qore_parse_options_support_ir(po)) {
+                // the body is here, so these are the options that getParseOptions() gives; its other cases would
+                // enlarge the frame of this function, which is on the per-call path (tools/stack-usage-budgets*.txt)
+                if (qore_parse_options_support_ir(statements->pwo.parse_options)) {
                     return evalTiered(name, argv, self, xsink, true, completion);
                 }
             }

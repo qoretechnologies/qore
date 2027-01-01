@@ -137,6 +137,20 @@ def wait_for_exit(pid, timeout=60):
         time.sleep(0.05)
 
 
+def release_fifo(path):
+    """Removes a FIFO and ends a cat that a test left and that waits for a writer of it, or is about to
+
+    For the cleanup of a test whose runner did not end the process: it can be in a session of its own, and its process
+    ID is not needed.  A process that waits, or opens the FIFO before it is removed, reads the end of the file when the
+    descriptor is closed; one that comes later finds no file.  It exits in each case.
+    """
+    fifo = os.open(path, os.O_RDWR)
+    try:
+        os.unlink(path)
+    finally:
+        os.close(fifo)
+
+
 def end_session(process):
     """Kills every process of the session of a command started with start_in_session() and waits for the command
 

@@ -11514,6 +11514,7 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
     //   bit  6 = the variant reads the implicit arguments of its own call (QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS,
     //            qore#8601)
+    //   bit  7 = the parse options change inside the body (QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11582,6 +11583,9 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
 #endif
             ) {
         flags |= QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS;
+    }
+    if (const StatementBlock* body = uvb ? uvb->getEntryStatementBlock() : nullptr; body && body->parse_options_vary) {
+        flags |= QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY;
     }
     writer.writeU16(flags);
 
@@ -14108,9 +14112,23 @@ void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosure
             closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
         }
     }
+    // the closure's code runs with the options of its own source, which the image has nowhere else
+    // (a closure without a block cannot be lowered, so the caller fails, and no image has a record without them)
+    const StatementBlock* body = variant->getStatementBlock();
+    assert(body);
+    if (body) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS;
+        if (body->parse_options_vary) {
+            closure_flags |= QORE_AOT_CLOSURE_FLAG_PARSE_OPTIONS_VARY;
+        }
+    }
     writer.writeU16(closure_flags);
     if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
         writer.writeStringRef(dep_msg->c_str());
+    }
+    if (body) {
+        writer.writeI64(body->pwo.parse_options.getLo());
+        writer.writeI64(body->pwo.parse_options.getHi());
     }
 }
 
@@ -22221,6 +22239,7 @@ static bool readAndSetupVariantSignature(
         int& entry_first_line,
         int& entry_last_line,
         QoreParseOptions& variant_parse_options,
+        bool& parse_options_vary,
         std::string& error,
         const QoreClass* classTypeInfo = nullptr,
         const std::vector<const QoreTypeInfo*>* type_table = nullptr,
@@ -22264,6 +22283,7 @@ static bool readAndSetupVariantSignature(
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
     deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
         && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
+    parse_options_vary = new_format && (sig_flags & QORE_AOT_SIG_FLAG_PARSE_OPTIONS_VARY);
     // the variant reads the implicit arguments of its own call, as the parse of its source notes (qore#8601); an image
     // written without the bit gives a variant without the mark
     if (new_format && (sig_flags & QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS)) {
@@ -22711,7 +22731,7 @@ static bool readAndSetupVariantSignature(
 
 static void attachAOTEntryStatementBlock(QoreProgram* pgm, UserVariantBase* uvb,
         int entry_first_line, int entry_last_line,
-        const QoreParseOptions& variant_parse_options) {
+        const QoreParseOptions& variant_parse_options, bool parse_options_vary) {
     assert(pgm);
     assert(uvb);
 
@@ -22735,6 +22755,7 @@ static void attachAOTEntryStatementBlock(QoreProgram* pgm, UserVariantBase* uvb,
         // the code runs with the restrictions its module inherited from the Program loading it, as the same code
         // parsed from source does (#5556)
         entry->pwo.parse_options = variant_parse_options | pp->aot_inherited_po;
+        entry->parse_options_vary = parse_options_vary;
         // Function-entry metadata is resolved through findFunctionStatementId().
         // Do not add it to the file/line index, or findStatementId() can
         // resolve the first executable statement line to the function entry.
@@ -22818,6 +22839,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
             bool deprecated = false;
+            bool parse_options_vary = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -22826,7 +22848,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
                     ufv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
-                    entry_last_line, variant_parse_options, error, nullptr, tt, tp)
+                    entry_last_line, variant_parse_options, parse_options_vary, error, nullptr, tt, tp)
                     || qore_aot_section_overrun(bounds, "FUNCTIONS", error)) {
                 // variant ownership transfers to addPendingVariant or cleanup
                 ufv->deref();
@@ -22835,7 +22857,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
                 return false;
             }
             attachAOTEntryStatementBlock(pgm, ufv, entry_first_line, entry_last_line,
-                variant_parse_options);
+                variant_parse_options, parse_options_vary);
 
             // Set QCF_USES_EXTRA_ARGS on the variant.  This flag is
             // independent of signature.varargs (which was already set
@@ -23044,6 +23066,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
             bool deprecated = false;
+            bool parse_options_vary = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -23056,7 +23079,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
                     umv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
-                    entry_last_line, variant_parse_options, error, qc, tt, tp)
+                    entry_last_line, variant_parse_options, parse_options_vary, error, qc, tt, tp)
                     || qore_aot_section_overrun(bounds, "METHODS", error)) {
                 delete mvb;
                 return false;
@@ -23222,7 +23245,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             // Note: QCF_USES_EXTRA_ARGS flag is handled by the overridden hasVarargs()
             // method which checks signature.hasVarargs() directly
             attachAOTEntryStatementBlock(pgm, umv, entry_first_line, entry_last_line,
-                variant_parse_options);
+                variant_parse_options, parse_options_vary);
 
             // Add method to class
             uint64_t t_add0 = time_on ? now_us() : 0;

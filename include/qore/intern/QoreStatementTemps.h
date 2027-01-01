@@ -124,6 +124,12 @@ public:
         hold(site.getInternalNode(), holder, xsink);
     }
 
+    //! Before a short-circuit assignment, drop unobservable holds on the indexed receiver (#9234).
+    DLLLOCAL static void releaseIndexReceiver(const QoreValue& left, const QoreValue& right, ExceptionSink* xsink);
+
+    //! A container of plain values that no weak reference designates.
+    DLLLOCAL static bool canReleaseIndexReceiver(const QoreValue& receiver);
+
     //! gives the innermost scope of the thread a reference of its own to a value read from a variable
     /** A read through a reference, or from a closure-bound, global or thread-local variable, gives the code a
         reference of its own to the value: the value is a temporary of the statement, which lives until the end of

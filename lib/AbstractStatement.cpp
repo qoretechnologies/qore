@@ -433,6 +433,8 @@ int AbstractStatement::parseInit(QoreParseContext& parse_context) {
         return -1;
     }
 
+    ParseBodyOptionsHelper::check(*this);
+
     // set parse options and warning mask for this statement
     ParseWarnHelper pwh(pwo);
     if (!semantic_policy_bound) {
