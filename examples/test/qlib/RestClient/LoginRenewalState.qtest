@@ -43,6 +43,11 @@ class RecordingServer inherits AbstractHttpRequestHandler {
         Mutex m();
     }
 
+    setValid(string v) {
+        AutoLock al(m);
+        valid = v;
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         string path = cx.url.path ?? "";
         hash<auto> json = {"Content-Type": MimeTypeJson};
@@ -291,6 +296,20 @@ class LoginRenewalStateTest inherits QUnit::Test {
         }
         addTestCase("a subclass that adapts the answer of the token server", \wrappedAnswerTest());
         addTestCase("a request that needs a token while it is prepared", \nestedTest());
+        foreach string cls in (Clients) {
+            addTestCase(cls + ": a request refused within MinimumTokenRefresh waits for an in-flight renewal",
+                \refusedDuringRenewalTest(), cls);
+            addTestCase(cls + ": waiting for an in-flight renewal ends on timeout and cancellation",
+                \refusedWaitTimeoutTest(), cls);
+            addTestCase(cls + ": caller authentication does not wait for an in-flight renewal",
+                \refusedCallerAuthDuringRenewalTest(), cls);
+            addTestCase(cls + ": a request refused during a failed in-flight renewal ends with its own 401",
+                \refusedDuringFailedRenewalTest(), cls);
+            addTestCase(cls + ": refused within MinimumTokenRefresh edge cases (no renewal, once-only retry, self-request)",
+                \refusedWithinMinimumRefreshEdgeCasesTest(), cls);
+        }
+        addTestCase("RestClientIo: async request refused within MinimumTokenRefresh waits for an in-flight renewal",
+            \refusedDuringRenewalAsyncIoTest());
         addTestCase("Tableau: a refused request and a new one", \tableauTest());
         addTestCase("Tableau: a subclass with a session method of its own", \tableauSubclassTest());
         addTestCase("DataStreamClient: requests during a token request", \dataStreamTest());
@@ -797,6 +816,348 @@ class LoginRenewalStateTest inherits QUnit::Test {
         assertEq(2, server.token_requests, "each asked for a new token");
     }
 
+    #! Acquires token-1 (setting token_timestamp within MinimumTokenRefresh), then holds token-2 in flight on the server
+    private runDuringInFlightRenewal(string cls, RecordingServer server, string next_valid, bool fail_second,
+            code<nothing(object, int, Counter, Queue)> body) {
+        run(server, sub (string url) {
+            object client = getClient(cls, url);
+            Counter token1_arrived(1);
+            Counter token2_arrived(1);
+            Counter release_token2(1);
+            Queue token1_res();
+            Queue token2_res();
+            Queue renew2_tid_q();
+            int renew2_tid = 0;
+            server.on_token = bool sub (int n) {
+                if (n == 1) {
+                    token1_arrived.dec();
+                    int tid2 = renew2_tid_q.get(30s);
+                    if (!waitForThreadState(tid2, cls == "RestClient" ? "Gate::enter" : "Condition::wait")) {
+                        throw "TEST-ERROR", "second renewal did not wait for the first";
+                    }
+                    return False;
+                }
+                if (n == 2) {
+                    server.setValid(next_valid);
+                    token2_arrived.dec();
+                    if (release_token2.waitForZero(30s)) {
+                        throw "TEST-TIMEOUT", "token-2 release timed out";
+                    }
+                    return fail_second;
+                }
+                return False;
+            };
+            background sub () { token1_res.push(getNewTokenAny(client)); }();
+            assertEq(0, token1_arrived.waitForZero(30s));
+            renew2_tid = background sub () { token2_res.push(getNewTokenAny(client)); }();
+            renew2_tid_q.push(renew2_tid);
+            assertEq("token-1", token1_res.get(30s));
+            assertEq(0, token2_arrived.waitForZero(30s));
+            on_exit if (release_token2.getCount()) {
+                release_token2.dec();
+            }
+            body(client, renew2_tid, release_token2, token2_res);
+        });
+    }
+
+    #! A request refused within MinimumTokenRefresh while another thread renews waits and retries once with token-2
+    refusedDuringRenewalTest(string cls) {
+        RecordingServer server();
+        Counter api_refused(1);
+        server.on_api = sub (string path) {
+            if (api_refused.getCount()) {
+                api_refused.dec();
+            }
+        };
+        runDuringInFlightRenewal(cls, server, "token-2", False,
+            sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                Queue api_res();
+                Counter api_done(1);
+                int req_tid = background sub () {
+                    on_exit api_done.dec();
+                    api_res.push(get(client));
+                }();
+                assertEq(0, api_refused.waitForZero(30s));
+                bool waiting = waitForThreadFrames(req_tid, ("waitForLoginReplacement", "Condition::wait"), api_done);
+                release_token2.dec();
+                assertEq("token-2", token2_res.get(30s));
+                assertTrue(waiting, "refused request waited for the in-flight renewal");
+                assertEq({"body": {"ok": True}}, api_res.get(30s));
+            });
+        assertEq(2, server.token_requests, "no extra token request within MinimumTokenRefresh");
+        assertEq(("token-1", "token-2"), (map $1.token, server.requests), "refused once with token-1, retried once");
+    }
+
+    #! Waiting for an in-flight renewal ends on the client's time limit and on thread cancellation, freeing the gate
+    refusedWaitTimeoutTest(string cls) {
+        # Part 1: client time limit
+        {
+            RecordingServer server();
+            runDuringInFlightRenewal(cls, server, "token-2", False,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    client.setTimeout(500);
+                    hash<auto> res = get(client);
+                    assertEq("REST-LOGIN-TIMEOUT", res.err, "wait ended with client timeout");
+                    release_token2.dec();
+                    assertEq("token-2", token2_res.get(30s));
+                    client.setTimeout(30000);
+                    assertEq({"body": {"ok": True}}, get(client), "gate/lock released after timeout");
+                });
+            assertEq(2, server.token_requests, "no extra token request after timeout");
+            assertEq(("token-1", "token-2"), (map $1.token, server.requests));
+        }
+
+        # Part 2: thread cancellation
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    api_refused.dec();
+                }
+            };
+            runDuringInFlightRenewal(cls, server, "token-2", False,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    Queue api_res();
+                    Counter api_done(1);
+                    int req_tid = background sub () {
+                        on_exit api_done.dec();
+                        api_res.push(get(client));
+                    }();
+                    assertEq(0, api_refused.waitForZero(30s));
+                    assertTrue(waitForThreadFrames(req_tid, ("waitForLoginReplacement", "Condition::wait"), api_done),
+                        "request entered wait");
+                    cancel_thread(req_tid);
+                    assertEq("THREAD-CANCELLED", api_res.get(30s).err, "wait ended on cancellation");
+                    release_token2.dec();
+                    assertEq("token-2", token2_res.get(30s));
+                    assertEq({"body": {"ok": True}}, get(client), "gate/lock released after cancellation");
+                });
+            assertEq(2, server.token_requests, "no extra token request after cancellation");
+            assertEq(("token-1", "token-2"), (map $1.token, server.requests));
+        }
+    }
+
+    #! A request with the caller's own authentication header never waits for an in-flight renewal and is never retried
+    refusedCallerAuthDuringRenewalTest(string cls) {
+        RecordingServer server();
+        runDuringInFlightRenewal(cls, server, "token-2", False,
+            sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                # token-2 is still held: waiting would time out
+                hash<auto> hdr = {"Authorization": "Bearer caller-own"};
+                hash<auto> res;
+                try {
+                    hash<auto> rv = cls == "RestClientIo"
+                        ? client.restGet("api", hdr)
+                        : client.get("api", NOTHING, NOTHING, hdr);
+                    res = {"body": rv.body};
+                } catch (hash<ExceptionInfo> ex) {
+                    res = {"err": ex.err, "desc": ex.desc};
+                }
+                assertEq(cls == "RestClientIo" ? "REST-RESPONSE-ERROR" : "HTTP-CLIENT-RECEIVE-ERROR", res.err,
+                    "caller auth gets 401 without waiting");
+                assertRegex("401", res.desc);
+                assertEq(1, release_token2.getCount(), "renewal still held when caller-auth request finished");
+                assertEq(0, token2_res.size(), "token-2 not yet delivered");
+                release_token2.dec();
+                assertEq("token-2", token2_res.get(30s));
+            });
+        assertEq(2, server.token_requests, "no extra token request for caller auth");
+        assertEq(("caller-own",), (map $1.token, server.requests), "caller auth sent once and never retried");
+    }
+
+    #! If the other thread's renewal fails, the waiting request ends with its own 401 without retrying
+    refusedDuringFailedRenewalTest(string cls) {
+        RecordingServer server();
+        Counter api_refused(1);
+        server.on_api = sub (string path) {
+            if (api_refused.getCount()) {
+                api_refused.dec();
+            }
+        };
+        runDuringInFlightRenewal(cls, server, "revoked", True,
+            sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                Queue api_res();
+                Counter api_done(1);
+                int req_tid = background sub () {
+                    on_exit api_done.dec();
+                    api_res.push(get(client));
+                }();
+                assertEq(0, api_refused.waitForZero(30s));
+                bool waiting = waitForThreadFrames(req_tid, ("waitForLoginReplacement", "Condition::wait"), api_done);
+                release_token2.dec();
+                # second renewal fails with token server 400
+                assertRegex("400|OAUTH2|HTTP-CLIENT-RECEIVE-ERROR", token2_res.get(30s));
+                assertTrue(waiting, "refused request waited for the in-flight renewal");
+                hash<auto> res = api_res.get(30s);
+                assertEq(cls == "RestClientIo" ? "REST-RESPONSE-ERROR" : "HTTP-CLIENT-RECEIVE-ERROR", res.err,
+                    "ends with its own 401");
+                assertRegex("401", res.desc);
+            });
+        assertEq(2, server.token_requests, "no extra token request after failed renewal");
+        assertEq(("token-1",), (map $1.token, server.requests), "not retried when login was not replaced");
+    }
+
+    #! Verifies: no wait when no renewal is in flight; at most one retry when token-2 is also refused;
+    #! no self-wait for a request made inside a renewal on the renewing thread
+    refusedWithinMinimumRefreshEdgeCasesTest(string cls) {
+        string err_code = cls == "RestClientIo" ? "REST-RESPONSE-ERROR" : "HTTP-CLIENT-RECEIVE-ERROR";
+
+        # Case A: refused within MinimumTokenRefresh with no renewal in flight -> immediate 401, no token request
+        {
+            RecordingServer server();
+            run(server, sub (string url) {
+                object client = getClient(cls, url);
+                assertEq("token-1", getNewTokenAny(client));
+                server.setValid("revoked");
+                hash<auto> res = get(client);
+                assertEq(err_code, res.err, "no renewal in flight -> ends with 401");
+                assertRegex("401", res.desc);
+            });
+            assertEq(1, server.token_requests, "no extra token request when no renewal is in flight");
+            assertEq(("token-1",), (map $1.token, server.requests));
+        }
+
+        # Case B: retried request with token-2 is also refused -> retried only once
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    api_refused.dec();
+                } else {
+                    # second attempt (carrying token-2) is also rejected
+                    server.setValid("revoked");
+                }
+            };
+            runDuringInFlightRenewal(cls, server, "token-2", False,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    Queue api_res();
+                    Counter api_done(1);
+                    int req_tid = background sub () {
+                        on_exit api_done.dec();
+                        api_res.push(get(client));
+                    }();
+                    assertEq(0, api_refused.waitForZero(30s));
+                    assertTrue(waitForThreadFrames(req_tid, ("waitForLoginReplacement", "Condition::wait"), api_done));
+                    release_token2.dec();
+                    assertEq("token-2", token2_res.get(30s));
+                    hash<auto> res = api_res.get(30s);
+                    assertEq(err_code, res.err, "second 401 ends request");
+                    assertRegex("401", res.desc);
+                });
+            assertEq(2, server.token_requests, "no extra token request on second 401");
+            assertEq(("token-1", "token-2"), (map $1.token, server.requests), "retried at most once");
+        }
+
+        # Case C: request made inside a renewal on the renewing thread within MinimumTokenRefresh does not self-wait
+        if (cls != "RestClientIo") {
+            RecordingServer server();
+            run(server, sub (string url) {
+                FailingClient client(getOptions(url));
+                assertEq("token-1", getNewTokenAny(client));
+                hash<auto> inner_res;
+                client.on_answer = sub () {
+                    remove client.on_answer;
+                    server.setValid("revoked");
+                    inner_res = get(client);
+                };
+                assertEq("token-2", getNewTokenAny(client));
+                assertEq(err_code, inner_res.err, "request inside renewal does not self-wait");
+                assertRegex("401", inner_res.desc);
+            });
+        } else {
+            RecordingServer server2();
+            run(server2, sub (string url) {
+                FailingClientIo client(getOptions(url));
+                Counter token1_arrived(1);
+                Queue token1_res();
+                Queue token2_res();
+                Queue tid2_q();
+                hash<auto> inner_res;
+                server2.on_token = bool sub (int n) {
+                    if (n == 1) {
+                        token1_arrived.dec();
+                        if (!waitForThreadState(tid2_q.get(30s), "Condition::wait")) {
+                            throw "TEST-ERROR", "second renewal did not wait for the first";
+                        }
+                        return False;
+                    }
+                    if (n == 2) {
+                        client.on_answer = sub () {
+                            remove client.on_answer;
+                            server2.setValid("revoked");
+                            inner_res = get(client);
+                        };
+                    }
+                    return False;
+                };
+                background sub () { token1_res.push(getNewTokenAny(client)); }();
+                assertEq(0, token1_arrived.waitForZero(30s));
+                int tid2 = background sub () { token2_res.push(getNewTokenAny(client)); }();
+                tid2_q.push(tid2);
+                assertEq("token-1", token1_res.get(30s));
+                assertEq("token-2", token2_res.get(30s));
+                assertEq(err_code, inner_res.err, "RestClientIo request inside renewal does not self-wait");
+                assertRegex("401", inner_res.desc);
+            });
+        }
+    }
+
+    #! Async RestClientIo request refused within MinimumTokenRefresh waits for an in-flight renewal without extra token requests
+    refusedDuringRenewalAsyncIoTest() {
+        # Success path: token-2 replaces token-1
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    api_refused.dec();
+                }
+            };
+            runDuringInFlightRenewal("RestClientIo", server, "token-2", False,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    RestFuture f = cast<RestClientIo>(client).restGetAsync("api");
+                    assertEq(0, api_refused.waitForZero(30s));
+                    waitForAnyThreadFrames(("waitForLoginReplacement", "Condition::wait"));
+                    release_token2.dec();
+                    assertEq("token-2", token2_res.get(30s));
+                    assertEq({"ok": True}, f.get(30s).body);
+                });
+            assertEq(2, server.token_requests, "async: no extra token request within MinimumTokenRefresh");
+            assertEq(("token-1", "token-2"), (map $1.token, server.requests));
+        }
+
+        # Failure path: token-2 fails -> async request ends with its own 401
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    api_refused.dec();
+                }
+            };
+            runDuringInFlightRenewal("RestClientIo", server, "revoked", True,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    RestFuture f = cast<RestClientIo>(client).restGetAsync("api");
+                    assertEq(0, api_refused.waitForZero(30s));
+                    waitForAnyThreadFrames(("waitForLoginReplacement", "Condition::wait"));
+                    release_token2.dec();
+                    assertRegex("400|OAUTH2|HTTP-CLIENT-RECEIVE-ERROR", token2_res.get(30s));
+                    hash<auto> res;
+                    try {
+                        res = {"body": f.get(30s).body};
+                    } catch (hash<ExceptionInfo> ex) {
+                        res = {"err": ex.err, "desc": ex.desc};
+                    }
+                    assertEq("REST-RESPONSE-ERROR", res.err, "async ends with its own 401");
+                    assertRegex("401", res.desc);
+                });
+            assertEq(2, server.token_requests, "async: no extra token request after failed renewal");
+            assertEq(("token-1",), (map $1.token, server.requests));
+        }
+    }
+
     tableauTest() {
         RecordingServer server();
         run(server, sub (string url) {
@@ -1062,6 +1423,70 @@ class LoginRenewalStateTest inherits QUnit::Test {
             return {"body": rv.body};
         } catch (hash<ExceptionInfo> ex) {
             return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    private static waitForAnyThreadFrames(list<string> names) {
+        date end = now_us() + 60s;
+        string self_key = gettid().toString();
+        while (True) {
+            hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+            remove stacks{self_key};
+            foreach list<hash<CallStackInfo>> stack in (stacks.iterator()) {
+                bool all_found = True;
+                foreach string name in (names) {
+                    if (!(select stack, $1.function =~ /\w/ && regex($1.function, name + "$")).size()) {
+                        all_found = False;
+                        break;
+                    }
+                }
+                if (all_found) {
+                    return;
+                }
+            }
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("no thread reached %y", names);
+            }
+            usleep(2ms);
+        }
+    }
+
+    private static bool waitForThreadFrames(int tid, list<string> names, *Counter done) {
+        date end = now_us() + 60s;
+        string key = tid.toString();
+        while (True) {
+            if (done && !done.getCount()) {
+                return False;
+            }
+            *list<hash<CallStackInfo>> stack = get_all_thread_call_stacks(){key};
+            if (stack) {
+                bool all_found = True;
+                foreach string name in (names) {
+                    if (!(select stack, $1.function =~ /\w/ && regex($1.function, name + "$")).size()) {
+                        all_found = False;
+                        break;
+                    }
+                }
+                if (all_found) {
+                    return True;
+                }
+            }
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("thread %d did not reach %y", tid, names);
+            }
+            usleep(2ms);
+        }
+    }
+
+    private static bool waitForThreadState(int tid, string name, *Counter done) {
+        return waitForThreadFrames(tid, (name,), done);
+    }
+
+    private static string getNewTokenAny(object client) {
+        try {
+            return client.getNewToken().access_token;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
         }
     }
 
