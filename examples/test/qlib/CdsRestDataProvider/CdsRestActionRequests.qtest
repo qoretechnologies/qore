@@ -103,7 +103,7 @@ class CdsRestActionRequests inherits QUnit::Test {
         });
         foreach string method in ("POST", "single", "list", "PATCH", "DELETE") {
             addTestCase("Business Central " + method, \checkAction(), (method, True));
-            if (method == "single" || method == "PATCH") {
+            if (method == "single" || method == "PATCH" || method == "DELETE") {
                 addTestCase("Dataverse " + method, \checkAction(), (method, False));
             }
         }
@@ -139,7 +139,11 @@ class CdsRestActionRequests inherits QUnit::Test {
         assertEq(read ? "GET" : method, last.method);
         assertEq((bc ? "/v2.0/production/api/v2.0/" : "/api/data/v9.2/") + (change ? target : read ? base + "?$filter=id eq " + Key.id : base), last.path);
         assertEq(method == "PATCH" || method == "POST" ? Fields : NOTHING, last.body);
-        assertEq(change ? bc ? "tag" : "*" : NOTHING, last.match);
+        assertEq(change && bc ? "tag" : method == "PATCH" ? "*" : NOTHING, last.match);
+        if (!bc && method == "DELETE") {
+            assertEq(("GET", "DELETE"), map $1.method, handler.calls);
+            assertEq("/api/data/v9.2/accounts?$filter=id eq " + Key.id, handler.calls[0].path);
+        }
         handler.fail = last.method;
         string error = method == "POST" ? "CREATE-RECORD-ERROR" : method == "PATCH" ? "UPDATE-RECORDS-ERROR"
             : method == "DELETE" ? "DELETE-RECORDS-ERROR" : "BadInput";
