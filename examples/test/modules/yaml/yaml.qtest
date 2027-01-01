@@ -109,6 +109,7 @@ public class Main inherits QUnit::Test {
         addTestCase("object serialization error", \testObjectError());
 
         # Return for compatibility with test harness that checks return value.
+        addTestCase("legacy YAML entry points", \legacyEntryPoints());
         set_return_value(main());
     }
 
@@ -942,5 +943,27 @@ target:
     testObjectError() {
         Mutex m();
         assertThrows("YAML-EMITTER-ERROR", \make_yaml(), m);
+    }
+
+    private legacyEntryPoints() {
+        string text = strmul("字", 4096);
+        # libyaml may append a document end marker after the scalar.
+        list<string> expected = ("--- -42", "--- null", "--- \"\"", "--- \"" + text + "\"");
+        int index = 0;
+        foreach auto value in (-42, NOTHING, "", text) {
+            auto emitted = call_function("makeYAML", value, YAML::Yaml1_2, -1);
+            assertEq("string", type(emitted));
+            assertTrue(emitted.startsWith("%YAML 1.2\n--- "));
+            assertEq(expected[index++], emitted.split("\n")[1]);
+        }
+        Mutex obj();
+        assertThrows("YAML-EMITTER-ERROR", \call_function(), ("makeYAML", obj));
+
+        hash<auto> info = call_function("getYAMLInfo");
+        foreach string field in ("major", "minor", "patch") {
+            assertEq("integer", type(info{field}));
+            assertTrue(info{field} >= 0);
+        }
+        assertEq(sprintf("%d.%d.%d", info.major, info.minor, info.patch), info.version);
     }
 }
