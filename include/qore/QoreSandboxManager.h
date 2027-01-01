@@ -2992,6 +2992,13 @@ DLLEXPORT void q_sb_free(void* ptr);
 */
 DLLEXPORT int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation);
 
+//! Returns true if a memory limit applies to the code that runs in the calling thread
+/** For a size that takes time to determine: if false is returned, q_sb_check_alloc() allows every size.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool q_sb_has_memory_limit();
+
 //! defined if qore_pin_path() and the qore_pinned_path_*() functions are available (qore#8548)
 #define _QORE_HAS_PINNED_PATH 1
 

@@ -193,7 +193,10 @@ size_t sparseNormalBytes(const SparseMatrixXd& X, bool dense) {
     return mlAddBytes(bytes, sparseColumnBytes(X));
 }
 
-size_t sparseFactorBytes(const Eigen::SparseMatrix<double>& A) {
+int sparseCheckFactor(const Eigen::SparseMatrix<double>& A, const char* what, ExceptionSink* xsink) {
+    if (!q_sb_has_memory_limit()) {
+        return 0;
+    }
     using Matrix = Eigen::SparseMatrix<double>;
     using Index = Matrix::StorageIndex;
     const Index n = static_cast<Index>(A.cols());
@@ -215,7 +218,7 @@ size_t sparseFactorBytes(const Eigen::SparseMatrix<double>& A) {
     // the elimination tree, as in SimplicialCholeskyBase::analyzePattern_preordered(), which allocates the factor at
     // its end; the values are only counted here
     std::vector<Index> parent(n, -1), tag(n);
-    size_t values = 0;
+    size_t values = mlAddBytes(mlBytes(static_cast<size_t>(A.nonZeros()), 2), static_cast<size_t>(upper.nonZeros()));
     for (Index k = 0; k < n; ++k) {
         tag[k] = k;
         for (Matrix::InnerIterator it(upper, k); it; ++it) {
@@ -228,5 +231,5 @@ size_t sparseFactorBytes(const Eigen::SparseMatrix<double>& A) {
             }
         }
     }
-    return sparseValueBytes(values);
+    return mlCheckMemory(sparseValueBytes(values), what, xsink);
 }

@@ -445,7 +445,7 @@ void QoreLinearRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& y,
         Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
         // Need column-major for SimplicialLDLT
         Eigen::SparseMatrix<double> XtX_colmajor = XtX;
-        if (mlCheckMemory(sparseFactorBytes(XtX_colmajor), "LinearRegression sparse fit", xsink)) {
+        if (sparseCheckFactor(XtX_colmajor, "LinearRegression sparse fit", xsink)) {
             return;
         }
         solver.compute(XtX_colmajor);

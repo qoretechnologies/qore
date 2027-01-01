@@ -439,7 +439,7 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
         }
         Eigen::SparseMatrix<double> XtX_colmajor = XtX;
         Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
-        if (mlCheckMemory(sparseFactorBytes(XtX_colmajor), "Ridge sparse fit", xsink)) {
+        if (sparseCheckFactor(XtX_colmajor, "Ridge sparse fit", xsink)) {
             return;
         }
         solver.compute(XtX_colmajor);

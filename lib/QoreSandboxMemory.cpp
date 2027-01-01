@@ -620,3 +620,15 @@ int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation) {
     assert(xsink);
     return qore_sb_check_alloc(size, xsink, operation);
 }
+
+bool q_sb_has_memory_limit() {
+    if (qore_sb_mem.charge) {
+        for (QoreSandboxMemoryAccount* account : qore_sb_mem.charge->accounts) {
+            if (account->limit.load(std::memory_order_relaxed) > 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
