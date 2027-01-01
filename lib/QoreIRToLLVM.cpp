@@ -8091,6 +8091,7 @@ void QoreIRToLLVM::emitPreinstantiatedCleanup(llvm::Module& module, bool excepti
             auto* start = first ? builder->CreateConstInBoundsGEP1_32(i64_type, entries, first) : entries;
             builder->CreateCall(run_helper, {frame, start, llvm::ConstantInt::get(i32_type, end - first),
                 getCleanupFrameAotContext(), xsink_arg});
+            ++table_calls;
         };
         if (!exception_exit || !locations || locations->empty()) {
             run(0, boxed_exit_cleanup_table.size());
@@ -11770,6 +11771,7 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     // iterator for every one of those exits.
     if (iterator_cleanup_table.active
             && iterator_cleanup_table.size() == iterator_cleanup_allocas.size()) {
+        ++table_calls;
         auto run_helper = module.getOrInsertFunction("qore_rt_iterator_cleanup_frame",
                 llvm::FunctionType::get(void_type, {ptr_type, ptr_type, i32_type}, false));
         llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
@@ -11860,7 +11862,7 @@ void QoreIRToLLVM::emitLateExitCleanup(llvm::Function* llvm_func,
 //! the most llvm.lifetime.end markers that the exits of a function have in all (see emitLifetimeAnnotations())
 static constexpr size_t MaxLifetimeEndMarkers = 4096;
 
-void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
+size_t QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
     // Annotate entry-block alloca lifetimes so SROA/mem2reg can reason about
     // when each alloca's storage is live and promote promotable ones to SSA.
     // Without this, large functions accumulate mutually-aliasing alloca
@@ -11889,6 +11891,8 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
         return true;
     };
 
+    // the flag of the calls that read the tables (gateExitCleanupCalls()), whose markers only this form has
+    size_t flags = 0;
     std::vector<llvm::AllocaInst*> allocas;
     allocas.reserve(32);
     for (llvm::Instruction& inst : entry) {
@@ -11896,9 +11900,12 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
         if (!ai) continue;
         if (!isPromotable(ai->getName())) continue;
         allocas.push_back(ai);
+        if (ai->getName().starts_with("temps_held")) {
+            ++flags;
+        }
     }
     if (allocas.empty()) {
-        return;
+        return 0;
     }
 
 #if LLVM_VERSION_MAJOR < 22
@@ -11953,7 +11960,7 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
     // alloca at each exit is a number of instructions in the product of the two: a function with thousands of
     // allocas and dozens of exits had a hundred thousand of them (qore#5989).  Past a budget the exits have none
     if (exit_terms.empty() || allocas.size() > MaxLifetimeEndMarkers / exit_terms.size()) {
-        return;
+        return flags;
     }
     llvm::IRBuilder<> end_builder(llvm_func->getContext());
     for (llvm::Instruction* term : exit_terms) {
@@ -11973,6 +11980,12 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
 #endif
         }
     }
+    // without the tables, the slots of the cleanup frame are allocas as well, with which the exits can be over the
+    // budget and have no end markers; half of the budget, as that form can have more exits
+    if (allocas.size() + made_cleanup_frame.slots > MaxLifetimeEndMarkers / 2 / exit_terms.size()) {
+        return flags + allocas.size() * exit_terms.size();
+    }
+    return flags * (1 + exit_terms.size());
 }
 
 // documented in QoreIRToLLVM.h
@@ -26075,6 +26088,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     exit_temp_cleanup_count = 0;
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
+    table_calls = 0;
     temp_release_budget_releases = 0;
     exit_phi_inputs = 0;
     fn_exact_scalar_stores = 0;
@@ -29397,7 +29411,24 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // read tables that were not made
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
+    // the size of the function before a step that can add code for the tables, and the instructions that such steps
+    // added (SizeReductions::table_added_max).  The calls of the tables count as added as well, as the size reference
+    // mode replaces each call that releases temporaries with at least the releases of its slots, or removes it, and
+    // can release nothing where a call for the locals or iterators is; so does the frame, which can be left without a
+    // slot
+    const bool count_added = count_table_added && !aot_mode && !size_reference_mode;
+    size_t size_before = count_added ? static_cast<size_t>(llvm_func->getInstructionCount()) : 0;
+    size_t table_added = exit_cleanup_calls.size() + table_calls + 1;
+    auto count_growth = [llvm_func, count_added, &size_before, &table_added]() {
+        if (count_added) {
+            const size_t size = static_cast<size_t>(llvm_func->getInstructionCount());
+            if (size > size_before) {
+                table_added += size - size_before;
+            }
+        }
+    };
     inlineExitCleanupCalls(module, llvm_func);
+    count_growth();
     // the PHI operands of the inline releases at the exits over the PHI operand budget of the exits, for the JIT's
     // size budget (qore#8143)
     {
@@ -29417,9 +29448,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // defined values in them (see emitReferenceLocalRead(), qore#8317)
     checkReferenceReadSlotWriters();
 #endif
+    if (count_added) {
+        size_before = static_cast<size_t>(llvm_func->getInstructionCount());
+    }
     if (!finalizeCleanupFrame(llvm_func, fn_name, error)) {
         return false;
     }
+    count_growth();
 
     removeRedundantRuntimeLocationStores(llvm_func);
 
@@ -29427,7 +29462,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
     // Emit llvm.lifetime.start/end annotations for entry-block allocas.
     // Must run after all terminators are in place (we walk ret/resume sites).
-    emitLifetimeAnnotations(llvm_func);
+    table_added += emitLifetimeAnnotations(llvm_func);
 
     // drop the loads that read only the zero of a cleared slot with the releases of their values, and the stores
     // that no load reads, before LLVM promotes the slots (qore#8317)
@@ -29436,7 +29471,14 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the allocas that a merged exit of many edges reads are slots of the cleanup frame, which the optimizer does not
     // promote into PHI nodes of an incoming value for each edge (qore#8382); after the slot simplification, whose
     // work on them stays, in every mode
+    if (count_added) {
+        size_before = static_cast<size_t>(llvm_func->getInstructionCount());
+    }
     finalizeExitFrameSlots(llvm_func, fn_name);
+    count_growth();
+    if (count_added && size_reductions.table_exits) {
+        size_reductions.table_added_max = SizeReductions::addBound(size_reductions.table_added_max, table_added);
+    }
 
     if (fn_exact_scalar_stores) {
         // Tight upper bound on the *delta* in LLVM instructions and exit-cleanup PHI inputs that the

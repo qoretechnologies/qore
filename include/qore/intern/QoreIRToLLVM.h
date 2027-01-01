@@ -467,6 +467,11 @@ public:
         size_reference_mode = v;
     }
 
+    //! Records SizeReductions::table_added_max, which only the functions of a split need (qore#10101)
+    void setCountTableAdded(bool v) {
+        count_table_added = v;
+    }
+
     //! Conservative lower bound on the JIT LLVM size-budget cost of compiling \a func whole (qore#10101)
     static size_t estimateLLVMSizeLowerBound(const QoreIRFunction& func);
 
@@ -491,6 +496,10 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! an upper bound on the instructions that table_exits add, as the guards of the calls that read the tables
+        //! and the frame of their slots: the lowered code without them is not larger than that of the size reference
+        //! mode (qore#10101); recorded with setCountTableAdded()
+        size_t table_added_max = 0;
         //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
         size_t catch_saved_max = 0;
 
@@ -532,6 +541,7 @@ public:
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            table_added_max = addBound(table_added_max, r.table_added_max);
             catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
@@ -3289,6 +3299,10 @@ private:
     bool emit_debug_info = true;
     //! true when lowering the code that the JIT's size budget is measured on (see setSizeReferenceMode())
     bool size_reference_mode = false;
+    //! true to record SizeReductions::table_added_max (see setCountTableAdded())
+    bool count_table_added = false;
+    //! the calls that release the locals and iterators with a table of the cleanup frame
+    size_t table_calls = 0;
     //! the reductions of the size of the code that the lowering made (see getSizeReductions())
     SizeReductions size_reductions;
     //! true if the size reference mode would keep the inline release of \a count entries at \a edges exit edges
@@ -4174,7 +4188,11 @@ private:
     // collapses the flag-alloca forest that makes -O3 compile times pathological
     // on large functions.  Called once per function, after all lowering and
     // finalization is complete but before IR verification.
-    void emitLifetimeAnnotations(llvm::Function* llvm_func);
+    /** @param llvm_func the function
+        @return an upper bound on the markers that the function has because of its cleanup tables (see
+            SizeReductions::table_added_max)
+    */
+    size_t emitLifetimeAnnotations(llvm::Function* llvm_func);
 
     //! Removes the loads and stores of the scalar slots of a lowered function that cannot change what the function
     //! does (qore#8317)
