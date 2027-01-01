@@ -1279,7 +1279,6 @@ class WatchdogReadTest(unittest.TestCase):
                                         r"WATCHDOG_ERROR=1")
 
 
-@unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 @unittest.skipUnless(os.path.isdir("/proc/self"), "the names of processes are read from /proc")
 class SessionProcessesTest(unittest.TestCase):
     def test_a_name_cut_within_a_character(self):
@@ -1298,6 +1297,7 @@ class SessionProcessesTest(unittest.TestCase):
             process.wait(timeout=60)
 
 
+@unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 class EventFdCheckTest(unittest.TestCase):
     """The runner checks that descriptor 4 is the event FIFO by the descriptor itself, not by the name /dev/fd/4
 
