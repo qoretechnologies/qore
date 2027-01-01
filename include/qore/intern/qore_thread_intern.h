@@ -1202,6 +1202,22 @@ private:
     const std::atomic<unsigned>* bits = nullptr;
 };
 
+//! Checks for a cancellation of the thread in a long operation on one value that is no cancellation point
+/** For an operation that code which cleans up on a cancelled thread uses as well, such as a regular expression match:
+    the work is counted from the first check that finds a request (cancel_thread() or that of a cancellation scope),
+    and THREAD-CANCELLED is raised only after QORE_WORK_PAST_CANCEL parts, so an operation of an ordinary size
+    completes on a cancelled thread.  It does not check the limits and the interrupt of a sandbox: that is what
+    qore_check_walk_limits() does.
+
+    @param xsink the THREAD-CANCELLED exception is raised here
+    @param operation the label of the operation in the exception
+    @param parts the work done since the last check, in the unit of qore_check_walk_limits()
+    @param work the work done since the request was found: 0 at the start of the operation
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_work_cancel(ExceptionSink& xsink, const char* operation, size_t parts, size_t& work);
+
 //! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
 DLLLOCAL void qore_reset_walk_past_limit();
 

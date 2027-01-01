@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class RegexCancelTest
+
+#! A long match ends after the thread was cancelled, and a match of an ordinary size completes
+/** The request is made before the match, by the thread itself with a CancellationScope, or by another thread while the
+    first one defers it, so nothing depends on the time.  A match that goes on reaches the time limit of the sandbox.
+*/
+class RegexCancelTest inherits QUnit::Test {
+    private {
+        #! the time limit in milliseconds for a match that is not cancelled
+        const LimitMs = 120000;
+
+        #! regex() has no cancellation point of its own before the match, as regex_extract() and regex_subst() have
+        const Source = "
+            bool sub do_match(string pattern, string text) {
+                return regex(text, pattern);
+            }
+            # the result of a call with a cancelled scope around it
+            string sub cancelled(string pattern, string text) {
+                CancellationScope s();
+                on_exit s.release();
+                s.cancel('stop');
+                try {
+                    return sprintf('%y', do_match(pattern, text));
+                } catch (hash<ExceptionInfo> ex) {
+                    return sprintf('%s, own: %y', ex.err, s.isOwn(ex));
+                }
+            }
+            # the result of a match after a call of host code
+            string sub after(code wait, string pattern, string text) {
+                wait();
+                try {
+                    return sprintf('%y', regex(text, pattern));
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+            auto sub run(code f) {
+                return f();
+            }
+        ";
+
+        #! patterns with texts for which PCRE2 has no result for a long time, and what each one is for
+        const Long = {
+            "many start offsets": ("a(?=a*c)", "a", 1000000),
+            "many start offsets with a group": ("(a)(?=a*c)", "a", 1000000),
+            "many steps of one attempt": ("^a*[ab]*a*[ab]*a*[bc]", "a", 30000),
+            "a short text": ("(.*)(.*)(.*)(.*)(.*)(.*)(.*)(.*)[xy]", "a", 200),
+            "a start offset with a meaning": ("\\Ga(?=a*c)|a(?=a*c)", "a", 1000000),
+        };
+
+        #! patterns that have a result for a text of 10000 characters in few steps for each start offset
+        const Ordinary = ("b", "b$", "(a+)b$", "a*b", "^a+b$", "\\w+", "(a)(a)", "x", "[^ab]", "ac", "(?<=a)b", "\\Ga",
+            "a(?=b)");
+    }
+
+    constructor() : QUnit::Test("RegexCancelTest", "1.0", \ARGV) {
+        addTestCase("a long match ends after the thread was cancelled", \longTest());
+        addTestCase("a match of an ordinary size completes on a cancelled thread", \ordinaryTest());
+        addTestCase("a request of another thread ends a long match", \otherThreadTest());
+        addTestCase("a deferred request does not end a match", \deferredTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setCPUTimeLimit(LimitMs);
+        p.setSandboxManager(sm);
+        p.parse(Source, "source");
+        return p;
+    }
+
+    longTest() {
+        Program p = getProgram();
+        foreach hash<auto> i in (Long.pairIterator()) {
+            string text = strmul(i.value[1], i.value[2]);
+            assertEq("THREAD-CANCELLED, own: True", p.callFunction("cancelled", i.value[0], text), i.key);
+        }
+        # nothing is left behind for the next match
+        assertTrue(p.callFunction("do_match", "^(?:(?:a|b)+,)*$", strmul("ab,", 20000)));
+    }
+
+    ordinaryTest() {
+        Program p = getProgram();
+        foreach string text in ((strmul("a", 200) + "b", strmul("a", 9999) + "b")) {
+            # without the JIT, PCRE2 makes a callout before each item of the pattern
+            foreach string pattern in (Ordinary + (map "(*NO_JIT)" + $1, Ordinary)) {
+                assertEq(sprintf("%y", p.callFunction("do_match", pattern, text)),
+                    p.callFunction("cancelled", pattern, text), sprintf("%s, %d characters", pattern, text.length()));
+            }
+        }
+    }
+
+    #! the result of a match in a thread that is cancelled before the match
+    private auto afterRequest(Program p, string pattern, string text) {
+        Counter waiting(1);
+        Counter requested(1);
+        Queue result();
+        code<auto()> wait = auto sub () {
+            # the request stays pending when this call returns
+            defer_thread_cancel(sub () {
+                waiting.dec();
+                requested.waitForZero();
+            });
+        };
+        int tid = background sub () {
+            string rv;
+            try {
+                rv = p.callFunction("after", wait, pattern, text);
+            } catch (hash<ExceptionInfo> ex) {
+                rv = "call: " + ex.err;
+            }
+            defer_thread_cancel(sub () {
+                result.push(rv);
+            });
+        }();
+        waiting.waitForZero();
+        assertTrue(cancel_thread(tid, "stop"));
+        requested.dec();
+        return result.get();
+    }
+
+    otherThreadTest() {
+        Program p = getProgram();
+        assertEq("THREAD-CANCELLED", afterRequest(p, "a(?=a*c)", strmul("a", 1000000)));
+        assertEq("True", afterRequest(p, "(a+)b$", strmul("a", 9999) + "b"));
+    }
+
+    deferredTest() {
+        Program p = getProgram();
+        # PCRE2 gives up after its own number of steps
+        string text = strmul("a", 30000);
+        code<auto()> match = auto sub () {
+            CancellationScope s();
+            s.cancel("stop");
+            on_exit s.release();
+            string rv;
+            defer_thread_cancel(sub () {
+                try {
+                    rv = sprintf("%y", regex(text, "^a*[ab]*a*[ab]*a*[bc]"));
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = ex.err;
+                }
+            });
+            return rv;
+        };
+        assertEq("REGEX-ERROR", p.callFunction("run", match));
+    }
+}

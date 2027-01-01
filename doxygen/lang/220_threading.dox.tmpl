@@ -585,6 +585,10 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       closures, call references and references), in which no weak reference designates or designated a list or a hash,
       are not affected
 
+    In sandboxed code and in the code that it calls, one regular expression match that goes on for long after the
+    request ends with \c THREAD-CANCELLED as well, while a match of an ordinary size completes on a cancelled thread;
+    see @ref qore_regex_limits.
+
     A thread blocked at a check point is woken as soon as cancellation is requested, so the wait ends at once with
     \c THREAD-CANCELLED; @ref Qore::Thread::Condition::wait() "Condition::wait()" returns with its lock held also
     then.  Inside a @ref cancel_cleanup "cleanup critical section" and in the destructor of a
