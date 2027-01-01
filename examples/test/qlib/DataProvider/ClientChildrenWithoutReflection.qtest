@@ -208,8 +208,10 @@ class ClientChildrenWithoutReflectionTest inherits QUnit::Test {
         }
         hash<string, hash<auto>> ftp_requests = {
             "create-file": {"path": "/test.txt", "data": "x"},
+            "create-file-location": {"path": "/test.txt", "location": "data:text/plain,x"},
             "delete": {"path": "/test.txt"},
             "get-file": {"path": "/test.txt"},
+            "get-file-location": {"path": "/test.txt", "location": "file:///qore-test-not-there/x"},
             "list": {"path": "/"},
             "mkdir": {"path": "/dir"},
             "move": {"source": "/test.txt", "target": "/new.txt"},
