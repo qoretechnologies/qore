@@ -244,10 +244,10 @@
       a class with only the same name and declarations as another class had the other class's private and
       \c private:internal access to its objects (see @ref private_access_class_identity;
       <a href="https://github.com/qoretechnologies/qore/issues/7036">issue 7036</a>)
-    - the \c reflection module enumerates the methods of a class (@ref Qore::Reflection::Class::getNormalMethods()
-      "Class::getNormalMethods()", @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()",
-      @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()") in declaration order, also in a
-      program compiled with \c qcc (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
+    - @ref Qore::Reflection::Class::getNormalMethods() "Class::getNormalMethods()" and
+      @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()" use declaration order even with
+      \c qcc, and @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()" lists normal
+      methods before static methods in that order (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
     - the \c reflection module enumerates the namespaces, functions and enums of a namespace
       (@ref Qore::Reflection::Namespace::getNamespaces() "Namespace::getNamespaces()", \c getFunctions(),
       @ref Qore::Reflection::Namespace::getEnums() "getEnums()") in declaration order, also in a program compiled with
