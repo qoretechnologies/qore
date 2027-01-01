@@ -15778,6 +15778,8 @@ static int executeInitFunctions(
         return true;
     };
     bool pass0_aborted = false;
+    //! the initializer whose error ended pass 0, so that those after it have not run
+    size_t aborted_di = descriptors.size();
     for (int pass = 0; pass < 2; ++pass) {
     const bool run_module_init = (pass == 1);
     // Do not run MODULE_INIT closures if pass 0 left any non-deferred constant/var initializer unresolved
@@ -16051,6 +16053,7 @@ static int executeInitFunctions(
                         || last_error[di] == "STACK-LIMIT-EXCEEDED"
                         || last_error[di] == QORE_PARSE_STACK_ERR) {
                     pass0_aborted = true;
+                    aborted_di = di;
                     break;
                 }
                 if (desc.target_type == AOTCompiledInitFunc::STATIC_VAR) {
@@ -16406,6 +16409,20 @@ static int executeInitFunctions(
             } else {
                 printd(0, "AOT init: '%s' remained pending after %d rounds\n",
                     descriptors[di].name.c_str(), 32);
+                // the initializer of a static or global variable has not been run: the program does not start without
+                // its value, as from source.  The error is that of the initializer that ended the pass, if one did
+                if (script_load && failure_sink && !*failure_sink
+                        && (descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR
+                            || descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR_CONSTRUCT
+                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)) {
+                    if (aborted_di < descriptors.size()) {
+                        failure_sink->raiseException(last_error[aborted_di].c_str(), "%s",
+                            last_desc[aborted_di].c_str());
+                    } else {
+                        failure_sink->raiseException("AOT-INIT-ERROR", "the initializer of variable '%s::%s' has not "
+                            "been run", descriptors[di].ns_path.c_str(), descriptors[di].item_name.c_str());
+                    }
+                }
                 if (first_no_err_di == descriptors.size()) {
                     first_no_err_di = di;
                 }
@@ -18521,6 +18538,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
                     fprintf(stderr, "qore_aot_script_end_batch(%s): "
                         "init-func descriptor read failed: %s\n",
                         d.label.c_str(), init_err.c_str());
+                    // no initializer of the file can run, so the program does not start
+                    return 5;
                 }
             }
         }
@@ -18530,6 +18549,8 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
             ProgramThreadCountContextHelper tch(&tch_xsink, tpgm, false);
             if (tch_xsink.isException()) {
                 tch_xsink.handleExceptions();
+                // no initializer can run, so the program does not start
+                return 6;
             } else {
                 uint64_t t1 = time_on ? now_us() : 0;
                 // the initializers are the script's own code: they run with its parse options, not with those of
