@@ -268,6 +268,8 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
 
     @subsection qorellmutils_1_9 QoreLlmUtils Module Version 1.9
+    - @ref LlmTelemetry "LLM telemetry" now counts encoded bytes in prompts, responses and stream deltas,
+      which can raise token estimates for non-ASCII text
     - non-streaming \c complete() and \c chat() end-telemetry now emit @ref nothing for \c usage and \c raw_usage when
       the provider omits token usage, matching streaming and error telemetry
       (<a href="https://github.com/qoretechnologies/qore/issues/10478">issue 10478</a>)
