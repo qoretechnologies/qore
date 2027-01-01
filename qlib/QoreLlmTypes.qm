@@ -148,6 +148,9 @@ module QoreLlmTypes {
       and failover correlation fields on @ref QoreLlmUtils::LlmRequestOptions "LlmRequestOptions"
       for per-physical-attempt reporting
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+    - the shutdown of a \c QoreLlmUtils::LlmThreadPoolExecutor tells the workers to end also if its caller is ended
+      from outside (a cancellation of its thread, or an interrupt or a limit of its sandbox)
+    - the handler of a request in a cancelled thread is removed from its \c QoreLlmUtils::LlmCancellation
 
     @subsection qorellmtypes_1_6_2 QoreLlmTypes 1.6.2
     - more of the internal cleanup that takes a lock completes in a thread that is canceled
@@ -531,6 +534,14 @@ public class LlmCancellation {
         (for example because it has already run)
     */
     bool removeHandler(int id) {
+        # also after a cancellation of the thread, which the lock raises again, as it does an interrupt or a limit of
+        # its sandbox for code that the sandbox governs or once the time for cleanups is used up: the token would keep
+        # the handler and the request that it holds
+        return defer_thread_cancel(bool sub () { return removeHandlerIntern(id); });
+    }
+
+    #! Removes a handler; called with interrupts deferred
+    private:internal bool removeHandlerIntern(int id) {
         AutoLock al(m);
         if (!handlers{id}) {
             return False;
@@ -3134,7 +3145,9 @@ public class LlmThreadPoolExecutor inherits LlmAsyncExecutor {
 
     #! Stops the workers once the tasks already handed over have run, and waits for them to end
     /** Tasks handed over afterwards are refused.  Called from a task of the executor, it does not wait for the
-        calling worker.  Calls after the first have no effect.
+        calling worker.  Calls after the first have no effect and do not wait: if the first call is ended from outside
+        while it waits (a cancellation of its thread, or an interrupt or a limit of its sandbox), the workers still end
+        once the tasks have run, but a later call returns at once, also while they run.
     */
     shutdown() {
         state.shutdown();
@@ -4291,11 +4304,23 @@ class LlmThreadPoolState {
     }
 
     shutdown() {
+        # an interrupt or a cancellation of the calling thread, or a passed limit of its sandbox, ends only the wait:
+        # the workers would never end otherwise
+        if (defer_thread_cancel(\stopWorkers())) {
+            running.waitForZero();
+        }
+    }
+
+    #! Tells the workers to end once the tasks already handed over have run; called with interrupts deferred
+    /** @return @ref True if the caller is to wait for the workers; a worker cannot wait for itself: it ends when its
+        task returns
+    */
+    private:internal bool stopWorkers() {
         bool own_worker;
         {
             AutoLock al(m);
             if (stopped) {
-                return;
+                return False;
             }
             stopped = True;
             own_worker = worker_tids{gettid()} ?? False;
@@ -4303,11 +4328,7 @@ class LlmThreadPoolState {
         for (int i = 0; i < size; ++i) {
             tasks.push(NOTHING);
         }
-        if (own_worker) {
-            # a worker cannot wait for itself; it ends when its task returns
-            return;
-        }
-        running.waitForZero();
+        return !own_worker;
     }
 
     private:internal setWorker(bool active) {

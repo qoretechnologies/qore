@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires reflection
+
+%exec-class HttpClientCreatorProofStopTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The records of a creator proof, a grant and an exemption are removed also when their thread was stopped from outside
+class HttpClientCreatorProofStopTest inherits QUnit::Test {
+    constructor() : Test("HttpClientCreatorProofStopTest", "1.0") {
+        # the records are removed by destructors: an interrupt does not reach the destructor of a class of trusted code,
+        # and after a passed limit it has a short time (these rows are guards) unless the call has used it up
+        foreach list<string> args in (
+            ("interrupt", "PROGRAM-INTERRUPTED"),
+            ("limit", "SANDBOX-TIMEOUT"),
+            ("limit, no cleanup time", "SANDBOX-TIMEOUT"),
+        ) {
+            addTestCase("a proof is released: " + args[0], \releasedProof(), args);
+            addTestCase("a grant is not taken: " + args[0], \releasedGrant(), args);
+            addTestCase("an exemption is not taken: " + args[0], \releasedExemption(), args);
+        }
+
+        set_return_value(main());
+    }
+
+    #! returns the register of the proofs, which trusted code reads by reflection
+    private static object getRegister() {
+        return Class::forName("HttpClientIo::HttpClientCreatorProof").getStaticMember("registry").getValue();
+    }
+
+    #! Calls code from the code of a sandbox, which is stopped while the code waits in the given wait
+    /** @param how "interrupt", "limit" or "limit, no cleanup time"
+        @param c the code; it is called with the code that waits until the call is stopped
+
+        @return the error of the call
+    */
+    private string stopIn(string how, code<nothing(code<nothing()>)> c) {
+        SandboxManager manager();
+        manager.setIsolationDomain("stop");
+        manager.setNetworkDefaultPolicy(True);
+        if (how != "interrupt") {
+            manager.setWallTimeLimit(1000);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("sub run(code c) { c(); }", "stop");
+        # nothing is pushed to it: the wait ends when the call is stopped
+        Queue never();
+        *string cleanup_err;
+        code<nothing()> wait = sub () {
+            # the cleanups of the call have a short time after the limit: this one uses it up
+            on_exit if (how == "limit, no cleanup time") {
+                try {
+                    never.get(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    cleanup_err = ex.err;
+                    rethrow;
+                }
+            }
+            if (how == "interrupt") {
+                manager.requestInterrupt();
+            }
+            never.get(HangGuard);
+        };
+        try {
+            p.callFunction("run", sub () { c(wait); });
+        } catch (hash<ExceptionInfo> ex) {
+            if (how == "limit, no cleanup time") {
+                assertEq("SANDBOX-TIMEOUT", cleanup_err, "the time of the cleanups was used up");
+            }
+            return ex.err;
+        }
+        return "not stopped";
+    }
+
+    releasedProof(string how, string err) {
+        object reg = getRegister();
+        int before = reg.issued.size();
+        int during;
+        assertEq(err, stopIn(how, sub (code<nothing()> wait) {
+            HttpClientCreatorProof proof = HttpClientCreatorProof::forClient("http://127.0.0.1:9");
+            during = reg.issued.size();
+            wait();
+        }));
+        assertEq(before + 1, during, "the proof was recorded");
+        assertEq(before, reg.issued.size(), "no record stays");
+    }
+
+    releasedGrant(string how, string err) {
+        object reg = getRegister();
+        string url = "http://127.0.0.1:9";
+        HttpClientCreatorProof granting = HttpClientCreatorProof::forClient(url);
+        int during;
+        assertEq(err, stopIn(how, sub (code<nothing()> wait) {
+            HttpClientCreatorProofGrant grant = granting.grantNext();
+            during = reg.grants.size();
+            wait();
+        }));
+        assertEq(1, during, "the grant was recorded");
+        assertEq({}, reg.grants, "no grant stays");
+        # the next client of the thread takes a proof of its own
+        assertTrue(HttpClientCreatorProof::forClient(url) !== granting);
+    }
+
+    releasedExemption(string how, string err) {
+        # the module does not export the class: its source, the last class of its file, is loaded by a Program of
+        # its own
+        string src = File::readTextFile(get_script_dir()
+            + "../../../../qlib/HttpClientIo/HttpClientCallerExemption.qc");
+        int start = src.find("\nclass HttpClientCallerExemption {");
+        assertGt(0, start);
+        Program module_code(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        module_code.parse("%modern\n%requires reflection\n"
+            "Reflection::Class sub get() {\n"
+            "    return Reflection::Class::forName('HttpClientIo::HttpClientCallerExemption');\n}\n"
+            "object sub grant() { return new HttpClientIo::HttpClientCallerExemption(); }\n"
+            "public namespace HttpClientIo {" + src.substr(start), "HttpClientCallerExemption.qc");
+        Class cls = module_code.callFunction("get");
+        StaticMember active = cls.getStaticMember("active");
+        # an exemption is recorded while it is held
+        {
+            object exemption = module_code.callFunction("grant");
+            assertEq(1, active.getValue().size());
+        }
+        assertEq({}, active.getValue());
+
+        assertEq(err, stopIn(how, sub (code<nothing()> wait) {
+            object exemption = module_code.callFunction("grant");
+            wait();
+        }));
+        assertEq({}, active.getValue(), "no exemption stays");
+    }
+}

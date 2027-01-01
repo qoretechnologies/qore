@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+
+%exec-class LlmCancellationStopTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A handler of a cancellation token is removed also when its thread was stopped from outside
+class LlmCancellationStopTest inherits QUnit::Test {
+    constructor() : Test("LlmCancellationStopTest", "1.0") {
+        addTestCase("the sandbox is interrupted", \removed(), ("interrupt", "PROGRAM-INTERRUPTED"));
+        addTestCase("the sandbox is interrupted, and its own code removes the handler", \removedBySandbox());
+        addTestCase("the time limit passes", \removed(), ("limit", "SANDBOX-TIMEOUT"));
+        addTestCase("the thread is cancelled", \removed(), ("cancel", "THREAD-CANCELLED"));
+        addTestCase("a token of a subclass in a Program that may not control threads", \subclassToken());
+
+        set_return_value(main());
+    }
+
+    #! Calls code that is stopped while it waits in the given wait
+    /** @param how "interrupt" or "limit": the code is called by the code of a sandbox; "cancel": it is called in a
+        thread that is cancelled
+        @param c the code; it is called with the code that waits until the call is stopped
+
+        @return the error of the call
+    */
+    private string stopIn(string how, code<nothing(code<nothing()>)> c) {
+        # nothing is pushed to it: the wait ends when the call is stopped
+        Queue never();
+        if (how == "cancel") {
+            Queue ready();
+            Queue result();
+            background sub () {
+                string rv = "not stopped";
+                try {
+                    c(sub () {
+                        ready.push(gettid());
+                        never.get(HangGuard);
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = ex.err;
+                }
+                # the thread is still cancelled
+                defer_thread_cancel(sub () { result.push(rv); });
+            }();
+            cancel_thread(ready.get(HangGuard), "test");
+            return result.get(HangGuard);
+        }
+        SandboxManager manager();
+        manager.setIsolationDomain("stop");
+        manager.setNetworkDefaultPolicy(True);
+        if (how == "limit") {
+            manager.setWallTimeLimit(1000);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("sub run(code c) { c(); }", "stop");
+        code<nothing()> wait = sub () {
+            if (how == "interrupt") {
+                manager.requestInterrupt();
+            }
+            never.get(HangGuard);
+        };
+        try {
+            p.callFunction("run", sub () { c(wait); });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "not stopped";
+    }
+
+    removed(string how, string err) {
+        LlmCancellation token();
+        int calls = 0;
+        assertEq(err, stopIn(how, sub (code<nothing()> wait) {
+            int id = token.addHandler(sub () { ++calls; });
+            on_exit token.removeHandler(id);
+            wait();
+        }));
+        # the handler of the request that ended is not called
+        token.cancel();
+        assertEq(0, calls);
+    }
+
+    #! The exit block is code that the sandbox governs, which has no time for cleanups after an interrupt
+    removedBySandbox() {
+        LlmCancellation token();
+        int calls = 0;
+        SandboxManager manager();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("
+sub run(object token, int id, code stop) {
+    on_exit token.removeHandler(id);
+    stop();
+}
+", "stop");
+        # nothing is pushed to it: the wait ends when the call is stopped
+        Queue never();
+        assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("run", token, token.addHandler(sub () { ++calls; }),
+            sub () {
+                manager.requestInterrupt();
+                never.get(HangGuard);
+            }));
+        # the handler of the request that ended is not called
+        token.cancel();
+        assertEq(0, calls);
+    }
+
+    #! The deferral in removeHandler() is that of the module, also for an object of a subclass
+    subclassToken() {
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("
+%requires QoreLlmTypes
+class SubclassToken inherits LlmCancellation {
+    private bool removeHandlerIntern(int id) {
+        throw 'TEST-ERROR', 'the method of the subclass was called';
+    }
+}
+hash<auto> sub run() {
+    SubclassToken token();
+    int calls = 0;
+    int id = token.addHandler(sub () { ++calls; });
+    bool removed = token.removeHandler(id);
+    token.cancel();
+    return {'removed': removed, 'calls': calls};
+}
+", "subclass");
+        assertEq({"removed": True, "calls": 0}, p.callFunction("run"));
+    }
+}

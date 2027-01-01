@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.54
+%requires(reexport) HttpClientIo >= 1.55
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -331,6 +331,12 @@ resp = rc.restGet("/api/data");
     - an answer of the token server without a token raises \c REST-LOGIN-ERROR, as in the RestClient module, also for a
       client that does not share its login; so does one with an empty or blank \c access_token, and an empty or blank
       \c refresh_token is ignored
+    - the connection of a persistent session goes back to the pool also if the call that ends the session, or that
+      failed to start it, is ended from outside (a cancellation of its thread, or an interrupt or a limit of its
+      sandbox); requires HttpClientIo 1.55
+    - @ref RestClientIo::RestPersistentSession::close() "RestPersistentSession::close()" and
+      @ref RestClientIo::RestPersistentSession::abort() "RestPersistentSession::abort()" leave the session open if the
+      calling code may not end it, and raise no exception of the logger
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
@@ -16760,19 +16766,28 @@ public class RestPersistentSession {
     }
 
     #! creates the session; use @ref RestClientIo::startPersistentSession() rather than constructing directly
+    /** The session owns the lease of the connection from then on, also if the constructor fails: the calling code does
+        not release the connection itself, as another request could have leased it again by then
+
+        @param mgr the connection manager that owns the connection
+        @param conn the connection, leased with
+        @ref HttpClientIo::HttpClientConnectionManager::leaseConnection() "leaseConnection()"
+    */
     constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn) {
         holder_id = get_object_unique_hash(self);
         self.mgr = mgr;
         self.conn = conn;
+        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
+        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
+        # (qore#9608).  If the closure cannot be taken, the connection stays leased until the manager is closed: no
+        # request uses it, but it keeps its place in the pool
+        closer = mgr.getSessionCloser(conn);
+        # the unused connection goes back to the pool, also if the thread was interrupted
+        on_error closer(False);
         # pin the leased connection for the whole session so every request to its host:port rides it,
         # regardless of which thread issues the request (the async request paths do not all run the
         # pool scan on the caller's thread)
         mgr.pinConnection(conn);
-        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
-        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
-        # (qore#9608)
-        on_error mgr.unpinConnection();
-        closer = mgr.getSessionCloser(conn);
     }
 
     #! Code that a sandbox restricts cannot copy a session
@@ -16830,13 +16845,20 @@ public class RestPersistentSession {
     }
 
     #! closes the session, returning the connection to the pool (or closing it if the session was tainted)
+    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
+        the session stays open
+    */
     close() {
         closeIntern();
     }
 
     #! aborts the session, closing (not reusing) the leased connection
     /** Use when the connection must not be reused (e.g. after a transaction error): the server sees
-        the socket close and rolls back / tears down the transaction. */
+        the socket close and rolls back / tears down the transaction.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager;
+        the session stays open, and its connection is closed when it ends
+    */
     abort() {
         errored = True;
         closeIntern();
@@ -16857,10 +16879,12 @@ public class RestPersistentSession {
         if (!open) {
             return;
         }
+        # the manager checks the calling code when it returns the closure, which clears the pin and releases the
+        # connection, also if the thread was interrupted; the session stays open if the closure is refused, so that its
+        # owner or its destructor can still end it
+        code<nothing(*bool)> end_session = mgr.getSessionCloser(conn);
         open = False;
-        # clear the pin before releasing so no further request routes to the connection
-        mgr.unpinConnection();
-        mgr.releaseConnection(conn, errored);
+        end_session(errored);
     }
 }
 

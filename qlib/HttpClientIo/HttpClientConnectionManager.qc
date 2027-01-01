@@ -2302,35 +2302,63 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
     private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
-        if (discard) {
-            # Remove from pool, record close without logging, close, and clear leased state under
-            # defer_thread_cancel before any logging so an always-throwing logger or pending thread
-            # cancellation cannot leave a discarded leased connection wedged in the pool.
-            *hash<auto> close_entry;
+        *hash<auto> close_entry;
+        # nothing is logged before the state is changed, so that a logger that always raises an exception or a pending
+        # cancellation of the thread cannot leave a leased connection wedged in the pool; what the connection logs while
+        # it is closed is passed on after the deferral
+        {
+            HttpClientDeferredLog::enter();
+            on_exit HttpClientDeferredLog::leave();
             defer_thread_cancel(sub () {
-                on_exit conn.setLeased(False);
-                *string key = conn.getPoolKey();
-                if (key) {
-                    removeConnectionFromPool(key, conn);
-                }
-                try {
-                    close_entry = recordClose(conn, "the leased connection was discarded");
-                } catch (hash<ExceptionInfo> ex) {
-                }
-                try {
-                    conn.close();
-                } catch (hash<ExceptionInfo> ex) {
-                }
+                close_entry = releaseConnectionStateIntern(conn, discard);
             });
-            if (close_entry) {
-                logRecordedClose(close_entry);
-            }
+        }
+        logReleasedConnectionIntern(conn, discard, close_entry);
+    }
+
+    #! Releases a leased connection without logging; called with interrupts deferred, in a deferred-log section
+    /** The caller leaves the section and logs the release with logReleasedConnectionIntern() after the deferral, in
+        which the code of a logger would run past an interrupt or a limit of its sandbox
+
+        @param conn the leased connection
+        @param discard @ref True to remove the connection from the pool and close it
+
+        @return the record of the close, if the connection was closed and this could be recorded
+    */
+    private:internal *hash<auto> releaseConnectionStateIntern(HttpClientConnection conn, *bool discard) {
+        on_exit conn.setLeased(False);
+        if (!discard) {
+            return;
+        }
+        *string key = conn.getPoolKey();
+        if (key) {
+            removeConnectionFromPool(key, conn);
+        }
+        *hash<auto> close_entry;
+        try {
+            close_entry = recordClose(conn, "the leased connection was discarded");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        try {
+            conn.close();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return close_entry;
+    }
+
+    #! Logs the release of a leased connection
+    /** @param conn the connection
+        @param discard @ref True if the connection was closed
+        @param close_entry the value returned by releaseConnectionStateIntern()
+    */
+    private:internal logReleasedConnectionIntern(HttpClientConnection conn, *bool discard, *hash<auto> close_entry) {
+        if (close_entry) {
+            logRecordedClose(close_entry);
+        }
+        if (discard) {
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
         } else {
-            defer_thread_cancel(sub () {
-                conn.setLeased(False);
-            });
             log(LoggerLevel::DEBUG, "released leased %s connection %d back to the pool",
                 conn.getProtocol(), conn.getConnectionId());
         }
@@ -2387,7 +2415,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @param conn the leased connection of the session
 
         @return a closure that ends the session of \a conn: it clears the pin and releases the connection, closing it
-        if its argument is @ref True
+        if its argument is @ref True; it raises no exception of the logger
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
 
@@ -2397,9 +2425,45 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         checkPinCaller();
         checkLeaseCaller();
         return sub (*bool discard) {
-            unpinConnectionIntern();
-            releaseConnectionIntern(conn, discard);
+            *hash<auto> close_entry;
+            # logged after the deferral, also what the connection logs while it is closed, so that an interrupt or a
+            # limit of its sandbox stops the code of a logger as anywhere else
+            {
+                HttpClientDeferredLog::enter();
+                on_exit HttpClientDeferredLog::leave();
+                defer_thread_cancel(sub () {
+                    close_entry = endSessionIntern(conn, discard);
+                });
+            }
+            # The session has ended: an exception of the logger is not the result of the call that ends it, and an
+            # interrupt or a limit is raised again at the next cancellation point
+            try {
+                logReleasedConnectionIntern(conn, discard, close_entry);
+            } catch (hash<ExceptionInfo> ex) {
+            }
         };
+    }
+
+    #! Ends the session of a leased connection; called with interrupts deferred, in a deferred-log section
+    /** A cancellation of the thread would be raised again by the first lock, and an interrupt or a limit of its sandbox
+        too, for code that the sandbox governs or once the time for cleanups is used up: the connection would stay
+        pinned and leased, and every later request would be sent on it.  The pin of another connection stays.  The pin
+        is cleared and the connection is released in one deferral: nothing stops the thread between the two
+
+        @param conn the leased connection
+        @param discard @ref True to close the connection
+
+        @return the record of the close; see releaseConnectionStateIntern()
+    */
+    private:internal *hash<auto> endSessionIntern(HttpClientConnection conn, *bool discard) {
+        {
+            Mutex al = HttpClientDeferredLog::lock(pin_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
+            if (pinned_conn === conn) {
+                remove pinned_conn;
+            }
+        }
+        return releaseConnectionStateIntern(conn, discard);
     }
 
     #! Clears the persistent-session connection pin; see unpinConnection(), whose caller check is made by the caller
