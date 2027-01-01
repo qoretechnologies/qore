@@ -237,17 +237,19 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         dsp.beginTransaction();
         assertTrue(dsp.inTransaction());
         abortedExec(True);
-        checkObserverStatementLost();
+        checkObserverStatementLost(True);
     }
 
     #! checks the pool after a call whose observer's own statement lost the connection
-    private checkObserverStatementLost() {
+    /** @param begun @ref True if the thread had started the transaction, which it must end
+    */
+    private checkObserverStatementLost(*bool begun) {
         assertEq(1, observer_statement_runs);
         # the connection was lost in the observer's statement, before the call's statement ran
         assertEq("DBI:DBG:CONNECTION-ABORTED", observer_statement_ex.err);
         # the call's own statement did not run: no executed statement lost its connection
         assertEq(0, lost_outcomes);
-        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+        assertEq(begun.toBool(), dsp.inTransaction(), "only a transaction that was started is lost");
         # the connection was released once: no thread holds a connection, and each connection that the pool opened is
         # free, once
         string desc = dsp.toString();
@@ -259,6 +261,8 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         # (a string "0" is False as a condition)
         list<string> ids = (free[0] ?? "") != "" ? (map trim($1), free[0].split(",")) : ();
         assertEq((map $1.toString(), xrange(cmax[0].toInt())), sort(ids), desc);
+        dsp.rollback();
+        assertFalse(dsp.inTransaction());
         # the pool is usable
         dsp.beginTransaction();
         assertTrue(dsp.inTransaction());
@@ -303,6 +307,9 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         }
         assertEq(1, recoveries);
         assertEq("DBI-TEST-OPEN-ERROR", recovery_ex.err);
+        # the transaction that was started is lost, and this thread ends it
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
         assertFalse(dsp.inTransaction());
         # pool remains usable
         dsp.beginTransaction();
@@ -455,7 +462,8 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertEq(0, p2_done.waitForZero(30000), "all part 2 threads completed");
 
         assertEq("DBI:DBG:CONNECTION-ABORTED", h0_err);
-        assertFalse(h0_in_tx);
+        # the transaction that it had started is lost until it ends it; its connection is free for the others
+        assertTrue(h0_in_tx);
         assertNothing(h1_err);
         assertEq(1, recoveries);
         for (int i = 0; i < 2; ++i) {

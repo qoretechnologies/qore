@@ -93,6 +93,9 @@ class ObserverReleaseOnceTest inherits QUnit::Test {
             assertThrows("DBI-TEST-CONNECTION-ERROR", \ds.exec(), "insert into t values (2)");
         }
         assertEq(2, obs.fences);
+        # the first statement is lost with the connection: this thread ends the transaction, and holds no lock for it
+        assertTrue(ds.inTransaction());
+        ds.rollback();
         checkReleased(ds);
         checkUsable(ds, obs);
     }

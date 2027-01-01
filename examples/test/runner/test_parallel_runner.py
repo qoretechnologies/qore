@@ -738,6 +738,9 @@ kill -9 $shells
             except ProcessLookupError:
                 return True
             except OSError as e:
+                # the process ends in this moment, or a thread has its ID now
+                if e.errno == errno.EINVAL:
+                    return not self.child_runs(pid, fifo)
                 if e.errno not in (errno.ENOSYS, errno.EPERM):
                     raise
             else:

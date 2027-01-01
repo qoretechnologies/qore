@@ -1825,6 +1825,11 @@ public:
     // the datasources whose last commit in this thread failed, with nothing done with them since (qore#9799)
     std::vector<std::weak_ptr<const char>> failed_commits;
 
+    //! the datasources whose connection was lost in a transaction of this thread that it has not ended yet
+    /** see qore_thread_set_lost_transaction()
+    */
+    std::vector<std::weak_ptr<const char>> lost_transactions;
+
     // current generic receiver type for static generic method bodies
     const QoreTypeInfo* current_receiver_type_info = nullptr;
 
@@ -31400,8 +31405,10 @@ static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_
         }
     }
 
-    // the code that the thread runs next did not make the commit that failed (qore#9799)
+    // the code that the thread runs next did not make the commit that failed (qore#9799), nor did it start the
+    // transaction that was lost
     td->failed_commits.clear();
+    td->lost_transactions.clear();
 }
 
 void clear_all_program_thread_local_data() {
@@ -31451,6 +31458,7 @@ void clear_late_thread_local_data() {
     ThreadData* td = thread_data.get();
     // most items leave nothing: this costs one lock and a look at the data of each Program family
     if (td && (!td->tlvmap.empty() || !td->trlist->empty() || td->trlist->prev || !td->failed_commits.empty()
+            || !td->lost_transactions.empty()
             || td->hasWorkScopedValues() || td->tpd->hasThreadData())) {
         clear_all_program_thread_local_data();
     }
@@ -31472,37 +31480,63 @@ void end_signal_thread() {
     });
 }
 
-//! returns the entry of the datasource in the failed commits of the thread
-static std::vector<std::weak_ptr<const char>>::iterator qore_find_failed_commit(ThreadData* td,
-        const qore_ds_identity_t& ds) {
-    return std::find_if(td->failed_commits.begin(), td->failed_commits.end(),
+//! the datasources that a thread has a state for; see qore_ds_identity_t
+typedef std::vector<std::weak_ptr<const char>> qore_ds_identities_t;
+
+//! returns the entry of the datasource in a list of the thread
+static qore_ds_identities_t::iterator qore_find_ds_identity(qore_ds_identities_t& l, const qore_ds_identity_t& ds) {
+    return std::find_if(l.begin(), l.end(),
         [&ds](const std::weak_ptr<const char>& w) { return !w.owner_before(ds) && !ds.owner_before(w); });
 }
 
-void qore_thread_set_failed_commit(const qore_ds_identity_t& ds) {
-    ThreadData* td = thread_data.get();
-    if (!td || qore_find_failed_commit(td, ds) != td->failed_commits.end()) {
+static void qore_add_ds_identity(qore_ds_identities_t& l, const qore_ds_identity_t& ds) {
+    if (qore_find_ds_identity(l, ds) != l.end()) {
         return;
     }
     // the entries of deleted datasources are dropped, so the list does not grow in a thread that makes many
-    td->failed_commits.erase(std::remove_if(td->failed_commits.begin(), td->failed_commits.end(),
-        [](const std::weak_ptr<const char>& w) { return w.expired(); }), td->failed_commits.end());
-    td->failed_commits.push_back(ds);
+    l.erase(std::remove_if(l.begin(), l.end(),
+        [](const std::weak_ptr<const char>& w) { return w.expired(); }), l.end());
+    l.push_back(ds);
+}
+
+static void qore_remove_ds_identity(qore_ds_identities_t& l, const qore_ds_identity_t& ds) {
+    auto i = qore_find_ds_identity(l, ds);
+    if (i != l.end()) {
+        l.erase(i);
+    }
+}
+
+void qore_thread_set_failed_commit(const qore_ds_identity_t& ds) {
+    if (ThreadData* td = thread_data.get()) {
+        qore_add_ds_identity(td->failed_commits, ds);
+    }
 }
 
 bool qore_thread_has_failed_commit(const qore_ds_identity_t& ds) {
     ThreadData* td = thread_data.get();
-    return td && !td->failed_commits.empty() && qore_find_failed_commit(td, ds) != td->failed_commits.end();
+    return td && qore_find_ds_identity(td->failed_commits, ds) != td->failed_commits.end();
 }
 
 void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds) {
-    ThreadData* td = thread_data.get();
-    if (!td || td->failed_commits.empty()) {
-        return;
+    if (ThreadData* td = thread_data.get()) {
+        qore_remove_ds_identity(td->failed_commits, ds);
     }
-    auto i = qore_find_failed_commit(td, ds);
-    if (i != td->failed_commits.end()) {
-        td->failed_commits.erase(i);
+}
+
+void qore_thread_set_lost_transaction(const qore_ds_identity_t& ds) {
+    if (ThreadData* td = thread_data.get()) {
+        qore_add_ds_identity(td->lost_transactions, ds);
+    }
+}
+
+bool qore_thread_has_lost_transaction(const qore_ds_identity_t& ds) {
+    ThreadData* td = thread_data.get();
+    return td && qore_find_ds_identity(td->lost_transactions, ds) != td->lost_transactions.end();
+}
+
+void qore_thread_clear_lost_transaction(const qore_ds_identity_t& ds) {
+    if (ThreadData* td = thread_data.get()) {
+        qore_remove_ds_identity(td->lost_transactions, ds);
     }
 }
 

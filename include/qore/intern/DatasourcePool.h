@@ -762,6 +762,31 @@ public:
         return ds;
     }
 
+    //! returns true if the calls of the current thread are refused because its transaction was lost
+    DLLLOCAL bool hasLostTransaction();
+
+    //! returns true if a commit or rollback ends a lost transaction of this thread without using a connection
+    DLLLOCAL bool endsLostTransaction();
+
+    //! refuses a call of a thread whose transaction was lost, before a connection is allocated for it
+    /** @return 0 if the call can go on, -1 if an exception was raised
+    */
+    DLLLOCAL int checkLostTransaction(const char* what, ExceptionSink* xsink) {
+        return hasLostTransaction() ? qore_ds_private::raiseLostTransaction(what, xsink) : 0;
+    }
+
+    DLLLOCAL virtual bool helperHasLostTransactionImpl() override {
+        return hasLostTransaction();
+    }
+
+    DLLLOCAL virtual bool helperEndsLostTransactionImpl() override {
+        return endsLostTransaction();
+    }
+
+    DLLLOCAL virtual const qore_ds_identity_t& helperGetIdentityImpl() const override {
+        return identity;
+    }
+
     DLLLOCAL virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) override {
         return findAllocatedDS() == ds;
     }
@@ -790,7 +815,8 @@ public:
             return false;
         }
         const thread_use_t* tm = tmap.peek();
-        return tm && tm->find(q_gettid()) != tm->end();
+        // a transaction that was lost with its connection must still be ended
+        return (tm && tm->find(q_gettid()) != tm->end()) || qore_thread_has_lost_transaction(identity);
     }
 
     DLLLOCAL int64 currentThreadTransactionId() const {

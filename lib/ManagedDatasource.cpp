@@ -452,6 +452,9 @@ QoreStringNode* ManagedDatasource::getConfigString(ExceptionSink* xsink) {
 }
 
 QoreValue ManagedDatasource::select(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("select", xsink)) {
+        return QoreValue();
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return QoreValue();
@@ -460,6 +463,9 @@ QoreValue ManagedDatasource::select(const QoreString* query_str, const QoreListN
 }
 
 QoreValue ManagedDatasource::selectTyped(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("selectTyped", xsink)) {
+        return QoreValue();
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return QoreValue();
@@ -469,6 +475,9 @@ QoreValue ManagedDatasource::selectTyped(const QoreString* query_str, const Qore
 
 QoreColumnarResult* ManagedDatasource::selectColumnar(const QoreString* query_str, const QoreListNode* args,
         ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("selectColumnar", xsink)) {
+        return nullptr;
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return nullptr;
@@ -477,6 +486,9 @@ QoreColumnarResult* ManagedDatasource::selectColumnar(const QoreString* query_st
 }
 
 QoreHashNode* ManagedDatasource::selectRow(const QoreString *sql, const QoreListNode *args, ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("selectRow", xsink)) {
+        return nullptr;
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return nullptr;
@@ -485,6 +497,9 @@ QoreHashNode* ManagedDatasource::selectRow(const QoreString *sql, const QoreList
 }
 
 QoreValue ManagedDatasource::selectRows(const QoreString *query_str, const QoreListNode *args, ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("selectRows", xsink)) {
+        return QoreValue();
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return QoreValue();
@@ -494,6 +509,9 @@ QoreValue ManagedDatasource::selectRows(const QoreString *query_str, const QoreL
 
 QoreValue ManagedDatasource::selectRowsTyped(const QoreString *query_str, const QoreListNode *args,
         ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("selectRowsTyped", xsink)) {
+        return QoreValue();
+    }
     DatasourceActionHelper dbah(*this, xsink);
     if (!dbah)
         return QoreValue();
@@ -502,6 +520,9 @@ QoreValue ManagedDatasource::selectRowsTyped(const QoreString *query_str, const 
 }
 
 QoreValue ManagedDatasource::exec(const QoreString *query_str, const QoreListNode *args, ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("exec", xsink)) {
+        return QoreValue();
+    }
     DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_ACQUIRE);
     if (!dbah)
         return QoreValue();
@@ -512,6 +533,9 @@ QoreValue ManagedDatasource::exec(const QoreString *query_str, const QoreListNod
 }
 
 QoreValue ManagedDatasource::execRaw(const QoreString *query_str, ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("execRaw", xsink)) {
+        return QoreValue();
+    }
    DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_ACQUIRE);
    if (!dbah)
       return QoreValue();
@@ -521,6 +545,9 @@ QoreValue ManagedDatasource::execRaw(const QoreString *query_str, ExceptionSink 
 
 int ManagedDatasource::bulkLoadBegin(const QoreString* table, const QoreListNode* columns,
         const QoreHashNode* options, ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("bulkLoadBegin", xsink)) {
+        return -1;
+    }
     DatasourceActionHelper dbah(*this, xsink, DAH_ACQUIRE);
     if (!dbah) {
         return -1;
@@ -529,6 +556,9 @@ int ManagedDatasource::bulkLoadBegin(const QoreString* table, const QoreListNode
 }
 
 int ManagedDatasource::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("bulkLoadRows", xsink)) {
+        return -1;
+    }
     DatasourceActionHelper dbah(*this, xsink, DAH_ACQUIRE);
     if (!dbah) {
         return -1;
@@ -537,6 +567,10 @@ int ManagedDatasource::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsi
 }
 
 int ManagedDatasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
+    // a load in a connection that the thread still has is ended there
+    if (endsLostTransaction()) {
+        return qore_ds_private::get(*this)->checkLostTransaction("bulkLoadEnd", xsink);
+    }
     DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_RELEASE : DAH_ACQUIRE);
     if (!dbah) {
         return -1;
@@ -548,6 +582,9 @@ int ManagedDatasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 }
 
 QoreHashNode* ManagedDatasource::describe(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("describe", xsink)) {
+        return nullptr;
+    }
    DatasourceActionHelper dbah(*this, xsink);
    if (!dbah)
       return nullptr;
@@ -556,6 +593,9 @@ QoreHashNode* ManagedDatasource::describe(const QoreString* sql, const QoreListN
 }
 
 bool ManagedDatasource::beginTransaction(ExceptionSink *xsink) {
+    if (qore_ds_private::get(*this)->checkLostTransaction("beginTransaction", xsink)) {
+        return false;
+    }
    if (qore_ds_private::get(*this)->checkNotInObserver("beginTransaction", xsink))
       return false;
    DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_ACQUIRE);
@@ -568,7 +608,16 @@ bool ManagedDatasource::beginTransaction(ExceptionSink *xsink) {
    return dbah.newTransaction();
 }
 
+bool ManagedDatasource::endsLostTransaction() const {
+    // the TID is exact for this thread without ds_lock; only the thread that holds the lock reads the transaction flag
+    return qore_ds_private::get(*this)->hasLostTransaction()
+        && !(lockTidInProcess() == q_gettid() && isOpen() && isInTransaction());
+}
+
 int ManagedDatasource::commit(ExceptionSink *xsink) {
+    if (endsLostTransaction()) {
+        return qore_ds_private::get(*this)->endLostTransaction(true, xsink);
+    }
    if (qore_ds_private::get(*this)->checkNotInObserver("commit", xsink))
       return -1;
    DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_RELEASE);
@@ -579,6 +628,9 @@ int ManagedDatasource::commit(ExceptionSink *xsink) {
 }
 
 int ManagedDatasource::rollback(ExceptionSink *xsink) {
+    if (endsLostTransaction()) {
+        return qore_ds_private::get(*this)->endLostTransaction(false, xsink);
+    }
     if (qore_ds_private::get(*this)->checkNotInObserver("rollback", xsink))
         return -1;
     DatasourceActionHelper dbah(*this, xsink, getAutoCommit() ? DAH_NOCHANGE : DAH_RELEASE);
@@ -599,6 +651,9 @@ int ManagedDatasource::open(ExceptionSink *xsink) {
 // returns 0 for OK, -1 for exception
 int ManagedDatasource::closeUnlocked(ExceptionSink *xsink) {
     int rc = 0;
+
+    // the application gives up the connection, and with it a transaction that was lost before
+    qore_thread_clear_lost_transaction(qore_ds_private::get(*this)->identity);
 
     // in a child process created with fork(), a connection opened by the parent is given up: nothing is rolled back
     // or sent on it

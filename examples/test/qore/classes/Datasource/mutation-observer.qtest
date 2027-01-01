@@ -576,6 +576,10 @@ public class MutationObserverTest inherits QUnit::Test {
         assertEq(SQL_MUTATION_OUTCOME_LOST_CONNECTION, post[0].outcome);
         assertTrue(post[0].replay_safe);
 
+        # the observer's statement was work of the transaction that was lost
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
+
         # the arming was consumed by the application statement: the next attempt runs, with the observer's statement
         obs.reset();
         obs.fence = ds;
@@ -656,6 +660,9 @@ public class MutationObserverTest inherits QUnit::Test {
         assertEq(SQL_MUTATION_OUTCOME_LOST_CONNECTION, out.outcome);
         assertTrue(out.replay_safe);
         assertEq(SQL_STMT_CLASS_ROLLBACK, out.stmt_class);
+        # the first statement is lost, too: the thread ends the transaction before it repeats it
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
         assertFalse(ds.currentThreadInTransaction());
 
         # the replay presents the same op_id with a higher attempt and commits normally

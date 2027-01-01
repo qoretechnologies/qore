@@ -1332,6 +1332,9 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
 }
 
 QoreValue DatasourcePool::select(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("select", xsink)) {
+        return QoreValue();
+    }
     DatasourcePoolActionHelper dpah(*this, xsink);
     if (!dpah)
         return QoreValue();
@@ -1340,6 +1343,9 @@ QoreValue DatasourcePool::select(const QoreString* sql, const QoreListNode* args
 }
 
 QoreValue DatasourcePool::selectTyped(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("selectTyped", xsink)) {
+        return QoreValue();
+    }
     DatasourcePoolActionHelper dpah(*this, xsink);
     if (!dpah)
         return QoreValue();
@@ -1349,6 +1355,9 @@ QoreValue DatasourcePool::selectTyped(const QoreString* sql, const QoreListNode*
 
 QoreColumnarResult* DatasourcePool::selectColumnar(const QoreString* sql, const QoreListNode* args,
         ExceptionSink* xsink) {
+    if (checkLostTransaction("selectColumnar", xsink)) {
+        return nullptr;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink);
     if (!dpah)
         return nullptr;
@@ -1357,6 +1366,9 @@ QoreColumnarResult* DatasourcePool::selectColumnar(const QoreString* sql, const 
 }
 
 QoreHashNode* DatasourcePool::selectRow(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("selectRow", xsink)) {
+        return nullptr;
+    }
    DatasourcePoolActionHelper dpah(*this, xsink);
    if (!dpah)
       return nullptr;
@@ -1365,6 +1377,9 @@ QoreHashNode* DatasourcePool::selectRow(const QoreString* sql, const QoreListNod
 }
 
 QoreValue DatasourcePool::selectRows(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("selectRows", xsink)) {
+        return QoreValue();
+    }
    DatasourcePoolActionHelper dpah(*this, xsink);
    if (!dpah)
       return QoreValue();
@@ -1373,6 +1388,9 @@ QoreValue DatasourcePool::selectRows(const QoreString* sql, const QoreListNode* 
 }
 
 QoreValue DatasourcePool::selectRowsTyped(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("selectRowsTyped", xsink)) {
+        return QoreValue();
+    }
    DatasourcePoolActionHelper dpah(*this, xsink);
    if (!dpah)
       return QoreValue();
@@ -1381,6 +1399,9 @@ QoreValue DatasourcePool::selectRowsTyped(const QoreString* sql, const QoreListN
 }
 
 QoreHashNode* DatasourcePool::describe(const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("describe", xsink)) {
+        return nullptr;
+    }
    DatasourcePoolActionHelper dpah(*this, xsink);
    if (!dpah)
       return nullptr;
@@ -1393,7 +1414,28 @@ int DatasourcePool::checkNotInObserver(const char* call, ExceptionSink* xsink) {
     return ds ? qore_ds_private::get(*ds)->checkNotInObserver(call, xsink) : 0;
 }
 
+bool DatasourcePool::hasLostTransaction() {
+    if (!qore_thread_has_lost_transaction(identity)) {
+        return false;
+    }
+    // the calls of a mutation observer are not refused; a connection that was lost stays with the thread until the call
+    // that the observer observes ends
+    Datasource* ds = findAllocatedDS();
+    return !ds || !QoreDsObserverCall::isNested(qore_ds_private::get(*ds));
+}
+
+bool DatasourcePool::endsLostTransaction() {
+    if (!hasLostTransaction()) {
+        return false;
+    }
+    Datasource* ds = findAllocatedDS();
+    return !ds || !ds->isOpen();
+}
+
 int DatasourcePool::beginTransaction(ExceptionSink* xsink) {
+    if (checkLostTransaction("beginTransaction", xsink)) {
+        return -1;
+    }
     if (checkNotInObserver("beginTransaction", xsink)) {
         return -1;
     }
@@ -1411,6 +1453,9 @@ int DatasourcePool::beginTransaction(ExceptionSink* xsink) {
 }
 
 QoreValue DatasourcePool::exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
+    if (checkLostTransaction("exec", xsink)) {
+        return QoreValue();
+    }
    DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
    if (!dpah)
       return QoreValue();
@@ -1428,6 +1473,9 @@ QoreValue DatasourcePool::execRaw(const QoreString* sql, ExceptionSink* xsink) {
 
 int DatasourcePool::bulkLoadBegin(const QoreString* table, const QoreListNode* columns,
         const QoreHashNode* options, ExceptionSink* xsink) {
+    if (checkLostTransaction("bulkLoadBegin", xsink)) {
+        return -1;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
     if (!dpah) {
         return -1;
@@ -1436,6 +1484,9 @@ int DatasourcePool::bulkLoadBegin(const QoreString* table, const QoreListNode* c
 }
 
 int DatasourcePool::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsink) {
+    if (checkLostTransaction("bulkLoadRows", xsink)) {
+        return -1;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
     if (!dpah) {
         return -1;
@@ -1444,6 +1495,10 @@ int DatasourcePool::bulkLoadRows(const QoreHashNode* rows, ExceptionSink* xsink)
 }
 
 int DatasourcePool::bulkLoadEnd(bool success, ExceptionSink* xsink) {
+    // a load in a connection that the thread still has is ended there
+    if (endsLostTransaction()) {
+        return checkLostTransaction("bulkLoadEnd", xsink);
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
     if (!dpah) {
         return -1;
@@ -1452,6 +1507,10 @@ int DatasourcePool::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 }
 
 int DatasourcePool::commit(ExceptionSink* xsink) {
+    if (endsLostTransaction()) {
+        qore_thread_clear_lost_transaction(identity);
+        return qore_ds_private::raiseLostTransaction("commit", xsink);
+    }
     if (checkNotInObserver("commit", xsink)) {
         return -1;
     }
@@ -1465,6 +1524,10 @@ int DatasourcePool::commit(ExceptionSink* xsink) {
 }
 
 int DatasourcePool::rollback(ExceptionSink* xsink) {
+    if (endsLostTransaction()) {
+        qore_thread_clear_lost_transaction(identity);
+        return 0;
+    }
     if (checkNotInObserver("rollback", xsink)) {
         return -1;
     }
@@ -1585,7 +1648,11 @@ bool DatasourcePool::inTransaction() {
         forkCheckUnlocked(nullptr, QoreDbiForkCheck::Defer);
     }
     thread_use_t* tm = tmap.peek();
-    return tm && tm->find(tid) != tm->end();
+    if (tm && tm->find(tid) != tm->end()) {
+        return true;
+    }
+    // a thread that holds no connection runs no mutation observer of one
+    return qore_thread_has_lost_transaction(identity);
 }
 
 QoreHashNode* DatasourcePool::getConfigHash(ExceptionSink* xsink) {

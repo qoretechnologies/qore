@@ -787,6 +787,13 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     }
     // the server closed the idle connection: the driver connects again and executes the statement if no work of a
     // transaction is lost
+    if (conn->faultIs("idle-drop-no-login")) {
+        // the same, but the server refuses the new connection
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected login failure after a connection loss");
+        ds->connectionLost(xsink);
+        ds->connectionAborted(xsink);
+        return QoreValue();
+    }
     if (conn->faultIs("idle-drop")) {
         conn->fault.clear();
         const bool lost = ds->activeTransaction();

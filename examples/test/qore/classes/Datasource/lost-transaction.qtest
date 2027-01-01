@@ -1,0 +1,480 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A transaction that was lost with its connection does not go on with another connection: every call of the thread is
+    refused until it ends the transaction with a rollback, and a commit is refused once.
+
+    The mock drivers have a small model of the server, which records the statements with the prefix "tx:" that it
+    commits; see failed-transaction-end.qtest.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class LostTransactionTest
+
+class LostTransactionTest inherits QUnit::Test {
+    private {
+        const Drivers = ("dbitest", "dbitesttx");
+        const Kinds = ("Datasource", "DatasourcePool");
+        const Err = "DATASOURCE-TRANSACTION-LOST";
+
+        #! the faults that lose the connection in a statement, and the error of the driver
+        const Losses = {
+            # the driver gives the connection up
+            "abort-on-exec": "DBI-TEST-CONNECTION-ERROR",
+            # the driver connects again itself, and reports the loss
+            "idle-drop": "DBI-TEST-TRANSACTION-ERROR",
+            # the driver cannot connect again
+            "idle-drop-no-login": "DBI-TEST-CONNECTION-ERROR",
+        };
+
+        #! the calls that would go on with the lost transaction
+        const Work = {
+            "beginTransaction": sub (auto ds) { ds.beginTransaction(); },
+            "exec": sub (auto ds) { ds.exec("tx:2"); },
+            "vexec": sub (auto ds) { ds.vexec("tx:2", ()); },
+            "execRaw": sub (auto ds) { ds.execRaw("tx:2"); },
+            "select": sub (auto ds) { ds.select("x"); },
+            "selectRow": sub (auto ds) { ds.selectRow("x"); },
+            "selectRows": sub (auto ds) { ds.selectRows("x"); },
+            "selectTyped": sub (auto ds) { ds.selectTyped("x"); },
+            "selectRowsTyped": sub (auto ds) { ds.selectRowsTyped("x"); },
+            "selectColumnar": sub (auto ds) { ds.selectColumnar("x"); },
+            "describe": sub (auto ds) { ds.describe("x"); },
+            "bulk load": sub (auto ds) { ds.bulkLoadBegin("tx:rows", ("a",)); },
+            "statement": sub (auto ds) {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:2");
+                stmt.exec();
+            },
+            "statement begin": sub (auto ds) { SQLStatement stmt(ds); stmt.beginTransaction(); },
+        };
+    }
+
+    constructor() : QUnit::Test("LostTransaction", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        foreach string driver in (Drivers) {
+            foreach string kind in (Kinds) {
+                string info = sprintf(", %s, %s", driver, kind);
+                list<string> args = (driver, kind);
+                addTestCase("calls after the loss are refused" + info, \refusedTest(), args);
+                addTestCase("the lost transaction is ended" + info, \endTest(), args);
+                addTestCase("a transaction without work" + info, \noWorkTest(), args);
+                addTestCase("a statement prepared before the loss" + info, \preparedTest(), args);
+                addTestCase("other threads" + info, \threadTest(), args);
+                addTestCase("other datasources" + info, \datasourceTest(), args);
+                addTestCase("autocommit" + info, \autocommitTest(), args);
+                if (kind == "Datasource") {
+                    # the fault cannot be set for a connection of a pool later
+                    addTestCase("a bulk load" + info, \bulkLoadTest(), (driver,));
+                }
+                addTestCase("a commit or rollback that loses the connection" + info, \endLossTest(), args);
+                addTestCase("recovery in an observer" + info, \recoveryTest(), args);
+                addTestCase("a loss in an observer" + info, \observerLossTest(), args);
+            }
+            addTestCase("close() and reset(), " + driver, \closeTest(), driver);
+        }
+%else
+        addTestCase("skipped", sub () { testSkip("the dbitest module is not available"); });
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    setUp() {
+        Qore::DbiTest::take_committed();
+    }
+
+    #! Returns an object; each new connection has the fault
+    private AbstractDatasource getDs(string driver, string kind, string fault, bool autocommit = False) {
+        hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+        if (autocommit) {
+            cast<Datasource>(ds).setAutoCommit(True);
+        }
+        return ds;
+    }
+
+    #! Returns the error code of a call, or "ok"
+    private static string call(code act) {
+        try {
+            act();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    #! Loses a transaction with work; returns the error
+    private string lose(AbstractDatasource ds, bool use_stmt = False) {
+        ds.beginTransaction();
+        # a query is work in the transaction, too (ex: "select for update")
+        ds.select("x");
+        # the prepared statement of the mock driver knows only one of the faults
+        return LostTransactionTest::call(sub () {
+            if (use_stmt) {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+            } else {
+                ds.exec("tx:1");
+            }
+        });
+    }
+
+    #! The thread is in no transaction and can start a new one
+    private checkEnded(AbstractDatasource ds, string info) {
+        assertFalse(ds.inTransaction(), info);
+        assertFalse(ds.currentThreadInTransaction(), info);
+        assertFalse((new SQLStatement(ds)).currentThreadInTransaction(), info);
+        assertEq("ok", LostTransactionTest::call(sub () { ds.beginTransaction(); ds.select("x"); ds.rollback(); }),
+            info);
+        assertEq((), Qore::DbiTest::take_committed(), info);
+    }
+
+    refusedTest(string driver, string kind) {
+        foreach hash<auto> loss in (Losses.pairIterator()) {
+            foreach bool use_stmt in (loss.key == "abort-on-exec" ? (False, True) : (False,)) {
+                AbstractDatasource ds = getDs(driver, kind, loss.key);
+                assertEq(loss.value, lose(ds, use_stmt), loss.key + ": the first error is the driver's");
+                # the thread stays in the transaction, whatever it does
+                for (int i = 0; i < 2; ++i) {
+                    foreach hash<auto> w in (Work.pairIterator()) {
+                        # a pool has no describe()
+                        if (w.key == "describe" && kind != "Datasource") {
+                            continue;
+                        }
+                        string info = sprintf("%s, %s, %d", loss.key, w.key, i);
+                        try {
+                            w.value(ds);
+                            fail(info);
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertEq((Err, {"transaction_lost": True}, NOTHING), (ex.err, ex.arg, ex.next), info);
+                        }
+                        assertTrue(ds.inTransaction(), info);
+                        assertTrue(ds.currentThreadInTransaction(), info);
+                        assertTrue((new SQLStatement(ds)).currentThreadInTransaction(), info);
+                    }
+                }
+                # calls that do no work in the transaction are not refused
+                assertEq("dbitest-server-1.0", ds.getServerVersion(), loss.key);
+                ds.rollback();
+                checkEnded(ds, loss.key);
+            }
+        }
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+        lose(ds);
+        assertThrows(Err, "exec: .*call rollback\\(\\) to end it, and then repeat the whole transaction", \ds.exec(),
+            "tx:2");
+        ds.rollback();
+    }
+
+    endTest(string driver, string kind) {
+        hash<string, code> ends = {
+            "rollback": sub (auto ds) { ds.rollback(); },
+            "statement rollback": sub (auto ds) { SQLStatement stmt(ds); stmt.rollback(); },
+            "commit": sub (auto ds) { ds.commit(); },
+            "statement commit": sub (auto ds) { SQLStatement stmt(ds); stmt.commit(); },
+        };
+        foreach string loss in (keys Losses) {
+            foreach hash<auto> i in (ends.pairIterator()) {
+                string info = loss + ", " + i.key;
+                AbstractDatasource ds = getDs(driver, kind, loss);
+                lose(ds);
+                assertEq(i.key =~ /commit/ ? Err : "ok", LostTransactionTest::call(sub () { i.value(ds); }), info);
+                checkEnded(ds, info);
+                # a commit is refused only once, and a rollback without a transaction is no error
+                lose(ds);
+                ds.rollback();
+                assertEq("ok", LostTransactionTest::call(sub () { ds.rollback(); }), info);
+                assertNeq(Err, LostTransactionTest::call(sub () { ds.commit(); }), info);
+            }
+        }
+        # the usual form with on_error and on_success ends it as well
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+        assertEq("DBI-TEST-CONNECTION-ERROR", LostTransactionTest::call(sub () {
+            on_error ds.rollback();
+            on_success ds.commit();
+            ds.beginTransaction();
+            ds.exec("tx:1");
+        }));
+        checkEnded(ds, "on_error");
+        # an error that is ignored does not lead to a part of the transaction in the database
+        assertEq(Err, LostTransactionTest::call(sub () {
+            on_error ds.rollback();
+            on_success ds.commit();
+            ds.beginTransaction();
+            try { ds.exec("tx:1"); } catch () {}
+            ds.select("x");
+        }));
+        checkEnded(ds, "ignored error");
+    }
+
+    noWorkTest(string driver, string kind) {
+        # an explicit transaction is lost also without work
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+        ds.beginTransaction();
+        assertEq("DBI-TEST-CONNECTION-ERROR", LostTransactionTest::call(sub () { ds.exec("tx:1"); }));
+        assertEq(Err, LostTransactionTest::call(sub () { ds.exec("tx:2"); }));
+        ds.rollback();
+        checkEnded(ds, "explicit");
+
+        # only the first statement of an implicit one failed
+        assertEq("DBI-TEST-CONNECTION-ERROR", LostTransactionTest::call(sub () { ds.exec("tx:1"); }));
+        checkEnded(ds, "implicit");
+        assertEq("DBI-TEST-CONNECTION-ERROR", LostTransactionTest::call(sub () {
+            SQLStatement stmt(ds);
+            stmt.prepare("tx:1");
+            stmt.exec();
+        }));
+        checkEnded(ds, "implicit, statement");
+
+        # nothing is lost if the driver connects again and executes the statement
+        ds = getDs(driver, kind, "idle-drop");
+        ds.beginTransaction();
+        assertEq("ok", LostTransactionTest::call(sub () { ds.exec("tx:1"); ds.exec("tx:2"); ds.commit(); }));
+        assertEq(("tx:1", "tx:2"), Qore::DbiTest::take_committed());
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    preparedTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind, "idle-drop");
+        SQLStatement stmt(ds);
+        stmt.prepare("tx:prepared");
+        assertEq("DBI-TEST-TRANSACTION-ERROR", lose(ds));
+        assertEq(Err, LostTransactionTest::call(sub () { stmt.exec(); }));
+        assertEq(Err, LostTransactionTest::call(sub () { stmt.next(); }));
+        # it can be closed, which ends nothing
+        stmt.close();
+        assertEq(Err, LostTransactionTest::call(sub () { stmt.prepare("tx:prepared"); stmt.exec(); }));
+        stmt.rollback();
+        assertEq("ok", LostTransactionTest::call(sub () { stmt.prepare("tx:prepared"); stmt.exec(); stmt.commit(); }));
+        assertEq(("tx:prepared",), Qore::DbiTest::take_committed());
+    }
+
+    threadTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+        lose(ds);
+        # another thread uses the object: this thread holds neither the lock nor a connection
+        Queue q();
+        background sub () {
+            q.push(LostTransactionTest::call(sub () {
+                ds.beginTransaction();
+                ds.select("x");
+                ds.rollback();
+            }));
+        }();
+        assertEq("ok", q.get(), "another thread");
+        assertEq(Err, LostTransactionTest::call(sub () { ds.exec("tx:2"); }), "the state of this thread is unchanged");
+        ds.rollback();
+
+        # a thread that ends without a rollback leaves nothing behind
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            q.push(lose(ds));
+        }();
+        done.waitForZero();
+        assertEq("DBI-TEST-CONNECTION-ERROR", q.get());
+        checkEnded(ds, "a thread that ended");
+
+        # the tasks of a thread pool share a thread
+        ThreadPool tp(1, 1);
+        on_exit tp.stopWait();
+        map tp.submit(sub () {
+            string first = LostTransactionTest::call(sub () { ds.select("x"); });
+            q.push((gettid(), first, lose(ds)));
+        }), xrange(3);
+        list<auto> l = map q.get(), xrange(3);
+        assertEq(1, (map {$1[0]: True}, l).size(), "one thread runs the tasks");
+        assertEq(("ok", "ok", "ok"), (map $1[1], l), "a task starts without a lost transaction");
+        assertEq(1, (map {$1[2]: True}, l).size());
+    }
+
+    datasourceTest(string driver, string kind) {
+        AbstractDatasource ds1 = getDs(driver, kind, "abort-on-exec");
+        AbstractDatasource ds2 = getDs(driver, kind, "");
+        lose(ds1);
+        assertEq("ok", LostTransactionTest::call(sub () { ds2.exec("tx:2"); ds2.commit(); }), "another one");
+        assertEq(("tx:2",), Qore::DbiTest::take_committed());
+        AbstractDatasource copy = ds1.copy();
+        assertEq("ok", LostTransactionTest::call(sub () { copy.select("x"); }), "a copy");
+        assertEq(Err, LostTransactionTest::call(sub () { ds1.select("x"); }));
+        # a new datasource can have the address of a deleted one
+        for (int i = 0; i < 20; ++i) {
+            {
+                AbstractDatasource lost = getDs(driver, kind, "abort-on-exec");
+                lose(lost);
+            }
+            AbstractDatasource ds = getDs(driver, kind, "");
+            assertEq("ok", LostTransactionTest::call(sub () { ds.exec("tx:new"); ds.commit(); }), "new " + i);
+        }
+        ds1.rollback();
+    }
+
+    #! a load that is open in the connection that the driver made again itself can be ended, and the next one can begin
+    bulkLoadTest(string driver) {
+        foreach bool success in ((False, True)) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource", ""));
+            string info = "success: " + success;
+            ds.exec("tx:1");
+            assertTrue(ds.bulkLoadBegin("tx:rows", ("a",)), info);
+            ds.setOption("fault", "idle-drop");
+            assertThrows("DBI-TEST-TRANSACTION-ERROR", sub () { ds.exec("tx:2"); }, NOTHING, info);
+            ds.setOption("fault", "");
+            assertThrows("DATASOURCE-TRANSACTION-LOST", sub () { ds.bulkLoadRows({"a": (1,)}); }, NOTHING, info);
+            if (success) {
+                # the rows that were loaded before the loss are gone
+                assertThrows("DATASOURCE-TRANSACTION-LOST", sub () { ds.bulkLoadEnd(True); }, NOTHING, info);
+            } else {
+                ds.bulkLoadEnd(False);
+            }
+            # the load is ended once
+            assertThrows("DATASOURCE-TRANSACTION-LOST", sub () { ds.bulkLoadEnd(False); }, NOTHING, info);
+            assertTrue(ds.inTransaction(), info);
+            ds.rollback();
+            assertFalse(ds.inTransaction(), info);
+            assertEq((), Qore::DbiTest::take_committed(), info);
+
+            assertTrue(ds.bulkLoadBegin("tx:rows", ("a",)), info);
+            ds.bulkLoadRows({"a": (1,)});
+            ds.bulkLoadEnd(True);
+            ds.commit();
+            assertEq(("tx:rows",), Qore::DbiTest::take_committed(), info);
+        }
+    }
+
+    autocommitTest(string driver, string kind) {
+        if (kind == "DatasourcePool") {
+            # a pool has no autocommit mode
+            AbstractDatasource ds = getDs(driver, kind, "");
+            assertFalse(ds.currentThreadInTransaction());
+            return;
+        }
+        foreach string loss in (keys Losses) {
+            Datasource ds = cast<Datasource>(getDs(driver, kind, loss, True));
+            LostTransactionTest::call(sub () { ds.exec("tx:1"); });
+            Qore::DbiTest::take_committed();
+            assertEq("ok", LostTransactionTest::call(sub () { ds.select("x"); }), loss);
+        }
+    }
+
+    endLossTest(string driver, string kind) {
+        # the commit reports its own error (qore#9575, qore#9799), and the thread is in no transaction after it
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-commit");
+        ds.beginTransaction();
+        ds.exec("tx:1");
+        assertEq("DBI-TEST-CONNECTION-ERROR", LostTransactionTest::call(sub () { ds.commit(); }));
+        assertEq("DATASOURCE-COMMIT-ERROR", LostTransactionTest::call(sub () { ds.commit(); }));
+        checkEnded(ds, "commit");
+        # a rollback that fails gives the connection up
+        ds = getDs(driver, kind, "rollback");
+        ds.beginTransaction();
+        ds.exec("tx:1");
+        assertEq("DBI-TEST-ROLLBACK-ERROR", LostTransactionTest::call(sub () { ds.rollback(); }));
+        assertFalse(ds.currentThreadInTransaction());
+        assertEq("ok", LostTransactionTest::call(sub () { ds.select("x"); }));
+    }
+
+    #! Sets an observer that runs the code once, for the first event with the given code
+    private observe(AbstractDatasource ds, int event, code act) {
+        bool done = False;
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (!done && ev.event == event) {
+                done = True;
+                act();
+            }
+            return NOTHING;
+        }, SQL_MUTATION_MASK_ALL);
+    }
+
+    #! The recovery code of an observer can use the object, but the transaction of the application stays lost
+    recoveryTest(string driver, string kind) {
+        hash<string, code> recoveries = {
+            "nothing": sub (auto ds) {},
+            "query": sub (auto ds) { ds.select("x"); },
+            "rollback": sub (auto ds) { ds.rollback(); },
+            "transaction": sub (auto ds) { ds.beginTransaction(); ds.select("x"); ds.rollback(); },
+            "statement": sub (auto ds) {
+                SQLStatement stmt(ds);
+                stmt.beginTransaction();
+                stmt.prepare("x");
+                stmt.rollback();
+            },
+            "exception": sub (auto ds) { throw "OBSERVER"; },
+        };
+        foreach hash<auto> i in (recoveries.pairIterator()) {
+            AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+            on_exit ds.clearMutationObserver();
+            *string err;
+            observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () {
+                err = LostTransactionTest::call(sub () { i.value(ds); });
+                if (err == "OBSERVER") {
+                    throw err;
+                }
+            });
+            assertNeq("ok", lose(ds), i.key);
+            assertEq(i.key == "exception" ? "OBSERVER" : "ok", err, i.key + ": the call of the observer");
+            assertEq(Err, LostTransactionTest::call(sub () { ds.select("x"); }), i.key);
+            assertTrue(ds.currentThreadInTransaction(), i.key);
+            ds.rollback();
+            assertFalse(ds.currentThreadInTransaction(), i.key);
+            assertEq("ok", LostTransactionTest::call(sub () { ds.select("x"); }), i.key);
+        }
+    }
+
+    observerLossTest(string driver, string kind) {
+        # the observer loses the connection in the transaction of the application
+        AbstractDatasource ds = getDs(driver, kind, "abort-on-exec");
+        on_exit ds.clearMutationObserver();
+        ds.beginTransaction();
+        *string err;
+        observe(ds, SQL_MUTATION_EVENT_PRE_EXEC, sub () {
+            err = LostTransactionTest::call(sub () { ds.exec("tx:observer"); });
+        });
+        assertNeq("ok", LostTransactionTest::call(sub () { ds.select("x"); }));
+        assertEq("DBI-TEST-CONNECTION-ERROR", err);
+        assertEq(Err, LostTransactionTest::call(sub () { ds.select("x"); }), "the transaction of the application");
+        ds.rollback();
+        ds.clearMutationObserver();
+        checkEnded(ds, "a loss in the transaction");
+
+        # the observer loses it when the transaction of the application has ended
+        err = NOTHING;
+        ds.beginTransaction();
+        ds.select("x");
+        observe(ds, SQL_MUTATION_EVENT_OUTCOME, sub () {
+            err = LostTransactionTest::call(sub () { ds.exec("tx:observer"); });
+        });
+        LostTransactionTest::call(sub () { ds.commit(); });
+        assertEq("DBI-TEST-CONNECTION-ERROR", err);
+        ds.clearMutationObserver();
+        checkEnded(ds, "a loss after the transaction");
+    }
+
+    closeTest(string driver) {
+        hash<string, code> closes = {
+            "close": sub (Datasource ds) { ds.close(); },
+            "reset": sub (Datasource ds) { ds.reset(); },
+        };
+        foreach hash<auto> i in (closes.pairIterator()) {
+            foreach string loss in (keys Losses) {
+                Datasource ds = cast<Datasource>(getDs(driver, "Datasource", loss));
+                lose(ds);
+                # an error is raised if the connection still has a transaction
+                LostTransactionTest::call(sub () { i.value(ds); });
+                checkEnded(ds, i.key + ", " + loss);
+            }
+        }
+    }
+%endif
+}
