@@ -230,6 +230,49 @@ public class DiagModuleCliTest inherits QUnit::Test {
         assertEq(2, r4.rc, "broken .qc code-frames rc 2");
         assertRegex("Helper\\.qc:4:", r4.stderr);
         assertRegex("return missing_qc_symbol\\(\\);", r4.stderr);
+
+        # CLI warning_mask applies to sibling .qc files (warning on vs off)
+        string wdir = tmp.path + "/WarnSepMod";
+        mkdir(wdir, 0700, True);
+        string wqm = wdir + "/WarnSepMod.qm";
+        string wqc = wdir + "/WarnHelper.qc";
+        writeFile(wqm,
+            "%new-style\n"
+            "%strict-args\n"
+            "%require-types\n"
+            "module WarnSepMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"separated warning test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        writeFile(wqc,
+            "public namespace WarnSepMod {\n"
+            "    public class WarnHelper {\n"
+            "        static int val() {\n"
+            "            int unused;\n"
+            "            return 1;\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        # Warning switched off: no -w / --enable-warning and no %modern/%enable-all-warnings in .qm
+        hash<auto> rw_off = runCmd("--diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_off.rc, "separated .qc warning off json rc 0");
+        assertEq("[]", trim(rw_off.stdout), "separated .qc warning off emits no diagnostics");
+
+        # Warning switched on via CLI --enable-warning=unreferenced-variable: diagnostic emitted for .qc
+        hash<auto> rw_on = runCmd("--enable-warning=unreferenced-variable --diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_on.rc, "separated .qc warning on json rc 0");
+        assertRegex("\"severity\":\"warning\"", rw_on.stdout, "separated .qc warning severity");
+        assertRegex("\"code\":\"UNREFERENCED-VARIABLE\"", rw_on.stdout, "separated .qc warning code");
+        assertRegex("WarnHelper\\.qc\"", rw_on.stdout, "separated .qc warning file");
+        assertRegex("\"startLine\":4", rw_on.stdout, "separated .qc warning line");
+
+        hash<auto> rw_cf = runCmd("--enable-warning=unreferenced-variable --code-frames " + shellQuote(wqm));
+        assertEq(0, rw_cf.rc, "separated .qc warning on code-frames rc 0");
+        assertRegex("WarnHelper\\.qc:4:", rw_cf.stderr);
+        assertRegex("int unused;", rw_cf.stderr);
     }
 
     testSameSourceAsQr() {

@@ -2429,7 +2429,7 @@ void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, 
         }
 
         qore_program_private::get(pgm)->parsePending(main_source, path, xsink, wsink, warning_mask);
-        int commit_warn_mask = warning_mask;
+        int commit_warn_mask = warning_mask | qore_program_private::getModuleFileWarningMask(&pgm);
 
         // If this is a separated module (ParentDir/ParentDir.qm), also parse sibling .qc/.ql files
         if (!*xsink) {
@@ -2448,8 +2448,7 @@ void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, 
                         if (!*xsink) {
                             ReferenceHolder<QoreListNode> fileList(moduleDir.listModuleSources(xsink), xsink);
                             if (!*xsink && fileList && fileList->size() > 0) {
-                                int file_warn_mask = qore_program_private::getModuleFileWarningMask(&pgm);
-                                commit_warn_mask = file_warn_mask;
+                                int file_warn_mask = commit_warn_mask;
                                 for (size_t i = 0; i < fileList->size(); ++i) {
                                     QoreStringValueHelper fname(fileList->retrieveEntry(i));
                                     std::string fpath = dir_str + QORE_DIR_SEP_STR + fname->c_str();
