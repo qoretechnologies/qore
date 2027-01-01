@@ -1634,11 +1634,7 @@ public class ModelRegistry {
 
     #! Validates an artifact name before materializing it in a temporary package directory
     private static nothing validatePackageArtifactName(string artifact_name) {
-        if (!artifact_name.val() || artifact_name == "." || artifact_name == ".."
-                || artifact_name =~ /[\\\/]/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid package artifact name '%s'", artifact_name);
-        }
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
     }
 
     #! Writes a binary file

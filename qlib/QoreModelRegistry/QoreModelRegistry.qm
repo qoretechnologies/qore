@@ -375,17 +375,18 @@ reg.loadExecutable("torch-source", vid);
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
 
     @section qoremodelregistry_1_5 QoreModelRegistry Module Version 1.5
-    - @ref QoreModelRegistry::RestBackend encodes an artifact or tag name completely as one segment of the path; before,
-      a name with \c "?" or \c "#" was cut off there
+    - @ref QoreModelRegistry::RestBackend encodes an artifact or tag name completely as one segment of the path, also
+      with \c "?" or \c "#"
     - a tag name that is empty, \c ".", or \c ".." is refused with \c ML-REGISTRY-ERROR by all backends (see
       @ref QoreModelRegistry::AbstractModelRegistryBackend::validateTagName()); any other tag, also one with \c "/",
-      is allowed as before
+      is allowed
     - the format of a version or artifact is checked like its name: it has 1 to 50 letters, digits, hyphens,
       underscores, and plus signs; see @ref QoreModelRegistry::AbstractModelRegistryBackend::validateFormat(). A stored
       version with another format can still be listed, but not loaded; \c prune() removes its entry, and its artifact
-      file stays until the model is deleted
-    - @ref QoreModelRegistry::FilesystemBackend loads and prunes the artifact of a version in any format; before, it
-      found only \c "qml", \c "onnx", and \c "json" files
+      file stays until the model is deleted. With the filesystem backend the same holds for a version whose ID ends with
+      \c ".meta" and whose format is \c "json"
+    - @ref QoreModelRegistry::FilesystemBackend loads and prunes the artifact of a version in any valid
+      format
 
     @section qoremodelregistry_1_4 QoreModelRegistry Module Version 1.4
     - @ref QoreModelRegistry::ModelVersionsDataProvider::deleteRecordsImpl() now refuses any
