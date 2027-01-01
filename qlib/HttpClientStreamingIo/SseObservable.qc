@@ -715,7 +715,9 @@ public class SseObservable inherits DataProvider::DelayedObservable, HttpClientI
         @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" and
         @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()"), the observers are not called
         before this method returns, but in a thread of the application; an error is then reported to them as with
-        @ref startupFailed()
+        @ref startupFailed().  A startup operation can call this method there with its cancellation deferred (see
+        @ref Qore::defer_thread_cancel() "defer_thread_cancel()"), as the stream must not end with the code that
+        started it, so a subclass that overrides this method must not wait in it
     */
     activateStartedStream(HttpClientIo::HttpClientStreamHandle started_stream,
             Queue started_queue, EventNotifier started_notifier, *int id) {
