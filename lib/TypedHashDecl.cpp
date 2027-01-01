@@ -300,6 +300,9 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (raw_construct_decl) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
     refreshInitializationFilter();
 
     // Warn under QP_WARN_LANGUAGE_TRAPS when a hashdecl declares a code member with the same name as a built-in hash

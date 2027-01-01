@@ -1917,6 +1917,8 @@ protected:
     bool instance_initializer = false;
     //! true if the initialization expression needs an object (see QoreParseObjectUseRecorder, qore#8987)
     bool init_needs_object = false;
+    //! true if declared with raw constructor-call syntax (Cls m(...))
+    bool raw_construct_decl = false;
 
 public:
     //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
@@ -1929,6 +1931,7 @@ protected:
             initializer_policy(old.initializer_policy), decl_cls(old.decl_cls),
             instance_initializer(old.instance_initializer),
             init_needs_object(copy_initializer && old.init_needs_object),
+            raw_construct_decl(old.raw_construct_decl),
             init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
                 ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
@@ -1945,6 +1948,10 @@ public:
     DLLLOCAL void bindDeclarationParseOptions(const ParseWarnOptions& pwo) {
         decl_pwo = pwo;
         has_decl_po = true;
+    }
+
+    DLLLOCAL void setRawConstructDecl() {
+        raw_construct_decl = true;
     }
 
     //! the parse options and warnings of the code that declares the member, which its initializer is initialized and

@@ -357,6 +357,19 @@ class SourceRawConstructBox<T> [legacy_raw_construct] {
     }
 }
 
+class SourceRawMemberHolder {
+    public {
+        SourceRawCompatBox m_compat(20);
+        SourceRawConstructBox m_construct(21);
+        SourceRawAcceptsBox m_accepts = new SourceRawAcceptsBox<int>(22);
+        static SourceRawConstructBox s_construct(23);
+    }
+}
+
+hashdecl SourceRawHashDecl {
+    SourceRawConstructBox h_construct(24);
+}
+
 T sub SourceGenericIdentity<T>(T value) {
     T local = value;
     return local;
@@ -1224,6 +1237,7 @@ public class GenericClassTypesTest inherits QUnit::Test {
     }
 
     sourceRawGenericCompatibility() {
+        # [legacy_raw]: local raw constructor declaration + raw annotation + new
         SourceRawCompatBox raw(1);
         assertTrue(raw instanceof SourceRawCompatBox<auto>);
         assertFalse(raw instanceof SourceRawCompatBox<int>);
@@ -1232,11 +1246,98 @@ public class GenericClassTypesTest inherits QUnit::Test {
         SourceRawCompatBox raw_annotation = typed;
         assertTrue(raw_annotation instanceof SourceRawCompatBox<int>);
 
+        SourceRawCompatBox raw_compat_new = new SourceRawCompatBox(8);
+        assertTrue(raw_compat_new instanceof SourceRawCompatBox<auto>);
+
+        # [legacy_raw_accepts]: raw annotation with new (parameterized)
         SourceRawAcceptsBox raw_accepts = new SourceRawAcceptsBox<int>(3);
         assertTrue(raw_accepts instanceof SourceRawAcceptsBox<int>);
 
+        # [legacy_raw_construct]: local raw constructor declaration + new
+        SourceRawConstructBox raw_construct_decl(5);
+        assertTrue(raw_construct_decl instanceof SourceRawConstructBox<auto>);
+        assertFalse(raw_construct_decl instanceof SourceRawConstructBox<int>);
+        raw_construct_decl = new SourceRawConstructBox(6);
+        assertTrue(raw_construct_decl instanceof SourceRawConstructBox<auto>);
+
+        SourceRawConstructBox<auto> raw_construct_new = new SourceRawConstructBox(7);
+        assertTrue(raw_construct_new instanceof SourceRawConstructBox<auto>);
+
         auto raw_construct = new SourceRawConstructBox(4);
         assertTrue(raw_construct instanceof SourceRawConstructBox<auto>);
+
+        # global declarations (all three attributes)
+        our SourceRawCompatBox g_raw_compat(10);
+        our SourceRawConstructBox g_raw_construct(11);
+        our SourceRawAcceptsBox g_raw_accepts = new SourceRawAcceptsBox<int>(12);
+        assertTrue(g_raw_compat instanceof SourceRawCompatBox<auto>);
+        assertTrue(g_raw_construct instanceof SourceRawConstructBox<auto>);
+        assertFalse(g_raw_construct instanceof SourceRawConstructBox<int>);
+        assertTrue(g_raw_accepts instanceof SourceRawAcceptsBox<int>);
+
+        # class member, static variable, and hashdecl member declarations
+        SourceRawMemberHolder mh();
+        assertTrue(mh.m_compat instanceof SourceRawCompatBox<auto>);
+        assertTrue(mh.m_construct instanceof SourceRawConstructBox<auto>);
+        assertFalse(mh.m_construct instanceof SourceRawConstructBox<int>);
+        assertTrue(mh.m_accepts instanceof SourceRawAcceptsBox<int>);
+        assertTrue(SourceRawMemberHolder::s_construct instanceof SourceRawConstructBox<auto>);
+
+        hash<SourceRawHashDecl> hd();
+        assertTrue(hd.h_construct instanceof SourceRawConstructBox<auto>);
+
+        # wrong cases for each of the three attributes
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (
+                "class C<T> [legacy_raw_construct] { constructor(T v) {} } "
+                "sub t() { C<int> typed(1); C raw_target = typed; }",
+                "generic-classes-raw-construct-annotation"));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (
+                "class C<T> [legacy_raw_construct] { constructor(T v) {} } "
+                "sub t() { C raw_target = new C(1); }",
+                "generic-classes-raw-construct-new-annotation"));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (
+                "class C<T> [legacy_raw_construct] { constructor(T v) {} } "
+                "sub t() { our C<int> typed(1); our C raw_target = typed; }",
+                "generic-classes-raw-construct-global-annotation"));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (
+                "class C<T> [legacy_raw_construct] { constructor(T v) {} } "
+                "class H { public { C m = new C<int>(1); } }",
+                "generic-classes-raw-construct-member-annotation"));
+        }
+        assertThrows("MISSING-TYPE-ARGUMENTS", sub () { SourceRawAcceptsBox bad_accepts(1); });
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("class A<T> [legacy_raw_accepts] { constructor() {} } "
+                "sub t() { auto raw = new A(); }",
+                "generic-classes-raw-accepts-new");
+            assertThrows("MISSING-TYPE-ARGUMENTS", \p.callFunction(), ("t",));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("class A<T> [legacy_raw_accepts] { constructor() {} } "
+                "class H { public { A m(); } } "
+                "sub t() { H h(); }",
+                "generic-classes-raw-accepts-member-construct");
+            assertThrows("MISSING-TYPE-ARGUMENTS", \p.callFunction(), ("t",));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (
+                "class L<T> [legacy_raw] { constructor(T v) {} } "
+                "sub t() { L raw(1); L<int> typed = raw; }",
+                "generic-classes-legacy-raw-to-int"));
+        }
     }
 
     parseChecks() {
