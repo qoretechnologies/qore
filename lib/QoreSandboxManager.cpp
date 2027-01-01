@@ -14060,6 +14060,32 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
 //------------------------------------------------------------------------------
 
 #ifndef _Q_WINDOWS
+//! sets errno when it is destroyed, if it was given a value
+/** It is declared before every other object of a function and is therefore destroyed after them: releasing memory can
+    change errno, which only POSIX.1-2024 rules out for free()
+*/
+class ErrnoOnReturn {
+public:
+    DLLLOCAL ErrnoOnReturn() = default;
+    ErrnoOnReturn(const ErrnoOnReturn&) = delete;
+    ErrnoOnReturn& operator=(const ErrnoOnReturn&) = delete;
+
+    DLLLOCAL ~ErrnoOnReturn() {
+        if (is_set) {
+            errno = err;
+        }
+    }
+
+    DLLLOCAL void set(int e) {
+        err = e;
+        is_set = true;
+    }
+
+private:
+    int err = 0;
+    bool is_set = false;
+};
+
 //! opens a directory by an absolute path without following any link in it
 /** Each component is opened relative to the one before it with O_NOFOLLOW, so that a component that is or has become
     a link is refused (ELOOP), as is one that is no longer a directory (ENOTDIR)
@@ -14067,6 +14093,7 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
     @return the descriptor, or -1 with errno set
 */
 static int open_dir_nofollow(const std::string& dir) {
+    ErrnoOnReturn on_return;
     const int dflags = qore_dir_lookup_flags;
     assert(!dir.empty() && dir[0] == '/');
     int fd;
@@ -14099,7 +14126,7 @@ static int open_dir_nofollow(const std::string& dir) {
             }
             close(fd);
             if (nfd < 0) {
-                errno = err;
+                on_return.set(err);
                 return -1;
             }
             fd = nfd;
@@ -14263,6 +14290,7 @@ int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool 
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup, bool os_errno, bool swap_point,
         bool* descriptor, bool* path_error) {
+    ErrnoOnReturn on_return;
     assert(pin.dirfd < 0);
     assert(!descriptor || !sm);
     // a refusal counts for the sandbox whose policy is asked, also one that is raised here with a text of its own
@@ -14297,7 +14325,7 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             std::string dir = sep == std::string::npos ? std::string(".") : (sep ? n.substr(0, sep) : std::string("/"));
             pin.leaf = sep == std::string::npos ? n : n.substr(sep + 1);
             if (pin.leaf.empty() || pin.leaf == "." || pin.leaf == "..") {
-                errno = EINVAL;
+                on_return.set(EINVAL);
                 return -2;
             }
             canon_parent = resolver.canonicalize(dir.c_str(), rxsink, &failure);
@@ -14362,14 +14390,14 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 }
                 if (os_errno) {
                     resolve_xsink.clear();
-                    errno = failure.os_err;
+                    on_return.set(failure.os_err);
                     return -2;
                 }
             }
             // a denial (a descriptor without a path) or an error of the resolution is raised
             xsink->assimilate(resolve_xsink);
             // the caller can ask for the kind of the error also without os_errno
-            errno = failure.os_err;
+            on_return.set(failure.os_err);
             return -1;
         }
     }
@@ -14391,9 +14419,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         int rc = pin_descriptor_alias(sm, name, mode, query, pin, xsink);
         if (rc) {
             // an error for the descriptor itself tells nothing of a place
-            const int err = errno;
+            on_return.set(errno);
             pin.canon.clear();
-            errno = err;
         }
         return rc;
     }
@@ -14431,7 +14458,7 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 }
             }
         }
-        errno = err;
+        on_return.set(err);
         return -2;
     }
 
@@ -14471,10 +14498,11 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         } else if (pin.leaf != ".") {
             struct stat sbuf;
             if (fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+                on_return.set(errno);
                 return -2;
             }
             if (!S_ISDIR(sbuf.st_mode)) {
-                errno = ENOTDIR;
+                on_return.set(ENOTDIR);
                 return -2;
             }
         }
@@ -14884,6 +14912,7 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         bool entry, QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
     // the path is pinned with the first policy (the canonical path does not depend on the policy), and the canonical
     // path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
+    ErrnoOnReturn on_return;
     ExceptionSink first_xsink;
     bool path_error = false;
     int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, &first_xsink, false,
@@ -14892,7 +14921,7 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
     // an error of the system, or of a path that cannot be resolved, is only given if every policy allows its place
     if (rc && !path_error && (rc != -2 || pin.canon.empty())) {
         xsink->assimilate(first_xsink);
-        errno = err;
+        on_return.set(err);
         return rc;
     }
     // the same text as with the first policy for an error that is not one of the path
@@ -14917,7 +14946,7 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         }
     }
     xsink->assimilate(first_xsink);
-    errno = err;
+    on_return.set(err);
     return rc;
 }
 #endif
@@ -15202,6 +15231,9 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
         errno = *path ? EISDIR : ENOENT;
         return nullptr;
     }
+#ifndef _Q_WINDOWS
+    ErrnoOnReturn on_return;
+#endif
     std::unique_ptr<QorePinnedPath> rv(new QorePinnedPath);
     rv->given = path;
     rv->mode = mode;
@@ -15244,6 +15276,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     bool descriptor = false;
     bool* descp = rv->sm ? nullptr : &descriptor;
     int rc = q_pin_path_intern(rv->sm, path, pin_mode, true, pin, xsink, false, true, false, descp);
+    int err = errno;
     if (!rc && !pin.alias) {
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
@@ -15252,6 +15285,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                 // exist) and its name are pinned and checked, as an open that follows a link (core File, qore#7518)
                 QoreSandboxPinnedPath opin;
                 rc = q_pin_path_intern(rv->sm, path, pin_mode, false, opin, xsink, false, true, false, descp);
+                err = errno;
                 if (!rc) {
                     std::swap(pin.dirfd, opin.dirfd);
                     pin.leaf.swap(opin.leaf);
@@ -15283,7 +15317,8 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
         return nullptr;
     }
     if (rc) {
-        // an error of the operating system (errno is set)
+        // an error of the operating system
+        on_return.set(err);
         return nullptr;
     }
     if (pin.alias) {
@@ -15295,7 +15330,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     }
     if (pin.leaf == "." || pin.leaf.empty() || pin.leaf.find('/') != std::string::npos) {
         // a link that reaches a directory such as '/'
-        errno = EISDIR;
+        on_return.set(EISDIR);
         return nullptr;
     }
     {
