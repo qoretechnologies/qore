@@ -51,8 +51,8 @@ public const DefaultMaxCacheEntries = 100;
     - \c GET {base_path}/tenants — list tenants
     - \c DELETE {base_path}/tenants/{tid} — delete tenant storage
 
-    All path parameters (model name, version ID, tag name, tenant ID) are
-    URL-encoded before being used in request paths.
+    All path parameters (model name, version ID, artifact name, tag name, tenant ID) are URL-encoded as one segment of
+    the path each: for example, the tag \c "a/b" is sent as \c "a%2Fb".
 
     The caller provides a REST client object and configures authentication
     externally (e.g., via headers, tokens, or connection pools).
@@ -116,6 +116,8 @@ public class RestBackend inherits AbstractModelRegistryBackend {
             hash<ModelVersionInfo> metadata) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
+        map AbstractModelRegistryBackend::validateTagName($1), metadata.tags;
+        AbstractModelRegistryBackend::validateFormats(metadata);
         string version_id = metadata.version_id;
 
         # POST metadata + base64-encoded artifact
@@ -138,7 +140,10 @@ public class RestBackend inherits AbstractModelRegistryBackend {
             binary artifact, hash<ModelArtifactInfo> metadata) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
-        validateArtifactName(artifact_name);
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
+        if (exists metadata.format) {
+            AbstractModelRegistryBackend::validateFormat(metadata.format);
+        }
         metadata.name = artifact_name;
         metadata.size = artifact.size();
         hash<auto> body = metadata + {
@@ -153,7 +158,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     binary loadNamedArtifact(string name, string version_id, string artifact_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
-        validateArtifactName(artifact_name);
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
         # Check local cache first
         string cache_key = makeCacheKey(name, version_id, artifact_name);
         {
@@ -251,6 +256,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     nothing tag(string name, string version_id, string tag_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
+        AbstractModelRegistryBackend::validateTagName(tag_name);
         doPut(getTenantPath() + "/" + encode_url_param(name) + "/versions/"
             + encode_url_param(version_id) + "/tags/"
             + encode_url_param(tag_name));
@@ -259,6 +265,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
     nothing untag(string name, string version_id, string tag_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
+        AbstractModelRegistryBackend::validateTagName(tag_name);
         doDel(getTenantPath() + "/" + encode_url_param(name) + "/versions/"
             + encode_url_param(version_id) + "/tags/"
             + encode_url_param(tag_name));
@@ -313,7 +320,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
             AbstractModelRegistryBackend::validateVersionId(version_id);
         }
         if (exists artifact_name) {
-            validateArtifactName(artifact_name);
+            AbstractModelRegistryBackend::validateArtifactName(artifact_name);
         }
         cache_mutex.lock();
         on_exit cache_mutex.unlock();
@@ -360,33 +367,17 @@ public class RestBackend inherits AbstractModelRegistryBackend {
         return base_path;
     }
 
-    #! Private: URL-encodes a path segment parameter
-    /** Percent-encodes all characters that are not unreserved (RFC 3986),
-        including '/' which encode_uri_request() leaves unencoded.
+    #! Private: URL-encodes a name as one segment of a path
+    /** Percent-encodes all characters that are not unreserved (RFC 3986), so that the name cannot end the segment or the
+        path.
     */
     private static string encode_url_param(string param) {
-        # encode_uri_request() doesn't encode '/', which is unsafe for path segments
-        string encoded = encode_uri_request(param);
-        encoded = replace(encoded, "/", "%2F");
-        return encoded;
+        return encode_url(param, True);
     }
 
     #! Private: builds an artifact cache key
     private static string makeCacheKey(string name, string version_id, string artifact_name) {
         return name + "/" + version_id + "/" + artifact_name;
-    }
-
-    #! Private: validates an artifact name as a package-local filename
-    private static nothing validateArtifactName(string artifact_name) {
-        if (!artifact_name.val()) {
-            throw "ML-REGISTRY-ERROR", "artifact name must not be empty";
-        }
-        if (artifact_name == "." || artifact_name == ".."
-                || artifact_name =~ /[\\\/]/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid artifact name '%s': path separators and traversal "
-                    "segments are not allowed", artifact_name);
-        }
     }
 
     #! Private: adds an entry to the cache with LRU eviction

@@ -1094,7 +1094,7 @@ public class ModelRegistry {
         @param version_id the version ID to tag
         @param tag_name the tag to apply
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is empty, \c ".", or \c ".."
     */
     nothing tag(string name, string version_id, string tag_name) {
         backend.tag(name, version_id, tag_name);
@@ -1105,7 +1105,7 @@ public class ModelRegistry {
         @param version_id the version ID
         @param tag_name the tag to remove
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is empty, \c ".", or \c ".."
     */
     nothing untag(string name, string version_id, string tag_name) {
         backend.untag(name, version_id, tag_name);
@@ -1600,6 +1600,7 @@ public class ModelRegistry {
     #! Materializes an ONNX package entry artifact and external data files
     private string materializeOnnxPackage(string name, string version_id,
             hash<ModelVersionInfo> meta, string entry_artifact, string target_dir) {
+        validatePackageArtifactName(entry_artifact);
         string model_path = target_dir + DirSep + entry_artifact;
         writeBinaryFile(model_path, backend.loadNamedArtifact(name, version_id, entry_artifact));
         foreach string external_file in (getOnnxExternalDataArtifactNames(meta, entry_artifact)) {
@@ -1633,11 +1634,7 @@ public class ModelRegistry {
 
     #! Validates an artifact name before materializing it in a temporary package directory
     private static nothing validatePackageArtifactName(string artifact_name) {
-        if (!artifact_name.val() || artifact_name == "." || artifact_name == ".."
-                || artifact_name =~ /[\\\/]/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid package artifact name '%s'", artifact_name);
-        }
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
     }
 
     #! Writes a binary file
