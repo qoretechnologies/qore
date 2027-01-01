@@ -153,8 +153,8 @@ module VertexAiDataProvider {
 
     The %VertexAiDataProvider module provides a
     @ref dataproviderintro "data provider" API for Google Vertex AI so
-    Gemini chat completions and Gecko embeddings are discoverable from
-    <tt>qctl</tt>, the Qorus action catalog, and DPQL expressions.
+    Gemini chat completions and Gecko embeddings are discoverable in
+    the action catalog and can be used in DPQL expressions.
 
     Gemini 3.x and 4.x generation requests omit sampling parameters and use thinking levels. Gemini 2.5 requests keep
     their sampling parameters and numeric thinking budgets; see @ref geminibodyshapegeneration.
