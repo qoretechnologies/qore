@@ -1,0 +1,35 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+
+%exec-class ObjectValueTypeTest
+
+class ObjectValueTypeTest inherits QUnit::Test {
+    constructor() : Test("ObjectValueType", "1.0", \ARGV) {
+        addTestCase("an integer matches integer", \integerTest());
+        addTestCase("an object matches object", \objectTest());
+        addTestCase("an object cannot stand for an integer", \mismatchTest());
+        set_return_value(main());
+    }
+
+    private integerTest() {
+        auto value = 1;
+        assertTrue(AbstractSchemaBaseValidator::checkValueType(\value, "integer"));
+    }
+
+    private objectTest() {
+        auto value = {"a": 1};
+        assertTrue(AbstractSchemaBaseValidator::checkValueType(\value, "object"));
+    }
+
+    private mismatchTest() {
+        auto value = {"a": 1};
+        assertFalse(AbstractSchemaBaseValidator::checkValueType(\value, "integer"));
+    }
+}

@@ -115,6 +115,7 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
+    - AbstractSchemaBaseValidator::checkValueType() rejects a JSON object when the expected type is integer
     - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
       beyond 9 digits instead of rounding through string formatting; added
       @ref RestSchemaValidator::schema_value_sha256() and @ref RestSchemaValidator::equal_json_value()
@@ -2310,6 +2311,7 @@ public namespace RestSchemaValidator {
             }
 
             if ((vt == NT_BOOLEAN && type != "boolean") ||
+                (vt == NT_HASH && type == "integer") ||
                 (vt == NT_INT && type != "integer") ||
                 (vt == NT_FLOAT && type != "number") ||
                 (vt == NT_STRING && (type != "string" && type != "file")) ||
