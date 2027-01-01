@@ -1312,6 +1312,24 @@ except that an FTP transfer that ends with an error gives the data that it recei
 holders of these locks (`design/fork-handlers.md`, rank 1097).
 `PollPipeline` publishes its whole state in the same way with a lock of its own (`QC_PollPipeline.h`).
 
+### Steps and aborts of an operation that runs other operations
+
+`qore_socket_poll_op_continue()` and `qore_socket_poll_op_abort()` are the entries for every caller outside of an
+operation.  They make the steps and the aborts of an operation one at a time: a step is refused while another thread
+makes one, and an abort that comes while a step runs is made by the thread of the step when it ends.  An operation that
+claims a socket keeps the state for it itself.  One that runs other operations, or works on a stream, has
+`QorePollStepGate` (`QorePollStepGate.h`) as a second base class: the FTP operations, the read of the body of an HTTP
+message, the read of a QUIC stream, the write to an output stream, and the read of a file.  A new operation of this kind
+that keeps a pointer to an inner operation, and has no lock of its own for it, needs it too.  A change of such an
+operation that is not a step, as `FtpControlPollOperation::submitCommand()`, is made with a `QorePollStepGate::Change`.
+
+The operation that negotiates the protocol of an HTTP client connection (`NegotiatingConnectionPollOpPriv`) has no gate,
+because it is never given to code: the connection submits it without a queue or a callback, the controller steps and
+aborts it in one I/O thread, and the connection aborts it itself only if it was never submitted.
+
+The Qore-language methods `continuePoll()` use `qore_socket_poll_op_continue_from_code()`: if code that runs in the step
+of an operation continues another one, and is refused, the refusal is an exception of that call only.
+
 ### Waits that stay guarded
 
 Operations that genuinely block stay guarded and must **not** grow a fast path —

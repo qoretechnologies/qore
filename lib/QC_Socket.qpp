@@ -4145,7 +4145,8 @@ AbstractPollOperation<auto> Socket::startPollReadHttpBody(int content_length, bo
     // Use status_code=200 and is_head=false since this reads request bodies (not responses)
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(
-        new SocketReadHttpBodyPollOperation(xsink, s, 200, (int64_t)content_length, chunked, connection_close, false),
+        new QoreSocketReadHttpBodyPollOperation(xsink, s, 200, (int64_t)content_length, chunked, connection_close,
+            false),
         xsink);
     if (*xsink) {
         return QoreValue();

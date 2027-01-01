@@ -14561,12 +14561,14 @@ public:
     }
 
 #ifdef __linux__
-    //! Makes a bound target silent: it listens with a backlog of 0, and its accept queue is filled
-    /** The descriptors of the connections that fill the queue are added to @p fds, which the caller closes
+    //! Makes a bound target silent: it listens with a backlog of 1, and its accept queue is filled
+    /** A Linux kernel without SYN cookies (CONFIG_SYN_COOKIES) drops every connection request to a listener with a
+        backlog of 0, so that no connection could be made to fill its queue.  The descriptors of the connections that
+        fill the queue are added to @p fds, which the caller closes
     */
     static bool silenceTarget(UnitTestCounters& c, int lfd, const struct sockaddr* sa, socklen_t salen,
             std::vector<int>& fds, const std::string& what, const std::string& when) {
-        bool listening = !::listen(lfd, 0);
+        bool listening = !::listen(lfd, 1);
         int err = errno;
         UT_ASSERT(c, listening, (what + " listens" + when
             + (listening ? std::string() : silentTargetError("listen", err))).c_str());
@@ -15810,7 +15812,7 @@ public:
         }
     }
 
-    //! Connects a blocking socket, also when a signal interrupts the connect() (qore#7732)
+    //! Connects a blocking socket within 10 s, also when a signal interrupts the connect() (qore#7732)
     /** The handshake of a connect() that a signal interrupts goes on in the background, and the call must not be made
         again (it would fail with EALREADY, or with EISCONN once the handshake is done): the socket is polled for
         writability, and the result of the connect is its SO_ERROR
@@ -15818,6 +15820,11 @@ public:
         @return 0 if the socket is connected, -1 with errno set otherwise
     */
     static int silentTargetConnect(int fd, const struct sockaddr* sa, socklen_t salen) {
+        // a connection request that the listener drops would be repeated for minutes
+        struct timeval limit = {10, 0};
+        if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit))) {
+            return -1;
+        }
         if (!::connect(fd, sa, salen)) {
             if (!silentTargetTakeEintr(silent_target_connect_eintr)) {
                 return 0;
@@ -15826,6 +15833,10 @@ public:
             errno = EINTR;
         }
         if (errno != EINTR) {
+            if (errno == EINPROGRESS) {
+                // the limit passed
+                errno = ETIMEDOUT;
+            }
             return -1;
         }
         silent_target_restarts.fetch_add(1, std::memory_order_relaxed);
@@ -15848,11 +15859,11 @@ public:
         return 0;
     }
 
-    //! Fills the accept queue of a listener whose backlog is 0, so that it drops the connection requests that follow
+    //! Fills the accept queue of a listener with a small backlog, so that it drops the connection requests that follow
     /** A connection is made with a blocking connect(), which returns once the handshake is done; the listener is
         readable once the connection is in its accept queue, and the queue is full when its length (tcpi_unacked
         of a listener) exceeds its backlog (tcpi_sacked), where Linux drops a connection request (no timing is
-        involved; the poll's limit only guards against a hang)
+        involved; the limits of the connect and the poll only guard against a hang)
     */
     static bool fillAcceptQueue(int lfd, const struct sockaddr* sa, socklen_t salen, std::vector<int>& fds,
             std::string* why = nullptr) {

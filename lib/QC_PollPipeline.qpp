@@ -4208,7 +4208,7 @@ bool PollPipeline::goalReached() [flags=RET_VALUE_ONLY] {
     @throw POLL-PIPELINE-ERROR a step failed; see @ref pollpipeline_repeated_steps
 */
 *hash<SocketPollInfo> PollPipeline::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }
 
 //! Aborts the pipeline

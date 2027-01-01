@@ -39,6 +39,7 @@
 #include "qore/InputStream.h"
 #include "qore/OutputStream.h"
 #include "qore/intern/QorePollOutput.h"
+#include "qore/intern/QorePollStepGate.h"
 
 #include <atomic>
 #include <string>
@@ -72,7 +73,7 @@ enum class FtpDataState : int {
 
     @since %Qore 3.0
 */
-class FtpDataPollOperationPriv : public SocketPollOperationBase {
+class FtpDataPollOperationPriv : public SocketPollOperationBase, public QorePollStepGate {
 public:
     //! Creates a receive (RETR/LIST) data poll operation
     /** @param self the QoreObject wrapping this private data
