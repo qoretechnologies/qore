@@ -1,0 +1,170 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires json
+%requires RestClientIo
+%requires SmartSheetDataProvider
+
+%exec-class SmartSheetRequests
+
+class SmartSheetHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        list<hash<auto>> replies = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        int index = requests.size();
+        requests += {
+            "method": hdr.method,
+            "path": cx.raw_path,
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        hash<auto> reply = replies[index] ?? {"code": 400, "body": {"error": "unexpected request"}};
+        return <HttpResponseInfo>{
+            "code": reply.code ?? 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reply.body),
+        };
+    }
+}
+
+class SmartSheetRequests inherits QUnit::Test {
+    private {
+        SmartSheetHandler handler();
+        HttpServer server;
+        AbstractDataProvider root;
+    }
+
+    constructor() : Test("Smartsheet requests", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        server.setHandler("smartsheet", "", NOTHING, handler);
+        server.setDefaultHandler("smartsheet", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        root = new SmartSheetDataProvider::SmartSheetDataProvider(new RestClientIo::RestClientIo({
+            "url": "http://127.0.0.1:" + port + "/2.0",
+        }));
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.action, \checkAction(), (row,));
+        }
+        set_return_value(main());
+    }
+
+    # https://developers.smartsheet.com/api/smartsheet/openapi/
+    # sheets/{create-sheet-in-sheets-folder,updatesheet,deletesheet}
+    # home/create-home-folder, folders/{update-folder,delete-folder}
+    # workspaces/{create,update,delete}-workspace
+    # The two Home creation routes are deprecated but still documented.
+    private static list<hash<auto>> cases() {
+        string limit = "12345678901234567890123456789012345678901234567890";
+        hash<auto> sheet = {"name": "Plan", "columns": (
+            {"title": "Task", "type": "TEXT_NUMBER", "primary": True},
+        )};
+        hash<auto> deleted = {"message": "SUCCESS", "resultCode": 0};
+        return (
+            {
+                "action": "sheets/create", "input": sheet,
+                "method": "POST", "path": "/2.0/sheets", "body": sheet,
+                "expected": {"id": 31, "name": "Plan", "totalRowCount": 0},
+            },
+            {
+                "action": "sheets/update", "input": {"sheetId": 31, "name": "Plan B"},
+                "method": "PUT", "path": "/2.0/sheets/31", "body": {"name": "Plan B"},
+                "expected": {"id": 31, "name": "Plan B"},
+            },
+            {
+                "action": "sheets/delete", "input": {"sheetId": 31},
+                "method": "DELETE", "path": "/2.0/sheets/31", "expected": deleted,
+            },
+            {
+                "action": "folders/create", "input": {"name": "Drafts"},
+                "method": "POST", "path": "/2.0/home/folders", "body": {"name": "Drafts"},
+                "expected": {"id": 1, "name": "Drafts"},
+            },
+            {
+                "action": "folders/update", "input": {"folderId": 1, "name": "Drafts & notes"},
+                "method": "PUT", "path": "/2.0/folders/1", "body": {"name": "Drafts & notes"},
+                "expected": {"id": 1, "name": "Drafts & notes"},
+            },
+            {
+                "action": "folders/delete", "input": {"folderId": 1},
+                "method": "DELETE", "path": "/2.0/folders/1", "expected": deleted,
+            },
+            {
+                "action": "workspaces/create", "input": {"name": "Archive"},
+                "method": "POST", "path": "/2.0/workspaces", "body": {"name": "Archive"},
+                "expected": {"id": 9007199254740991, "name": "Archive"},
+            },
+            {
+                "action": "workspaces/update", "input": {"workspaceId": 9007199254740991, "name": limit},
+                "method": "PUT", "path": "/2.0/workspaces/9007199254740991", "body": {"name": limit},
+                "expected": {"id": 9007199254740991, "name": limit},
+            },
+            {
+                "action": "workspaces/delete", "input": {"workspaceId": 9007199254740991},
+                "method": "DELETE", "path": "/2.0/workspaces/9007199254740991", "expected": deleted,
+            },
+        );
+    }
+
+    private checkAction(hash<auto> row) {
+        (string resource, string action) = row.action.split("/");
+        AbstractDataProvider dp = root.getChildProviderEx(resource).getChildProviderEx(action);
+        handler.requests = ();
+        hash<auto> reply = row.method == "DELETE" ? row.expected
+            : {"message": "SUCCESS", "resultCode": 0, "result": row.expected};
+        handler.replies = ({"body": reply},);
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        assertEq(0, handler.requests.size(), "invalid option sent a request");
+
+        hash<auto> result = dp.doRequest(row.input);
+        checkRequest(row, row.body);
+        dp.getResponseType().acceptsValue(result);
+        assertEq(row.expected, result, "response");
+
+        handler.requests = ();
+        handler.replies = ({"code": 404, "body": {
+            "errorCode": 1006, "message": "Not Found", "refId": "fixture",
+        }},);
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        checkRequest(row, row.body);
+
+        # An empty rename must reach the server as an empty string, not an omitted field.
+        if (action == "update") {
+            hash<auto> empty = row.input;
+            empty.name = "";
+            handler.requests = ();
+            handler.replies = ({"code": 400, "body": {
+                "errorCode": 1012, "message": "Name required", "refId": "empty",
+            }},);
+            assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (empty,));
+            checkRequest(row, {"name": ""});
+        }
+    }
+
+    private checkRequest(hash<auto> row, *hash<auto> body) {
+        assertEq(1, handler.requests.size(), "number of HTTP requests");
+        hash<auto> request = handler.requests[0];
+        assertEq(row.method, request.method, "HTTP method");
+        # The raw path includes the query. These calls take no query parameters.
+        assertEq(row.path, request.path, "path and query");
+        assertEq(body, request.body, "JSON request");
+    }
+}
