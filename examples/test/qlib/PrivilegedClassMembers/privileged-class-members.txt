@@ -80,6 +80,7 @@ HttpServer::HttpServer member http_methods
 HttpServer::HttpServer member listeners
 HttpServer::HttpServer member lm
 HttpServer::HttpServer member logger
+HttpServer::HttpServer member max_connections
 HttpServer::HttpServer member max_decoded_body_size
 HttpServer::HttpServer member max_request_body_size
 HttpServer::HttpServer member nmap

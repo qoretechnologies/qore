@@ -1473,7 +1473,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installSseState",
             ("stream_id", "queue", "notifier", "initial_body", "max_event_size"));
         assertNamedConstructorVariantCount("Http3ServerPollOperation",
-            ("socket", "drain_timeout", "headers_only", "max_request_body_size"));
+            ("socket", "drain_timeout", "headers_only", "max_request_body_size", "max_connections"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "startSendResponse",
             ("status_code", "headers", "body"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "startSendStreamingResponse",
