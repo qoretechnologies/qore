@@ -2206,7 +2206,6 @@ p.loadModule("/opt/app/modules/AppWorker.qm");
 
     @code{.py}
 # in the base module
-%modern
 %try-child-module MyBaseExtension
 
 module MyBase {
@@ -2229,7 +2228,6 @@ public class MyBase {
 
     @code{.py}
 # in the extension module
-%modern
 %requires(reexport) MyBase
 
 module MyBaseExtension {
@@ -2283,8 +2281,10 @@ module MyBaseExtension {
     Attachment status can be queried with get_module_hash(), which reports each declared child module under the
     \c "child-modules" key of the declaring module's entry:
     @code{.py}
-printf("%N\n", get_module_hash().MyBase."child-modules");
-# {MyBaseExtension: {spec: "MyBaseExtension", status: "attached"}}
+printf("%Y\n", get_module_hash().MyBase."child-modules");
+# MyBaseExtension:
+#   spec: "MyBaseExtension"
+#   status: "attached"
     @endcode
 
     The following statuses are reported:
@@ -2318,8 +2318,6 @@ module foo {
     };
 }
 
-# do not use "$", assume local scope for variables
-%new-style
 
 # nothing in namespace ::Foo is exported
 namespace Foo {
