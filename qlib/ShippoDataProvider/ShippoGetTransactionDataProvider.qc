@@ -76,8 +76,7 @@ public class ShippoGetTransactionDataProvider inherits ShippoDataProviderBase {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string transaction_id = req.transaction_id;
-        @assert(transaction_id.val(), "transaction_id is required");
+        string transaction_id = pathId(req.transaction_id);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting transaction %y", transaction_id));
         hash<auto> response = doGet("/transactions/" + transaction_id);

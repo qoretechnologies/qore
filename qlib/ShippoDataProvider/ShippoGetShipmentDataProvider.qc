@@ -76,8 +76,7 @@ public class ShippoGetShipmentDataProvider inherits ShippoDataProviderBase {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string shipment_id = req.shipment_id;
-        @assert(shipment_id.val(), "shipment_id is required");
+        string shipment_id = pathId(req.shipment_id);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: getting shipment %y", shipment_id));
         hash<auto> response = doGet("/shipments/" + shipment_id);
