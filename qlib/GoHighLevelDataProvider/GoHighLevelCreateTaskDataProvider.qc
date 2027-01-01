@@ -65,10 +65,11 @@ public class GoHighLevelCreateTaskRequestDataType inherits HashDataType {
                 "desc": "User ID to assign to",
             },
             "completed": {
-                "type": SoftBoolOrNothingType,
+                "type": SoftBoolType,
                 "display_name": "Completed",
                 "short_desc": "Whether the task is completed",
                 "desc": "Whether the task is completed",
+                "required": True,
             },
         };
     }
