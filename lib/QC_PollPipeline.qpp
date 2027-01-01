@@ -50,9 +50,17 @@
 #include "qore/WebSocketFrameCodec.h"
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/SocketPollEventsOps.h"
 
 // the step type of the pipeline, for the operations of the ops class that are written outside the class
 using StepType = PollPipelinePriv::StepType;
+
+// the number of steps that a pipeline can make in one call of continuePoll() is this number and this many times the
+// number of its steps: steps that go back to an earlier step would otherwise not return to the caller, which can be an
+// I/O thread of an AsyncIoController.  A pipeline that makes progress goes on in the next call; one that makes this many
+// steps without any progress ends with an error
+static constexpr size_t PP_CALL_STEPS = 1024;
+static constexpr size_t PP_CALL_STEPS_FACTOR = 16;
 
 /** @cond INTERNAL */
 
@@ -1449,6 +1457,11 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
     items_pushed_in_cycle = 0;
     int cycle_ready_events = ready_events;
     ready_events = 0;
+    // the steps made in this call, and those made since the last one that made progress: one that connected the socket,
+    // sent or received something or took an item from a queue
+    size_t call_steps = 0;
+    size_t idle_steps = 0;
+    const size_t max_steps = PP_CALL_STEPS + steps.size() * PP_CALL_STEPS_FACTOR;
     while (true) {
         // If we have an active inner op, delegate to it
         if (current_op) {
@@ -1491,9 +1504,34 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             }
 
             if (current_op->goalReached()) {
-                qore_poll_pipeline_ops(this).extractOutput(xsink);
+                const bool has_output = qore_poll_pipeline_ops(this).extractOutput(xsink);
                 if (*xsink) {
                     return nullptr;
+                }
+                bool progress;
+                switch (steps[current_step].type) {
+                    case StepType::CONNECT:
+                    case StepType::CONNECT_SSL:
+                    case StepType::SSL_UPGRADE:
+                        progress = true;
+                        break;
+                    case StepType::SEND:
+                    case StepType::SEND_FROM_CONTEXT:
+                    case StepType::DRAIN_QUEUE_SEND:
+                        assert(dynamic_cast<SocketSendPollOperation*>(current_op));
+                        progress = qore_socket_poll_events_ops::getBytesSent(
+                            *static_cast<SocketSendPollOperation*>(current_op)) > 0;
+                        break;
+                    case StepType::DELEGATE:
+                        // an operation that has reached its goal reaches it again when the step is repeated
+                        progress = false;
+                        break;
+                    default:
+                        progress = has_output;
+                        break;
+                }
+                if (progress) {
+                    idle_steps = 0;
                 }
                 qore_poll_pipeline_ops(this).releaseCurrentOp(xsink);
 
@@ -1724,6 +1762,29 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             qore_poll_pipeline_ops(this).deliverResult(xsink);
             return nullptr;
         }
+        if (current_step < 0) {
+            QoreStringMaker desc("the pipeline goes to step %d, which does not exist", current_step);
+            qore_poll_pipeline_ops(this).endWithError(desc.c_str(), xsink);
+            return nullptr;
+        }
+        ++call_steps;
+        ++idle_steps;
+        // without a socket there is nothing to wait for, so the caller could not go on later
+        if (idle_steps > max_steps || (call_steps > max_steps && !sock_obj)) {
+            QoreStringMaker desc("the pipeline made %zu steps without any progress; steps that are repeated must "
+                "include one that sends or receives data, or addYield()", max_steps);
+            qore_poll_pipeline_ops(this).endWithError(desc.c_str(), xsink);
+            return nullptr;
+        }
+        if (call_steps > max_steps) {
+            // the thread is given back; the next call goes on with this step.  The caller waits for nothing: the next
+            // step can need no event, such as one that takes the next frame from the data received
+            QoreHashNode* info = getSocketPollInfoHash(xsink, SOCK_POLLIN | SOCK_POLLOUT);
+            if (info) {
+                info->setKeyValue("poll_timeout_ms", 0, xsink);
+            }
+            return info;
+        }
 
         const Step& step = steps[current_step];
         switch (step.type) {
@@ -1798,6 +1859,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                         ctx.last_output.discard(xsink);
                         ctx.last_output = frame.release();
                         ctx.has_frame = true;
+                        idle_steps = 0;
                         // Advance to next step
                         if (step.next_step >= 0) {
                             current_step = step.next_step;
@@ -1881,6 +1943,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                     if (timed_out || val_holder->isNothing()) {
                         break;
                     }
+                    idle_steps = 0;
                     if (val_holder->getType() == NT_BINARY) {
                         const BinaryNode* bin = val_holder->get<const BinaryNode>();
                         if (bin && bin->size() > 0) {
@@ -2206,10 +2269,17 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
 
 // --- Output extraction ---
 
-void qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
+bool qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
     QoreValue out = b->current_op->getOutput();
     if (out.isNullOrNothing()) {
-        return;
+        return false;
+    }
+    bool rv = true;
+    if (out.getType() == NT_BINARY) {
+        rv = out.get<const BinaryNode>()->size();
+    } else if (out.getType() == NT_STRING) {
+        QoreStringDataHelper str(out);
+        rv = str.size();
     }
 
     b->ctx.last_output.discard(xsink);
@@ -2273,6 +2343,7 @@ void qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSin
             b->ctx.body = body_val.get<BinaryNode>()->binRefSelf();
         }
     }
+    return rv;
 }
 
 // --- Current op release ---
@@ -2366,6 +2437,9 @@ const char* PollPipelinePriv::getStateImpl() const {
     if (current_step >= (int)steps.size()) {
         return "done";
     }
+    if (current_step < 0) {
+        return "unknown";
+    }
     switch (steps[current_step].type) {
         case StepType::CONNECT:     return "connecting";
         case StepType::CONNECT_SSL: return "connecting-ssl";
@@ -2403,6 +2477,30 @@ void qore_poll_pipeline_ops::setErrorImpl(PollPipelinePriv* b, const char* err, 
     }
 }
 
+void qore_poll_pipeline_ops::endWithErrorImpl(PollPipelinePriv* b, const char* desc, ExceptionSink* xsink) {
+    qore_poll_pipeline_ops(b).setError("POLL-PIPELINE-ERROR", desc, xsink);
+    xsink->raiseException("POLL-PIPELINE-ERROR", "%s", desc);
+}
+
+// --- Checks of the arguments of the builder methods ---
+
+bool qore_poll_pipeline_ops::checkStepImpl(const PollPipelinePriv* b, int64 idx, ExceptionSink* xsink) {
+    if (idx >= 0 && idx < static_cast<int64>(b->steps.size())) {
+        return true;
+    }
+    xsink->raiseException("POLL-PIPELINE-ERROR", "invalid step index %lld; the pipeline has %zu step%s", idx,
+        b->steps.size(), b->steps.size() == 1 ? "" : "s");
+    return false;
+}
+
+bool qore_poll_pipeline_ops::checkQueueImpl(const PollPipelinePriv* b, int64 id, ExceptionSink* xsink) {
+    if (id >= 0 && id < static_cast<int64>(b->queue_table.size())) {
+        return true;
+    }
+    xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %lld", id);
+    return false;
+}
+
 /** @endcond */
 
 //! Declarative poll pipeline — chains I/O operations as steps on the I/O thread
@@ -2416,6 +2514,16 @@ void qore_poll_pipeline_ops::setErrorImpl(PollPipelinePriv* b, const char* err, 
     methods (addConnect, addSend, addReadHttpHeader, etc.), then submitted
     to the AsyncIoController. The I/O thread drives the pipeline by calling
     continuePoll() repeatedly until all steps complete.
+
+    @anchor pollpipeline_repeated_steps
+    @par Repeated Steps
+    Steps can go back to an earlier step with addGoto(), addYield() and the branch methods.  One call of continuePoll()
+    makes at most 1024 steps, plus 16 for each step of the pipeline; then it returns poll information with a timeout
+    of 0 milliseconds, and the next call goes on with the next step.  Steps that are repeated must include one that makes progress
+    or addYield(): a pipeline that makes this many steps without connecting, sending or receiving anything and without
+    taking an item from a queue ends with a \c POLL-PIPELINE-ERROR exception.
+    A pipeline that goes to a step with a negative index ends with this exception too; a step index that is not less
+    than the number of steps ends the pipeline as its last step does.
 
     @par Example:
     @code{.py}
@@ -3163,9 +3271,14 @@ int PollPipeline::addQueue() {
 /** @param queue_id the queue ID returned by addQueue()
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addPushQueue(int queue_id) [flags=NAMED_ARGS] {
+    if (!qore_poll_pipeline_ops(priv).checkQueue(queue_id, xsink)) {
+        return -1;
+    }
     return priv->addPushQueue((int)queue_id);
 }
 
@@ -3176,9 +3289,14 @@ int PollPipeline::addPushQueue(int queue_id) [flags=NAMED_ARGS] {
     @param queue_id the queue ID returned by addQueue()
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addDrainQueueSend(int queue_id) [dom=NETWORK; flags=NAMED_ARGS] {
+    if (!qore_poll_pipeline_ops(priv).checkQueue(queue_id, xsink)) {
+        return -1;
+    }
     return priv->addDrainQueueSend((int)queue_id);
 }
 
@@ -3202,9 +3320,14 @@ int PollPipeline::addYield(int resume_step) [flags=NAMED_ARGS] {
     @param true_step the step index for the true condition
     @param false_step the step index for the false condition
 
+    @throw POLL-PIPELINE-ERROR the pipeline has no step with the index \a step_index
+
     @since %Qore 3.0
 */
 nothing PollPipeline::setStepTarget(int step_index, int true_step, int false_step) [flags=NAMED_ARGS] {
+    if (!qore_poll_pipeline_ops(priv).checkStep(step_index, xsink)) {
+        return QoreValue();
+    }
     priv->setStepTarget((int)step_index, (int)true_step, (int)false_step);
 }
 
@@ -3261,10 +3384,15 @@ int PollPipeline::addWsDecodeFrame() {
 
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addWsControlFrameHandler(
         int send_queue_id, bool client_mask = True) [flags=NAMED_ARGS] {
+    if (!qore_poll_pipeline_ops(priv).checkQueue(send_queue_id, xsink)) {
+        return -1;
+    }
     Queue* q = priv->getQueuePtr((int)send_queue_id);
     return priv->addTransform(makeWsControlFrameHandler(q, client_mask));
 }

@@ -132,9 +132,29 @@ public:
     }
 
     //! Extract output from current_op into context
-    DLLLOCAL static void extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink);
-    DLLLOCAL void extractOutput(ExceptionSink* xsink) {
-        extractOutputImpl(b, xsink);
+    /** @return true if the operation has an output that is not an empty string or binary value
+    */
+    DLLLOCAL static bool extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink);
+    DLLLOCAL bool extractOutput(ExceptionSink* xsink) {
+        return extractOutputImpl(b, xsink);
+    }
+
+    //! returns true if @p idx is the index of a step; raises POLL-PIPELINE-ERROR if not
+    DLLLOCAL static bool checkStepImpl(const PollPipelinePriv* b, int64 idx, ExceptionSink* xsink);
+    DLLLOCAL bool checkStep(int64 idx, ExceptionSink* xsink) const {
+        return checkStepImpl(b, idx, xsink);
+    }
+
+    //! returns true if @p id is the ID of a Queue of the pipeline; raises PIPELINE-QUEUE-ERROR if not
+    DLLLOCAL static bool checkQueueImpl(const PollPipelinePriv* b, int64 id, ExceptionSink* xsink);
+    DLLLOCAL bool checkQueue(int64 id, ExceptionSink* xsink) const {
+        return checkQueueImpl(b, id, xsink);
+    }
+
+    //! ends the pipeline with a POLL-PIPELINE-ERROR exception with the given description
+    DLLLOCAL static void endWithErrorImpl(PollPipelinePriv* b, const char* desc, ExceptionSink* xsink);
+    DLLLOCAL void endWithError(const char* desc, ExceptionSink* xsink) {
+        endWithErrorImpl(b, desc, xsink);
     }
 
     //! Release current inner operation
