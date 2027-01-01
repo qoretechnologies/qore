@@ -17,8 +17,8 @@
     in a call: an object that was made, one whose constructor or copy() failed and that other code kept, and one whose
     destructor could not be called.  The waiting call raises the same exception each time.  Then two threads wait for
     one lock: both are woken if it is released and deleted before the first one has run, and the second one gets it if
-    the first one is cancelled when the release has woken it.  The program ends itself with an error if a thread is not
-    woken.
+    the first one is cancelled when the release has woken it, as for one signal of a Condition.  The program ends itself
+    with an error if a thread is not woken.
 */
 class ReleasedWaitersTest inherits QUnit::Test {
     public {
@@ -49,6 +49,9 @@ class ReleasedWaitersTest inherits QUnit::Test {
             ("RWLock readers", True),
             ("RWLock reader and writer", True),
             ("Semaphore", False),
+            ("Condition with a Mutex", False),
+            ("Condition with a write lock", False),
+            ("Condition with a read lock", False),
         );
     }
 

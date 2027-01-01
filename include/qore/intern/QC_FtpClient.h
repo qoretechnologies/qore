@@ -53,7 +53,7 @@ public:
     DLLLOCAL inline QoreFtpClientClass(const QoreString *url, ExceptionSink *xsink) : QoreFtpClient(url, xsink) {}
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink *xsink) {
+    DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             qore_ftp_client_ops(this).cleanup(xsink);
             delete this;

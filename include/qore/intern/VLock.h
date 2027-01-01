@@ -135,6 +135,8 @@ public:
         program interrupt wakes the wait at once (see QoreCondition::waitWithInterrupt()); otherwise this is a
         plain wait.
 
+        A signal that wakes a thread whose wait then ends with a cancellation goes to another waiter of \a cond.
+
         @param cond the condition to wait on
         @param asl the lock whose internal mutex (\c asl_lock) is held by the caller
         @param timeout_ms the timeout in milliseconds; 0 means no timeout
