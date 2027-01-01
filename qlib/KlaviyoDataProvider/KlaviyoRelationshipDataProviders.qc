@@ -253,6 +253,20 @@ public class KlaviyoHandWrittenDataProviderBase inherits DataProvider::AbstractD
         return rv;
     }
 
+    #! Returns a validated, percent-encoded path segment
+    static string encodePathSegment(string value, string what) {
+        if (!value.val()) {
+            throw "KLAVIYO-ACTION-ERROR", sprintf("invalid %s: value is empty", what);
+        }
+        if (!value.isEncodingValid()) {
+            throw "KLAVIYO-ACTION-ERROR", sprintf("%s is not valid in its encoding (%s)", what, value.encoding());
+        }
+        if (value == "." || value == ".." || value.find(chr(0)) >= 0) {
+            throw "KLAVIYO-ACTION-ERROR", sprintf("invalid %s %y", what, value);
+        }
+        return encode_url(value, True);
+    }
+
     #! Populates a dropdown by delegating to the action set that declares it
     /** The dropdowns these actions offer are the same ones the generated actions offer, so they are served
         by the same reference data rather than reimplemented here.
@@ -389,7 +403,8 @@ public class KlaviyoRelationshipDataProvider inherits KlaviyoHandWrittenDataProv
 
         # escaped exactly as the generated actions escape their path variables, so that an identifier
         # carrying a reserved character survives as one path segment
-        string path = sprintf(info.path, encode_url(owner, True));
+        string path = sprintf(info.path, KlaviyoHandWrittenDataProviderBase::encodePathSegment(owner,
+            info.owner_option));
         # the "type" discriminator is what makes the element a profile rather than a list; it is not an
         # option because there is nothing to choose
         hash<auto> body = {

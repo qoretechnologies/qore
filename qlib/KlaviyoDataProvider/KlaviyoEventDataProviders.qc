@@ -175,12 +175,14 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
     */
     private list<hash<auto>> readRecords(string path, *string filter,
             int page_size = KlaviyoPollPageSize, int max_pages = KlaviyoMaxPollPages) {
-        if (!rest) {
+        *KlaviyoRestClient::KlaviyoRestClientIo client = getActiveRestClient();
+        if (!client) {
             throw "KLAVIYO-EVENT-ERROR", "no REST client is available; this data provider was created "
                 "without one";
         }
         list<hash<auto>> rv = ();
         *string cursor;
+        hash<string, bool> seen_cursors = {};
         int page = 0;
         while (++page <= max_pages) {
             if (isStopping()) {
@@ -196,7 +198,7 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
             if (cursor.val()) {
                 query{"page[cursor]"} = cursor;
             }
-            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(path + "?"
+            hash<RestClient::RestResponseInfo> resp = client.restGet(path + "?"
                 + KlaviyoWatchDataProviderBase::buildQueryString(query));
             auto records = resp.body.data;
             if (records.typeCode() != NT_LIST || !records) {
@@ -213,6 +215,10 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
             if (!cursor.val()) {
                 break;
             }
+            if (seen_cursors{cursor}) {
+                throw "KLAVIYO-EVENT-ERROR", sprintf("pagination loop detected: repeated page cursor for %y", path);
+            }
+            seen_cursors{cursor} = True;
         }
         return rv;
     }
@@ -621,6 +627,13 @@ public class KlaviyoGroupMembershipDataProviderBase inherits KlaviyoWatchDataPro
         if (!group.val()) {
             throw "KLAVIYO-EVENT-ERROR", sprintf("the %y option is required; it names the %s whose new "
                 "members to report", getGroupOption(), getGroupOption());
+        }
+        if (!group.isEncodingValid()) {
+            throw "KLAVIYO-EVENT-ERROR", sprintf("%s is not valid in its encoding (%s)", getGroupOption(),
+                group.encoding());
+        }
+        if (group == "." || group == ".." || group.find(chr(0)) >= 0) {
+            throw "KLAVIYO-EVENT-ERROR", sprintf("invalid %s %y", getGroupOption(), group);
         }
         # escaped so that an identifier carrying a reserved character survives as one path segment
         return sprintf(getPathTemplate(), encode_url(group, True));
