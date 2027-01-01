@@ -364,6 +364,24 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueHeaderPoll(ExceptionSink* 
     When data arrives during idle, transitions to header reading inline
     (no return to controller).
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpKeepAlivePollOperationBase op(sock, 30000);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.headersReady()) {
+    hash<auto> hdr = op.getOutput();
+    printf("phase=%s state=%s hdr=%Y\n", op.getPhase(), op.getState(), hdr);
+} else if (op.timedOut() || op.wasClosed()) {
+    printf("ended: state=%s\n", op.getState());
+}
+    @endcode
+
     @since %Qore 3.0
 */
 qclass HttpKeepAlivePollOperationBase [
@@ -484,6 +502,14 @@ string HttpKeepAlivePollOperationBase::getPhase() [flags=RET_VALUE_ONLY] {
 
 //! Resets the operation for another idle cycle (persistent registration)
 /** Resets phase to idle, clears header state, and sets a new deadline.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpKeepAlivePollOperationBase op(sock, 30000);
+op.resetForIdle();
+printf("goal=%s phase=%s\n", op.getGoal(), op.getPhase());
+    @endcode
 */
 nothing HttpKeepAlivePollOperationBase::resetForIdle() {
     priv->resetForIdle();

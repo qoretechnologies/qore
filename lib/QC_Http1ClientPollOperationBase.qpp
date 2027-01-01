@@ -5370,6 +5370,16 @@ HttpClientIdleCheck::Result Http1ClientPollOperationPriv::checkStreamIdle(int64_
     @ref Qore::Http1ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
     @ref Qore::Http1ClientPollOperationBase::getError() "getError()"
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+op.setConnectTimeout(10000);
+op.setIdleTimeout(30000);
+printf("goal=%s state=%s ready=%y\n", op.getGoal(), op.getState(), op.isReady());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http1ClientPollOperationBase [
@@ -5696,7 +5706,18 @@ int Http1ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
 }
 
 //! Submits an HTTP/1.1 request with Promise-based response delivery
-/** @param method HTTP method (GET, POST, etc.)
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+Promise p();
+Future f = p.getFuture();
+int stream_id = op.submitRequest("GET", "/status", {"Accept": "application/json"}, NOTHING, p, 1);
+printf("stream_id=%d active=%d done=%y\n", stream_id, op.getActiveStreamCount(), f.isDone());
+    @endcode
+
+    @param method HTTP method (GET, POST, etc.)
     @param path request path
     @param headers optional request headers (pseudo-headers are skipped)
     @param body optional request body (string or binary)
@@ -5918,6 +5939,19 @@ int Http1ClientPollOperationBase::submitRequestStreaming(string method, string p
     poll op writes the final \c "0\\r\\n" terminator (plus any trailers
     set via @ref setTrailers) and transitions to the response-receiving
     phase.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+Channel ch();
+int stream_id = op.submitRequestStreaming("POST", "/upload", {"Content-Type": "text/plain"}, NOTHING, ch, 1,
+    False, True);
+op.pushSendData("chunk-1\n", -1, stream_id);
+op.setTrailers({"X-Digest": "sha256-example"}, stream_id);
+op.pushSendData(NOTHING, -1, stream_id);
+    @endcode
 
     Thread-safe — may be called from any thread.
 

@@ -666,6 +666,23 @@ void HttpAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
     The Qore wrapper (HttpAcceptPollOperation) adds setCompletionContext() and
     onComplete() for dispatching the result to the async I/O controller.
 
+    @par Example:
+    @code{.py}
+Socket listener();
+SocketPollOperation accept_op = listener.startPollAccept();
+HttpAcceptPollOperationBase op(listener, accept_op, False, NOTHING, NOTHING, 0, False, "1.1", False);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.connectionAccepted()) {
+    Socket client = op.getSocket();
+    printf("goal=%s state=%s client=%Y\n", op.getGoal(), op.getAcceptState(), client.getPeerInfo());
+}
+    @endcode
+
     @since %Qore 3.0
 */
 qclass HttpAcceptPollOperationBase [
@@ -913,7 +930,18 @@ nothing HttpAcceptPollOperationBase::abort() {
 }
 
 //! Returns the output of the operation
-/** @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
+/** @par Example:
+    @code{.py}
+Socket listener();
+SocketPollOperation accept_op = listener.startPollAccept();
+HttpAcceptPollOperationBase op(listener, accept_op, False, NOTHING, NOTHING, 0, False, "auto", False);
+if (op.goalReached()) {
+    hash<auto> out = op.getOutput();
+    printf("h2=%y proto=%Y out=%Y\n", op.isHttp2(), op.getNegotiatedProtocol(), out);
+}
+    @endcode
+
+    @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
     and connection_accepted (see connectionAccepted())
 
     @note the @ref Qore::Socket "Socket" of the accepted connection (\c "sock") is created when the operation accepts

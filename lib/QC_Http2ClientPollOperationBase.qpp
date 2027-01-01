@@ -3625,6 +3625,17 @@ HttpClientIdleCheck::Result Http2ClientPollOperationPriv::checkStreamIdle(int32_
     give the error \c HTTP2-ALPN-ERROR, whose argument is the hash of the original error, if any; a client with an
     automatic protocol selection then uses HTTP/1.1.  Every other TLS error is recorded as it is
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+op.setConnectTimeout(10000);
+op.setIdleTimeout(30000);
+op.setPingInterval(15000);
+printf("goal=%s state=%s ready=%y\n", op.getGoal(), op.getState(), op.isReady());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http2ClientPollOperationBase [
@@ -3968,7 +3979,18 @@ int Http2ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
 }
 
 //! Submits an HTTP/2 request with Promise-based response delivery
-/** @param method HTTP method (GET, POST, etc.)
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+Promise p();
+Future f = p.getFuture();
+int stream_id = op.submitRequest("GET", "/items", {"accept": "application/json"}, NOTHING, p, 0);
+printf("stream_id=%d active=%d done=%y\n", stream_id, op.getActiveStreamCount(), f.isDone());
+    @endcode
+
+    @param method HTTP method (GET, POST, etc.)
     @param path request path
     @param headers optional request headers; a \c ":method", \c ":path", \c ":scheme" or \c ":authority" pseudo-header is not sent, as the request's own are sent from the arguments and the connection (since %Qore 3.0), and the \c ":protocol" pseudo-header of an extended \c CONNECT request is given here
     @param body optional request body (string or binary)
@@ -4263,7 +4285,19 @@ bool Http2ClientPollOperationBase::cancelStream(int stream_id) [flags=NAMED_ARGS
 }
 
 //! Send data on a streaming HTTP/2 request
-/** @param stream_id the stream ID to send data on
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+Channel ch();
+int stream_id = op.submitRequestStreaming("POST", "/stream", {"content-type": "application/octet-stream"},
+    NOTHING, ch, 0, True);
+op.sendStreamData(stream_id, "payload-chunk", True);
+op.releaseStream(stream_id);
+    @endcode
+
+    @param stream_id the stream ID to send data on
     @param data the data to send (string or binary)
     @param end_stream if True, signals end of stream
 

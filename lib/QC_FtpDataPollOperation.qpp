@@ -708,6 +708,21 @@ QoreObject* FtpDataPollOperationPriv::submitToController(ExceptionSink* xsink, c
     - Optional TLS upgrade (if FTPS data channel encryption was negotiated)
     - Data transfer: receive until EOF (RETR/LIST) or send all data (STOR)
 
+    @par Example:
+    @code{.py}
+FtpDataPollOperation op("192.0.2.1", 21000);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.isDone()) {
+    *binary data = op.getOutput();
+    printf("goal=%s state=%s bytes=%d\n", op.getGoal(), op.getState(), data ? data.size() : 0);
+}
+    @endcode
+
     @since %Qore 3.0
 */
 qclass FtpDataPollOperation [
@@ -796,7 +811,19 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
 }
 
 //! Creates a send (STOR) data poll operation
-/** @param host the data channel host
+/** @par Example:
+    @code{.py}
+FtpDataPollOperation op("192.0.2.1", 21000, <68656c6c6f>);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+printf("goal=%s done=%y\n", op.getGoal(), op.isDone());
+    @endcode
+
+    @param host the data channel host
     @param port the data channel port
     @param data the data to send
     @param secure_data if True, upgrade data socket to TLS after connect

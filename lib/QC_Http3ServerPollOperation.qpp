@@ -1498,6 +1498,13 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
     @note If a program makes the steps itself with @ref Http3ServerPollOperation::continuePoll() "continuePoll()",
     the final shutdown notice is not sent when the drain time has passed: the connections are closed without it.
 
+    @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock, Http3ServerPollOperation::DefaultDrainTimeout, False);
+printf("goal=%s state=%s keep_alive=%y\n", op.getGoal(), op.getState(), op.shouldKeepAlive());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http3ServerPollOperation [
@@ -1673,7 +1680,20 @@ bool Http3ServerPollOperation::hasError() [flags=RET_VALUE_ONLY] {
 }
 
 //! Starts sending an HTTP/3 response
-/** @param status_code the HTTP status code
+/** @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock);
+if (op.goalReached()) {
+    *hash<auto> req = op.getOutput();
+    if (req) {
+        op.startSendResponse(200, {"content-type": "text/plain"}, "ok");
+        op.startReadNextRequest();
+    }
+}
+    @endcode
+
+    @param status_code the HTTP status code
     @param headers response headers
     @param body response body (optional)
 */
@@ -2198,6 +2218,18 @@ bool Http3ServerPollOperation::deregisterStreamListener(int session_id, int stre
     acknowledged by the peer, or @ref False "False" if the stream is reset or its QUIC session closes first, if it is
     already closed, or if the operation closes first (see @ref notifyStreamListenersClosed()).
 
+    @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock);
+Queue q();
+op.registerStreamQueue(1, 0, q);
+bool watched = op.watchResponseSend(1, 0, sub (bool sent) {
+    printf("response sent=%y\n", sent);
+});
+printf("watched=%y info=%Y\n", watched, op.getStreamRegistrationInfo());
+    @endcode
+
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
     @param callback called with the transmission result; it must not block, as it runs on a controller worker
@@ -2296,6 +2328,13 @@ nothing Http3ServerPollOperation::refuseStream(int session_id, int stream_id) {
 
 //! Returns the greatest number of request streams that a client can have open on a connection
 /** A stream counts until it has closed and its handler has returned (see @ref Socket::cleanupQuicStream()).
+
+    @par Example:
+    @code{.py}
+int n = Http3ServerPollOperation::getMaxClientStreams();
+printf("default_drain=%y max_client_streams=%d\n",
+    Http3ServerPollOperation::DefaultDrainTimeout, n);
+    @endcode
 
     @since %Qore 3.0
 */
