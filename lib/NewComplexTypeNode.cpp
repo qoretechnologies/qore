@@ -79,6 +79,8 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
         if (ti) {
             ParseNodeReplaceHolder holder(this, val);
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
+            // the elements can be converted to a hashdecl, whose member initializers can be code (qore#9207)
+            typed_hash_decl_private::parseRecordUserCode(ti, parse_context);
             parse_context.typeInfo = ti;
             if (qore_hash_private::parseInitComplexHashInitialization(loc, parse_context, args) && !err) {
                 err = -1;
@@ -126,6 +128,8 @@ int ParseNewComplexTypeNode::parseInitImpl(QoreValue& val, QoreParseContext& par
             ParseNodeReplaceHolder holder(this, val);
             QoreValue new_args{};
             const QoreTypeInfo* returnTypeInfo = parse_context.typeInfo;
+            // the elements can be converted to a hashdecl, whose member initializers can be code (qore#9207)
+            typed_hash_decl_private::parseRecordUserCode(ti, parse_context);
             parse_context.typeInfo = ti;
             if (qore_list_private::parseInitComplexListInitialization(loc, parse_context, takeArgs(), new_args)
                 && !err) {

@@ -151,7 +151,9 @@ enum Bad {
     - the instantiation of a user class with @ref new "new"
     - the instantiation of a @ref hashdecl "hashdecl" a member of which, or of a parent of which, has an
       initialization expression that is not a value (ex: <tt>hash&lt;H&gt;{}</tt>, <tt>new hash&lt;H&gt;()</tt> or
-      <tt>cast&lt;hash&lt;H&gt;&gt;(h)</tt>), as the expression runs when the hash is made
+      <tt>cast&lt;hash&lt;H&gt;&gt;(h)</tt>), as the expression runs when the hash is made; also if the hashdecl is named
+      only by the type of a member, or by the element type of a list or hash that is created or is the type of a cast
+      (ex: <tt>cast&lt;list&lt;hash&lt;H&gt;&gt;&gt;(l)</tt>), whether or not the value has all members
     - a @ref closure "closure", a @ref call_reference "call reference", also to a builtin function, and a call of a
       code value
     - a call by name of a user function, of a static method of a user class or of a method of a user class

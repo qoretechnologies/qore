@@ -118,6 +118,24 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
             "hashdecl-code-init-parent": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', whose "
                 "member 'x' has an initialization expression; enum member values must be constant expressions, which "
                 "cannot use user code",
+            "hashdecl-code-init-member-type": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
+            "hashdecl-code-init-member-type-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates "
+                "hashdecl 'H', whose member 'x' has an initialization expression; enum member values must be constant "
+                "expressions, which cannot use user code",
+            "hashdecl-code-init-list-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
+            "hashdecl-code-init-hash-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
+            "hashdecl-code-init-new-list": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
+            "hashdecl-code-init-new-hash": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
             "constant-user-function": "PARSE-EXCEPTION: enum member 'E::A': value references constant 'I', whose "
                 "initialization expression calls user function 'f()'; enum member values must be constant expressions, "
                 "which cannot use user code",
@@ -179,6 +197,7 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
             "builtin-static-method": "2",
             "pseudo-method": "4",
             "hashdecl-value-init": "4",
+            "hashdecl-value-init-nested": "6",
             "constant-builtin": "3",
             "inferred-type-in-constant": "\"sx\"",
             "global-var": "ILLEGAL-VARIABLE-REFERENCE: variable reference 'x' used illegally in an expression executed "

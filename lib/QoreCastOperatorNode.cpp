@@ -530,6 +530,10 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
         }
     }
 
+    // the member initializers of a hashdecl that are code run for the members that the value does not have, also in the
+    // elements of a list or hash (qore#9207)
+    typed_hash_decl_private::parseRecordUserCode(parse_context.typeInfo, parse_context);
+
     // Do not check for hashdecl if this is a complex hash like hash<HashdeclType>
     // In that case, let the complex hash handler take precedence below
     {
@@ -544,8 +548,6 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
 
             if (hd) {
             const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
-            // the member initializers that are code run for the members that the value does not have (qore#9207)
-            typed_hash_decl_private::get(*hd)->parseRecordUserCode(parse_context);
 
             bool runtime_check = false;
             typed_hash_decl_private::get(*hd)->parseCheckHashDeclInitialization(loc, expTypeInfo, exp,

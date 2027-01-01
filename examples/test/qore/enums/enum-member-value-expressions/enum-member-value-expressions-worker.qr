@@ -228,6 +228,25 @@ parse_check("hashdecl-code-init-cast", "int sub f() { return 7; } hashdecl H { i
     "enum E { A = cast<hash<H>>({}).x } int sub get() { return E::A; }");
 parse_check("hashdecl-code-init-parent", "int sub f() { return 7; } hashdecl P { int x = f(); } "
     "hashdecl H inherits P { int y = 1; } enum E { A = hash<H>{}.y } int sub get() { return E::A; }");
+# ... also in the elements of a list or hash, which are converted to the hashdecl: of the type itself or of a member
+parse_check("hashdecl-code-init-member-type", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "hashdecl G { *list<hash<H>> l; } enum E { A = (new hash<G>(get_thread_data(\"x\"))).l[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-member-type-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "hashdecl G { *list<hash<H>> l; } enum E { A = cast<hash<G>>(get_thread_data(\"x\")).l[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-list-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<list<hash<H>>>(get_thread_data(\"x\"))[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-hash-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<hash<string, hash<H>>>(get_thread_data(\"x\")).a.x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-new-list", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new list<hash<H>>(get_thread_data(\"x\")))[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-new-hash", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new hash<string, hash<H>>(get_thread_data(\"x\"))).a.x } "
+    "int sub get() { return E::A; }");
 # a constant whose initialization expression uses user code that has not run yet, also through another constant
 parse_check("constant-user-function", "int sub f() { return 7; } const I = f(); enum E { A = I } "
     "int sub get() { return E::A; }");
@@ -267,6 +286,8 @@ parse_check("builtin-static-method", "enum E { A = Program::hasParseOption(\"no-
 parse_check("pseudo-method", "enum E { A = \"abcd\".size() } int sub get() { return E::A; }");
 parse_check("hashdecl-value-init", "hashdecl H { int x = 2; } enum E { A = hash<H>{}.x + cast<hash<H>>({}).x } "
     "int sub get() { return E::A; }");
+parse_check("hashdecl-value-init-nested", "hashdecl H { int x = 3; } hashdecl G { int n = 6; *list<hash<H>> l; } "
+    "enum E { A = (new hash<G>()).n } int sub get() { return E::A; }");
 parse_check("constant-builtin", "const K = strlen(\"abc\") + 0; enum E { A = K } int sub get() { return E::A; }");
 # the base type of an enum taken from an expression is set before the constants are initialized
 parse_check("inferred-type-in-constant", "const S = \"s\"; const X = cast<enum<N::E>>(\"sx\"); "

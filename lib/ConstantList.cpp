@@ -113,18 +113,11 @@ static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, b
 
 //! Finds what delays the conversion of a constant's value to its declared type to the commit of the parse
 /** The conversion of a hash to a hashdecl type evaluates the initializers of the members that the hash does not have.
-    The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types of
-    the members of a hashdecl and of its parents.  The values of the members are not compared: a type that names a
-    hashdecl with an initializer that is code is found also if the value has all members.
-
-    A hashdecl that is being initialized can have members or a parent that are not resolved yet: the value cannot be
-    checked against them, and the initializers that they lead to are not known.
+    The values of the members are not compared; see typed_hash_decl_private::findInitializationCode()
 
     @param type_info the declared type of the constant
     @param value the value of the initializer, which needs no evaluation
-    @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
-    initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or that
-    the hashdecl itself is not complete (see typed_hash_decl_private::isUnfinished())
+    @param reason what was found in the hashdecl, to follow its name in a message
 
     @return the hashdecl, or nullptr if the value can be converted now
 */
@@ -146,68 +139,7 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
             return nullptr;
     }
 
-    // a hashdecl can name itself in the type of a member, so each type is searched once
-    std::vector<const QoreTypeInfo*> types = {type_info};
-    std::unordered_set<const void*> found = {type_info};
-    auto add = [&types, &found](const QoreTypeInfo* ti) {
-        if (ti && found.insert(ti).second) {
-            types.push_back(ti);
-        }
-    };
-    // the first hashdecl with a member or a parent that is not resolved yet; an initializer that is code goes first
-    const TypedHashDecl* unresolved = nullptr;
-    while (!types.empty()) {
-        const QoreTypeInfo* ti = types.back();
-        types.pop_back();
-        for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
-            add(accept.spec.getComplexHash());
-            add(accept.spec.getComplexList());
-            const TypedHashDecl* hd = accept.spec.getHashDecl();
-            if (!hd || !found.insert(hd).second) {
-                continue;
-            }
-            // the initializers and the types of the members are known once the hashdecl is parse-initialized, which
-            // initializes its parents as well
-            const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
-            for (const TypedHashDecl* decl = hd; decl;
-                    decl = typed_hash_decl_private::get(*decl)->getParentHashDecl()) {
-                // the initializers of a builtin hashdecl are not user code; the types of the members of a form of a
-                // builtin generic hashdecl can name user hashdecls
-                const bool builtin = decl->isSystem();
-                // a declaration for type arguments can be complete only later than its generic hashdecl: the types and
-                // the initializers that it does not have yet cannot be searched
-                if (!unresolved && typed_hash_decl_private::get(*decl)->isUnfinished()) {
-                    unresolved = decl;
-                    reason = ", which is still being initialized";
-                }
-                for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
-                    if (!i.second) {
-                        continue;
-                    }
-                    // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
-                    if (!builtin && i.second->exp.hasNode() && !i.second->exp.isValue()) {
-                        reason = ", whose member '";
-                        reason.append(i.first);
-                        reason.append("' has an initialization expression");
-                        return decl;
-                    }
-                    // a member without a type has no parse type either
-                    if (!i.second->getTypeInfo() && i.second->parseTypeInfo && !unresolved) {
-                        unresolved = decl;
-                        reason = ", whose member '";
-                        reason.append(i.first);
-                        reason.append("' has a type that is not resolved yet");
-                    }
-                    add(i.second->getTypeInfo());
-                }
-                if (!unresolved && typed_hash_decl_private::get(*decl)->hasUnresolvedParent()) {
-                    unresolved = decl;
-                    reason = ", whose parent is not resolved yet";
-                }
-            }
-        }
-    }
-    return unresolved;
+    return typed_hash_decl_private::findInitializationCode(type_info, reason);
 }
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {

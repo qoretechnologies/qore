@@ -491,11 +491,28 @@ public:
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
 
-    //! Records an instantiation of the hashdecl in an expression that may not use user code, if a member of the
-    //! hashdecl or of a parent has an initializer that is code (qore#9207)
-    /** Initializes the hashdecl first, so that an initializer that its initialization folds to a value is one
+    //! Finds a hashdecl whose initializers can run code when a value is converted to a type, or a hash of it is made
+    /** The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types
+        of the members of a hashdecl and of its parents.  Each is initialized first, so that an initializer that its
+        initialization folds to a value is one.  The values of the members are not known here: a type that names a
+        hashdecl with an initializer that is code is found also if each value has all members.
+
+        A hashdecl that is being initialized can have members or a parent that are not resolved yet: a value cannot be
+        checked against them, and the initializers that they lead to are not known, so it is found as well.
+
+        @param type_info the type; can be nullptr
+        @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
+        initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or
+        that the hashdecl itself is not complete (see isUnfinished())
+
+        @return the hashdecl that the type names, or nullptr if there is none
     */
-    DLLLOCAL void parseRecordUserCode(QoreParseContext& parse_context) const;
+    DLLLOCAL static const TypedHashDecl* findInitializationCode(const QoreTypeInfo* type_info, std::string& reason);
+
+    //! Records the conversion to a type, or the instantiation of it, in an expression that may not use user code
+    /** Only if it can run the initializers of a hashdecl (qore#9207); see findInitializationCode()
+    */
+    DLLLOCAL static void parseRecordUserCode(const QoreTypeInfo* type_info, QoreParseContext& parse_context);
 
     DLLLOCAL int parseCheckHashDeclInitialization(const QoreProgramLocation* loc, const QoreTypeInfo* expTypeInfo,
             QoreValue exp, const char* context_action, bool& runtime_check, bool strict_check = true) const;
