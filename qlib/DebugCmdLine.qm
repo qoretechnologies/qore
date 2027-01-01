@@ -49,6 +49,8 @@ module DebugCmdLine {
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
+    - getVariantHelp() and listVariantCmds() return an empty string when there are no commands to show
+
     @subsection dcl_v0_2_4 v0.2.4
     - cleared \c autoResumed state when starting the background resume thread fails
 
@@ -3135,7 +3137,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 }
             }
             int width = max(map $1.length(), names.iterator()) ?? 0;
-            string rv;
+            string rv = "";
             foreach hash<auto> i in (names.pairIterator()) {
                 *string desc = DebugCommandLine::getCmdDesc(v{i.key});
                 # the description without its usage, which "help <command>" shows
@@ -3148,7 +3150,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         public string listVariantCmds(hash<auto> v) {
-            list<auto> r;
+            list<auto> r = ();
             foreach string k in (sort(keys(v))) {
                 if (!exists v{k}.aliasOf) {
                     if (v{k}.aliases) {

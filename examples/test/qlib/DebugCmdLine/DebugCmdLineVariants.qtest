@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DebugCmdLine
+%requires QUnit
+
+%exec-class DebugCmdLineVariantsTest
+
+class VariantCommandLine inherits DebugCommandLine {
+    constructor() : DebugCommandLine() {
+    }
+
+    public printfImpl(string fmt, ...) {
+        throw "UNEXPECTED-OUTPUT", fmt;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        throw "UNEXPECTED-COMMAND", data.cmd;
+    }
+}
+
+class DebugCmdLineVariantsTest inherits QUnit::Test {
+    constructor() : Test("Debugger command variants", "1.0", \ARGV) {
+        addTestCase("empty and single command variants", \variantsTest());
+        set_return_value(main());
+    }
+
+    variantsTest() {
+        VariantCommandLine cli();
+        hash<auto> commands = {"next": {"desc": "Next line. More details."}};
+        assertEq("next", cli.listVariantCmds(commands));
+        assertEq("  next  Next line.\n", cli.getVariantHelp(commands));
+        assertEq("", cli.listVariantCmds({}));
+        assertEq("", cli.getVariantHelp({}));
+    }
+}
