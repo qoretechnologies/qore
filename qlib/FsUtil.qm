@@ -99,7 +99,9 @@ module FsUtil {
       (@ref FsUtil::copy_tree()), by a copied link, and by @ref FsUtil::move_path().
     - <b>Links inside a destination tree</b> that is merged into are not followed: with \a overwrite, the entry of the
       source replaces the link itself; without it, the link is kept, and a directory of the source with the same path
-      raises \c PATH-EXISTS-ERROR.
+      raises \c PATH-EXISTS-ERROR. So does a link at the path of a directory when its copy begins, and, with
+      \a overwrite, a link at the path of a file when it is opened. For a directory, the check and the use are two
+      calls.
     - <b>Directories inside each other</b>: a copy to a destination inside the source, and with \a overwrite a copy or
       move of a source that would be removed with the destination, raise \c PATH-OVERLAP-ERROR before anything is
       changed. So does a move whose source path leads through the directory or the link that it would replace, also by
@@ -124,9 +126,8 @@ module FsUtil {
     - <b>A file or a link that is replaced by a copied link</b> stays as it is if the new link cannot be made: the new
       link is made under a temporary name beside it and renamed. Where the filesystem policy does not allow another
       name there, or does not allow removing what the new link leads to, what is replaced is removed when nothing else
-      prevents the new link. A link that is removed is made
-      again if the new one cannot be made; that fails as well if the policy allows removing a link at its path, but not
-      creating one.
+      prevents the new link. A link that is removed is made again if the new one cannot be made; that fails as well if
+      the policy allows removing a link at its path, but not creating one.
     - <b>Mode, owner and times</b>: a copy has the mode of its source. New files and directories belong to the user of
       the process and have the time of the copy, also in a directory that replaces another one; a file that is
       overwritten and a directory that is merged into keep their owner. What is moved keeps all of them.
@@ -1585,6 +1586,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         }
 
         list<auto> errors = ();
+        # a directory inside the destination tree of a merge: a link there is not followed
+        bool in_merge = merge && active;
 
         # prepare the source
         *hash<StatInfo> src_stat = follow_symlinks ? hstat(source) : hlstat(source);
@@ -1657,6 +1660,9 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 }
             }
         }
+        if (in_merge) {
+            check_not_link(destination);
+        }
         if (merge && !is_dir(destination)) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination %y exists and is not a directory", destination),
                 Err::EEXIST;
@@ -1699,6 +1705,11 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                             }
                             remove_file_intern(dst_path);
                         }
+%ifdef QoreDebug
+                        if (*code hook = FsUtilDebug::replace_hook) {
+                            hook("directory", dst_path);
+                        }
+%endif
                         copy_tree_internal(src_path, dst_path, follow_symlinks, overwrite, merge, fail_immediately,
                                            next_depth, active, sources);
                     } else {
@@ -1734,7 +1745,18 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
             }
         }
 
-        chmod(destination, src_stat.mode);
+        try {
+            if (in_merge) {
+                check_not_link(destination);
+            }
+            chmod(destination, src_stat.mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!errors) {
+                rethrow;
+            }
+            # the errors of the copy are reported with it
+            errors += ex;
+        }
 
         if (tmp_copy) {
             try {
@@ -1906,15 +1928,47 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 if (replace_link) {
                     remove_file_intern(destination);
                 }
-                dst_obj.open2(destination, O_CREAT | (replace_link ? O_EXCL : O_TRUNC) | O_WRONLY, 0600);
+                try {
+                    # a link that is at the destination in a tree now is not followed either
+                    dst_obj.open2(destination, O_CREAT | (replace_link ? O_EXCL : O_TRUNC) | O_WRONLY
+                        | (in_tree ? O_NOFOLLOW : 0), 0600);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (in_tree && ex.err == "FILE-OPEN2-ERROR") {
+                        check_not_link(destination);
+                    }
+                    rethrow;
+                }
                 copy_file_obj(src_obj, dst_obj);
+                if (in_tree && Option::HAVE_UNIX_FILEMGT) {
+                    # the mode of the file that was written, whatever is at its path now
+                    try {
+                        dst_obj.chmod(src_stat.mode);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the file of another user keeps its mode, as with chmod()
+                        if (ex.err != "FILE-CHMOD-ERROR") {
+                            rethrow;
+                        }
+                    }
+                }
             }
-            chmod(destination, src_stat.mode);
+            if (!in_tree || !Option::HAVE_UNIX_FILEMGT) {
+                chmod(destination, src_stat.mode);
+            }
         } else {
             copy_file_no_replace(source, destination, src_stat.mode, !in_tree);
         }
 
         return destination;
+    }
+
+    #! Refuses a symbolic link at a path inside the destination tree of a copy
+    /** @throw PATH-EXISTS-ERROR the path is a symbolic link; the argument is \c ELOOP
+    */
+    sub check_not_link(string path) {
+        if (is_link(path)) {
+            throw "PATH-EXISTS-ERROR", sprintf("Destination %y is a symbolic link, which is not followed", path),
+                Err::ELOOP;
+        }
     }
 
     #! Replaces a file or a symbolic link with a new symbolic link
@@ -2245,8 +2299,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     }
 
     #! Sets the test hook that is called in the steps of a copy or move of a directory
-    /** A debug build of the library only.  The steps are \c "entry" (an entry is going to be copied) and \c "aside"
-        (the old directory is moved aside, and the new one is not in its place yet).  The same rules apply as to
+    /** A debug build of the library only.  The steps are \c "entry" (an entry is going to be copied), \c "directory"
+        (the copy of a directory in the tree begins) and \c "aside" (the old directory is moved aside, and the new one
+        is not in its place yet).  The same rules apply as to
         dbg_set_create_no_replace_hook().
 
         @param hook the hook, called with the name of the step and the path, or @ref nothing to remove it

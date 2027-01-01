@@ -49,6 +49,8 @@ public class SymlinksTest inherits QUnit::Test {
         addTestCase("a link that cannot replace a file", \linkNotRemovedTest());
         addTestCase("a cancelled thread", \cancelTest());
         addTestCase("a caller that may not control threads", \restrictedThreadTest());
+        addTestCase("a link at the path of a directory that is merged", \linkAtDirectoryTest());
+        addTestCase("the mode of a file that a merge overwrites", \mergedModeTest());
         set_return_value(main());
     }
 
@@ -906,6 +908,70 @@ public class SymlinksTest inherits QUnit::Test {
             write(work + "/dst/old", "old");
             cancelIn("aside", sub () { move_path(work + "/src", work + "/dst", True); });
             assertEq({"dst": before.src}, content(work));
+        });
+    }
+
+    #! a link is at the path of a directory when its copy begins: it is refused, and nothing is changed where it leads
+    linkAtDirectoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the link is made in a test hook, which only a debug build of the library has");
+        }
+        foreach bool overwrite in (False, True) {
+            foreach bool fail_immediately in (True, False) {
+                run(sub () {
+                    string msg = sprintf("overwrite %y fail_immediately %y", overwrite, fail_immediately);
+                    foreach string d in ("src", "src/a", "src/b", "dst", "other") {
+                        mkdir(work + "/" + d);
+                    }
+                    write(work + "/src/a/f", "own");
+                    write(work + "/src/b/f", "own");
+                    write(work + "/other/f", "kept");
+                    chmod(work + "/src/a", 0755);
+                    chmod(work + "/other", 0700);
+                    string link = work + "/dst/a";
+                    call_function("FsUtil::dbg_set_replace_hook", sub (string step, string path) {
+                        if (step == "directory" && path == link) {
+                            symlink("../other", link);
+                        }
+                    });
+                    on_exit call_function("FsUtil::dbg_set_replace_hook");
+                    try {
+                        merge_tree(work + "/src", work + "/dst", False, overwrite, fail_immediately);
+                        fail(msg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        hash<auto> err = ex;
+                        if (!fail_immediately) {
+                            assertEq("COPY-TREE-ERROR", ex.err, msg);
+                            assertEq(1, ex.desc.size(), msg);
+                            err = ex.desc[0];
+                        }
+                        assertEq("PATH-EXISTS-ERROR", err.err, msg);
+                        assertEq(Err::ELOOP, err.arg, msg);
+                        assertRegex("symbolic link, which is not followed", err.desc, msg);
+                    }
+                    assertEq({"f": "kept"}, content(work + "/other"), msg);
+                    assertEq(0700, hstat(work + "/other").mode & 0777, msg);
+                    assertEq("../other", readlink(link), msg);
+                });
+            }
+        }
+    }
+
+    #! a file that is overwritten in a merge gets the mode of its source, also one that cannot be written
+    mergedModeTest() {
+        run(sub () {
+            mkdir(work + "/src");
+            mkdir(work + "/dst");
+            foreach int mode in (0640, 0444, 0755) {
+                string name = sprintf("f%o", mode);
+                write(work + "/src/" + name, "new");
+                chmod(work + "/src/" + name, mode);
+                write(work + "/dst/" + name, "older text");
+                merge_tree(work + "/src", work + "/dst", False, True);
+                assertEq("new", ReadOnlyFile::readTextFile(work + "/dst/" + name), name);
+                assertEq(mode, hstat(work + "/dst/" + name).mode & 0777, name);
+                unlink(work + "/src/" + name);
+            }
         });
     }
 
