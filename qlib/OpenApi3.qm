@@ -11208,6 +11208,313 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         checkParts(serialize, request, path, method, name, NOTHING, \value);
     }
 
+    #! Checks a value that is not an object with the schemas of the composition
+    /** These checks are not in checkParts(), which is called for each value: the cost of a call grows with the size of
+        the function, also for the code that is not used
+
+        @param given the value as it came, with the lists that the schemas have made: each schema gets it, as its limits
+        are those of the texts, not of what another schema has converted them to
+        @param value what the schemas have made of the value
+    */
+    private:internal checkValueAlternatives(NotSchemaHandOver place, *NotSchemaValue not_value, bool serialize,
+            bool request, string path, string method, string name, reference<auto> given, reference<auto> value) {
+        # nothing that a derived class did not take is left
+        on_exit if (not_value) {
+            NotSchemaValue::give(self);
+        }
+        ValueCheckAccess budget = cast<ValueCheckAccess>(
+            (Priv::check_access ?? Priv::get_check_access()).getCurrent());
+        if (allOf) {
+            # the elements of a list are checked by each member and by this schema, so the checks of the members are
+            # counted like those of alternatives
+            int mode = budget.getMode(value, value.typeCode() != NT_LIST && allOf.size() == 1);
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
+            foreach SchemaObject member in (allOf) {
+                if (mode == ValueCheckAccess::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
+                NotSchemaValue::give(member, not_value);
+                if (!serialize) {
+                    auto result = given;
+                    member.check(serialize, request, path, method, name, \result);
+                    value = SchemaObject::joinConverted(given, value, result);
+                    given = SchemaObject::getReceived(place, given, value);
+                    continue;
+                }
+                member.check(serialize, request, path, method, name, \value);
+            }
+        }
+        foreach string keyword in (("oneOf", "anyOf")) {
+            list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
+            if (!branches) {
+                continue;
+            }
+            int matches = 0;
+            # the matches that did not need a generous check; see isMultiple()
+            int exact = 0;
+            bool possible = False;
+            auto accepted;
+            int accepted_lenient = 0;
+            # set if it is not known whether an alternative accepts the value
+            bool unsure = False;
+            *int lenient_before = Priv::lenient_match;
+            # also if the check fails, nothing is noted without a "oneOf" around this schema
+            *int lenient_after = lenient_before;
+            on_exit Priv::lenient_match = lenient_after;
+            auto checked = serialize ? value : given;
+            NotSchemaAlternatives alternatives(not_value, place);
+            int mode = budget.getMode(value, hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
+            do {
+                foreach SchemaObject member in (branches) {
+                    if (mode == ValueCheckAccess::Counted) {
+                        budget.useAlternative(mode, start, checked);
+                    }
+                    if (!SchemaObject::matchesScalarBranch(member, checked)) {
+                        continue;
+                    }
+                    try {
+                        auto candidate = checked;
+                        NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, checked));
+                        if (keyword == "oneOf" || exists lenient_before) {
+                            Priv::lenient_match = 0;
+                        }
+                        member.check(serialize, request, path, method, name, \candidate);
+                        if (alternatives.isClear()) {
+                            int lenient = getLenient(keyword, $#);
+                            # an "anyOf" takes the first alternative that accepts the value
+                            if (!matches || (keyword == "oneOf" && !lenient)) {
+                                accepted = candidate;
+                                accepted_lenient = lenient;
+                            }
+                            exact += lenient ? 0 : 1;
+                            possible = possible || lenient == Priv::LenientPossible;
+                            ++matches;
+                        } else {
+                            unsure = True;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # this alternative does not accept the value, unless its check failed or was ended
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            rethrow;
+                        }
+                        if (matches && keyword == "anyOf" && SchemaCircle::isRefusal(ex)) {
+                            # another alternative accepts the value
+                            unsure = True;
+                            continue;
+                        }
+                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
+                        alternatives.addError(ex);
+                    }
+                }
+            } while (alternatives.tryLists(matches > 0));
+            if (keyword == "oneOf" && matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                # it is not known if an alternative refused the value
+                possible = True;
+            }
+            bool multiple = keyword == "oneOf" && SchemaObject::isMultiple(matches, exact, possible);
+            # an alternative that is not decided could accept the value without a generous check
+            bool open = !matches || (keyword == "oneOf" && matches > 1 && !possible && exact < 2);
+            bool undecided = alternatives.isUndecided(name, open);
+            if (keyword == "anyOf" && exact) {
+                # all alternatives have been asked, and one of them accepts the value without a generous check
+                accepted_lenient = 0;
+            } else if (matches && (unsure || (keyword == "anyOf" && accepted_lenient && possible))) {
+                # another alternative could accept the value: for a "oneOf", it would be refused then
+                accepted_lenient = Priv::LenientPossible;
+            }
+            if (exists lenient_before) {
+                lenient_after = max(accepted_lenient, lenient_before);
+            }
+            if (!undecided && (!matches || multiple)) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
+                    method.upr(), path, name, keyword);
+            }
+            if (matches && serialize) {
+                value = accepted;
+            } else if (matches) {
+                value = SchemaObject::joinConverted(given, value, accepted);
+                given = SchemaObject::getReceived(place, given, value);
+            }
+        }
+    }
+
+    #! Checks an object with the alternatives of the schema
+    /** These checks are not in checkIntern() for the same reason as in checkValueAlternatives()
+
+        @param came the object as it came, with the lists that the schemas have made
+        @param converted if a schema has converted a part of a received object
+        @param value what the schemas have made of the object
+    */
+    private:internal checkObjectAlternatives(NotSchemaHandOver place, SchemaObject sender, *NotSchemaValue not_value,
+            bool serialize, bool request, string type, string path, string method, string name, hash<auto> v,
+            *bool no_check_others, reference<hash<auto>> came, reference<bool> converted,
+            reference<hash<auto>> value) {
+        # check "oneOf" schemas, if any - value must match exactly one schema
+        if (oneOf) {
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
+            int matches = 0;
+            # the matches that did not need a generous check; see isMultiple()
+            int exact = 0;
+            bool possible = False;
+            hash<auto> accepted;
+            int accepted_lenient = 0;
+            # set if it is not known whether an alternative accepts the value
+            bool unsure = False;
+            *int lenient_before = Priv::lenient_match;
+            # also if the check fails, nothing is noted without a "oneOf" around this schema
+            *int lenient_after = lenient_before;
+            on_exit Priv::lenient_match = lenient_after;
+            list<string> matched_schemas;
+            NotSchemaAlternatives alternatives(not_value, place);
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
+            hash<auto> checked = serialize ? value : came;
+            do {
+                foreach SchemaObject schema in (oneOf) {
+                    budget.useAlternative(mode, start, checked);
+                    if (schema.excludesObject(request, checked)) {
+                        continue;
+                    }
+                    try {
+                        hash<auto> test_value = checked;
+                        # the properties are checked, unlike for "allOf" above: an alternative is chosen by
+                        # whether the value satisfies it, and its properties are usually the only thing that
+                        # tells one alternative from another.  Skipping them made every alternative match
+                        # anything of the right base type, so a "oneOf" of two object shapes always reported
+                        # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
+                        # that, two objects differing only by their "operator" enum
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, checked), sender);
+                        Priv::lenient_match = 0;
+                        schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
+                            \test_value, NOTHING, True);
+                        if (alternatives.isClear()) {
+                            int lenient = getLenient("oneOf", $#);
+                            if (!matches || !lenient) {
+                                accepted = test_value;
+                                accepted_lenient = lenient;
+                            }
+                            exact += lenient ? 0 : 1;
+                            possible = possible || lenient == Priv::LenientPossible;
+                            ++matches;
+                            matched_schemas += schema.name;
+                        } else {
+                            unsure = True;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
+                        alternatives.addError(ex);
+                        # schema didn't match, continue
+                    }
+                }
+            } while (alternatives.tryLists(matches > 0));
+            if (matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                # it is not known if an alternative refused the value
+                possible = True;
+            }
+            if (matches && unsure) {
+                # if the other alternative accepts the value, it is refused
+                accepted_lenient = Priv::LenientPossible;
+            }
+            if (exists lenient_before) {
+                lenient_after = max(accepted_lenient, lenient_before);
+            }
+            # an alternative that is not decided could accept the value without a generous check
+            if (!alternatives.isUndecided(name, !matches || (matches > 1 && !possible && exact < 2))) {
+                if (!matches) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
+                        "schemas", method.upr(), path, name);
+                }
+                if (SchemaObject::isMultiple(matches, exact, possible)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
+                        "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
+                }
+            }
+            if (matches) {
+                value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
+                if (!serialize) {
+                    came = SchemaObject::getReceived(place, came, value);
+                    converted = True;
+                }
+            }
+        }
+
+        # check "anyOf" schemas, if any - value must match at least one schema
+        if (anyOf) {
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
+            bool matched = False;
+            int accepted_lenient = 0;
+            # set if an alternative before the one that is taken is not decided
+            bool unsure = False;
+            *int lenient_before = Priv::lenient_match;
+            NotSchemaAlternatives alternatives(not_value, place);
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
+            hash<auto> checked = serialize ? value : came;
+            do {
+                foreach SchemaObject schema in (anyOf) {
+                    budget.useAlternative(mode, start, checked);
+                    if (schema.excludesObject(request, checked)) {
+                        continue;
+                    }
+                    try {
+                        hash<auto> test_value = checked;
+                        # the properties are checked, for the same reason as "oneOf" above
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, checked), sender);
+                        if (exists lenient_before) {
+                            Priv::lenient_match = 0;
+                        }
+                        schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
+                            \test_value, NOTHING, True);
+                        if (alternatives.isClear()) {
+                            accepted_lenient = getLenient("anyOf", $#);
+                            # another alternative could accept the value without a generous check
+                            if (accepted_lenient
+                                && (unsure || !SchemaObject::excludeObject(anyOf, $# + 1, request, checked))) {
+                                accepted_lenient = Priv::LenientPossible;
+                            }
+                            value = converted ? SchemaObject::joinConverted(came, value, test_value) : test_value;
+                            converted = !serialize;
+                            matched = True;
+                            break;
+                        }
+                        unsure = True;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
+                        alternatives.addError(ex);
+                        # schema didn't match, continue
+                    }
+                }
+            } while (alternatives.tryLists(matched));
+            if (exists lenient_before) {
+                Priv::lenient_match = max(accepted_lenient, lenient_before);
+            }
+            if (!alternatives.isUndecided(name, !matched) && !matched) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
+                    "schemas", method.upr(), path, name);
+            }
+            if (matched && !serialize) {
+                came = SchemaObject::getReceived(place, came, value);
+            }
+        }
+    }
+
     #! Checks a value with the composition, the \c "not" and the positions of the schema, and then its type
     private:internal checkParts(bool serialize, bool request, string path, string method, string name,
             *NotSchemaValue not_value, reference<auto> value) {
@@ -11244,130 +11551,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
-            # nothing that a derived class did not take is left
-            on_exit if (not_value) {
-                NotSchemaValue::give(self);
-            }
-            ValueCheckAccess budget = cast<ValueCheckAccess>(
-                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
-            # each schema gets a received value as it came, with the lists that the schemas before have made: its limits
-            # are those of the texts, not of what another schema has converted them to
             given = value;
-            if (allOf) {
-                # the elements of a list are checked by each member and by this schema, so the checks of the members are
-                # counted like those of alternatives
-                int mode = budget.getMode(value, value.typeCode() != NT_LIST && allOf.size() == 1);
-                int start = budget.enter(mode);
-                on_exit budget.leave(mode);
-                foreach SchemaObject member in (allOf) {
-                    if (mode == ValueCheckAccess::Counted) {
-                        budget.useAlternative(mode, start, value);
-                    }
-                    NotSchemaValue::give(member, not_value);
-                    if (!serialize) {
-                        auto result = given;
-                        member.check(serialize, request, path, method, name, \result);
-                        value = SchemaObject::joinConverted(given, value, result);
-                        given = SchemaObject::getReceived(place, given, value);
-                        continue;
-                    }
-                    member.check(serialize, request, path, method, name, \value);
-                }
-            }
-            foreach string keyword in (("oneOf", "anyOf")) {
-                list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
-                if (!branches) {
-                    continue;
-                }
-                int matches = 0;
-                # the matches that did not need a generous check; see isMultiple()
-                int exact = 0;
-                bool possible = False;
-                auto accepted;
-                int accepted_lenient = 0;
-                # set if it is not known whether an alternative accepts the value
-                bool unsure = False;
-                *int lenient_before = Priv::lenient_match;
-                # also if the check fails, nothing is noted without a "oneOf" around this schema
-                *int lenient_after = lenient_before;
-                on_exit Priv::lenient_match = lenient_after;
-                auto checked = serialize ? value : given;
-                NotSchemaAlternatives alternatives(not_value, place);
-                int mode = budget.getMode(value, hasOneCheck());
-                int start = budget.enter(mode);
-                on_exit budget.leave(mode);
-                do {
-                    foreach SchemaObject member in (branches) {
-                        if (mode == ValueCheckAccess::Counted) {
-                            budget.useAlternative(mode, start, checked);
-                        }
-                        if (!SchemaObject::matchesScalarBranch(member, checked)) {
-                            continue;
-                        }
-                        try {
-                            auto candidate = checked;
-                            NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, checked));
-                            if (keyword == "oneOf" || exists lenient_before) {
-                                Priv::lenient_match = 0;
-                            }
-                            member.check(serialize, request, path, method, name, \candidate);
-                            if (alternatives.isClear()) {
-                                int lenient = getLenient(keyword, $#);
-                                # an "anyOf" takes the first alternative that accepts the value
-                                if (!matches || (keyword == "oneOf" && !lenient)) {
-                                    accepted = candidate;
-                                    accepted_lenient = lenient;
-                                }
-                                exact += lenient ? 0 : 1;
-                                possible = possible || lenient == Priv::LenientPossible;
-                                ++matches;
-                            } else {
-                                unsure = True;
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            # this alternative does not accept the value, unless its check failed or was ended
-                            if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                                rethrow;
-                            }
-                            if (matches && keyword == "anyOf" && SchemaCircle::isRefusal(ex)) {
-                                # another alternative accepts the value
-                                unsure = True;
-                                continue;
-                            }
-                            unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
-                            alternatives.addError(ex);
-                        }
-                    }
-                } while (alternatives.tryLists(matches > 0));
-                if (keyword == "oneOf" && matches > 1 && exact == 1 && Priv::is_deep(value)) {
-                    # it is not known if an alternative refused the value
-                    possible = True;
-                }
-                bool multiple = keyword == "oneOf" && SchemaObject::isMultiple(matches, exact, possible);
-                # an alternative that is not decided could accept the value without a generous check
-                bool open = !matches || (keyword == "oneOf" && matches > 1 && !possible && exact < 2);
-                bool undecided = alternatives.isUndecided(name, open);
-                if (keyword == "anyOf" && exact) {
-                    # all alternatives have been asked, and one of them accepts the value without a generous check
-                    accepted_lenient = 0;
-                } else if (matches && (unsure || (keyword == "anyOf" && accepted_lenient && possible))) {
-                    # another alternative could accept the value: for a "oneOf", it would be refused then
-                    accepted_lenient = Priv::LenientPossible;
-                }
-                if (exists lenient_before) {
-                    lenient_after = max(accepted_lenient, lenient_before);
-                }
-                if (!undecided && (!matches || multiple)) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
-                        method.upr(), path, name, keyword);
-                }
-                if (matches && serialize) {
-                    value = accepted;
-                } else if (matches) {
-                    value = SchemaObject::joinConverted(given, value, accepted);
-                    given = SchemaObject::getReceived(place, given, value);
-                }
-            }
+            checkValueAlternatives(place, not_value, serialize, request, path, method, name, \given, \value);
             if (!serialize) {
                 # this schema checks the value as it came with its lists, too
                 joined = True;
@@ -12255,7 +12440,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # its properties are those of the texts, not of what another schema has converted them to
         NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
         hash<auto> came = value;
-        bool converted;
+        bool converted = False;
 
         # if it is known that the schema itself accepts an object that the check accepts: not with a keyword that the
         # check does not know, or with an "allOf" beside or around an "additionalProperties" that limits other
@@ -12280,166 +12465,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             Priv::lenient_match = max(Priv::lenient_match, Priv::LenientPossible);
         }
 
-        # check "oneOf" schemas, if any - value must match exactly one schema
-        if (oneOf) {
-            ValueCheckAccess budget = cast<ValueCheckAccess>(
-                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
-            int matches = 0;
-            # the matches that did not need a generous check; see isMultiple()
-            int exact = 0;
-            bool possible = False;
-            hash<auto> accepted;
-            int accepted_lenient = 0;
-            # set if it is not known whether an alternative accepts the value
-            bool unsure = False;
-            *int lenient_before = Priv::lenient_match;
-            # also if the check fails, nothing is noted without a "oneOf" around this schema
-            *int lenient_after = lenient_before;
-            on_exit Priv::lenient_match = lenient_after;
-            list<string> matched_schemas;
-            NotSchemaAlternatives alternatives(not_value, place);
-            # the properties are checked again by the schema that has this one in its "allOf"
-            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
-            int start = budget.enter(mode);
-            on_exit budget.leave(mode);
-            hash<auto> checked = serialize ? value : came;
-            do {
-                foreach SchemaObject schema in (oneOf) {
-                    budget.useAlternative(mode, start, checked);
-                    if (schema.excludesObject(request, checked)) {
-                        continue;
-                    }
-                    try {
-                        hash<auto> test_value = checked;
-                        # the properties are checked, unlike for "allOf" above: an alternative is chosen by
-                        # whether the value satisfies it, and its properties are usually the only thing that
-                        # tells one alternative from another.  Skipping them made every alternative match
-                        # anything of the right base type, so a "oneOf" of two object shapes always reported
-                        # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
-                        # that, two objects differing only by their "operator" enum
-                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, checked), sender);
-                        Priv::lenient_match = 0;
-                        schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
-                            \test_value, NOTHING, True);
-                        if (alternatives.isClear()) {
-                            int lenient = getLenient("oneOf", $#);
-                            if (!matches || !lenient) {
-                                accepted = test_value;
-                                accepted_lenient = lenient;
-                            }
-                            exact += lenient ? 0 : 1;
-                            possible = possible || lenient == Priv::LenientPossible;
-                            ++matches;
-                            matched_schemas += schema.name;
-                        } else {
-                            unsure = True;
-                        }
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                            # it is not known if this schema accepts the value
-                            rethrow;
-                        }
-                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
-                        alternatives.addError(ex);
-                        # schema didn't match, continue
-                    }
-                }
-            } while (alternatives.tryLists(matches > 0));
-            if (matches > 1 && exact == 1 && Priv::is_deep(value)) {
-                # it is not known if an alternative refused the value
-                possible = True;
-            }
-            if (matches && unsure) {
-                # if the other alternative accepts the value, it is refused
-                accepted_lenient = Priv::LenientPossible;
-            }
-            if (exists lenient_before) {
-                lenient_after = max(accepted_lenient, lenient_before);
-            }
-            # an alternative that is not decided could accept the value without a generous check
-            if (!alternatives.isUndecided(name, !matches || (matches > 1 && !possible && exact < 2))) {
-                if (!matches) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
-                        "schemas", method.upr(), path, name);
-                }
-                if (SchemaObject::isMultiple(matches, exact, possible)) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
-                        "(%y); must match exactly one", method.upr(), path, name, matched_schemas);
-                }
-            }
-            if (matches) {
-                value = converted ? SchemaObject::joinConverted(came, value, accepted) : accepted;
-                if (!serialize) {
-                    came = SchemaObject::getReceived(place, came, value);
-                    converted = True;
-                }
-            }
-        }
-
-        # check "anyOf" schemas, if any - value must match at least one schema
-        if (anyOf) {
-            ValueCheckAccess budget = cast<ValueCheckAccess>(
-                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
-            bool matched = False;
-            int accepted_lenient = 0;
-            # set if an alternative before the one that is taken is not decided
-            bool unsure = False;
-            *int lenient_before = Priv::lenient_match;
-            NotSchemaAlternatives alternatives(not_value, place);
-            # the properties are checked again by the schema that has this one in its "allOf"
-            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
-            int start = budget.enter(mode);
-            on_exit budget.leave(mode);
-            hash<auto> checked = serialize ? value : came;
-            do {
-                foreach SchemaObject schema in (anyOf) {
-                    budget.useAlternative(mode, start, checked);
-                    if (schema.excludesObject(request, checked)) {
-                        continue;
-                    }
-                    try {
-                        hash<auto> test_value = checked;
-                        # the properties are checked, for the same reason as "oneOf" above
-                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, checked), sender);
-                        if (exists lenient_before) {
-                            Priv::lenient_match = 0;
-                        }
-                        schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
-                            \test_value, NOTHING, True);
-                        if (alternatives.isClear()) {
-                            accepted_lenient = getLenient("anyOf", $#);
-                            # another alternative could accept the value without a generous check
-                            if (accepted_lenient
-                                && (unsure || !SchemaObject::excludeObject(anyOf, $# + 1, request, checked))) {
-                                accepted_lenient = Priv::LenientPossible;
-                            }
-                            value = converted ? SchemaObject::joinConverted(came, value, test_value) : test_value;
-                            converted = !serialize;
-                            matched = True;
-                            break;
-                        }
-                        unsure = True;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                            # it is not known if this schema accepts the value
-                            rethrow;
-                        }
-                        unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
-                        alternatives.addError(ex);
-                        # schema didn't match, continue
-                    }
-                }
-            } while (alternatives.tryLists(matched));
-            if (exists lenient_before) {
-                Priv::lenient_match = max(accepted_lenient, lenient_before);
-            }
-            if (!alternatives.isUndecided(name, !matched) && !matched) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
-                    "schemas", method.upr(), path, name);
-            }
-            if (matched && !serialize) {
-                came = SchemaObject::getReceived(place, came, value);
-            }
+        if (oneOf || anyOf) {
+            checkObjectAlternatives(place, sender, not_value, serialize, request, type, path, method, name, v,
+                no_check_others, \came, \converted, \value);
         }
         if (unknown_not) {
             checkUnknownNot(serialize, request, path, method, name, v, value, not_value);

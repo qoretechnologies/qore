@@ -2818,72 +2818,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
-    #! Checks a value with the composition and the \c "not" of the schema, and then its type
-    /** @param without_not if the caller asks the \c "not" after this
+    #! Checks a value with the alternatives of the schema
+    /** These checks are not in checkParts(), which is called for each value: the cost of a call grows with the size of
+        the function, also for the code that is not used
+
+        @param budget the count of the checks, with the \a mode and \a start of the caller
     */
-    private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
-            *NotSchemaValue not_value, reference<auto> value, bool without_not = False) {
-        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
-        if (place.single == NotSchemaHandOver::Anywhere && !not_value && (allOf || oneOf || anyOf || notSchema)) {
-            checkComposition(place, serialize, request, channel, operation, pname, \value);
-            return;
-        }
-
-        # which lists a received value has is known only when the alternatives are decided: the "not" is asked then
-        if (notSchema && !serialize && !without_not && place.single == NotSchemaHandOver::Lists) {
-            auto given = value;
-            checkParts(serialize, request, channel, operation, pname, not_value, \value, True);
-            checkReceivedNot(place, request, pname, NotSchemaHandOver::getWithLists(given, value));
-            return;
-        }
-
-        # only a schema with a composition can lead back to itself for the same value
-        *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
-
-        *ValueCheckAccess budget;
-        int mode = ValueCheckAccess::NotCounted;
-        int start = 0;
-        if (allOf || oneOf || anyOf || notSchema) {
-            budget = (Priv::check_access ?? Priv::get_check_access()).getCurrent();
-            if (checks_parts_again ?? checksPartsAgain()) {
-                mode = budget.getMode(value);
-                start = budget.enter(mode);
-            }
-        }
-        on_exit if (budget) {
-            budget.leave(mode);
-        }
-
-        # Each schema of a composition can convert the value.
-        *NotSchemaValue outermost;
-        if (!not_value && ((uses_not ?? True) || (serialize && (uses_byte ?? True)))
-            && (allOf || oneOf || anyOf || notSchema)) {
-            outermost = new NotSchemaValue(self, serialize, request, value);
-            not_value = outermost;
-        }
-
-        # Handle not - must NOT match the schema
-        if (notSchema && !without_not && getNotResult(request, not_value ? not_value.getReceived(self)
-                : getNotValue(serialize, value, {"value": value, "request": request})) == NotSchemaCheck::Yes) {
-            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
-                NotSchemaCheck::getUnknownText(not_source, False, True));
-        }
-
-        # Handle allOf - must match all schemas
-        if (allOf) {
-            # nothing that a derived class did not take is left
-            on_exit if (not_value) {
-                NotSchemaValue::give(self);
-            }
-            foreach SchemaObject schema in (allOf) {
-                if (mode == ValueCheckAccess::Counted) {
-                    budget.useAlternative(mode, start, value);
-                }
-                NotSchemaValue::give(schema, not_value);
-                schema.check(serialize, request, channel, operation, pname, \value);
-            }
-        }
-
+    private:internal checkAlternatives(NotSchemaHandOver place, *NotSchemaValue not_value, *ValueCheckAccess budget,
+            int mode, int start, bool serialize, bool request, string channel, string operation, string pname,
+            reference<auto> value) {
         # Handle oneOf - must match exactly one schema
         if (oneOf) {
             # nothing that a derived class did not take is left
@@ -3015,6 +2958,78 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!alternatives.isUndecided(pname, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any anyOf schemas", pname);
             }
+        }
+    }
+
+    #! Checks a value with the composition and the \c "not" of the schema, and then its type
+    /** @param without_not if the caller asks the \c "not" after this
+    */
+    private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
+            *NotSchemaValue not_value, reference<auto> value, bool without_not = False) {
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
+        if (place.single == NotSchemaHandOver::Anywhere && !not_value && (allOf || oneOf || anyOf || notSchema)) {
+            checkComposition(place, serialize, request, channel, operation, pname, \value);
+            return;
+        }
+
+        # which lists a received value has is known only when the alternatives are decided: the "not" is asked then
+        if (notSchema && !serialize && !without_not && place.single == NotSchemaHandOver::Lists) {
+            auto given = value;
+            checkParts(serialize, request, channel, operation, pname, not_value, \value, True);
+            checkReceivedNot(place, request, pname, NotSchemaHandOver::getWithLists(given, value));
+            return;
+        }
+
+        # only a schema with a composition can lead back to itself for the same value
+        *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
+
+        *ValueCheckAccess budget;
+        int mode = ValueCheckAccess::NotCounted;
+        int start = 0;
+        if (allOf || oneOf || anyOf || notSchema) {
+            budget = (Priv::check_access ?? Priv::get_check_access()).getCurrent();
+            if (checks_parts_again ?? checksPartsAgain()) {
+                mode = budget.getMode(value);
+                start = budget.enter(mode);
+            }
+        }
+        on_exit if (budget) {
+            budget.leave(mode);
+        }
+
+        # Each schema of a composition can convert the value.
+        *NotSchemaValue outermost;
+        if (!not_value && ((uses_not ?? True) || (serialize && (uses_byte ?? True)))
+            && (allOf || oneOf || anyOf || notSchema)) {
+            outermost = new NotSchemaValue(self, serialize, request, value);
+            not_value = outermost;
+        }
+
+        # Handle not - must NOT match the schema
+        if (notSchema && !without_not && getNotResult(request, not_value ? not_value.getReceived(self)
+                : getNotValue(serialize, value, {"value": value, "request": request})) == NotSchemaCheck::Yes) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
+                NotSchemaCheck::getUnknownText(not_source, False, True));
+        }
+
+        # Handle allOf - must match all schemas
+        if (allOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
+            foreach SchemaObject schema in (allOf) {
+                if (mode == ValueCheckAccess::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
+                NotSchemaValue::give(schema, not_value);
+                schema.check(serialize, request, channel, operation, pname, \value);
+            }
+        }
+
+        if (oneOf || anyOf) {
+            checkAlternatives(place, not_value, budget, mode, start, serialize, request, channel, operation, pname,
+                \value);
         }
 
         # Handle object type; a schema without a type checks the parts of an object and of a list, too
