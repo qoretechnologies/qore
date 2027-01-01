@@ -1475,7 +1475,8 @@ AbstractDataProviderType output_type = action.output_type;
     ends only its wait, and a registration that has started runs to its end for every reader.  A worker is used for one
     job of an application at a time: other readers of it wait on their own threads, also while a thread that no
     sandbox governs initializes the application, and a job that no reader waits for any more is not started; what it
-    would have run stays pending.  Four workers run at most: when each of them runs the registrations of another
+    would have run stays pending.  Readers that need different actions of one application are therefore served one after
+    the other.  Four workers run at most: when each of them runs the registrations of another
     application, or waits for one, further sandboxed readers and the deliveries of catalog changes wait until one of
     them has ended.  If a worker waits, directly or through others, for the thread of the reader, a thread started for
     this job runs it (since %DataProvider 3.76).  This
@@ -1521,7 +1522,9 @@ AbstractDataProviderType output_type = action.output_type;
     A sandboxed or restricted reader in a type build of a REST schema (DataProvider::holdsSchemaLock()) is refused
     with it as well whenever it would wait for the worker, which can need the lock of that schema; a reader that no
     sandbox governs in such a type build is refused with \c SHARED-INIT-CYCLE when another thread initializes the
-    application, whose registration can need the lock too.
+    application, whose registration can need the lock too.  Any other reader that runs registrations itself and must
+    not wait for another thread, as it is loading a module or as the wait would close a cycle, gets what is registered
+    so far: a list without the action that the other thread is registering, and no error.
     When an application's objects are being published outside the catalog mutex, concurrent writers for that
     application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
     owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
@@ -2405,8 +2408,10 @@ public class DataProviderActionCatalog {
         /** The claim that the module of an app refuses it itself is compared with it (see checkClaimant()): the module
             of a caller is known only while it is loaded or its deferred initialization runs, and the claim is also made
             later.  It stays while the app waits for its next start, whoever removed the app after the failed start; it
-            ends with an ordinary removal of the app, and with the load of the module if that fails.  A Program ID is
-            never used again, and it keeps no Program.  Maintained under the catalog lock
+            ends with an ordinary removal of the app, and with the load of the module if that fails.  Trusted code that
+            names another module in \a module_context of registerPendingApp() becomes the recorded code for that module
+            only if none is recorded.  A Program ID is never used again, and it keeps no Program.  Maintained under the
+            catalog lock
         */
         static hash<string, hash<string, int>> app_programs = {};
 
@@ -7706,6 +7711,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     }
 
     #! Returns @ref True if the application is already registered or has pending/running deferred initialization
+    /** This includes an application that is not registered itself while the pending registration of a single action of
+        it runs
+    */
     private:internal static bool isAppKnownLocally(string app) {
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
@@ -8165,7 +8173,16 @@ if (SandboxManager::isRestricted()) {
     }
 
     #! Records the Program whose code registers an app for a module; see @ref app_programs; the catalog lock is held
+    /** What is recorded already is replaced only by a registration that is made while the module itself is loaded: in
+        any other one, including a deferred initialization, the caller can be other code that named the module
+    */
     private:internal static setAppProgram(string app, string module_path, int pgm_id) {
+        *string load_ctx = get_module_context_path();
+        # as in registrationOwner(): a deferred initialization that runs during a load is no load of its own module
+        bool loading = load_ctx === module_path && !(exists _mod_init_ctx && load_ctx == _mod_init_load_ctx);
+        if (!loading && exists app_programs{app}{module_path}) {
+            return;
+        }
         # the catalog itself makes a registration that is detached from a sandbox (see registerApp()): the code that
         # registers the app is not known here, so it is not recorded; what is recorded for the module already stays
         if (pgm_id && pgm_id != get_caller_program_id(0)) {
@@ -12366,21 +12383,23 @@ if (SandboxManager::isRestricted()) {
     private:internal static bool waitForInit(string app) {
         int tid = gettid();
         string tkey = tid.toString();
-        Counter wait_for;
+        *Counter wait_for;
+        # removing the entry cannot fail; set before the wait is recorded, so that no entry can stay
+        on_exit if (wait_for) {
+            remove init_waits{tkey};
+        }
         {
             AutoLock al(init_lck);
             *hash<auto> owner = init_owners{app};
             if (!owner || owner.tid == tid || DataProviderActionCatalog::initWaitCycle(app, tid)) {
                 return False;
             }
+            wait_for = owner.done;
             init_waits{tkey} = app;
 %ifdef QoreDebug
             init_wait_cond.broadcast();
 %endif
-            wait_for = owner.done;
         }
-        # removing the entry cannot fail
-        on_exit remove init_waits{tkey};
         wait_for.waitForZero();
         return True;
     }
@@ -13930,7 +13949,11 @@ if (SandboxManager::isRestricted()) {
         int tid = gettid();
         string tkey = tid.toString();
         while (True) {
-            Counter wait_for;
+            *Counter wait_for;
+            # removing the entry cannot fail; set before the wait is recorded, so that no entry can stay
+            on_exit if (wait_for) {
+                remove init_waits{tkey};
+            }
             {
                 AutoLock al(init_lck);
                 *hash<auto> owner = init_owners{app};
@@ -13953,14 +13976,12 @@ if (SandboxManager::isRestricted()) {
                         "while another thread initializes it: the initialization can need the lock of the schema, "
                         "which this thread holds", app);
                 }
+                wait_for = owner.done;
                 init_waits{tkey} = app;
 %ifdef QoreDebug
                 init_wait_cond.broadcast();
 %endif
-                wait_for = owner.done;
             }
-            # removing the entry cannot fail
-            on_exit remove init_waits{tkey};
             wait_for.waitForZero();
         }
     }
