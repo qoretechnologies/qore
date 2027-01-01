@@ -38,7 +38,8 @@
 
 module OneDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "PROCESS_CONTROL";
+    # the module's own code defers thread cancellation while an upload is cleaned up (defer_thread_cancel())
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
     version = "1.8";
     desc = "user module providing a data provider API for Microsoft OneDrive via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
