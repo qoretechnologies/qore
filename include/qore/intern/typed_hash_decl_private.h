@@ -505,7 +505,7 @@ public:
         initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or
         that the hashdecl itself is not complete (see isUnfinished())
         @param empty_hash if true, the value is a hash without elements: the type of the values of a hash that
-        \a type_info names itself is left out
+        \a type_info names itself is left out, unless the type of a member or of an element leads back to \a type_info
 
         @return the hashdecl that the type names, or nullptr if there is none
     */

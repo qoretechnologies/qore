@@ -1584,7 +1584,12 @@ const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreT
     }
     // a hashdecl can name itself in the type of a member, so each type is searched once
     std::vector<const QoreTypeInfo*> types = {type_info};
-    std::unordered_set<const void*> found = {type_info};
+    std::unordered_set<const void*> found;
+    // the type of the values is left out only for the empty hash itself: if a member or an element leads back to the
+    // type, it is searched once more as a whole
+    if (!empty_hash) {
+        found.insert(type_info);
+    }
     auto add = [&types, &found](const QoreTypeInfo* ti) {
         if (ti && found.insert(ti).second) {
             types.push_back(ti);
@@ -1596,7 +1601,7 @@ const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreT
         const QoreTypeInfo* ti = types.back();
         types.pop_back();
         for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
-            if (!empty_hash || ti != type_info) {
+            if (!empty_hash) {
                 add(accept.spec.getComplexHash());
             }
             add(accept.spec.getComplexList());
@@ -1643,6 +1648,8 @@ const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreT
                 }
             }
         }
+        // only the first type is that of the value itself
+        empty_hash = false;
     }
     return unresolved;
 }
