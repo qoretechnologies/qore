@@ -710,7 +710,7 @@ public class QoreDataType inherits AbstractDataProviderType {
         # the transient members of AbstractDataProviderType are never taken from the data: a type that is read is new,
         # and has the shared_object flag that a type created by the same code gets; tenant_owned is not in the list, as
         # it is private:internal in the base class, and an assignment here does not reach it
-        self += members - ("shared_object", "frozen", "decimal_limits", "pattern_cache");
+        self += members - ("shared_object", "frozen", "decimal_limits", "enum_cache", "pattern_cache");
         frozen = False;
         setOwnClass();
         # for type objects serialized before the accept_type_hash_simple attribute was added
