@@ -136,12 +136,12 @@ module ConnectionProvider {
 %requires ConnectionProvider
 
 # returns a ConnectionProvider::AbstractConnection object for the given identifier or throws an exception
-ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
     throw "CONNECTION-ERROR", sprintf("unknown connection %y", str);
 }
 # returns a hash keyed by connection identifiers with values as ConnectionProvider::AbstractConnection objects for all
 # connections known to the connection provider
-*hash<auto> sub get_mod_connections() {
+public *hash<auto> sub get_mod_connections() {
     return;
 }
     @endcode
