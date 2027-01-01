@@ -40,7 +40,7 @@ class RestrictedModuleDependencyTest inherits QUnit::Test {
         /** the format of an argument: <tt>\<label\>:\<modules, separated with commas\>:\<expression\></tt>; the Program
             \c "host" has no restrictions, every other one has no process control
         */
-        const Child = "%new-style
+        const Child = "%modern
 %no-child-restrictions
 string dir = shift ARGV;
 list<object> programs = ();
@@ -71,7 +71,7 @@ while (*string arg = shift ARGV) {
             the module would not be a module of \c p whoever calls it.  With \c handed, \c q calls that function of \c p,
             with \c bridge through a closure of the host, and with \c build through a trusted build of the host
         */
-        const HandedChild = "%new-style
+        const HandedChild = "%modern
 %no-child-restrictions
 string dir = shift ARGV;
 string kind = shift ARGV;
