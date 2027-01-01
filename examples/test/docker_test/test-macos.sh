@@ -371,8 +371,9 @@ qore_ci_suite "mongodb module C++ tests" "${QORE_SRC_DIR}/test/docker_test/run-m
 
 # Run the test suite (QORE_TEST_OPTS is read from the environment by run_tests.sh)
 export QORE_TEST_RETRY_FLAKY=1
+export QORE_TEST_RETRY_ARTIFACT="${QORE_SRC_DIR}/passed-on-retry.txt"
 qore_ci_suite "Qore tests (run_tests.sh)" ./run_tests.sh
-unset QORE_TEST_RETRY_FLAKY
+unset QORE_TEST_RETRY_FLAKY QORE_TEST_RETRY_ARTIFACT
 qore_ci_resource_report "after the tests"
 # the notice of QORE_CI_NATIVE_MODULE_API_TRANSITION (the native modules whose tests were skipped, or that it is not
 # needed), at the end of the job's log
