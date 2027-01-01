@@ -576,6 +576,17 @@
     @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
     <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
+    @par An Operator on a Fold over an Untyped List Uses the Value of the Fold
+    @parblock
+    <tt>(foldl $1 * 1.0 + $2, l) / 2</tt> gives the integer \c 3, without an error, for a <tt>list&lt;auto&gt;</tt> with
+    the single int \c 7, which @ref foldl "foldl" returns as it is: the value decides, not the type of the fold
+    expression (here \c float).  Convert the fold for a float: <tt>float(foldl $1 * 1.0 + $2, l) / 2</tt>.
+
+    This applies also if the expression calls a typed code reference, whose declared return type does not decide the
+    operation.  With a <tt>code&lt;int (int)&gt;</tt> and no element, the division gives the float \c 0.0, which an
+    \c int variable refuses with \c RUNTIME-TYPE-ERROR; convert the fold with <tt>int()</tt> there.
+    @endparblock
+
     @par An Iterator Stored as a List Is Read Before the Store
     A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock
     held and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or
