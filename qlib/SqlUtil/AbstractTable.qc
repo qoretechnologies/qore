@@ -7424,6 +7424,9 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
         #! the operator that a list given for a column in the set clause of an update is described with
         const ListAssignmentOp = "=";
 
+        #! Maps each binary comparison operator to its SQL spelling
+        /** @since %SqlUtil 3.46
+        */
         const ComparisonSql = {
             OP_LT: "<", OP_LE: "<=", OP_GT: ">", OP_GE: ">=", OP_EQ: "=", OP_NE: "!=",
         };
@@ -10138,6 +10141,12 @@ string sql = table.getSelectSql(sh, \args);
         return has_count ? (text, position, count) : (text, position);
     }
 
+    #! Returns whether a comparison result can be an operand of another comparison
+    /** @return @ref True by default. Drivers whose SQL dialect forbids such operands override this method
+        to return @ref False so the renderer rejects the expression before binding either operand.
+
+        @since %SqlUtil 3.46
+    */
     private bool supportsNestedComparisonsImpl() {
         return True;
     }
