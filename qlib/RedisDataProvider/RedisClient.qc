@@ -917,7 +917,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             }
             if (limit >= 0 && line.size() >= limit) {
                 throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis response exceeds maximum response size of %d bytes "
-                    "(max_response_size)", max_response_size);
+                    "(max_response_size)", max_size);
             }
             line += byte;
         }
@@ -934,10 +934,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             return NOTHING;
         }
         # Check the stated length before allocating or reading from the socket
-        if (max_response_size > 0) {
-            if (length > max_response_size || state.bytes > max_response_size - length) {
+        # the maximum can be lowered while a response is read
+        int max_size = max_response_size;
+        if (max_size > 0) {
+            if (length > max_size || state.bytes > max_size - length) {
                 throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis bulk string of %d bytes exceeds maximum response size "
-                    "of %d bytes (max_response_size)", length, max_response_size);
+                    "of %d bytes (max_response_size)", length, max_size);
             }
             state.bytes += length;
         }

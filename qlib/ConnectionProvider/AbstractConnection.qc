@@ -3381,7 +3381,8 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         A higher value is no error.  getInfo() and getRealOptions() return the options as they were given, and
         getConnectionOptions() with the limits.  Copies of the connection have its limits, and they are serialized with
-        it (a version of the module without limits ignores them).
+        it (a version of the module without limits ignores them).  getConfigHash() does not return the limits: a
+        connection that is made from its return value has none.
 
         @note
         - a limit has the meaning of its option: \c max_response_body_size limits a body that is received into memory as
@@ -3485,8 +3486,16 @@ constructor(hash<auto> config) : RestConnection(config) {
         return size > limit ? limit : value;
     }
 
-    #! Gives a new client the limits of the connection's creator, which it keeps (qore#10305)
-    private:internal limitClient(object client) {
+    #! Gives a new client the limits of the connection's creator, which it keeps
+    /** get(), getAsync() and getPollImpl() call this method for the clients that they return; a connection class that
+        returns a client from a method of its own, or from an override that does not call the method of this class,
+        calls it for the client before anything else uses it; see getClientLimits()
+
+        @param client the client; it has no limit if its class has no method for it
+
+        @since %ConnectionProvider 3.42
+    */
+    final private limitClient(object client) {
         foreach hash<auto> i in (creator_limits.pairIterator()) {
             *string method = ClientLimitMethods{i.key};
             if (method && client.hasCallableMethod(method)) {

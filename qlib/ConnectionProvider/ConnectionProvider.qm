@@ -439,7 +439,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     @section connectionprovider_3_42 ConnectionProvider 3.42
     - the code that creates a connection can limit the size options of its clients with the new \c limits key of the
       connection's configuration, whoever gives the options or holds the clients; see
-      @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()"
+      @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()".  A
+      connection class that returns clients in its own way calls the new method
+      @ref ConnectionProvider::AbstractConnection::limitClient() "AbstractConnection::limitClient()" for them, which is
+      final, so a subclass can have no method of its own with this name
       (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section connectionprovider_3_41 ConnectionProvider 3.41

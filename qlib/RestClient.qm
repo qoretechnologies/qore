@@ -19772,6 +19772,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         try {
             client = cast<RestClient>(cast<AbstractRestConnection>(getLentSyncTargetSource(new_opts))
                 .getImpl(False, new_opts));
+            limitClient(client);
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;

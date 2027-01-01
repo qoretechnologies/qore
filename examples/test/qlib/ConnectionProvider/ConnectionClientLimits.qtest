@@ -90,6 +90,18 @@ class SeenImapConnection inherits ImapConnection {
     }
 }
 
+#! A connection that returns a client that no method of its base class has made
+class OwnClientConnection inherits HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+
+    HTTPClient ownClient() {
+        HTTPClient rv({"url": url});
+        limitClient(rv);
+        return rv;
+    }
+}
+
 #! A connection that returns the options for data providers of a subtype
 class SubtypeConnection inherits HttpConnection {
     constructor(hash<auto> config) : HttpConnection(config) {
@@ -202,6 +214,7 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
             addTestCase(name + ": the holder of the client", \holderTest(), name);
             addTestCase(name + ": copies and serialized connections", \copyTest(), name);
         }
+        addTestCase("clients of getPollImpl()", \pollClientTest());
         addTestCase("poll operations", \pollTest());
         addTestCase("message size", \messageSizeTest());
         addTestCase("defaults of the clients", \defaultTest());
@@ -319,6 +332,46 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
         assertEq({Opt: Limit}, other.getClientLimits());
         assertEq(Large * 2, other.getRealOptions(){Opt});
         check(client, other, Limit, "serialized");
+    }
+
+    #! Returns the size of the body of a response
+    private static int received(HTTPClient c, int size) {
+        auto rv = c.get("/" + size);
+        # a REST client decodes the JSON string, which is shorter by the quotes
+        return c instanceof RestClient ? rv.body.size() + 2 : rv.size();
+    }
+
+    pollClientTest() {
+        foreach string client in (("HTTP sync", "REST sync")) {
+            # the size that the holder of the client sets, and the one that counts
+            foreach list<auto> i in (((NOTHING, Limit), (Large * 2, Limit), (0, Limit), (Limit - 1, Limit - 1))) {
+                string label = sprintf("%s: %y", client, i[0]);
+                HTTPClient c = make(client).getPollImpl();
+                assertEq(Limit, c.getMaxResponseBodySizeLimit(), label);
+                if (exists i[0]) {
+                    c.setMaxResponseBodySize(i[0]);
+                }
+                assertEq(i[1], ConnectionClientLimitsTest::received(c, i[1]), label);
+                assertThrows(TooLarge, \c.get(), "/" + (i[1] + 1), label);
+            }
+            # without limits, the holder's value counts
+            HTTPClient c = make(client, NOTHING, {}).getPollImpl();
+            assertEq(0, c.getMaxResponseBodySizeLimit(), client);
+            c.setMaxResponseBodySize(Limit);
+            assertThrows(TooLarge, \c.get(), "/" + (Limit + 1), client);
+            c.setMaxResponseBodySize(0);
+            assertEq(Limit + 1, ConnectionClientLimitsTest::received(c, Limit + 1), client);
+        }
+
+        # a connection class that makes a client in its own way
+        HTTPClient own = new OwnClientConnection({
+            "name": "own",
+            "url": "http://" + address,
+            "limits": {Opt: Limit},
+        }).ownClient();
+        own.setMaxResponseBodySize(Large * 2);
+        assertEq(Limit, ConnectionClientLimitsTest::received(own, Limit));
+        assertThrows(TooLarge, \own.get(), "/" + (Limit + 1));
     }
 
     #! Runs a poll operation to its end
