@@ -7459,11 +7459,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             if (val && has_replaced_type) {
                 return;
             }
-            if (SandboxManager::isSharedObject(self)) {
-                update_shared_cache(self, sub () { lazy_referred_fields = val; });
-            } else {
-                lazy_referred_fields = val;
-            }
+            lazy_referred_fields = val;
         }
 
         #! Returns @ref True if object schema types built from this schema populate their fields on first read
@@ -7750,15 +7746,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             if (!ref) {
                 throw "INVALID-REFERENCE-TYPE", sprintf("%y is not a known type", rstr);
             }
-            if (SandboxManager::isSharedObject(self)) {
-                update_shared_cache(self, sub () {
-                    has_replaced_type = True;
-                    lazy_referred_fields = False;
-                });
-            } else {
-                has_replaced_type = True;
-                lazy_referred_fields = False;
-            }
+            has_replaced_type = True;
+            lazy_referred_fields = False;
             ref.replaceType(t);
         }
 
