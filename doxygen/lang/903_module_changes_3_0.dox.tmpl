@@ -351,7 +351,7 @@
     - @ref httpserverintro "HttpServer" 1.17 defaults @ref HttpServer::HttpServerOptionInfo::idle_threads
       "idle_threads" to twice the CPUs available to the calling thread instead of twice those of the host
       (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
-    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.5)
+    - @ref asyncsocketiointro "AsyncSocketIo" module
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see
         @ref porting_3_0_asyncsocketio_owner "AsyncSocketIo 3.0 Requires an Owner for Each Operation and Has No exec() Method")
