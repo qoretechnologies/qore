@@ -1209,8 +1209,8 @@ string makeFormattedJSONRPCErrorString(auto version, auto id, auto error_msg) [f
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
     than 253 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
-    @par Example:
-    @code string json = make_jsonrpc11_error(200, msg, id, error); @endcode
+    @par JSON-RPC 1.0 alternative
+    @code string json = make_jsonrpc_error("1.0", id, error); @endcode
 
     @since json 1.5 as a replacement for deprecated camel-case makeJSONRPC11ErrorString() and makeFormattedJSONRPC11ErrorString()
 
@@ -1277,7 +1277,7 @@ namespace Qore::Json;
 //! Retrieves a value from a data structure using a JSON Pointer (RFC 6901)
 /** @par Example:
     @code{.py}
-    auto data = {"foo": {"bar": [1, 2, 3]}};
+    auto data = {"foo": {"bar": (1, 2, 3)}};
     auto val = json_pointer_get(data, "/foo/bar/1");
     # val = 2
     @endcode
@@ -1377,9 +1377,9 @@ auto json_pointer_get(auto data, string pointer) [flags=RET_VALUE_ONLY,NAMED_ARG
 //! Checks if a value exists at the specified JSON Pointer location
 /** @par Example:
     @code{.py}
-    auto data = {"foo": {"bar": [1, 2, 3]}};
-    bool exists = json_pointer_exists(data, "/foo/bar/1");
-    # exists = True
+    auto data = {"foo": {"bar": (1, 2, 3)}};
+    bool found = json_pointer_exists(data, "/foo/bar/1");
+    # found = True
     @endcode
 
     @param data the data structure to query

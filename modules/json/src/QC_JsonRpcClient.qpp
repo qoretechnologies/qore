@@ -305,8 +305,8 @@ hash<auto> JsonRpcClient::callId(auto id, string[doc] method, ...) {
 
     @par Example:
     @code{.py}
-hash info;
-hash result = jrc.callArgsWithInfo(\info, "method.name", arg_list, 2);
+hash<auto> info;
+hash<auto> result = jrc.callArgsWithInfo(\info, "method.name", arg_list);
     @endcode
 
     @since json 1.7 this method calls with a hardcoded \c id value of 1
@@ -354,7 +354,7 @@ hash<auto> JsonRpcClient::callArgsWithInfo(reference<auto> info, string[doc] met
     @par Example:
     @code{.py}
 hash<auto> info;
-hash<auto> result = jrc.callIdArgsWithInfo(\info, 4, "method.name", arg_list, 2);
+hash<auto> result = jrc.callIdArgsWithInfo(\info, 4, "method.name", arg_list);
     @endcode
 
     @since json 1.7
