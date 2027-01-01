@@ -1,0 +1,39 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FactoryMetadata.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires YamlDocumentDataProvider
+%requires QUnit
+
+%exec-class FactoryMetadataTest
+
+public class FactoryMetadataTest inherits QUnit::Test {
+    constructor() : Test("FactoryMetadata", "1.0") {
+        addTestCase("Read and write factories advertise distinct operations", \metadataTest());
+        set_return_value(main());
+    }
+
+    metadataTest() {
+        YamlDocumentDataProviderFactory reader();
+        YamlDocumentWriteDataProviderFactory writer();
+        assertTrue(reader.getDescImpl() =~ /YAML/);
+        assertTrue(writer.getDescImpl() =~ /writing.*YAML/i);
+        foreach *bool types in (NOTHING, False, True) {
+            hash<auto> read_info = reader.getInfoAsDataImpl({}, types);
+            assertEq("yamldoc", read_info.name);
+            assertEq("YamlDocumentReadDataProvider", read_info.type);
+            assertEq(True, read_info.supports_read);
+            assertEq(False, read_info.supports_create);
+            hash<auto> write_info = writer.getInfoAsDataImpl({}, types);
+            assertEq("yamlwrite", write_info.name);
+            assertEq("YamlDocumentWriteDataProvider", write_info.type);
+            assertEq(False, write_info.supports_read);
+            assertEq(True, write_info.supports_create);
+        }
+    }
+}
