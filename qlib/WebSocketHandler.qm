@@ -1688,6 +1688,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         flushed first so a direct write can never overtake them.
 
         @since WebSocketHandler 2.8
+
+        @throw WEBSOCKET-CLOSING-ERROR the connection is closing and cannot send a data frame
     */
     private sendFrameLocked(binary encoded) {
         if (close_frame_queued || stop_flag) {
@@ -5750,6 +5752,8 @@ handler.setCloseTimeout(2s);
         @ref WebSocketHandler::WebSocketHandler::sendOne() "WebSocketHandler::sendOne()"
         @param hdr a hash of headers in the request
         @param sock the @ref Qore::Socket "Socket" object for the dedicated connection to the client
+
+        @throw WEBSOCKET-HANDLER-ERROR the HTTP/1.1 WebSocket connection has no poll operation
     */
     bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
         softstring cid = cx.id;
@@ -6432,6 +6436,8 @@ handler.setCloseTimeout(2s);
         @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection
         @param forced how the stream ends if the object is deleted before finishConnection() has ended it: @ref True if
         it is reset
+
+        @throw OBJECT-ALREADY-DELETED the handler was deleted while ending the connection
     */
     private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
             *WebSocketConnection wsc, string cid, string lid, bool server_started,
