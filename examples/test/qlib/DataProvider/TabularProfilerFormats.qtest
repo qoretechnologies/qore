@@ -57,23 +57,21 @@ public class TabularProfilerFormatsTest inherits QUnit::Test {
         addTestCase("csv", \csv());
         addTestCase("xlsx", \xlsx());
         addTestCase("ods", \ods());
+        addTestCase("numbers as headers in csv files (qore#10487)", \csvNumbers());
+        addTestCase("numbers as headers in xlsx files (qore#10487)", \xlsxNumbers());
+        addTestCase("numbers as headers in ods files (qore#10487)", \odsNumbers());
         set_return_value(main());
     }
 
     csv() {
-        check(new CsvProfileDataProvider(), binary sub (list<auto> rows) {
-            return binary((map (foldl $1 + "," + $2, (map $1.typeCode() == NT_DATE ? $1.format("YYYY-MM-DD")
-                : $1.toString(), $1)), rows).join("\n") + "\n");
-        });
+        check(new CsvProfileDataProvider(), \csvFile());
     }
 
     xlsx() {
 %ifdef NoExcel
         testSkip("no ExcelDataProvider module");
 %else
-        check(new ExcelProfileDataProvider(), binary sub (list<auto> rows) {
-            return write(rows, new ExcelWriteDataProvider(getWriteOptions(rows)));
-        });
+        check(new ExcelProfileDataProvider(), \xlsxFile());
 %endif
     }
 
@@ -81,10 +79,71 @@ public class TabularProfilerFormatsTest inherits QUnit::Test {
 %ifdef NoOds
         testSkip("no OdsDataProvider module");
 %else
-        check(new OdsProfileDataProvider(), binary sub (list<auto> rows) {
-            return write(rows, new OdsWriteDataProvider(getWriteOptions(rows)));
-        });
+        check(new OdsProfileDataProvider(), \odsFile());
 %endif
+    }
+
+    csvNumbers() {
+        numbers(new CsvProfileDataProvider(), \csvFile());
+    }
+
+    xlsxNumbers() {
+%ifdef NoExcel
+        testSkip("no ExcelDataProvider module");
+%else
+        numbers(new ExcelProfileDataProvider(), \xlsxFile());
+%endif
+    }
+
+    odsNumbers() {
+%ifdef NoOds
+        testSkip("no OdsDataProvider module");
+%else
+        numbers(new OdsProfileDataProvider(), \odsFile());
+%endif
+    }
+
+    private static binary csvFile(list<auto> rows) {
+        return binary((map (foldl $1 + "," + $2, (map $1.typeCode() == NT_DATE ? $1.format("YYYY-MM-DD")
+            : $1.toString(), $1)), rows).join("\n") + "\n");
+    }
+
+%ifndef NoExcel
+    private static binary xlsxFile(list<auto> rows) {
+        return write(rows, new ExcelWriteDataProvider(getWriteOptions(rows)));
+    }
+%endif
+
+%ifndef NoOds
+    private static binary odsFile(list<auto> rows) {
+        return write(rows, new OdsWriteDataProvider(getWriteOptions(rows)));
+    }
+%endif
+
+    #! A number in a header cell is the name that the file shows; the types and the samples of the data stay
+    private numbers(AbstractDataProvider profiler, code<binary(list<auto>)> file) {
+        binary data = file((("SKU", 0, 2026, 2026.5, -3, "2027.0"), ("A-1", 1, 2.5, 7, "x", 4),
+            ("A-2", 2, 3, 8, "y", 5)));
+        auto sheet = profiler.doRequest({"data": data, "header_row": 1, "redact": False}).sheets[0];
+        assertEq(("SKU", "0", "2026", "2026.5", "-3", "2027.0"), (map $1.header, sheet.columns));
+        assertEq(("string", "int", "number", "int", "string", "int"), (map $1.type, sheet.columns));
+        assertEq((1.0, 2.5, 7.0), (map $1.toFloat(), sheet.samples[0][1..3]));
+        assertEq((), (select sheet.findings, $1.code == "duplicate_header"));
+        # with no header row, the numbers are data
+        sheet = profiler.doRequest({"data": data, "header_row": 0, "redact": False}).sheets[0];
+        assertEq((0.0, 2026.0, 2026.5, -3.0), (map $1.toFloat(), sheet.samples[0][1..4]));
+
+        # the number and its text are the same name
+        data = file((("SKU", 2026, "2026"), ("A-1", 1, 2)));
+        sheet = profiler.doRequest({"data": data, "header_row": 1}).sheets[0];
+        assertEq((3,), (map $1.col, (select sheet.findings, $1.code == "duplicate_header")));
+
+        # a year as the group name of a header of two rows
+        data = file(((NOTHING, 2026, NOTHING, 2027), ("SKU", "Plan", "Actual", "Plan"), ("A-1", 5, 6, 7),
+            ("A-2", 7, 8, 9)));
+        sheet = profiler.doRequest({"data": data}).sheets[0];
+        assertEq((1, 2), (sheet.header_rows.first, sheet.header_rows.last));
+        assertEq(("SKU", "2026 Plan", "Actual", "2027 Plan"), (map $1.header, sheet.columns));
     }
 
     private static list<string> getColumns(list<auto> rows) {

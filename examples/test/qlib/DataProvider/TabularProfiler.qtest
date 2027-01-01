@@ -92,6 +92,7 @@ public class TabularProfilerTest inherits QUnit::Test {
         addTestCase("sheets without a header, empty sheets, and partial reads", \noHeader());
         addTestCase("the header row the caller gives, or none", \givenHeaderRow());
         addTestCase("hidden sheets, formulas, named ranges, and text formats", \workbook());
+        addTestCase("numbers as headers (qore#10487)", \numberHeaders());
         addTestCase("text-only and single-column sheets", \textOnly());
         addTestCase("redaction", \redaction());
         addTestCase("empty markers", \emptyMarkers());
@@ -920,6 +921,36 @@ public class TabularProfilerTest inherits QUnit::Test {
         assertEq(1, sheet.header_row);
         assertEq("date", sheet.columns[0].type);
         assertEq("Ship date", sheet.columns[0].header);
+    }
+
+    numberHeaders() {
+        foreach hash<auto> i in ((
+            {"cell": 2026.0, "header": "2026"},
+            {"cell": 0.0, "header": "0"},
+            {"cell": -0.0, "header": "0"},
+            {"cell": -3.0, "header": "-3"},
+            {"cell": 2026.5, "header": "2026.5"},
+            {"cell": 0.1, "header": "0.1"},
+            {"cell": 1234567.891, "header": "1234567.891"},
+            # the greatest number of digits that a float holds, and whole numbers that are no int
+            {"cell": 999999999999999.0, "header": "999999999999999"},
+            {"cell": 1e15, "header": "1000000000000000"},
+            {"cell": 1e19, "header": "10000000000000000000"},
+            {"cell": -1e19, "header": "-10000000000000000000"},
+            {"cell": 2026, "header": "2026"},
+            {"cell": 12.50n, "header": "12.5"},
+            # a text stays as it is
+            {"cell": "2026.0", "header": "2026.0"},
+            {"cell": " 1e3 ", "header": "1e3"},
+        )) {
+            auto sheet = TabularProfiler::profile(<TabularWorkbookGrid>{
+                "format": "xlsx",
+                "sheets": (<TabularSheetGrid>{"name": "s", "rows": (("SKU", i.cell), ("A-1", 1.0), ("A-2", 2.0))},),
+            }, <TabularProfileOptions>{"header_row": 1, "redact": False}).sheets[0];
+            assertEq(i.header, sheet.columns[1].header, sprintf("%y", i.cell));
+            assertEq(("int", (("A-1", 1.0), ("A-2", 2.0))), (sheet.columns[1].type, sheet.samples),
+                sprintf("%y: the data stays", i.cell));
+        }
     }
 
     redaction() {

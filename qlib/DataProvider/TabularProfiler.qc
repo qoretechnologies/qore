@@ -607,10 +607,18 @@ public class TabularProfiler {
     }
 
     #! Returns the text of a cell as UTF-8 text
-    /** A binary cell is read by binaryText(); any other value is converted to UTF-8 (issue #6666)
+    /** A binary cell is read by binaryText(); any other value is converted to UTF-8 (issue #6666).  A spreadsheet stores
+        every number as a float: its text is the number with up to 15 significant digits, \c 2026 and not \c 2026.0
+        (issue #10487)
     */
     private static string cellText(auto value) {
-        return value.typeCode() == NT_BINARY ? binaryText(value) : value.toString("UTF-8");
+        switch (value.typeCode()) {
+            case NT_BINARY:
+                return binaryText(value);
+            case NT_FLOAT:
+                return DataProvider::floatToNumber(value).toString("UTF-8");
+        }
+        return value.toString("UTF-8");
     }
 
     #! Returns the text of a binary cell as UTF-8 text
