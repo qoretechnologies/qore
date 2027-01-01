@@ -79,7 +79,7 @@ public class ShippoShipmentDataType inherits HashDataType {
                 "desc": "The destination/recipient address",
             },
             "address_return": {
-                "type": new ShippoAddressDataType(),
+                "type": new ShippoAddressDataType(AutoHashOrNothingType),
                 "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "The return address (if different from `address_from`)",
@@ -89,6 +89,12 @@ public class ShippoShipmentDataType inherits HashDataType {
                 "display_name": "Parcels",
                 "short_desc": "Package details",
                 "desc": "Array of parcel objects",
+            },
+            "carrier_accounts": {
+                "display_name": "Carrier accounts",
+                "short_desc": "Carrier account IDs",
+                "desc": "IDs of the carrier accounts used to obtain rates for this shipment",
+                "type": new ListDataType("carrier_accounts", StringType, True),
             },
             "rates": {
                 "type": new ListDataType("rates", new ShippoRateDataType(), True),
