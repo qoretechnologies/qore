@@ -22,6 +22,7 @@
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -538,6 +539,66 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
             self.assertEqual(1, read_attempts(counter), "sandbox helper .qc must block retry: " + result.output)
             self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
             self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_leading_slash_and_qm_helper_files_block_retry(self):
+        cases = [
+            ("leading-slash-qr", '# string p = get_script_dir() + "/helper.qr";\n', "helper.qr"),
+            ("sibling-qm", '# %requires ./HelperMod.qm\n', "HelperMod.qm"),
+        ]
+        for label, header, helper_name in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory(prefix=f"qore-retry-{label}-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(
+                    tree, f"{label}.qtest", fail_until=1, extra_header=header
+                )
+                helper = (tree.root / rel).parent / helper_name
+                helper.write_text("# helper uses SandboxManager\n", encoding="utf-8")
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"{label} helper must block retry: " + result.output)
+                self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_real_tree_helper_and_security_tests_are_never_retried(self):
+        """Regression guard over the real tree: security-dir, leading-slash helper, and .qm helper tests."""
+        runner_src = (ROOT / "run_tests.sh").read_text(encoding="utf-8")
+        m = re.search(
+            r"(?ms)^retry_file_matches_never_retry\(\)\s*\{.*?^\}$",
+            runner_src,
+        )
+        self.assertIsNotNone(m, "retry_file_matches_never_retry() not found in run_tests.sh")
+        fn_src = m.group(0)
+        pat_file = ROOT / "examples/test/runner/never-retry-patterns.txt"
+        self.assertTrue(pat_file.is_file(), f"missing {pat_file}")
+        # Build compiled non-comment pattern file the same way run_tests.sh does
+        pats = [
+            line for line in pat_file.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(pats)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+            tf.write("\n".join(pats) + "\n")
+            compiled_pat = tf.name
+        try:
+            cases = [
+                ("security-dir", "examples/test/qore/security/caller-creation/caller-creation-compiled.qtest"),
+                ("leading-slash-helper", "examples/test/qlib/HttpServer/HttpServerStopRestrictedCaller-1.qtest"),
+                ("qm-helper", "examples/test/module-cpp-api/pending-class/pending-class-scoped-concurrent.qtest"),
+            ]
+            for label, rel in cases:
+                with self.subTest(label=label, rel=rel):
+                    full = ROOT / rel
+                    self.assertTrue(full.is_file(), f"missing real-tree test {rel}")
+                    proc = subprocess.run(
+                        ["sh", "-c", f'{fn_src}\nNEVER_RETRY_PATTERNS="$1"\nretry_file_matches_never_retry "$2"',
+                         "sh", compiled_pat, str(full)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(0, proc.returncode,
+                                     f"{rel} ({label}) must match never-retry: {proc.stdout}{proc.stderr}")
+        finally:
+            os.unlink(compiled_pat)
 
     def test_unreadable_named_helper_file_fails_closed(self):
         with tempfile.TemporaryDirectory(prefix="qore-retry-missing-helper-") as d:

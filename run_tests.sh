@@ -5613,21 +5613,21 @@ $_nr_cur
         if [ "$_nr_rc" -ne 1 ]; then
             return 0
         fi
-        # F1: follow relative .qc/.qr/.q/.ql references (e.g. %include, %requires, or helper paths beside the test).
+        # F1: follow relative .qc/.qr/.q/.ql/.qm references anywhere on a line (including get_script_dir() + "/X.qr",
+        # "${SCRIPT_DIR}/X.qr", and local .qm modules beside the test). Drop leading slashes and resolve relative to
+        # the directory of the file that names it.
         _nr_dir=$(dirname "$_nr_cur")
-        _nr_refs=$(LC_ALL=C grep -Eo '(^|[[:space:]"'"'"'(])[A-Za-z0-9_./-]+\.(qc|qr|q|ql)([[:space:]"'"'"'),;]|$)' "$_nr_cur" 2>/dev/null \
-            | sed 's/^[[:space:]"'"'"'(]*//; s/[[:space:]"'"'"'),;]*$//' | sort -u)
+        _nr_refs=$(LC_ALL=C grep -Eo '[A-Za-z0-9_./-]+\.(qc|qr|q|ql|qm)([^A-Za-z0-9_]|$)' "$_nr_cur" 2>/dev/null \
+            | sed -E 's/(\.(qc|qr|q|ql|qm))[^A-Za-z0-9_]?$/\1/; s|^/+||' | sort -u)
         if [ -n "$_nr_refs" ]; then
             _nr_old_ifs="$IFS"
             IFS='
 '
             for _nr_ref in $_nr_refs; do
                 IFS="$_nr_old_ifs"
-                case "$_nr_ref" in
-                    /*|*\$*) continue ;;
-                esac
-                # Only treat as a relative file reference if it looks like a local file path (exists or is
-                # explicitly included/required); check readability directly so an unreadable named file fails closed.
+                [ -z "$_nr_ref" ] && continue
+                # Follow if the file exists relative to the referencing file, or if %include/%requires names it
+                # (so an unreadable or broken named %include/%requires fails closed).
                 _nr_target="$_nr_dir/$_nr_ref"
                 if [ -e "$_nr_target" ] || grep -Eq "^[[:space:]]*%(include|requires)[[:space:]]+.*$_nr_ref" "$_nr_cur" 2>/dev/null; then
                     if [ -z "$_nr_queue" ]; then
