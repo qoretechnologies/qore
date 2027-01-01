@@ -1839,6 +1839,7 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
     }
 
     #! Returns a legacy SmtpClient hello_reply-compatible hash
+    /** Before the greeting arrives, the reply has code -1 and an empty description. */
     hash<auto> getHelloReply() {
         hash<auto> result = getResult();
         hash<auto> extra = result.extra ?? {};
@@ -1851,7 +1852,7 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
 
     private static hash<SmtpResponseInfo> makeResponse(auto code_value, *string text) {
         int code = code_value.typeCode() == NT_INT ? code_value : -1;
-        string desc;
+        string desc = "";
         if (text.val()) {
             try {
                 desc = SmtpClient::getResponseDesc(text);

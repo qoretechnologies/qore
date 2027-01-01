@@ -690,6 +690,8 @@
         with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 "ServerSentEventHandler 1.2.0" for all changes
     - @ref smtpclientintro "SmtpClient" module
+      - @ref SmtpClient::SmtpPingPollOperation::getHelloReply "getHelloReply()" returns an empty description
+        before the greeting arrives or when the reply has no text.
       - @ref SmtpClient::SmtpConnection "SmtpConnection" now enforces \c connect_timeout and \c timeout and drops
         ignored HTTP-only options with a warning on stored connections (see @ref smtpclient_v2_5 "SmtpClient 2.5" and
         @ref porting_3_0_ftp_smtp_options "FTP and SMTP Connections Drop Ignored HTTP-Only Options"; <a
