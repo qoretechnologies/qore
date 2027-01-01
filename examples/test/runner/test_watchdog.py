@@ -1322,6 +1322,24 @@ class WatchdogReadTest(unittest.TestCase):
                                         r"WATCHDOG_ERROR=1")
 
 
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the names of processes are read from /proc")
+class SessionProcessesTest(unittest.TestCase):
+    def test_a_name_cut_within_a_character(self):
+        # Linux keeps 15 bytes of a name, here the first byte of a two-byte character is the last one
+        process = start_in_session([sys.executable, "-I", "-S", "-c",
+            "import sys; open('/proc/self/comm', 'wb').write(b'12345678901234\\xc3\\xa4'); print('named', flush=True); "
+            "sys.stdin.read()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"named\n", process.stdout.readline())
+            with open(f"/proc/{process.pid}/comm", "rb") as f:
+                self.assertEqual(b"12345678901234\xc3\n", f.read())
+            self.assertEqual([process.pid], session_processes(process.pid))
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            process.wait(timeout=60)
+
+
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 class EventFdCheckTest(unittest.TestCase):
     """The runner checks that descriptor 4 is the event FIFO by the descriptor itself, not by the name /dev/fd/4
