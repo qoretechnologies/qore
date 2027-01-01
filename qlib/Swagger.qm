@@ -94,13 +94,11 @@ module Swagger {
 
     @par Client Example
     @code{.py}
-%modern
-
 # the RestClientIo module imports and reexports the Swagger module automatically
 %requires RestClientIo
 
 # create the RestClientIo options with a Swagger schema
-hash opts = (
+hash<auto> opts = (
     "swagger": ENV.SCHEMA_DIR + DirSep + "MySchema.yaml",
 );
 
@@ -137,8 +135,6 @@ schema.setBasePath("/new/path");
 
     @par Server Example
     @code{.py}
-%modern
-
 %requires RestHandler
 %requires Swagger
 

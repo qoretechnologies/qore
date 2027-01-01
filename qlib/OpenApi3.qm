@@ -117,8 +117,6 @@ module OpenApi3 {
 
     @par Client Example
     @code{.py}
-%modern
-
 # the RestClientIo module imports and reexports the OpenApi3 module automatically
 %requires RestClientIo
 
@@ -161,8 +159,6 @@ schema.setBasePath("/new/path");
 
     @par Server Example
     @code{.py}
-%modern
-
 %requires RestHandler
 %requires OpenApi3
 
