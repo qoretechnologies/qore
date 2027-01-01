@@ -471,9 +471,9 @@ valgrind ./app -b arg1 arg2
     |Executable|<tt>qcc -o app script.qr</tt>|Native launcher for one script
     |Executable from sources|<tt>qcc -o app lib.qr main.qr</tt>|One-shot native launcher for multiple script/application sources
     |Executable from objects|<tt>qcc -o app *.qo</tt>|Generated host that registers linked Qore objects
-    |<tt>.qmod|<tt>qcc</tt> -m Module.qm</tt> or <tt>qcc -m qlib/Module</tt>|Binary user module
-    |<tt>.qo|<tt>qcc</tt> -c file.qr</tt>|Relocatable object with native code and AOT metadata
-    |<tt>.qoa|<tt>qcc</tt> -a --context=DIR *.qo</tt>|Static archive for C/C++ hosts
+    |<tt>.qmod</tt>|<tt>qcc -m Module.qm</tt> or <tt>qcc -m qlib/Module</tt>|Binary user module
+    |<tt>.qo</tt>|<tt>qcc -c file.qr</tt>|Relocatable object with native code and AOT metadata
+    |<tt>.qoa</tt>|<tt>qcc -a --context=DIR *.qo</tt>|Static archive for C/C++ hosts
 
     Multi-file applications can be compiled directly to an executable:
 
@@ -533,12 +533,14 @@ int sub bump() {
     object defines it, as a parse of the sources in one %Program refuses it (since %Qore 3.0; before, the reference
     failed only when the code ran).\n\n
 
-    For incremental per-file builds, use \c -L to preload sibling <tt>.qo</tt>
-    declarations before parsing the changed source:
+    For incremental builds, compile the sources one at a time into a separate directory such as <tt>build/perfile</tt>.
+    A single-source compile writes <tt>worker.qo</tt> for <tt>worker.qr</tt>. A batch compile uses a name
+    derived from the source path. Mixing the outputs can link two copies of the same function.
+    Use \c -L to preload sibling declarations before parsing the changed source:
 
     @code{.sh}
-qcc -c -L build/aot --output-dir=build/aot src/worker.qr
-qcc -o app build/aot/*.qo
+qcc -c -L build/perfile --output-dir=build/perfile src/worker.qr
+qcc -o app build/perfile/*.qo
     @endcode
 
     Each <tt>.qo</tt> object is written atomically: \c qcc compiles to a temporary
@@ -977,8 +979,6 @@ qcc --dump-info --dump-sections build/file.qo
     Execution mode can be controlled through @ref Qore::Program "Program":
 
     @code{.py}
-%modern
-
 Program pgm(PO_MODERN);
 pgm.setExecMode(ExecMode::EM_JIT);
 pgm.parse("int sub compute() { return 42; }", "code");
