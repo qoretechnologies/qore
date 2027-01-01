@@ -124,6 +124,15 @@ public class PollPipelineTest inherits QUnit::Test {
         addTestCase("check contains on binary values", \checkContainsBinary());
         addTestCase("require context key", \requireContextKey());
         addTestCase("check regex", \checkRegex());
+        addTestCase("IDs and indexes that do not exist", \invalidIndexes());
+        addTestCase("steps that are repeated", \repeatedSteps());
+        addTestCase("a value returned is not changed by later steps", \returnedValues());
+        addTestCase("a pipeline that is aborted", \aborted());
+        addTestCase("a pipeline that delegates to itself", \ownDelegate());
+        addTestCase("other threads while a step runs", \otherThreads());
+        addTestCase("an abort while a step runs", \abortInStep());
+        addTestCase("the state while an abort is made", \closedInAbort());
+        addTestCase("a result action sees the completed pipeline", \resultAction());
         set_return_value(main());
     }
 
@@ -460,6 +469,393 @@ public class PollPipelineTest inherits QUnit::Test {
             } else {
                 assertThrows("TEST-REQUIRE-ERROR", "^no SMTPUTF8$", \drivePollOp(), (p,));
             }
+        }
+    }
+
+    invalidIndexes() {
+        PollPipeline p("indexes");
+        foreach int id in (-1, 0, 1, 4294967296, -4294967296) {
+            assertThrows("PIPELINE-QUEUE-ERROR", "invalid queue ID " + id, \p.addPushQueue(), (id,));
+            assertThrows("PIPELINE-QUEUE-ERROR", "invalid queue ID " + id, \p.addDrainQueueSend(), (id,));
+            assertThrows("PIPELINE-QUEUE-ERROR", "invalid queue ID " + id, \p.addWsControlFrameHandler(), (id,));
+            assertThrows("POLL-PIPELINE-ERROR", "invalid step index " + id, \p.setStepTarget(), (id, 0, 0));
+        }
+        assertEq(0, p.getStepCount(), "no step was added");
+        assertEq(0, p.addQueue());
+        assertEq(0, p.addPushQueue(0));
+        p.setStepTarget(0, 1, 1);
+        assertThrows("PIPELINE-QUEUE-ERROR", "invalid queue ID 1", \p.addPushQueue(), (1,));
+        assertThrows("POLL-PIPELINE-ERROR", "invalid step index 1; the pipeline has 1 step$", \p.setStepTarget(),
+            (1, 0, 0));
+
+        # a step that does not exist
+        foreach int i in (-1, -2147483648) {
+            foreach code<int(PollPipeline)> add in (
+                    int sub (PollPipeline q) { return q.addGoto(i); },
+                    int sub (PollPipeline q) { return q.addBranchOnContextKey("none", 0, i); },
+                    int sub (PollPipeline q) { return q.addBranchOnHasFrame(0, i); },
+            ) {
+                PollPipeline q("indexes");
+                add(q);
+                assertThrows("POLL-PIPELINE-ERROR", "goes to step " + i, \q.continuePoll());
+                assertTrue(q.isClosed());
+                assertFalse(q.goalReached());
+                assertEq("closed", q.getState());
+            }
+        }
+        # a step after the last one ends the pipeline
+        {
+            PollPipeline q("indexes");
+            q.addGoto(5);
+            assertNothing(q.continuePoll());
+            assertTrue(q.goalReached());
+        }
+    }
+
+    repeatedSteps() {
+        # steps that go back and wait for nothing
+        list<code<nothing(PollPipeline)>> endless = (
+            sub (PollPipeline p) { p.addGoto(0); },
+            sub (PollPipeline p) { p.addSetContextBool("x", True); p.addBranchOnContextKey("x", 0, 2); },
+            sub (PollPipeline p) { int id = p.addQueue(); p.addPushQueue(id); p.addGoto(0); },
+        );
+        foreach code<nothing(PollPipeline)> build in (endless) {
+            PollPipeline p("repeated");
+            build(p);
+            Promise result();
+            p.setResultPromise(result);
+            int max_steps = 1024 + 16 * p.getStepCount();
+            assertThrows("POLL-PIPELINE-ERROR", sprintf("made %d steps without any progress", max_steps),
+                \p.continuePoll());
+            assertTrue(p.isClosed());
+            assertThrows("POLL-PIPELINE-ERROR", "without any progress", \result.getFuture().get(), (30s,));
+        }
+
+        # a long pipeline without repeated steps
+        {
+            PollPipeline p("long");
+            map p.addSetContextBool("x" + $1, True), xrange(5000);
+            assertNothing(p.continuePoll());
+            assertTrue(p.goalReached());
+            assertEq(5000, p.getResult().extra.size());
+        }
+
+        # every line received starts the count again
+        {
+            MockLineServer server((strmul("200 line\r\n", 5000) + "200 end\r\n",));
+            server.start();
+            on_exit server.wait();
+            Socket sock();
+            on_exit sock.close();
+            PollPipeline p(sock);
+            p.addConnect(server.getTarget());
+            p.addSend("go\r\n");
+            # 2: reads a line; 3: goes back for the next one until the last one was read
+            p.addRecvLineResponse("code", "text", "TEST-ERROR");
+            p.addBranchOnContextValue("text", "200 end", 4, 2);
+            drivePollOp(p);
+            assertEq("200 end", p.getResult().extra.text);
+            assertNothing(server.getServerError());
+        }
+
+        # so does every item that is taken from a queue and sent; the thread is given back in between
+        {
+            Socket listener();
+            listener.bind("localhost:0");
+            listener.listen(1);
+            Promise all();
+            Counter stop(1);
+            on_exit stop.dec();
+            background sub () {
+                try {
+                    Socket client = listener.accept(15s);
+                    client.send("item\n");
+                    all.set(client.recv(5 * 5000, 60s));
+                    # open until the pipeline has been aborted
+                    stop.waitForZero(60s);
+                } catch (hash<ExceptionInfo> ex) {
+                    all.setError(ex.err, ex.desc);
+                }
+            }();
+            Future received = all.getFuture();
+
+            Socket sock();
+            on_exit sock.close();
+            PollPipeline p(sock);
+            int id = p.addQueue();
+            p.addConnect(sprintf("localhost:%d", listener.getSocketInfo().port));
+            p.addRecvExact(5);
+            # 2: puts the item into the queue; 3: takes it and sends it; 4: goes back
+            p.addPushQueue(id);
+            p.addDrainQueueSend(id);
+            p.addGoto(2);
+            int given_back = 0;
+            while (!received.isDone()) {
+                *hash<SocketPollInfo> pi = p.continuePoll();
+                assertTrue(exists pi, "the pipeline goes on");
+                if (pi.events == (SOCK_POLLIN | SOCK_POLLOUT)) {
+                    ++given_back;
+                }
+                list<hash<SocketPollInfo>> poll_list = (pi,);
+                Socket::poll(poll_list, 100ms);
+            }
+            p.abort();
+            assertEq(strmul("item\n", 5000), received.get(30s));
+            # 15,000 steps
+            assertGe(10, given_back);
+        }
+
+        # frames that were received together are all taken, also if the peer sends nothing more
+        {
+            Socket listener();
+            listener.bind("localhost:0");
+            listener.listen(1);
+            Counter stop(1);
+            bool stopped = False;
+            on_exit {
+                if (!stopped) {
+                    stop.dec();
+                }
+            }
+            background sub () {
+                Socket client = listener.accept(15s);
+                binary frames = binary();
+                map frames += <8104> + binary(sprintf("%04d", $1)), xrange(5000);
+                client.send(frames);
+                # open until all frames have been taken
+                stop.waitForZero(60s);
+            }();
+
+            Socket sock();
+            on_exit sock.close();
+            PollPipeline p(sock);
+            int id = p.addQueue();
+            p.addConnect(sprintf("localhost:%d", listener.getSocketInfo().port));
+            # 1: takes a frame; 2: goes to 3 with one, which puts it into the queue, and 4 goes back; else to 5, which
+            # ends at the end of the connection, and 6 waits for more
+            p.addRecvWsFrame();
+            p.addBranchOnHasFrame(3, 5);
+            p.addPushQueue(id);
+            p.addGoto(1);
+            p.addBranchOnEof(7, 6);
+            p.addYield(1);
+            Queue<hash<SocketPollResultInfo>> results = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": sock,
+                "spop": p,
+                "owner": "poll-pipeline",
+                "to": 60s,
+            });
+            list<auto> payloads = map binary_to_string(p.getQueueItemBlocking(id, 30s).substr(2)), xrange(5000);
+            assertEq((map sprintf("%04d", $1), xrange(5000)), payloads);
+            stopped = True;
+            stop.dec();
+            hash<SocketPollResultInfo> result = results.get(30s);
+            assertNothing(result.ex);
+            assertTrue(p.goalReached());
+        }
+
+        # steps that send nothing make no progress
+        {
+            MockLineServer server(("",));
+            server.start();
+            on_exit server.wait();
+            Socket sock();
+            on_exit sock.close();
+            PollPipeline p(sock);
+            p.addConnect(server.getTarget());
+            p.addSend("go\r\n");
+            p.addSend(binary());
+            p.addGoto(2);
+            assertThrows("POLL-PIPELINE-ERROR", "without any progress", \drivePollOp(), (p,));
+            assertTrue(p.isClosed());
+        }
+    }
+
+    returnedValues() {
+        PollPipeline p("values");
+        p.addSetContextValue("a", "1");
+        p.addYield(2);
+        p.addSetContextValue("a", "2");
+        p.addSetContextValue("b", "3");
+        # without a socket, the yield step has no poll info to return: an error, and the state stays as it is
+        assertThrows("POLL-ERROR", \p.continuePoll());
+        hash<auto> first = p.getResult();
+        assertEq({"a": "1"}, first.extra);
+        assertNothing(p.continuePoll());
+        assertEq({"a": "1"}, first.extra, "the hash returned before is as it was");
+        hash<auto> second = p.getResult();
+        assertEq({"a": "2", "b": "3"}, second.extra);
+        # the caller's changes are not those of the pipeline
+        second.extra.a = "changed";
+        assertEq({"a": "2", "b": "3"}, p.getResult().extra);
+    }
+
+    aborted() {
+        PollPipeline p("abort");
+        p.addSetContextBool("x", True);
+        Promise result();
+        p.setResultPromise(result);
+        assertFalse(p.isClosed());
+        p.abort();
+        p.abort();
+        assertTrue(p.isClosed());
+        assertTrue(p.goalReached());
+        assertEq("closed", p.getState());
+        assertThrows("POLL-PIPELINE-ABORT", \result.getFuture().get(), (30s,));
+        assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+        assertEq({}, p.getResult(), "no step was made");
+    }
+
+    ownDelegate() {
+        PollPipeline p("own");
+        assertThrows("POLL-PIPELINE-ERROR", "cannot delegate to itself", \p.addDelegate(), p);
+        assertEq(0, p.getStepCount());
+        p.abort();
+        assertTrue(p.isClosed());
+    }
+
+    otherThreads() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        PollPipeline p("threads");
+        int id = p.addQueue();
+        p.addSetContextValue("a", "1");
+        Queue done();
+        p.pushQueueItem(id, "item");
+        on_exit call_function("dbg_poll_step_release", 4);
+        call_function("dbg_poll_step_hold", p, 4);
+        background sub () {
+            try {
+                done.push({"info": p.continuePoll()});
+            } catch (hash<ExceptionInfo> ex) {
+                done.push({"ex": ex});
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 4, 30s), "the step has been made and is held");
+        # the state is that before the step
+        assertFalse(p.goalReached());
+        assertFalse(p.isClosed());
+        assertEq("transform", p.getState());
+        assertEq({}, p.getResult());
+        assertNothing(p.getOutput());
+        # Queues are used while a step runs
+        assertEq(1, p.getQueueSize(id));
+        assertEq("item", p.getQueueItem(id));
+        assertFalse(p.queueHasItems(id));
+        assertNothing(p.getQueueItemBlocking(id, 1ms));
+        # the pipeline is neither changed nor continued
+        assertEq(1, p.getStepCount());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addSetContextBool(), ("x", True));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addSend(), "data");
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addQueue());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addDelegate(), new PollPipeline("other"));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setStepTarget(), (0, 0, 0));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setResultPromise(), new Promise());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setResultChannel(), new Channel());
+        assertThrows("SOCKET-POLL-OPERATION-ERROR", "being continued in another thread", \p.continuePoll());
+        assertEq(1, p.getStepCount());
+        call_function("dbg_poll_step_release", 4);
+        assertEq({"info": NOTHING}, done.get(30s));
+        assertTrue(p.goalReached());
+        assertEq("completed", p.getState());
+        assertEq({"extra": {"a": "1"}}, p.getResult());
+        assertEq(1, p.addSetContextBool("x", True), "the pipeline can be changed again");
+    }
+
+    abortInStep() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        PollPipeline p("abort");
+        p.addSetContextValue("a", "1");
+        p.addYield(0);
+        Promise result();
+        p.setResultPromise(result);
+        Future aborted = result.getFuture();
+        Queue done();
+        on_exit call_function("dbg_poll_step_release", 0);
+        call_function("dbg_poll_step_hold", p, 0);
+        background sub () {
+            try {
+                done.push({"info": p.continuePoll()});
+            } catch (hash<ExceptionInfo> ex) {
+                done.push({"err": ex.err});
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the step is held");
+        p.abort();
+        assertTrue(p.isClosed(), "closed at once");
+        assertTrue(p.goalReached());
+        assertEq("closed", p.getState());
+        assertFalse(aborted.isDone(), "the abort is made when the step ends");
+        assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+        call_function("dbg_poll_step_release", 0);
+        hash<auto> h = done.get(30s);
+        assertTrue(exists h.err, "the step that was aborted raises an error");
+        assertThrows("POLL-PIPELINE-ABORT", \aborted.get(), (30s,));
+        assertTrue(p.isClosed());
+    }
+
+    #! A pipeline is closed for all threads from the start of an abort until its end
+    closedInAbort() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 3);
+        }
+        foreach bool in_step in (True, False) {
+            string text = in_step ? "an abort that waited for a step" : "an abort without a step";
+            PollPipeline p("abort");
+            p.addSetContextBool("x", True);
+            Queue done();
+            if (in_step) {
+                call_function("dbg_poll_step_hold", p, 0);
+            }
+            call_function("dbg_poll_step_hold", p, 3);
+            background sub () {
+                try {
+                    if (in_step) {
+                        p.continuePoll();
+                    } else {
+                        p.abort();
+                    }
+                    done.push("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }();
+            if (in_step) {
+                assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the step is held");
+                p.abort();
+                call_function("dbg_poll_step_release", 0);
+            }
+            assertTrue(call_function("dbg_poll_step_wait_held", 3, 30s), text + " is held");
+            assertTrue(p.isClosed(), text);
+            assertTrue(p.goalReached(), text);
+            assertEq("closed", p.getState(), text);
+            assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+            call_function("dbg_poll_step_release", 3);
+            assertEq(in_step ? "SOCKET-POLL-OPERATION-ENDED" : "no error", done.get(30s), text);
+            assertTrue(p.isClosed(), text);
+        }
+    }
+
+    resultAction() {
+        # the thread that waits for the result reads the pipeline while the step that delivered it runs
+        for (int i = 0; i < 100; ++i) {
+            PollPipeline p("result");
+            p.addSetContextValue("a", "1");
+            p.addDeliverResult();
+            Promise result();
+            p.setResultPromise(result);
+            background p.continuePoll();
+            hash<auto> h = result.getFuture().get(30s);
+            assertEq({"extra": {"a": "1"}}, h);
+            assertTrue(p.goalReached());
+            assertEq(h, p.getResult());
         }
     }
 

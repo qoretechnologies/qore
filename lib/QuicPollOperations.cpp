@@ -1013,6 +1013,7 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
         // first address, as it was resolved in the socket's family
         if (bind_unbound_ && !sock->priv->socket->priv->isOpen()) {
             race_addrs_ = std::move(ordered);
+            racing_.store(true, std::memory_order_relaxed);
             race_next_ = 0;
             // the connect timeout applies to the race as a whole
             if (handshake_timeout_ns_ > 0) {
@@ -1164,6 +1165,7 @@ QoreHashNode* SocketQuicClientPollOperation::continueRace(ExceptionSink* xsink) 
     if (closeRequested()) {
         releaseAttempts();
         race_addrs_.clear();
+        racing_.store(false, std::memory_order_relaxed);
         qcs_state = QCS::CLOSED;
         xsink->raiseException("QUIC-POLL-ERROR", "socket closed during poll operation");
         return nullptr;
@@ -1390,6 +1392,7 @@ int SocketQuicClientPollOperation::adoptWinner(size_t idx, ExceptionSink* xsink)
     // the losers are given up first; the winner is released with its descriptor on an error below
     releaseAttempts();
     race_addrs_.clear();
+    racing_.store(false, std::memory_order_relaxed);
     race_next_ = 0;
 
     printd(5, "SocketQuicClientPollOperation::adoptWinner() %s:%s family %s fd %d\n", host.c_str(),
@@ -1474,6 +1477,7 @@ void SocketQuicClientPollOperation::recordRaceError(ExceptionSink& ax, int famil
 void SocketQuicClientPollOperation::failRace(ExceptionSink* xsink) {
     assert(attempts_.empty());
     race_addrs_.clear();
+    racing_.store(false, std::memory_order_relaxed);
     race_next_ = 0;
     qcs_state = QCS::CLOSED;
     address_family_.store(race_err_family_, std::memory_order_release);
@@ -1542,7 +1546,8 @@ int SocketQuicClientPollOperation::openUnboundLocked(int family, ExceptionSink* 
 
 const char* SocketQuicClientPollOperation::getStateImpl() const {
     switch (qcs_state) {
-        case QCS::NONE: return resolver ? "resolving" : (race_addrs_.empty() ? "initializing" : "connecting");
+        case QCS::NONE: return resolver ? "resolving"
+            : racing_.load(std::memory_order_relaxed) ? "connecting" : "initializing";
         case QCS::HANDSHAKE_SEND: return "handshake-send";
         case QCS::HANDSHAKE_RECV: return "handshake-recv";
         case QCS::SETUP_HTTP3: return "setup-http3";
@@ -1554,7 +1559,13 @@ const char* SocketQuicClientPollOperation::getStateImpl() const {
 }
 
 QoreValue SocketQuicClientPollOperation::getOutput() const {
-    if (!cached_stream) {
+    // the stream is taken: a step in another thread can replace it, and the next call returns NOTHING
+    std::unique_ptr<QuicStreamInfo> stream;
+    {
+        QorePollOutputLocker ol(this);
+        stream = std::move(cached_stream);
+    }
+    if (!stream) {
         return QoreValue();
     }
 
@@ -1571,42 +1582,42 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
     h->setKeyValue("session_id", session ? session->getSessionId() : (int64_t)0, nullptr);
-    h->setKeyValue("status_code", cached_stream->status_code, nullptr);
-    h->setKeyValue("method", new QoreStringNode(cached_stream->method), nullptr);
-    h->setKeyValue("path", new QoreStringNode(cached_stream->path), nullptr);
-    h->setKeyValue("stream_id", cached_stream->stream_id, nullptr);
+    h->setKeyValue("status_code", stream->status_code, nullptr);
+    h->setKeyValue("method", new QoreStringNode(stream->method), nullptr);
+    h->setKeyValue("path", new QoreStringNode(stream->path), nullptr);
+    h->setKeyValue("stream_id", stream->stream_id, nullptr);
 
-    if (!cached_stream->error_message.empty()) {
+    if (!stream->error_message.empty()) {
         // Use a more specific error code for peer-reset streams; keep
         // QUIC-BODY-TOO-LARGE for the request-body-exceeded case (legacy).
         const char* err_code = "QUIC-STREAM-ERROR";
-        if (cached_stream->request_rejected) {
+        if (stream->request_rejected) {
             // the peer did not process the request; it can be sent again on another connection
             err_code = "HTTP3-REQUEST-REJECTED";
-        } else if (cached_stream->header_too_large) {
+        } else if (stream->header_too_large) {
             err_code = "HTTP-HEADER-TOO-LARGE";
-        } else if (cached_stream->too_many_interim_responses) {
+        } else if (stream->too_many_interim_responses) {
             err_code = "HTTP3-RECV-ERROR";
-        } else if (cached_stream->body_too_large) {
+        } else if (stream->body_too_large) {
             err_code = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
-        } else if (cached_stream->error_message.find("exceeded maximum size")
+        } else if (stream->error_message.find("exceeded maximum size")
                 != std::string::npos) {
             err_code = "QUIC-BODY-TOO-LARGE";
-        } else if (cached_stream->error_message.find("peer reset")
+        } else if (stream->error_message.find("peer reset")
                 != std::string::npos) {
             err_code = "QUIC-STREAM-RESET";
         }
         h->setKeyValue("err", new QoreStringNode(err_code), nullptr);
-        h->setKeyValue("desc", new QoreStringNode(cached_stream->error_message), nullptr);
+        h->setKeyValue("desc", new QoreStringNode(stream->error_message), nullptr);
         // whether an earlier output of the response delivered its header: the HTTP/3 client delivers the header of
         // a streaming response with the data received before a reset if not (qore#8140); a stream can be marked as
         // streaming after its outputs were taken (ex: a tunnel), so the flag is given for every stream
-        h->setKeyValue("headers_delivered", cached_stream->headers_delivered, nullptr);
+        h->setKeyValue("headers_delivered", stream->headers_delivered, nullptr);
     }
 
     // Headers
     ReferenceHolder<QoreHashNode> headers(new QoreHashNode(autoTypeInfo), nullptr);
-    for (const auto& hdr : cached_stream->headers) {
+    for (const auto& hdr : stream->headers) {
         if (hdr.second.size() == 1) {
             headers->setKeyValue(hdr.first.c_str(), qore_http_field_value_string(hdr.second[0].data(),
                 hdr.second[0].size()), nullptr);
@@ -1621,16 +1632,16 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
     h->setKeyValue("headers", headers.release(), nullptr);
 
     // Body
-    if (!cached_stream->body.empty()) {
+    if (!stream->body.empty()) {
         SimpleRefHolder<BinaryNode> body(new BinaryNode());
-        body->append(cached_stream->body.data(), cached_stream->body.size());
+        body->append(stream->body.data(), stream->body.size());
         h->setKeyValue("body", body.release(), nullptr);
     }
 
     // Trailers (RFC 9114 section 4.1; qore#9721)
-    if (!cached_stream->trailers.empty()) {
+    if (!stream->trailers.empty()) {
         ReferenceHolder<QoreHashNode> trailers(new QoreHashNode(autoTypeInfo), nullptr);
-        for (const auto& t : cached_stream->trailers) {
+        for (const auto& t : stream->trailers) {
             if (t.second.empty()) {
                 continue;
             }
@@ -1654,10 +1665,7 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
     // poll operations because takeCompletedStream() only returns streams
     // after markStreamComplete() sets body_complete=true.  Kept as a
     // dynamic value for forward compatibility with incremental delivery.
-    h->setKeyValue("end_stream", cached_stream->body_complete, nullptr);
-
-    // Consume the cached stream so subsequent calls return NOTHING
-    cached_stream.reset();
+    h->setKeyValue("end_stream", stream->body_complete, nullptr);
 
     return h.release();
 }
@@ -1837,12 +1845,12 @@ bool SocketQuicClientPollOperation::takeCompletedStream() {
     if (!stream) {
         return false;
     }
-    cached_stream = std::move(stream);
+    setCachedStream(std::move(stream));
     return true;
 }
 
 QoreHashNode* SocketQuicClientPollOperation::deliverCompletedStream(ExceptionSink* xsink) {
-    assert(cached_stream);
+    // another thread can have taken the output already
     qcs_state = QCS::RESPONSE_READY;
     // a stream that completed before the session closed is given all the same: the next call finds the close
     if (no_io_ || quic_session->isClosed()) {
@@ -1884,11 +1892,16 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
     // see poll_mtx_: abort() and migrateConnection() can be called by other threads (qore#9552)
     std::unique_lock<std::mutex> poll_lock(poll_mtx_);
     QoreHashNode* rv = continuePollLocked(xsink);
+    bool has_output;
+    {
+        QorePollOutputLocker ol(this);
+        has_output = static_cast<bool>(cached_stream);
+    }
     // the streams that completed before an error are given before the error is raised, as those that completed before a
     // close are given before the close; no more I/O is done meanwhile
     if (*xsink && !xsink->isThreadExit() && quic_session
             && (qcs_state == QCS::READING || qcs_state == QCS::RESPONSE_READY)
-            && (cached_stream || takeCompletedStream())) {
+            && (has_output || takeCompletedStream())) {
         qcs_state = QCS::RESPONSE_READY;
         no_io_ = true;
         {
@@ -1918,7 +1931,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
         if (quic_session && takeCompletedStream()) {
             return deliverCompletedStream(xsink);
         }
-        cached_stream.reset();
+        setCachedStream(nullptr);
         qcs_state = QCS::CLOSED;
         qore_socket_poll_claim::release(this);
         if (!pending_err_.empty()) {
@@ -2348,7 +2361,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                 if (quic_session->isClosed()) {
                     return endReadingLocked(xsink);
                 }
-                cached_stream.reset();
+                setCachedStream(nullptr);
                 qcs_state = QCS::READING;
                 continue;
             }
@@ -2638,10 +2651,7 @@ QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& hand
         auto stream = session->takeHeadersReadyStreamCopy();
         if (stream) {
             handled = true;
-            cached_stream_ = std::make_unique<CachedStream>();
-            cached_stream_->session_id = session->getSessionId();
-            cached_stream_->stream = std::move(stream);
-            cached_stream_->session = session;
+            setCachedStream(session, std::move(stream), true);
             qcs_state = QCS::HEADERS_READY;
             qore_socket_poll_claim::releaseLocked(this);
             return nullptr;  // goal reached
@@ -2650,36 +2660,52 @@ QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& hand
     return nullptr;
 }
 
+void SocketQuicServerPollOperation::setCachedStream(const std::shared_ptr<QuicSession>& session,
+        std::unique_ptr<QuicStreamInfo> stream, bool only_header) {
+    std::unique_ptr<CachedStream> cached = std::make_unique<CachedStream>();
+    cached->session_id = session->getSessionId();
+    cached->stream = std::move(stream);
+    cached->session = session;
+    cached->only_header = only_header;
+    setCachedStream(std::move(cached));
+}
+
 QoreValue SocketQuicServerPollOperation::getOutput() const {
-    if (!cached_stream_) {
+    // the stream is taken: a step or an abort in another thread can replace it, and the next call returns NOTHING
+    std::unique_ptr<CachedStream> cached;
+    {
+        QorePollOutputLocker ol(this);
+        cached = std::move(cached_stream_);
+    }
+    if (!cached) {
         return QoreValue();
     }
 
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    h->setKeyValue("session_id", cached_stream_->session_id, nullptr);
-    h->setKeyValue("method", new QoreStringNode(cached_stream_->stream->method), nullptr);
-    h->setKeyValue("path", new QoreStringNode(cached_stream_->stream->path), nullptr);
-    h->setKeyValue("stream_id", cached_stream_->stream->stream_id, nullptr);
+    h->setKeyValue("session_id", cached->session_id, nullptr);
+    h->setKeyValue("method", new QoreStringNode(cached->stream->method), nullptr);
+    h->setKeyValue("path", new QoreStringNode(cached->stream->path), nullptr);
+    h->setKeyValue("stream_id", cached->stream->stream_id, nullptr);
 
-    if (!cached_stream_->stream->error_message.empty()) {
-        h->setKeyValue("err", new QoreStringNode(cached_stream_->stream->header_too_large ? "HTTP-HEADER-TOO-LARGE"
+    if (!cached->stream->error_message.empty()) {
+        h->setKeyValue("err", new QoreStringNode(cached->stream->header_too_large ? "HTTP-HEADER-TOO-LARGE"
             : "QUIC-BODY-TOO-LARGE"), nullptr);
-        h->setKeyValue("desc", new QoreStringNode(cached_stream_->stream->error_message), nullptr);
+        h->setKeyValue("desc", new QoreStringNode(cached->stream->error_message), nullptr);
     }
 
-    if (!cached_stream_->stream->authority.empty()) {
-        h->setKeyValue("authority", new QoreStringNode(cached_stream_->stream->authority), nullptr);
+    if (!cached->stream->authority.empty()) {
+        h->setKeyValue("authority", new QoreStringNode(cached->stream->authority), nullptr);
     }
-    if (!cached_stream_->stream->scheme.empty()) {
-        h->setKeyValue("scheme", new QoreStringNode(cached_stream_->stream->scheme), nullptr);
+    if (!cached->stream->scheme.empty()) {
+        h->setKeyValue("scheme", new QoreStringNode(cached->stream->scheme), nullptr);
     }
 
     // Extract peer address from the session that owns this stream
-    if (cached_stream_->session) {
+    if (cached->session) {
         struct sockaddr_storage raddr;
         socklen_t raddr_len;
-        cached_stream_->session->getRemoteAddrCopy(raddr, raddr_len);
+        cached->session->getRemoteAddrCopy(raddr, raddr_len);
         char addr_buf[INET6_ADDRSTRLEN];
         int peer_port = 0;
         if (raddr.ss_family == AF_INET) {
@@ -2698,8 +2724,8 @@ QoreValue SocketQuicServerPollOperation::getOutput() const {
     }
 
     // RFC 9220: Add :protocol pseudo-header for extended CONNECT
-    if (!cached_stream_->stream->connect_protocol.empty()) {
-        h->setKeyValue("connect_protocol", new QoreStringNode(cached_stream_->stream->connect_protocol), nullptr);
+    if (!cached->stream->connect_protocol.empty()) {
+        h->setKeyValue("connect_protocol", new QoreStringNode(cached->stream->connect_protocol), nullptr);
     }
 
     // Headers
@@ -2708,7 +2734,7 @@ QoreValue SocketQuicServerPollOperation::getOutput() const {
     // section 4.2.1), other headers use ", " (RFC 7230 section 3.2.6).
     // set-cookie is an exception and must remain as a list (RFC 7230 section 3.2.2).
     ReferenceHolder<QoreHashNode> headers(new QoreHashNode(autoTypeInfo), nullptr);
-    for (const auto& hdr : cached_stream_->stream->headers) {
+    for (const auto& hdr : cached->stream->headers) {
         if (hdr.second.size() == 1) {
             headers->setKeyValue(hdr.first.c_str(), qore_http_field_value_string(hdr.second[0].data(),
                 hdr.second[0].size()), nullptr);
@@ -2744,28 +2770,25 @@ QoreValue SocketQuicServerPollOperation::getOutput() const {
         }
     }
     // RFC 9220: Add :protocol to headers hash (parallel to HTTP/2 for handler compatibility)
-    if (!cached_stream_->stream->connect_protocol.empty()) {
+    if (!cached->stream->connect_protocol.empty()) {
         // obs-text is given in ISO-8859-1 (qore#6554)
-        const std::string& proto = cached_stream_->stream->connect_protocol;
+        const std::string& proto = cached->stream->connect_protocol;
         headers->setKeyValue(":protocol", qore_http_field_value_string(proto.data(), proto.size()), nullptr);
     }
     h->setKeyValue("headers", headers.release(), nullptr);
 
     // Body
-    if (!cached_stream_->stream->body.empty()) {
+    if (!cached->stream->body.empty()) {
         SimpleRefHolder<BinaryNode> body(new BinaryNode());
-        body->append(cached_stream_->stream->body.data(), cached_stream_->stream->body.size());
+        body->append(cached->stream->body.data(), cached->stream->body.size());
         h->setKeyValue("body", body.release(), nullptr);
     }
 
     // Indicate headers-only dispatch (stream still in map for incremental reading)
-    if (qcs_state == QCS::HEADERS_READY) {
+    if (cached->only_header) {
         h->setKeyValue("hdr", true, nullptr);
-        h->setKeyValue("headers_end_stream", cached_stream_->stream->headers_end_stream, nullptr);
+        h->setKeyValue("headers_end_stream", cached->stream->headers_end_stream, nullptr);
     }
-
-    // Consume the cached stream so subsequent calls return NOTHING
-    cached_stream_.reset();
 
     return h.release();
 }
@@ -3543,10 +3566,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     auto& session = entry.second;
                     if (session->hasCompletedStreams()) {
                         auto stream = session->takeCompletedStream();
-                        cached_stream_ = std::make_unique<CachedStream>();
-                        cached_stream_->session_id = session->getSessionId();
-                        cached_stream_->stream = std::move(stream);
-                        cached_stream_->session = session;
+                        setCachedStream(session, std::move(stream), false);
                         qcs_state = QCS::REQUEST_READY;
                         qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;  // goal reached
@@ -3591,10 +3611,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                         auto& session = entry.second;
                         if (session->hasCompletedStreams()) {
                             auto stream = session->takeCompletedStream();
-                            cached_stream_ = std::make_unique<CachedStream>();
-                            cached_stream_->session_id = session->getSessionId();
-                            cached_stream_->session = session;
-                            cached_stream_->stream = std::move(stream);
+                            setCachedStream(session, std::move(stream), false);
                             qcs_state = QCS::REQUEST_READY;
                             qore_socket_poll_claim::releaseLocked(this);
                             return nullptr;  // goal reached
@@ -3697,10 +3714,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     for (auto& entry : sessions_) {
                         auto stream = entry.second->takeHeadersReadyStreamCopy();
                         if (stream) {
-                            cached_stream_ = std::make_unique<CachedStream>();
-                            cached_stream_->session_id = entry.second->getSessionId();
-                            cached_stream_->stream = std::move(stream);
-                            cached_stream_->session = entry.second;
+                            setCachedStream(entry.second, std::move(stream), true);
                             qcs_state = QCS::HEADERS_READY;
                             return nullptr;
                         }
@@ -3711,15 +3725,12 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     auto& session = entry.second;
                     if (session->hasCompletedStreams()) {
                         auto stream = session->takeCompletedStream();
-                        cached_stream_ = std::make_unique<CachedStream>();
-                        cached_stream_->session_id = session->getSessionId();
-                        cached_stream_->stream = std::move(stream);
-                        cached_stream_->session = session;
+                        setCachedStream(session, std::move(stream), false);
                         qcs_state = QCS::REQUEST_READY;
                         return nullptr;
                     }
                 }
-                cached_stream_.reset();
+                setCachedStream(nullptr);
                 qcs_state = QCS::READING;
                 if (!set_non_block) {
                     if (sock->priv->setNonBlock(xsink)) {

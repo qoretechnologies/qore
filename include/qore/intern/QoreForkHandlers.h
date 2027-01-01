@@ -217,6 +217,9 @@ enum QoreForkLockRank : int {
     //! with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held,
     //! and its holders take no other lock
     QFLR_PROCESS_END_CALLBACKS = 1090,
+    //! the locks of what poll operations give to other threads (see QorePollOutputLocker): taken with the lock of a
+    //! socket or of an operation held; their holders take no other lock
+    QFLR_POLL_OUTPUT = 1095,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,

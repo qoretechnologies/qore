@@ -695,7 +695,7 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
         qore_http_stream_wake_socket(sock->getIoIdentityHash());
     }
     if (chunk.getType() == NT_BINARY) {
-        data = chunk.take<BinaryNode>();
+        qore_poll_output_set(this, data, chunk.take<BinaryNode>());
         done = true;
         return 0;
     }

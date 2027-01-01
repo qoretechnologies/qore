@@ -107,6 +107,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1080 | the registry of the sandbox managers that untrusted code created (`sandbox_untrusted_creators`), taken when a manager is destroyed, which can be under any lock above | ACQUIRE | — |
 | 1085 | the registry of the cancel callbacks that are registered at the sandboxes of enclosing calls (`sandbox_enclosing_cancel_callbacks`), taken when a driver starts or ends an operation that an interrupt cancels | ACQUIRE | — |
 | 1090 | the process-end callbacks of the modules (`process_end_callbacks`, `qore_register_process_end_callback()`), which every process takes when it ends, also a child; a module can deregister a callback with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held | ACQUIRE | — |
+| 1095 | the 64 locks of what poll operations give to other threads (`poll_output`, `QorePollOutputLocker`): held while an output is exchanged or referenced, with the lock of a socket or of an operation held | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
@@ -127,7 +128,8 @@ acquire (see "The environment" below).
 
 The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
 and the 64 stripe locks of the records of Programs, and the 16 locks of the table of the objects that builtin methods
-pin while they store values) and the 128 stripe locks of the poll operations are acquired like other locks, except with
+pin while they store values), the 128 stripe locks of the poll operations and the 64 locks of their outputs are
+acquired like other locks, except with
 ThreadSanitizer:
 its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
 builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
