@@ -320,9 +320,9 @@ ProtobufSchema::constructor(hash<auto> schema_def) {
     @par Example:
     @code{.py}
 list<auto> services = schema.services();
-for (auto svc in services) {
+foreach auto svc in (services) {
     printf("Service: %s (%d methods)\n", svc.name, svc.methods.size());
-    for (auto m in svc.methods) {
+    foreach auto m in (svc.methods) {
         printf("  %s(%s) -> %s%s%s\n", m.name, m.input_type, m.output_type,
             m.client_streaming ? " [client-stream]" : "",
             m.server_streaming ? " [server-stream]" : "");
