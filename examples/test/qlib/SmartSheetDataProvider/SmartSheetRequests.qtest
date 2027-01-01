@@ -13,7 +13,7 @@
 %requires HttpServer
 %requires Mime
 %requires json
-%requires RestClientIo
+%requires SmartSheetRestClient
 %requires SmartSheetDataProvider
 
 %exec-class SmartSheetRequests
@@ -30,7 +30,8 @@ class SmartSheetHandler inherits AbstractHttpRequestHandler {
         }
         int index = requests.size();
         requests += {
-            "method": hdr.method,
+            "method": hdr.method, "size": body ? body.size() : 0,
+            "accept": hdr.accept, "auth": hdr.authorization,
             "path": cx.raw_path,
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
@@ -58,8 +59,8 @@ class SmartSheetRequests inherits QUnit::Test {
         server.setHandler("smartsheet", "", NOTHING, handler);
         server.setDefaultHandler("smartsheet", handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
-        root = new SmartSheetDataProvider::SmartSheetDataProvider(new RestClientIo::RestClientIo({
-            "url": "http://127.0.0.1:" + port + "/2.0",
+        root = new SmartSheetDataProvider::SmartSheetDataProvider(new SmartSheetRestClient::SmartSheetRestClientIo({
+            "url": "http://127.0.0.1:" + port, "token": "fixture",
         }));
         foreach hash<auto> row in (cases()) {
             addTestCase(row.action, \checkAction(), (row,));
@@ -75,22 +76,41 @@ class SmartSheetRequests inherits QUnit::Test {
     private static list<hash<auto>> cases() {
         string limit = "12345678901234567890123456789012345678901234567890";
         hash<auto> sheet = {"name": "Plan", "columns": (
-            {"title": "Task", "type": "TEXT_NUMBER", "primary": True},
+            {"title": "Task", "type": "TEXT_NUMBER", "primary": True, "width": 120},
         )};
         hash<auto> deleted = {"message": "SUCCESS", "resultCode": 0};
+        list<string> page = ("page=1", "pageSize=100");
         return (
+            {
+                "action": "sheets/list", "method": "GET", "input": {},
+                "path": "/2.0/sheets", "query": page, "expected": {"id": 31, "name": "Plan"},
+            }, {
+                "action": "sheets/get", "method": "GET", "input": {"sheetId": 31},
+                "path": "/2.0/sheets/31", "expected": {"id": 31, "name": "Plan"},
+            }, {
+                "action": "reports/list", "method": "GET", "input": {},
+                "path": "/2.0/reports", "query": page, "expected": {"id": 17, "name": "Totals"},
+            }, {
+                "action": "reports/get", "method": "GET", "input": {"reportId": 17},
+                "path": "/2.0/reports/17", "expected": {"id": 17, "name": "Totals"},
+            }, {
+                "action": "folders/list", "method": "GET", "input": {},
+                "path": "/2.0/home/folders", "expected": {"id": 1, "name": "Drafts"},
+            },
             {
                 "action": "sheets/create", "input": sheet,
                 "method": "POST", "path": "/2.0/sheets", "body": sheet,
                 "expected": {"id": 31, "name": "Plan", "totalRowCount": 0},
             },
             {
-                "action": "sheets/update", "input": {"sheetId": 31, "name": "Plan B"},
+                "action": "sheets/update", "id_field": "sheetId",
+                "input": {"sheetId": 31, "name": "Plan B"},
                 "method": "PUT", "path": "/2.0/sheets/31", "body": {"name": "Plan B"},
                 "expected": {"id": 31, "name": "Plan B"},
             },
             {
-                "action": "sheets/delete", "input": {"sheetId": 31},
+                "action": "sheets/delete", "id_field": "sheetId",
+                "input": {"sheetId": 31},
                 "method": "DELETE", "path": "/2.0/sheets/31", "expected": deleted,
             },
             {
@@ -99,12 +119,14 @@ class SmartSheetRequests inherits QUnit::Test {
                 "expected": {"id": 1, "name": "Drafts"},
             },
             {
-                "action": "folders/update", "input": {"folderId": 1, "name": "Drafts & notes"},
+                "action": "folders/update", "id_field": "folderId",
+                "input": {"folderId": 1, "name": "Drafts & notes"},
                 "method": "PUT", "path": "/2.0/folders/1", "body": {"name": "Drafts & notes"},
                 "expected": {"id": 1, "name": "Drafts & notes"},
             },
             {
-                "action": "folders/delete", "input": {"folderId": 1},
+                "action": "folders/delete", "id_field": "folderId",
+                "input": {"folderId": 1},
                 "method": "DELETE", "path": "/2.0/folders/1", "expected": deleted,
             },
             {
@@ -113,12 +135,14 @@ class SmartSheetRequests inherits QUnit::Test {
                 "expected": {"id": 9007199254740991, "name": "Archive"},
             },
             {
-                "action": "workspaces/update", "input": {"workspaceId": 9007199254740991, "name": limit},
+                "action": "workspaces/update", "id_field": "workspaceId",
+                "input": {"workspaceId": 9007199254740991, "name": limit},
                 "method": "PUT", "path": "/2.0/workspaces/9007199254740991", "body": {"name": limit},
                 "expected": {"id": 9007199254740991, "name": limit},
             },
             {
-                "action": "workspaces/delete", "input": {"workspaceId": 9007199254740991},
+                "action": "workspaces/delete", "id_field": "workspaceId",
+                "input": {"workspaceId": 9007199254740991},
                 "method": "DELETE", "path": "/2.0/workspaces/9007199254740991", "expected": deleted,
             },
         );
@@ -126,24 +150,40 @@ class SmartSheetRequests inherits QUnit::Test {
 
     private checkAction(hash<auto> row) {
         (string resource, string action) = row.action.split("/");
-        AbstractDataProvider dp = root.getChildProviderEx(resource).getChildProviderEx(action);
+        AbstractDataProvider parent = root.getChildProviderEx(resource);
+        if (row.method == "GET") {
+            checkRead(parent, row, action == "list");
+            return;
+        }
+        AbstractDataProvider dp = parent.getChildProviderEx(action);
         handler.requests = ();
         hash<auto> reply = row.method == "DELETE" ? row.expected
             : {"message": "SUCCESS", "resultCode": 0, "result": row.expected};
         handler.replies = ({"body": reply},);
         assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
-        assertEq(0, handler.requests.size(), "invalid option sent a request");
+        assertThrows("TYPE-VALUE-ERROR", \dp.doRequest(), (row.input + {"unknown_option": True},));
+        assertThrows("INVALID-REQUEST", "MISSING-VALUE-ERROR", \dp.doRequest(), ({},));
+        hash<auto!> wrong = row.input;
+        if (action == "create") {
+            wrong.name = {"invalid": True};
+        } else {
+            wrong{row.id_field} = {"invalid": True};
+        }
+        assertThrows("TYPE-VALUE-ERROR", \dp.doRequest(), (wrong,));
+        assertEq(0, handler.requests.size(), "invalid input sent a request");
 
         hash<auto> result = dp.doRequest(row.input);
         checkRequest(row, row.body);
-        dp.getResponseType().acceptsValue(result);
+        AbstractDataProviderType response = dp.getResponseType();
+        assertEq(result, response.acceptsValue(result));
+        assertThrows("TYPE-VALUE-ERROR", \response.acceptsValue(), (42,));
         assertEq(row.expected, result, "response");
 
         handler.requests = ();
         handler.replies = ({"code": 404, "body": {
             "errorCode": 1006, "message": "Not Found", "refId": "fixture",
         }},);
-        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        assertThrows("REST-RESPONSE-ERROR", "Not Found .*errorCode: 1006", \dp.doRequest(), (row.input,));
         checkRequest(row, row.body);
 
         # An empty rename must reach the server as an empty string, not an omitted field.
@@ -154,17 +194,53 @@ class SmartSheetRequests inherits QUnit::Test {
             handler.replies = ({"code": 400, "body": {
                 "errorCode": 1012, "message": "Name required", "refId": "empty",
             }},);
-            assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (empty,));
+            assertThrows("REST-RESPONSE-ERROR", "Name required .*errorCode: 1012", \dp.doRequest(), (empty,));
             checkRequest(row, {"name": ""});
         }
+    }
+
+    private list<auto> readRecords(AbstractDataProvider dp, hash<auto> opts) {
+        return map $1, dp.searchRecords(NOTHING, opts);
+    }
+
+    private checkRead(AbstractDataProvider dp, hash<auto> row, bool multiple) {
+        handler.requests = ();
+        handler.replies = ({"body": multiple ? {"data": (row.expected,), "totalPages": 1} : row.expected},);
+        assertThrows("SEARCH-OPTION-ERROR", \dp.searchRecords(), (NOTHING, {"unknown_option": True}));
+        assertEq(0, handler.requests.size());
+        list<auto> result = readRecords(dp, row.input);
+        checkRequest(row, NOTHING);
+        assertEq((row.expected,), result);
+        hash<string, AbstractDataField> fields = dp.getRecordType();
+        foreach string key in (keys row.expected) {
+            assertEq(result[0]{key}, fields{key}.getType().acceptsValue(result[0]{key}));
+        }
+        if (multiple) {
+            handler.requests = ();
+            handler.replies = ({"body": {"data": (), "totalPages": 0}},);
+            assertEq((), readRecords(dp, row.input));
+            checkRequest(row, NOTHING);
+        }
+        handler.requests = ();
+        handler.replies = ({"code": 404, "body": {
+            "errorCode": 1006, "message": "Not Found", "refId": "fixture",
+        }},);
+        assertThrows("REST-RESPONSE-ERROR", "Not Found .*errorCode: 1006", \readRecords(), (dp, row.input));
+        checkRequest(row, NOTHING);
     }
 
     private checkRequest(hash<auto> row, *hash<auto> body) {
         assertEq(1, handler.requests.size(), "number of HTTP requests");
         hash<auto> request = handler.requests[0];
+        assertEq(MimeTypeJson, request.accept);
+        assertEq("Bearer fixture", request.auth);
+        if (!exists body) {
+            assertEq(0, request.size);
+        }
         assertEq(row.method, request.method, "HTTP method");
-        # The raw path includes the query. These calls take no query parameters.
-        assertEq(row.path, request.path, "path and query");
+        (string path, *string query) = request.path.split("?");
+        assertEq(row.path, path);
+        assertEq(row.query ?? (), sort(query ? query.split("&") : ()));
         assertEq(body, request.body, "JSON request");
     }
 }
