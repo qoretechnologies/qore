@@ -44,6 +44,9 @@ public class SymlinksTest inherits QUnit::Test {
         addTestCase("merge_tree to a path that is no directory", \mergeNoDirectoryTest());
         addTestCase("names with invalid bytes", \invalidNamesTest());
         addTestCase("a policy that allows only the destination", \policyTest());
+        addTestCase("a policy that denies a path below the destination or the source", \deniedBelowTest());
+        addTestCase("a policy for the path of a link", \linkPolicyTest());
+        addTestCase("a link that cannot replace a file", \linkNotRemovedTest());
         addTestCase("a cancelled thread", \cancelTest());
         addTestCase("a caller that may not control threads", \restrictedThreadTest());
         set_return_value(main());
@@ -648,6 +651,169 @@ public class SymlinksTest inherits QUnit::Test {
             hash<auto> before = content(work);
             assertThrows("FILESYSTEM-ACCESS-DENIED", \p2.callFunction(), ("copy", work + "/src", work + "/dst"));
             assertEq(before, content(work));
+        });
+    }
+
+    #! Returns a Program with the functions of the module and a policy that allows only the given paths
+    private Program getProgram(hash<string, int> allowed, *softlist<string> denied) {
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        map manager.addFilesystemAllowedPath($1.key, $1.value), allowed.pairIterator();
+        map manager.addFilesystemDeniedPath($1), denied;
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse("%requires FsUtil
+            sub copy(string src, string dst) { copy_tree(src, dst, False, True); }
+            sub move(string src, string dst) { move_path(src, dst, True); }
+            sub copy_link(string src, string dst) { copy_file(src, dst, False, True); }", "sandbox");
+        return p;
+    }
+
+    deniedBelowTest() {
+        run(sub () {
+            # the real path: the temporary directory can be reached through a link (macOS)
+            string dir = realpath(work);
+            foreach string name in ("src", "dst") {
+                mkdir(dir + "/" + name);
+                mkdir(dir + "/" + name + "/a");
+                write(dir + "/" + name + "/a/f", name);
+                write(dir + "/" + name + "/z", name);
+            }
+            hash<auto> before = content(dir);
+            # the destination is moved aside where the policy allows a name beside it, and removed first otherwise
+            list<hash<string, int>> policies = (
+                cast<hash<string, int>>({dir: QSEC_ALL}),
+                cast<hash<string, int>>({dir + "/src": QSEC_ALL, dir + "/dst": QSEC_ALL}),
+            );
+            foreach hash<string, int> allowed in (policies) {
+                foreach string func in ("copy", "move") {
+                    string label = func + " " + allowed.size();
+                    # also a denied path that does not exist
+                    foreach string name in ("a/f", "a", "none") {
+                        Program p = getProgram(allowed, dir + "/dst/" + name);
+                        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), (func, dir + "/src", dir + "/dst"),
+                            label);
+                        assertEq(before, content(dir), label + ": a denied path in the destination: " + name);
+                    }
+                }
+                Program p = getProgram(allowed, dir + "/src/a/f");
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("move", dir + "/src", dir + "/dst"));
+                assertEq(before, content(dir), "a denied path in the source: " + allowed.size());
+            }
+
+            # the policy allows removing the destination, but not creating it again
+            foreach string func in ("copy", "move") {
+                Program p = getProgram({dir + "/src": QSEC_ALL, dir + "/dst": QSEC_READ | QSEC_DELETE});
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), (func, dir + "/src", dir + "/dst"));
+                assertEq(before, content(dir), func + ": creating is not allowed");
+            }
+
+            # the source is a link that the policy does not allow moving to the place of a directory
+            symlink("z", dir + "/src/l");
+            mkdir(dir + "/dst/l");
+            before = content(dir);
+            {
+                Program p = getProgram({dir + "/src": QSEC_READ, dir + "/dst": QSEC_ALL});
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("move", dir + "/src/l", dir + "/dst"));
+                assertEq(before, content(dir), "a link as the source");
+            }
+            rmdir(dir + "/dst/l");
+
+            # the policy allows reading what a link leads to, but not removing the link
+            symlink(foreign, dir + "/dst/l");
+            before = content(dir);
+            Program p = getProgram(policies[1] + {realpath(foreign): QSEC_READ});
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("copy", dir + "/src", dir + "/dst"));
+            assertEq(before, content(dir), "a link in the destination");
+        });
+    }
+
+    linkPolicyTest() {
+        run(sub () {
+            string dir = realpath(work);
+            foreach string name in ("src", "src/a", "dst", "dst/to", "only", "deep", "deep/dst", "links") {
+                mkdir(dir + "/" + name);
+            }
+            write(dir + "/src/a/f", "new");
+            write(dir + "/only/f", "only");
+            write(dir + "/deep/dst/f", "old");
+            # a link that is moved, and links that are replaced
+            symlink(dir + "/only", dir + "/src/to");
+            symlink("../only", dir + "/src/up");
+            symlink(dir + "/only", dir + "/links/dst");
+            symlink("n", dir + "/deep/dst/l");
+            hash<auto> before = content(dir);
+
+            # removing is allowed for what the links lead to, but the link may not be moved, or none be made
+            Program p = getProgram({
+                dir + "/src": QSEC_READ,
+                dir + "/src/a": QSEC_ALL,
+                dir + "/dst": QSEC_ALL,
+                dir + "/only": QSEC_ALL,
+                dir + "/links": QSEC_READ | QSEC_DELETE,
+            });
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("move", dir + "/src/to", dir + "/dst"));
+            assertEq(before, content(dir), "the source is a link");
+            foreach string func in ("copy", "move") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), (func, dir + "/src/a", dir + "/links/dst"));
+                assertEq(before, content(dir), func + ": the destination is a link");
+            }
+
+            # a file system that cannot rename a directory without replacing the target (only a debug build forces this)
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                mkdir(dir + "/src/b");
+                write(dir + "/src/b/f", "moved");
+                mkdir(dir + "/dst/b");
+                write(dir + "/dst/b/old", "old");
+                # no name beside the destination is allowed
+                p = getProgram({dir + "/src": QSEC_ALL, dir + "/dst/b": QSEC_ALL});
+                call_function("dbg_rename_no_replace_fallback", 0);
+                p.callFunction("move", dir + "/src/b", dir + "/dst/b");
+                assertEq("moved", ReadOnlyFile::readTextFile(dir + "/dst/b/f"));
+                assertFalse(is_file(dir + "/dst/b/old"));
+                assertFalse(is_dir(dir + "/src/b"));
+                remove_tree(dir + "/dst/b");
+            }
+
+            # a file that a link replaces: no file may be created, or the new link leads out of what is allowed
+            p = getProgram({
+                dir + "/src": QSEC_ALL,
+                dir + "/only": QSEC_ALL,
+                dir + "/deep/dst": QSEC_READ | QSEC_DELETE,
+            });
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(),
+                ("copy_link", dir + "/src/to", dir + "/deep/dst/f"));
+            assertEq(before, content(dir), "a file is replaced, and creating is not allowed");
+            p = getProgram({dir + "/src": QSEC_ALL, dir + "/only": QSEC_ALL, dir + "/deep/dst": QSEC_ALL});
+            foreach string name in ("f", "l") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(),
+                    ("copy_link", dir + "/src/up", dir + "/deep/dst/" + name));
+                assertEq(before, content(dir), "the target is not allowed: " + name);
+                p.callFunction("copy_link", dir + "/src/to", dir + "/deep/dst/" + name);
+                assertEq(dir + "/only", readlink(dir + "/deep/dst/" + name));
+
+                unlink(dir + "/deep/dst/" + name);
+                if (name == "f") {
+                    write(dir + "/deep/dst/f", "old");
+                } else {
+                    symlink("n", dir + "/deep/dst/l");
+                }
+            }
+        });
+    }
+
+    linkNotRemovedTest() {
+        if (!geteuid()) {
+            testSkip("root can remove a file from a directory without write permission");
+        }
+        run(sub () {
+            symlink("nowhere", work + "/l");
+            mkdir(work + "/dst");
+            write(work + "/dst/f", "old");
+            chmod(work + "/dst", 0500);
+            on_exit chmod(work + "/dst", 0700);
+            assertThrows("REMOVE-FILE-ERROR", "dst/f", \copy_file(), (work + "/l", work + "/dst/f", False, True));
+            assertEq("old", ReadOnlyFile::readTextFile(work + "/dst/f"));
         });
     }
 

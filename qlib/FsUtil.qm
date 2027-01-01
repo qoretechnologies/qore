@@ -111,8 +111,13 @@ module FsUtil {
       not allow another name beside the destination, it is removed before the copy is made, and directories without
       write permission in it raise an error. A directory that the system cannot rename, such as one of the image in a
       container (a lower layer of an overlay file system), is removed when the copy is complete or the source is
-      beside it. In both cases nothing is changed if the policy does not allow removing an entry that can be listed in
-      it.
+      beside it. In both cases nothing is changed if the policy does not allow replacing the destination with everything
+      below it. If the removal stops for another reason, a part of the destination is gone, and the copy is removed as
+      well. Examples are an error of the disk, and a symbolic link in the destination to a path that the policy does
+      not allow reading: such a link is not listed, and cannot be removed.
+    - <b>A file or a link that is replaced by a copied link</b> is removed when nothing else prevents the new link. A
+      link that is removed is made again if the new one cannot be made; that fails as well if the policy allows
+      removing a link at its path, but not creating one.
     - <b>Mode, owner and times</b>: a copy has the mode of its source. New files and directories belong to the user of
       the process and have the time of the copy, also in a directory that replaces another one; a file that is
       overwritten and a directory that is merged into keep their owner. What is moved keeps all of them.
@@ -901,6 +906,18 @@ b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     sub replace_entry(string source, string path) {
         *string old_path = get_tmp_path_beside(path);
         if (!old_path) {
+            # the source is renamed when the entry is gone: what the policy or the system refuses then is refused here,
+            # while the entry is still there
+            try {
+                rename_no_replace(source, path);
+                # the entry was removed concurrently
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # a file system without this kind of rename refuses it after the policy was asked
+                if (ex.err != "PATH-EXISTS-ERROR" && ex.err != "RENAME-UNSUPPORTED") {
+                    rethrow;
+                }
+            }
             check_removal_allowed(path);
             remove_path_intern(path);
             rename(source, path);
@@ -956,21 +973,30 @@ b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         }
     }
 
-    #! Checks that the file-system policy in force for the caller allows removing the path and all that is below it
-    /** Without this check, a removal could stop when a part of the tree is gone.  An entry that the policy does not
-        allow reading is not listed, and is not found here.
+    #! Checks that the file-system policy in force for the caller allows replacing the path and all that is below it
+    /** Without this check, a removal could stop when a part of the tree is gone.
+
+        @param path the path; a symbolic link is removed as a link, so what it leads to does not count
 
         @throw FILESYSTEM-ACCESS-DENIED the policy does not allow removing an entry; nothing was changed
     */
     sub check_removal_allowed(string path) {
+        # also finds a denied path that cannot be listed
+        if (!is_link(path) && !SandboxManager::isFilesystemTreeAccessAllowed(path, QSEC_DELETE | QSEC_CREATE)) {
+            throw "FILESYSTEM-ACCESS-DENIED", sprintf("%y cannot be replaced: the file-system policy does not allow "
+                "removing it with everything below it and creating it again", path);
+        }
+        # the policy is also asked for what a link leads to when the link is removed; a link to a path that it does not
+        # allow reading is not listed, and is not found here
         list<string> pending = (path,);
         while (pending) {
             string entry = pop pending;
-            if (!SandboxManager::isFilesystemAccessAllowed(entry, QSEC_DELETE)) {
-                throw "FILESYSTEM-ACCESS-DENIED", sprintf("%y cannot be replaced: the file-system policy does not "
-                    "allow removing %y", path, entry);
-            }
-            if (!is_link(entry) && is_dir(entry)) {
+            if (is_link(entry)) {
+                if (!SandboxManager::isFilesystemAccessAllowed(entry, QSEC_DELETE)) {
+                    throw "FILESYSTEM-ACCESS-DENIED", sprintf("%y cannot be replaced: the file-system policy does "
+                        "not allow removing %y", path, entry);
+                }
+            } else if (is_dir(entry)) {
                 foreach string name in (open_directory(entry).listNames()) {
                     push pending, join_paths(entry, name);
                 }
@@ -1442,7 +1468,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                     destination = tmp_path;
                     mkdir_ex(destination, 0700);
                     tmp_copy = True;
-                } else {
+                } else if (mkdir(replaced, 0700)) {
+                    # the directory cannot be created while the entry is there, but the policy allows creating it
                     check_removal_allowed(replaced);
                     remove_path_intern(replaced);
                     mkdir_ex(replaced, 0700);
@@ -1662,20 +1689,25 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         }
 
         if (src_stat.type == "SYMBOLIC-LINK" && !follow_symlinks) {
-            if (overwrite && path_exists_intern(destination)) {
-                # creating symlink at an existing path is not allowed but we want to overwrite whatever there is
-                # -> clean the destination first
-                unlink(destination);
+            string target = readlink(source);
+            if (overwrite && is_link(destination)) {
+                replace_link_with_link(target, destination);
+                return destination;
             }
             try {
-                symlink(readlink(source), destination);
+                symlink(target, destination);
             } catch (hash<ExceptionInfo> ex) {
+                # everything else that refuses the link is an error, and what is at the destination stays
+                if (ex.err != "SYMLINK-ERROR" || ex.arg != Err::EEXIST) {
+                    rethrow;
+                }
                 # the link is created atomically: a target created concurrently is not replaced (qore#8069)
-                if (!overwrite && ex.err == "SYMLINK-ERROR" && ex.arg == Err::EEXIST) {
+                if (!overwrite) {
                     throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
                         "forbidden", destination);
                 }
-                rethrow;
+                remove_file_intern(destination);
+                symlink(target, destination);
             }
         } else if (overwrite) {
             {
@@ -1694,6 +1726,29 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         }
 
         return destination;
+    }
+
+    #! Replaces a symbolic link with another one; it is made again if the other one cannot be created
+    /** @param target the target of the new link
+        @param path the path of the link
+    */
+    sub replace_link_with_link(string target, string path) {
+        string old_target = readlink(path);
+        # a cancelled thread completes the exchange
+        defer_thread_cancel(sub () {
+            remove_file_intern(path);
+            try {
+                symlink(target, path);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    symlink(old_target, path);
+                } catch (hash<ExceptionInfo> ex1) {
+                    throw ex.err, sprintf("%s; the link %y to %y was removed, and cannot be made again: %s", ex.desc,
+                        path, old_target, ex1.desc), ex.arg;
+                }
+                rethrow;
+            }
+        });
     }
 
     #! Copies a file to a target that it never replaces, also one created concurrently (qore#8069)
