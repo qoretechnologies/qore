@@ -103,8 +103,9 @@ sub call_service(string path) {
     - in the @ref exec_mode_ir "IR", @ref exec_mode_jit "JIT" and @ref exec_mode_tiered "tiered" execution modes and
       in compiled code, an operation of the code itself that grows a list or a string, such as an assignment that
       adds an element to a list, a \c push, a concatenation of strings or a \c map expression, the operations
-      on values of any type (arithmetic, assignments to elements and members, \c splice and the like), a string
-      literal, a new list, and a call: its arguments, and the parameters that they are bound to
+      on values of any type (arithmetic, assignments to elements and members except a new member of the object whose
+      method runs, \c splice and the like), a string literal, a new list, and a call: its arguments, and the
+      parameters that they are bound to
     - in the @ref exec_mode_ir "IR" execution mode, also any other operation, which fails the call of the function
       whose operation it is
 
@@ -113,8 +114,10 @@ sub call_service(string path) {
 
     The value that the operation was changing is left as it was; an lvalue without a value can hold an empty list after
     a \c push or \c unshift that failed.  Where memory that the code needs cannot be
-    allocated outside of these operations (another operation of JIT or compiled code, or code of the runtime that
-    runs no %Qore code), the process ends with the message
+    allocated outside of these operations, the process ends with the message below.  That is so for code of the runtime
+    that runs no %Qore code, and for other operations of JIT or compiled code, such as an assignment that adds a member
+    to the object whose method runs, a concatenation of the strings of a list with \c foldl or \c foldr, and a loop or
+    a \c map over a selection with ranges (<tt>l[0..5, 1]</tt>).  The message is
     <tt>qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that cannot fail with a Qore exception
     (std::bad_alloc); the process ends</tt> on stderr: JIT and compiled code that is left by the failure has not
     released what it holds, such as a lock.
