@@ -11490,6 +11490,46 @@ private:
     bool doit;
 };
 
+//! Marks the frame that the default values of a closure's parameters are evaluated in, for as long as it exists
+/** The closure's call has no entry on the thread's call stack yet when they are evaluated.  The only reader is the match
+    of the frames with the entries for get_local_vars() and set_local_var_value()
+    (ProgramThreadCountContextHelper::checkFramelessCalls()), which counts the frame by this mark.
+
+    Made after the frame (ThreadFrameBoundaryHelper), and destroyed before it, by the same thread
+*/
+class ClosureDefaultFrameMark {
+public:
+    DLLLOCAL ClosureDefaultFrameMark() noexcept;
+    DLLLOCAL ~ClosureDefaultFrameMark();
+
+    ClosureDefaultFrameMark(const ClosureDefaultFrameMark&) = delete;
+    ClosureDefaultFrameMark& operator=(const ClosureDefaultFrameMark&) = delete;
+
+    //! Returns the mark of the given frame, starting with \a mark, or nullptr if it has none
+    /** @param mark the thread's newest mark, if any
+        @param tlpd the thread's data in the Program of the frame
+        @param frame the number of the frame on the stack of local variables in \a tlpd
+    */
+    DLLLOCAL static const ClosureDefaultFrameMark* find(const ClosureDefaultFrameMark* mark,
+            const ThreadLocalProgramData* tlpd, int frame) noexcept {
+        while (mark && (mark->tlpd != tlpd || mark->frame != frame)) {
+            mark = mark->prev;
+        }
+        return mark;
+    }
+
+    //! Returns the location where the code runs that calls the closure
+    DLLLOCAL const QoreProgramLocation* getCallerLocation() const noexcept {
+        return caller_loc;
+    }
+
+private:
+    const ClosureDefaultFrameMark* prev;
+    const ThreadLocalProgramData* tlpd;
+    const QoreProgramLocation* caller_loc;
+    int frame;
+};
+
 //! The frame of a call of a function or a method (not of a closure) made by a fast call path
 /** As ThreadFrameBoundaryHelper, and the captured variables of a closure that makes the call are not in effect in the
     frame: the callee has its own locals.  A method that a closure created in the same method calls again would

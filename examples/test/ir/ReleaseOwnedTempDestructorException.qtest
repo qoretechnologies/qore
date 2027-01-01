@@ -1,11 +1,16 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - the releases are also checked in the process of the test itself
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class ReleaseOwnedTempDestructorExceptionTest
 
@@ -104,6 +109,7 @@ class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
         addTestCase("optimizer-folded calls and local-read releases directly in try",
             \testFoldedCallsAndLocalReads());
         addTestCase("on_error, on_exit, and chained exceptions when already unwinding", \testHandlersAndChaining());
+        addTestCase("caught and chained exceptions in code compiled with qcc", \testCompiled());
         set_return_value(main());
     }
 
@@ -373,5 +379,38 @@ class ReleaseOwnedTempDestructorExceptionTest inherits QUnit::Test {
             assertEq("OUTER", outer_err);
             assertEq("BOOM", next_err);
         }
+    }
+
+    #! a script compiled at -O0 and -O3 reports the exceptions that the AST interpreter reports for it
+    testCompiled() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("no qcc");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+        string script = get_script_dir() + "/ReleaseOwnedTempDestructorException/compiled-cases.qr";
+        string ast = ExecModeHarness::run(prefix + quote(qore_bin) + " --enable-debug --exec-mode=ast " + quote(script),
+            ExecModeHarness::NativeCheck::None);
+        list<string> lines = ast.split("\n");
+        # ten cases, run three times each
+        assertEq(30, lines.size());
+        for (int i = 0; i < 3; ++i) {
+            assertEq(("map BOOM:d1", "fold BOOM:d1", "boolean BOOM:d1", "foreach BOOM:d1", "take BOOM:d1",
+                "local BOOM:d1", "iterator BOOM:d1+ITER:end", "pipeline BOOM:e1+BOOM:se1+ITER:end",
+                "active OUTER:body+BOOM:d1", "handlers E;X;BOOM:d1"), extract lines, 0, 10);
+        }
+        TmpDir tmp("qore-release-owned-temp-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "cases" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " " + quote(script));
+            assertEq(ast, ExecModeHarness::run_any(prefix + quote(exe)), opt);
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 }

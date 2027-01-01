@@ -77,8 +77,8 @@ class FramelessCallFramesTest inherits QUnit::Test {
 
     astTest() {
         list<string> ast = runMode("ast");
-        # three Programs, eleven cases, one line for reading and seven for setting
-        assertEq(3 * 11 * 8, ast.size());
+        # three Programs, fourteen cases, one line for reading and seven for setting
+        assertEq(3 * 14 * 8, ast.size());
         assertFalse(ast.join("\n") =~ /AOT-FRAME-ERROR/);
         foreach string title in (("script", "plain", "debugger")) {
             assertRegex("(?m)^" + title + " read plain: \\.,plain3,\\.,plain1,", ast.join("\n"));
@@ -87,7 +87,19 @@ class FramelessCallFramesTest inherits QUnit::Test {
             assertRegex("(?m)^" + title + " set 3 nested: set changed nested2$", ast.join("\n"));
             assertRegex("(?m)^" + title + " set 4 nested: set nested1 changed$", ast.join("\n"));
             assertRegex("(?m)^" + title + " set 2 nested: UNKNOWN-VARIABLE nested1 nested2$", ast.join("\n"));
+            checkDefaults(title, title, ast);
         }
+    }
+
+    #! a frame of default values of a closure is counted, also where the code that calls the closure has no frame
+    private checkDefaults(string msg, string title, list<string> lines) {
+        string text = lines.join("\n");
+        assertRegex("(?m)^" + title + " read closureDefaultFrame: \\.,\\.,callDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 3 closureDefaultFrame: set changed closureDefaultFrame$", text, msg);
+        assertRegex("(?m)^" + title + " read closureNestedDefault: \\.,\\.,\\.,callNestedDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 4 closureNestedDefault: set changed closureNestedDefault$", text, msg);
+        assertRegex("(?m)^" + title + " read closureForeignDefault: \\.,\\.,callForeignDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 3 closureForeignDefault: set changed closureForeignDefault$", text, msg);
     }
 
     modesTest() {
@@ -104,6 +116,9 @@ class FramelessCallFramesTest inherits QUnit::Test {
             foreach string title in (("script", "debugger")) {
                 assertEq((), (select lookups, $1 =~ /AOT-FRAME-ERROR/ && $1.split(" ")[0] == title),
                     i.key + ": " + title);
+            }
+            foreach string title in (("script", "plain", "debugger")) {
+                checkDefaults(i.key + ": " + title, title, lookups);
             }
             # the control of the test: there are calls without a frame in the other one
             if (i.key != "tiered") {

@@ -3520,6 +3520,7 @@ static __attribute__((noinline)) QoreValue qore_eval_closure_default_arg(const Q
     // the closure's frame, as for its code: a captured variable is found in the closure's environment, not in the
     // frame of the code that calls the closure, which can hold a variable of the same name (qore#6050)
     ThreadFrameBoundaryHelper closure_frame(true);
+    ClosureDefaultFrameMark closure_frame_mark;
     // the self variable of the closure, which its default values use as its code does: an assignment through it
     // (qore#5949) and a reference to it or to a member through it (qore#6417) need the variable itself, which the
     // closure's code binds only when it runs, after its default values
