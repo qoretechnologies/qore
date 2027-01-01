@@ -4117,8 +4117,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     /** Producers call this only when an exact app/action identity is added or removed. It invalidates inventory
         snapshots and qualified publication tokens without adding work to provider action execution.
 
-        A call that a module makes with a reference or in a closure that belongs to the code of a sandboxed Program has
-        no effect.
+        A call that a module makes with a reference or a closure that the code of a sandboxed Program created is a call
+        of this code.  A call in a closure that a module created on the thread of such code changes nothing.
 
         @param name stable technical name passed to @ref registerDiscoveryInventoryProvider()
 
