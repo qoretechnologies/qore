@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires FireworksDataProvider
+%requires PerplexityDataProvider
+%exec-class InferenceResponses
+
+class InferenceRequestRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        int status = 200;
+        auto reply;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {"method": hdr.method, "path": cx.raw_path,
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reply)};
+    }
+}
+
+class InferenceResponses inherits QUnit::Test {
+    private {
+        InferenceRequestRecorder recorder();
+    }
+
+    constructor() : Test("InferenceResponses", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("inference", recorder);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = "http://127.0.0.1:" + port;
+        AbstractDataProvider pplx = new PerplexityDataProvider::PerplexityDataProvider({
+            "api_key": "test-only-value", "restclient_options": {"url": url},
+        });
+        AbstractDataProvider fw = new FireworksDataProvider::FireworksDataProvider({
+            "url": url + "/inference", "apikey": "test-only-value",
+        });
+
+        hash<auto> user = {"role": "user", "content": "Hi"};
+        hash<auto> choice = {"index": 0, "finish_reason": "stop",
+            "message": {"role": "assistant", "content": "Hi"}};
+        hash<auto> usage = {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3};
+        hash<auto> chat = {"id": "c1", "object": "chat.completion", "created": 1700000000,
+            "choices": (choice,), "usage": usage};
+        hash<auto> page = {"title": "Notes", "url": "https://example.invalid/", "snippet": "Hello",
+            "date": "2026-01-01", "last_updated": "2026-01-02"};
+        hash<auto> sonar = chat + {"model": "sonar", "citations": (page.url,),
+            "search_results": (page + {"source": "web", "place_metadata": NULL},)};
+        # Sonar example and Choice / UsageInfo fields in https://docs.perplexity.ai/openapi.json
+        # https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/overview
+        sonar = parse_json(make_json(sonar));
+        hash<auto> details = sonar + {
+            "search_results": (page + {"source": "web", "place_metadata": {"name": "Library"}},),
+            "choices": (choice + {"delta": {"role": "assistant", "content": "Hi"}},),
+            "usage": usage + {"search_context_size": "low", "citation_tokens": 0, "num_search_queries": 1,
+                "reasoning_tokens": 0, "cost": {"input_tokens_cost": 0.001, "total_cost": 0.001}},
+        };
+        hash<auto> nullable = sonar + {"usage": NULL, "choices": (choice + {"finish_reason": NULL},)};
+        list<hash<auto>> variants = (details, parse_json(make_json(nullable)),
+            (sonar - "usage") + {"search_results": (page + {"source": "web"},)});
+        hash<auto> prompt = {"model": "sonar", "messages": (user,)};
+        string model = "accounts/fireworks/models/fixture";
+        hash<auto> vectors = {"object": "list", "model": model,
+            "usage": {"prompt_tokens": 2, "total_tokens": 2}};
+
+        # Perplexity Sonar and Search, Fireworks inference v1. The raw path includes the query.
+        list<hash<auto>> rows = ({
+            "root": pplx, "name": "multi-chat", "path": "/chat/completions",
+            "input": prompt + {"temperature": 0.25, "max_tokens": 1}, "reply": sonar, "variants": variants,
+        }, {
+            "root": pplx, "name": "simple-chat", "path": "/chat/completions",
+            "input": user + {"model": "sonar"}, "body": prompt, "reply": sonar, "variants": variants,
+            "expected": (sonar - "choices") + {"choice": choice},
+        }, {
+            "root": pplx, "name": "search", "path": "/search",
+            "input": {"query": "notes", "max_results": 1},
+            "error": {"message": "Invalid input", "type": "invalid_request", "code": 400},
+            "body": {"query": ("notes",), "max_results": 1},
+            "reply": {"id": "s1", "results": (page,)}, "empty": {"id": "s2", "results": ()},
+        }, {
+            "root": fw, "name": "chat-completion", "path": "/inference/v1/chat/completions",
+            "input": {"model": model, "messages": (user,), "max_tokens": 1}, "reply": chat + {"model": model},
+            "expected": chat + {"model": model, "created": 2023-11-14T22:13:20Z},
+        }, {
+            "root": fw, "name": "create-embeddings", "path": "/inference/v1/embeddings",
+            "input": {"model": model, "input": ("notes",)},
+            "reply": vectors + {"data": ({"object": "embedding", "index": 0, "embedding": (0.25, -0.5)},)},
+        }, {
+            "root": fw, "name": "rerank", "path": "/inference/v1/rerank",
+            "input": {"model": model, "documents": ("paper", "pen"), "query": "write",
+                "top_n": 1, "return_documents": True},
+            "reply": vectors + {"data": ({"index": 1, "relevance_score": 0.9, "document": "pen"},)},
+        });
+        foreach hash<auto> row in (rows) {
+            addTestCase(row.name, \exercise(), row);
+        }
+        set_return_value(main());
+    }
+
+    private checkRequest(hash<auto> row) {
+        assertEq(({"method": "POST", "path": row.path, "body": row.body ?? row.input},), recorder.requests);
+        recorder.requests = ();
+    }
+
+    private exercise(hash<auto> row) {
+        AbstractDataProvider dp = row.root.getChildProviderEx(row.name);
+        recorder.requests = ();
+        recorder.status = 200;
+        recorder.reply = row.reply;
+        auto result = dp.doRequest(row.input);
+        checkRequest(row);
+        assertEq(row.expected ?? row.reply, result);
+        assertEq(result, dp.getResponseType().acceptsValue(result));
+        if (exists row.variants) {
+            foreach hash<auto> reply in (row.variants) {
+                recorder.reply = reply;
+                auto expected = row.name == "simple-chat"
+                    ? (reply - "choices") + {"choice": reply.choices[0]} : reply;
+                auto answer = dp.doRequest(row.input);
+                checkRequest(row);
+                assertEq(expected, answer);
+                assertEq(expected, dp.getResponseType().acceptsValue(answer));
+            }
+        }
+        if (exists row.empty) {
+            recorder.reply = row.empty;
+            assertEq(row.empty, dp.getResponseType().acceptsValue(dp.doRequest(row.input)));
+            checkRequest(row);
+        }
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": 1}));
+        assertEq((), recorder.requests);
+
+        recorder.status = 400;
+        recorder.reply = {"error": row.error ?? {"message": "Invalid input", "type": "invalid_request_error",
+            "code": "invalid_request"}};
+        try {
+            dp.doRequest(row.input);
+            fail("expected an HTTP error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(400, ex.arg.status_code);
+            assertEq(recorder.reply.error, ex.arg.body.error);
+        }
+        checkRequest(row);
+    }
+}
