@@ -274,7 +274,8 @@ class DestructorRenewLimitTest inherits QUnit::Test {
         would prove nothing; if it ends before the limit of the thread, the limit of B is in force itself, and the
         library goes another way.  This range is small, and its place depends on the frames of the build and the
         execution mode, so the greatest limit is searched with which the recursion is less deep than without it, and one
-        is taken that is 8 KB smaller, so that the recursion differs by more than a level.
+        is taken that is at least 8 KB smaller and with which the recursion ends at least two levels earlier: a depth is
+        measured to one level only (see assertOuterLimitHeld()).
 
         @param measure returns the depth of the recursion in the destructor with the given stack limit of B
         @param reach returns the deepest recursion of the code of B with the given stack limit of B: it does not
@@ -290,13 +291,31 @@ class DestructorRenewLimitTest inherits QUnit::Test {
             if (measure(stack) < free_depth) {
                 stack -= Margin;
                 int depth = measure(stack);
-                if (depth && depth < free_depth && reach(stack - Margin) == reach(FreeStackLimit)) {
+                while (depth > free_depth - 2 && stack > 256 * 1024) {
+                    stack -= 4096;
+                    depth = measure(stack);
+                }
+                if (depth && depth <= free_depth - 2 && reach(stack - Margin) == reach(FreeStackLimit)) {
                     return {"stack": stack, "depth": depth, "free": free_depth};
                 }
                 break;
             }
         }
         return {"stack": FreeStackLimit, "depth": 0, "free": free_depth};
+    }
+
+    #! Asserts that the limit of B from findOuterLimit() ended the recursion of a destructor after a time limit
+    /** The code of the baseline ends with its own exception and the timed one with the exception of the time limit, so
+        the object is released from another place, and the recursion can end one level later with the same limit.
+        Without the limit it reaches at least two levels more than the baseline (see findOuterLimit()).
+
+        @param label the label of the assertions
+        @param r the result of the row: \c before, \c b2 and \c free are the depths of the baseline, after the time
+        limit, and without the limit of B
+    */
+    private assertOuterLimitHeld(string label, hash<auto> r) {
+        assertLe(r.before + 1, r.b2, sprintf("%s: B limit held (b2=%d <= baseline=%d + 1)", label, r.b2, r.before));
+        assertLt(r.free, r.b2, sprintf("%s: B limit held (b2=%d < %d without it)", label, r.b2, r.free));
     }
 
     #! Returns a queue with one object for a call that measures a depth (see findDeepest())
@@ -3335,9 +3354,7 @@ nothing sub diveRel(int n, Queue q) {
             assertTrue(r.stable, sprintf("order 1: two equal baselines: %y", r));
             assertGe(1, r.before, sprintf("order 1 baseline ran (baseline=%d)", r.before));
             assertGe(1, r.b2, sprintf("order 1 b2 ran (%y)", r));
-            assertLe(r.before, r.b2,
-                sprintf("order 1 [b1_B][b2_A,mem_A]: B stack limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.before));
+            assertOuterLimitHeld("order 1 [b1_B][b2_A,mem_A]", r);
         }
 
         # 8. Order 2a ([b1_A expired] [b1_B] [b2_A] with thread's own limit tighter than both A and B, else branch):
@@ -3497,9 +3514,7 @@ nothing sub diveB(int n, Queue q, bool wait_expire) {
             assertTrue(r.stable, sprintf("order 2a: two equal baselines: %y", r));
             assertGe(1, r.before, sprintf("order 2a baseline exit block ran (baseline=%d)", r.before));
             assertGe(1, r.b2, sprintf("order 2a b2 exit block ran (%y)", r));
-            assertLe(r.before, r.b2,
-                sprintf("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force): B limit held (b2=%d <= baseline=%d)",
-                    r.b2, r.before));
+            assertOuterLimitHeld("order 2a [b1_A expired][b1_B][b2_A] (thread limit in force)", r);
         }
 
         # 9. Guard for order 2b ([b1_Z expired] [b1_W] [b2_Z] with W's sandbox stack limit in force):
