@@ -5953,6 +5953,9 @@ void ThreadCleanupList::pop(bool exec) {
     }
 }
 
+//! The check of a call of user code for a pending limit or interrupt; defined with the cancellation checks
+static int check_user_call_limits(ThreadData* td, ExceptionSink* xsink);
+
 #ifdef QORE_MANAGE_STACK
 #ifdef QORE_CHECKPOINT_STACK
 void checkpoint_stack_pos(const char* where) {
@@ -6164,9 +6167,6 @@ static QORE_INTERN_ALWAYS_INLINE bool stack_beyond(size_t limit, size_t pos) {
     return limit < pos;
 #endif
 }
-
-//! The check of a call of user code for a pending limit or interrupt; defined with the cancellation checks
-static int check_user_call_limits(ThreadData* td, ExceptionSink* xsink);
 
 //! The stack check of a position beyond the guard: the stack limit is exceeded, or the guard is closed
 /** @param user_call true at a call of user code, which is a cancellation point for the limits and the interrupt of the
