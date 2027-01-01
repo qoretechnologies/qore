@@ -363,6 +363,34 @@ class EagerClient inherits RestClientIo::RestClientIo {
     }
 }
 
+#! A client whose code requests an interrupt of the sandbox when it is asked if its login can be renewed
+class InterruptedClient inherits RestClientIo::RestClientIo {
+    public {
+        *SandboxManager sm;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        bool rv = RestClientIo::canRenewToken(resp, hdr);
+        if (rv && sm) {
+            (remove sm).requestInterrupt();
+        }
+        return rv;
+    }
+}
+
+#! The same for a client that raises the error of the renewal
+class RaisingInterruptedClient inherits InterruptedClient {
+    constructor(hash<auto> opts) : InterruptedClient(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
 #! A client that is deleted while an asynchronous request asks it if its login can be renewed
 class DeletedClient inherits RestClientIo::RestClientIo {
     public {
@@ -511,6 +539,7 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
         addTestCase("a client that raises the error of the renewal", \raisedTest());
         addTestCase("a login that is shared with other clients", \sharedLoginTest());
         addTestCase("the renewal needs only one callback worker", \oneWorkerTest());
+        addTestCase("a renewal that is refused after an interrupt of the sandbox", \interruptedTest());
         addTestCase("the token server does not answer in time", \timeoutTest());
         addTestCase("the new token is refused", \refusedAgainTest());
         addTestCase("a request that is refused late uses the new token", \lateTest());
@@ -861,6 +890,109 @@ class AsyncLoginRenewalTest inherits QUnit::Test {
             hash<auto> result = getResult(client.restGetAsync("/api"));
             assertEq(sync, result.err);
         });
+    }
+
+    interruptedTest() {
+        map interruptedClientTest($1.key, $1.value), {
+            "InterruptedClient": "REST-RESPONSE-ERROR",
+            "RaisingInterruptedClient": "HTTPCLIENT-CANCELLED",
+        }.pairIterator();
+    }
+
+    private interruptedClientTest(string cls, string err) {
+        TokenServer server();
+        run(server, sub (string url) {
+            InterruptedClient client = cast<InterruptedClient>(getClient(url, NOTHING, cls));
+            # all workers are busy; the first one is released before the others
+            Counter busy(Workers);
+            Counter ended(Workers);
+            Counter release_first(1);
+            Counter release(1);
+            on_exit {
+                if (release_first.getCount()) {
+                    release_first.dec();
+                }
+                release.dec();
+                ended.waitForZero(30s);
+            }
+            map AsyncIoController::submitTask(sub () {
+                on_exit ended.dec();
+                busy.dec();
+                release.waitForZero(60s);
+            }), xrange(0, Workers - 1);
+            AsyncIoController::submitTask(sub () {
+                on_exit ended.dec();
+                busy.dec();
+                release_first.waitForZero(60s);
+            });
+            assertEq(0, busy.waitForZero(30s));
+
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            on_exit sm.clearInterrupt();
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("nothing sub run(code c) { c(); }", "sandboxed");
+            AbstractPollOperation op;
+            # the client requests the interrupt just before the renewal is submitted: the pool refuses its task
+            try {
+                p.callFunction("run", sub () {
+                    op = client.startPollRequest("GET", "/api");
+                    client.sm = sm;
+                    defer_thread_cancel(sub () {
+                        while (op.getState() != "renewing-login") {
+                            *hash<SocketPollInfo> info = op.continuePoll();
+                            if (op.getState() == "renewing-login") {
+                                break;
+                            }
+                            if (!info || !Socket::poll((info,), 30s)) {
+                                throw "TEST-ERROR", "the request does not renew the login: " + op.getState();
+                            }
+                        }
+                    });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the interrupt is raised if the call reaches a cancellation point before its end
+                assertEq("PROGRAM-INTERRUPTED", ex.err, get_exception_string(ex));
+            }
+            assertNothing(client.sm, "the interrupt was requested");
+            assertEq("renewing-login", op.getState());
+            # a second request waits for the same renewal
+            AbstractPollOperation second = client.startPollRequest("GET", "/api");
+            while (second.getState() != "renewing-login") {
+                *hash<SocketPollInfo> info = second.continuePoll();
+                if (second.getState() != "renewing-login" && (!info || !Socket::poll((info,), 30s))) {
+                    throw "TEST-ERROR", "the second request does not wait: " + second.getState();
+                }
+            }
+            # the only free worker takes the tasks in turn: the renewal, which it refuses, and this one
+            release_first.dec();
+            Counter next(1);
+            AsyncIoController::submitTask(sub () { next.dec(); });
+            assertEq(0, next.waitForZero(30s));
+            assertEq((), server.getTokenRequests(), "the renewal was refused");
+            sm.clearInterrupt();
+            # the request that waited for it goes on
+            assertThrows(err, sub () {
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    if (!Socket::poll((info,), 10s)) {
+                        throw "TEST-ERROR", "the request still waits";
+                    }
+                }
+                op.getOutput();
+            });
+            # the second request renews the login itself
+            while (*hash<SocketPollInfo> info = second.continuePoll()) {
+                if (!Socket::poll((info,), 30s)) {
+                    throw "TEST-ERROR", "the second request still waits";
+                }
+            }
+            assertEq({"ok": True, "path": "api"}, second.getOutput().body);
+            assertEq(("refresh-0",), server.getTokenRequests());
+            # the next request uses the new token
+            assertEq({"body": {"ok": True, "path": "api"}}, getResult(client.restGetAsync("/api")));
+        });
+        assertEq(("refresh-0",), server.getTokenRequests());
     }
 
     timeoutTest() {

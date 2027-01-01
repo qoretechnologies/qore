@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Logger
+%requires OneRecordServerHandler
+
+%exec-class OneRecordServerHandlerInterruptedSandboxTest
+
+#! A handler that records its deliveries, with one thread for them
+class HeldHandler inherits OneRecordServerHandler::OneRecordServerHandler {
+    public {
+        Queue delivered();
+    }
+
+    constructor(int max) : OneRecordServerHandler(new Logger::Logger("test", Logger::LoggerLevel::getLevelInfo()),
+            "http://127.0.0.1", new OneRecordServerHandler::InMemoryOneRecordStorage(),
+            new OneRecordServerHandler::PermissiveOneRecordAuthorizer(), 1, max) {
+    }
+
+    notify(string uri) {
+        enqueueNotification(uri, NOTHING, "LOGISTICS_OBJECT_CREATED", NOTHING);
+    }
+
+    #! occupies the only thread of the pool, with a task that is no notification, until the counter is released
+    hold(Counter release) {
+        Counter started(1);
+        ensurePoolStarted().submit(sub () {
+            started.dec();
+            release.waitForZero(60s);
+        });
+        if (started.waitForZero(30s)) {
+            throw "TEST-ERROR", "the thread of the pool is not free";
+        }
+    }
+
+    #! waits until the only thread of the pool has taken all notifications before
+    int waitForPool() {
+        Counter next(1);
+        ensurePoolStarted().submit(sub () { next.dec(); });
+        return next.waitForZero(30s);
+    }
+
+    private deliverNotifications(string object_uri, *string object_type, string event_type,
+            *hash<auto> object_data) {
+        delivered.push(object_uri);
+    }
+}
+
+#! Notifications of sandboxed code that is interrupted before they are delivered
+class OneRecordServerHandlerInterruptedSandboxTest inherits QUnit::Test {
+    private {
+        #! the notifications that can wait
+        const Max = 3;
+    }
+
+    constructor() : Test("OneRecordServerHandlerInterruptedSandboxTest", "1.0") {
+        addTestCase("notifications that are refused do not count as waiting", \refusedTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        HeldHandler handler(Max);
+        on_exit handler.stopNotificationWorkers();
+        SandboxManager sm();
+        on_exit sm.clearInterrupt();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("nothing sub run(code c) { c(); }", "sandboxed");
+        # as many as can wait are refused by the thread of the pool
+        withHeldPool(handler, sub () {
+            # made after the interrupt, by code of the host that ends its work also then: the pool takes them and
+            # refuses to run them
+            bool made = False;
+            try {
+                p.callFunction("run", sub () {
+                    sm.requestInterrupt();
+                    defer_thread_cancel(sub () {
+                        map handler.notify("refused"), xrange(0, Max);
+                        made = True;
+                    });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the interrupt is raised if the call reaches a cancellation point before its end
+                assertEq("PROGRAM-INTERRUPTED", ex.err);
+            }
+            assertTrue(made);
+            # there is no place for another one while they wait
+            handler.notify("dropped");
+        });
+        assertEq((), taken(handler), "the notifications of the sandboxed code were refused");
+        sm.clearInterrupt();
+        # no place is lost and none is gained: as many as before can wait
+        withHeldPool(handler, sub () {
+            map handler.notify("next-" + $1), xrange(0, Max + 1);
+        });
+        assertEq((map "next-" + $1, xrange(0, Max)), taken(handler), "each place is free again");
+    }
+
+    #! runs the code while the only thread of the pool is occupied, and waits until it has taken all tasks
+    private withHeldPool(HeldHandler handler, code c) {
+        {
+            Counter release(1);
+            on_exit release.dec();
+            handler.hold(release);
+            c();
+        }
+        assertEq(0, handler.waitForPool());
+    }
+
+    #! returns the notifications delivered since the last call
+    private list<string> taken(HeldHandler handler) {
+        list<string> rv = ();
+        while (handler.delivered.size()) {
+            rv += handler.delivered.get(30s);
+        }
+        return rv;
+    }
+}

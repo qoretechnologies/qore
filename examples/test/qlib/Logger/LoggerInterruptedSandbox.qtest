@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerInterruptedSandboxTest
+
+#! An appender that keeps what it processes
+class KeepingAppender inherits LoggerAppender {
+    public {
+        Queue processed();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            processed.push(params);
+        }
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+#! An appender that raises an exception for the event "raise"
+class ThrowingAppender inherits KeepingAppender {
+    processEventImpl(int type, auto params) {
+        KeepingAppender::processEventImpl(type, params);
+        if (type == EVENT_LOG && params == "raise") {
+            throw "APPENDER-TEST", "raised";
+        }
+    }
+}
+
+#! An appender that makes calls without an end for the event "deep"
+class DeepAppender inherits KeepingAppender {
+    public {
+        #! the exception of these calls
+        *string err;
+    }
+
+    processEventImpl(int type, auto params) {
+        KeepingAppender::processEventImpl(type, params);
+        if (type == EVENT_LOG && params == "deep") {
+            try {
+                # ends without a limit as well
+                call(5000);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                rethrow;
+            }
+        }
+    }
+
+    private int call(int n) {
+        return n ? call(n - 1) + 1 : 0;
+    }
+}
+
+#! An appender that interrupts the sandbox of the code that made the task when it gets the event "stop"
+class StoppingAppender inherits KeepingAppender {
+    public {
+        SandboxManager sm;
+    }
+
+    constructor(SandboxManager sm) {
+        self.sm = sm;
+    }
+
+    processEventImpl(int type, auto params) {
+        KeepingAppender::processEventImpl(type, params);
+        if (type == EVENT_LOG && params == "stop") {
+            sm.requestInterrupt();
+            # raises the exception; the time is a hang guard only
+            Counter never(1);
+            never.waitForZero(30s);
+        }
+    }
+}
+
+#! Log events that a thread pool processes for sandboxed code that is interrupted
+class LoggerInterruptedSandboxTest inherits QUnit::Test {
+    private {
+        ThreadPool tp;
+        LoggerAppenderQueueThreadPool queue;
+        SandboxManager sm;
+        Program p;
+        Logger logger;
+    }
+
+    constructor() : Test("LoggerInterruptedSandboxTest", "1.0") {
+        addTestCase("the events of a refused task are processed later", \refusedTest());
+        addTestCase("the events of two refused tasks are processed later, each once and in order", \refusedTwiceTest());
+        addTestCase("the events that a stopped task did not process are processed later", \stoppedTest());
+        addTestCase("the events after one that needs more stack than the sandbox has are processed later",
+            \stackLimitTest());
+        addTestCase("a queue with the events of a refused task can be deleted", \deletedTest());
+        addTestCase("an exception of an appender gives up the rest of its events", \exceptionTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        KeepingAppender appender();
+        start(appender);
+        on_exit delete queue;
+
+        logger.info("refused");
+        processRefused();
+        assertEq(0, appender.processed.size(), "the task was refused");
+        assertEq(1, queue.size(), "its end is not known to the queue yet");
+
+        logger.info("next");
+        assertEq(("refused", "next"), processAll(appender));
+    }
+
+    refusedTwiceTest() {
+        KeepingAppender appender();
+        start(appender);
+        on_exit delete queue;
+
+        map logger.info($1), ("a", "b");
+        processRefused();
+        logger.info("c");
+        # gives the events of the first task back, and makes the second one with all three
+        processRefused();
+        assertEq(0, appender.processed.size(), "both tasks were refused");
+        logger.info("d");
+        assertEq(("a", "b", "c", "d"), processAll(appender));
+    }
+
+    stoppedTest() {
+        sm = new SandboxManager();
+        StoppingAppender appender(sm);
+        start(appender);
+        on_exit delete queue;
+
+        map logger.info($1), ("a", "stop", "b", "c");
+        processStopped("PROGRAM-INTERRUPTED");
+        sm.clearInterrupt();
+        assertEq(2, appender.processed.size(), "the task was stopped");
+        logger.info("d");
+        assertEq(("a", "stop", "b", "c", "d"), processAll(appender));
+    }
+
+    stackLimitTest() {
+        DeepAppender appender();
+        start(appender);
+        on_exit delete queue;
+
+        map logger.info($1), ("a", "deep", "b", "c");
+        sm.setMaxStackSize(256 * 1024);
+        processStopped("STACK-LIMIT-EXCEEDED");
+        sm.setMaxStackSize(0);
+        assertEq("STACK-LIMIT-EXCEEDED", appender.err);
+        assertEq(2, appender.processed.size(), "the task was stopped");
+        logger.info("d");
+        assertEq(("a", "deep", "b", "c", "d"), processAll(appender));
+    }
+
+    deletedTest() {
+        KeepingAppender appender();
+        start(appender);
+        logger.info("refused");
+        processRefused();
+        # gives the events back, and the next task is refused as well
+        processRefused();
+        delete queue;
+        assertEq(0, appender.processed.size());
+    }
+
+    exceptionTest() {
+        ThrowingAppender appender();
+        start(appender);
+        on_exit delete queue;
+
+        map logger.info($1), ("a", "raise", "b");
+        assertEq(("a", "raise"), processAll(appender));
+        logger.info("c");
+        assertEq(("c",), processAll(appender));
+    }
+
+    #! makes the queue with a pool of one thread, and processes the events of the start
+    private start(KeepingAppender appender) {
+        tp = new ThreadPool(1);
+        # stops the pool when it is deleted
+        queue = new LoggerAppenderQueueThreadPool(tp);
+        appender.setQueue(queue);
+        appender.open();
+        logger = new Logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        assertEq((), processAll(appender));
+
+        sm = sm ?? new SandboxManager();
+        p = new Program(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("nothing sub run(code c) { c(); }", "sandboxed");
+    }
+
+    #! processes the queue for sandboxed code, whose task is stopped
+    private processStopped(string err) {
+        try {
+            p.callFunction("run", sub () { queue.process(); });
+        } catch (hash<ExceptionInfo> ex) {
+            # the task can stop the sandbox before the call has ended
+            assertEq(err, ex.err);
+        }
+        waitForPool();
+    }
+
+    #! processes the queue for sandboxed code that was interrupted; the pool refuses the task
+    private processRefused() {
+        # the task is made after the interrupt, by code of the host that ends its work also then
+        try {
+            p.callFunction("run", sub () {
+                sm.requestInterrupt();
+                defer_thread_cancel(sub () { queue.process(); });
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the interrupt is raised if the call reaches a cancellation point before its end
+            assertEq("PROGRAM-INTERRUPTED", ex.err);
+        }
+        waitForPool();
+        sm.clearInterrupt();
+    }
+
+    #! processes all events, and returns the messages that the appender got
+    private list<auto> processAll(KeepingAppender appender) {
+        # one call for the end of the task before, one for its rest, one for the end of the last task
+        for (int i = 0; i < 3; ++i) {
+            queue.process();
+            waitForPool();
+        }
+        queue.process();
+        assertEq(0, queue.size());
+        list<auto> rv = ();
+        while (appender.processed.size()) {
+            push rv, appender.processed.get(30s);
+        }
+        return rv;
+    }
+
+    #! waits until the only thread of the pool has run all tasks before
+    private waitForPool() {
+        Counter next(1);
+        tp.submit(sub () { next.dec(); });
+        assertEq(0, next.waitForZero(30s));
+    }
+}
