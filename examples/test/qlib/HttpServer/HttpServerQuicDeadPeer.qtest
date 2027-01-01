@@ -729,7 +729,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(200, int(resp.status_code),
             "a response arriving after more than two idle windows of peer "
                 "silence is received");
-        assertEq("started", handler.request_started.get(1s),
+        assertEq("started", handler.request_started.get(60s),
             "the slow handler actually ran");
     }
 

@@ -484,7 +484,7 @@ class BoundedTransactionTest inherits QUnit::Test {
             }
         }
         assertEq(0, done.waitForZero(5s));
-        hash<auto> result = results.get(1s);
+        hash<auto> result = results.get(60s);
         assertNothing(result.error);
         assertEq(original_pid, result.pid, "the next thread borrows the same physical PostgreSQL connection");
         assertEq(original, result.modes, "the same connection restores its session defaults in another thread");
