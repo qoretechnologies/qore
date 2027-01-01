@@ -705,7 +705,7 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
                 "display_name": "Creation timestamp",
                 "short_desc": "The date and time the response was created",
                 "desc": "The date and time the response was created",
-                "type": AbstractDataProviderTypeMap."date",
+                "type": AbstractDataProviderTypeMap.epoch,
             },
             "model": {
                 "display_name": "Model ID",
@@ -717,7 +717,7 @@ public class OpenAiChatCompletionResponseType inherits HashDataType {
                 "display_name": "System fingerprint",
                 "short_desc": "A code for the configuration of the OpenAI model",
                 "desc": "A code for the configuration of the OpenAI model",
-                "type": AbstractDataProviderTypeMap."string",
+                "type": AbstractDataProviderTypeMap."*string",
             },
             "choices": {
                 "display_name": "Choices",

@@ -69,7 +69,8 @@ public class OpenAiSimpleChatCompletionDataProvider inherits OpenAiDataProviderC
             "name": remove req.name,
         },);
         hash<auto> rv = rest.restPost("chat/completions", req).body;
-        rv.choice = remove rv.choices[0];
+        rv.choice = rv.choices[0];
+        remove rv.choices;
         return rv;
     }
 
