@@ -1004,6 +1004,8 @@ response.setFieldList((id_field, name_field));
     }
 
     #! Replaces an existing field with a new definition
+    /** @throw REPLACE-FIELD-ERROR the field to replace does not exist
+    */
     HashDataType replaceField(AbstractDataField field) {
         checkChange("fields");
         if (!fields{field.getName()}) {

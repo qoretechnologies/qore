@@ -80,6 +80,8 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR both \c where_cond and \c dpql_where were supplied
+    */
     constructor(hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options, "where_cond|dpql_where");
         if (exists copts.where_cond && exists copts.dpql_where) {

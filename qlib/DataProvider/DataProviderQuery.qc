@@ -2145,6 +2145,8 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
         return materialized && pos >= 0 && pos < rows.size();
     }
 
+    /** @throw INVALID-ITERATOR the iterator does not point to an element
+    */
     hash<auto> getValue() {
         if (!valid()) {
             throw "INVALID-ITERATOR", "iterator is not pointing at a valid element";

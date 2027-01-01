@@ -123,6 +123,8 @@ public class QoreCrossCorrelationProcessor inherits AbstractDataProvider {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR the fields coincide, the window has fewer than three records or the maximum lag is negative
+    */
     constructor(hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         field_x = copts.field_x;
