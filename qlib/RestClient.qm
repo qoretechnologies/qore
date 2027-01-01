@@ -519,11 +519,14 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_60 RestClient v2.60
-    - a request refused with an authorization error within @ref RestClient::RestClient::MinimumTokenRefresh
-      "MinimumTokenRefresh" while another thread is renewing the client's login waits for that renewal to end (subject
-      to the client's time limit and thread cancellation) without making a token request of its own, and is sent again
-      once if the login was replaced; if the other thread's renewal fails or the request carries caller-supplied
-      authentication, it ends with its own refused response
+    - a request refused with an authorization error within
+      @ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh" while another thread is renewing the
+      client's login waits for that renewal to end without making a token request of its own, and is sent again once
+      only if the login was replaced; if the client's time limit expires while waiting, the request ends with its own
+      refused response and adds to the error description that another thread's login renewal did not end within the
+      client's time limit (a cancelled thread still ends as cancelled); if the other thread's renewal fails or the
+      request carries caller-supplied authentication, it ends with its own refused response (see
+      @ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh")
 
     @section restclientv2_59 RestClient v2.59
     - the connection class checks a sandboxed caller with
@@ -9511,6 +9514,16 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         };
 
         #! Minimum time between OAuth2 token requests
+        /** A request refused with an authorization error within this interval does not start a new token request of its
+            own.  If another thread is renewing the client's login at that moment, the request waits for that renewal to
+            end (for at most the client's timeout, or until thread cancellation) and is sent again once only if the
+            client's login was actually replaced.  If the other thread's renewal fails without replacing the login, the
+            request ends with its own refused response.  If the client's time limit expires before the other thread's
+            renewal ends, the request likewise ends with its own refused response, and the error description adds that
+            another thread's login renewal did not end within the client's time limit; a cancelled thread still ends
+            with \c THREAD-CANCELLED.  A request that carries caller-supplied authentication, or that runs on the
+            renewing thread or inside a renewal, never waits and is never sent again.
+        */
         const MinimumTokenRefresh = 1m;
 
         #! Errors that end a token request without an answer of the token server
@@ -15279,8 +15292,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Records gate ownership after acquiring \c token_request_gate
     private:internal noteTokenGateEntered(bool for_renewal = True) {
-        ++token_gate_depth;
-        token_gate_tid = gettid();
+        on_error token_request_gate.exit();
         if (for_renewal) {
             defer_thread_cancel(sub () {
                 AutoLock al(token_renewal_lock);
@@ -15288,6 +15300,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 token_renewal_tid = gettid();
             });
         }
+        ++token_gate_depth;
+        token_gate_tid = gettid();
     }
 
     #! Takes the lock of the token requests of the client
@@ -15313,23 +15327,29 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param for_renewal must match the value passed to @ref enterTokenRequestGate()
     */
     private:internal exitTokenRequestGate(bool for_renewal = True) {
-        if (for_renewal) {
-            defer_thread_cancel(sub () {
-                AutoLock al(token_renewal_lock);
-                if (token_renewal_depth > 0 && !--token_renewal_depth) {
-                    token_renewal_tid = 0;
-                    ++token_renewal_seq;
-                    token_renewal_cond.broadcast();
+        bool report = False;
+        {
+            on_exit {
+                if (!--token_gate_depth) {
+                    token_gate_tid = 0;
+                    report = True;
                 }
-            });
+                token_request_gate.exit();
+            }
+            if (for_renewal) {
+                defer_thread_cancel(sub () {
+                    AutoLock al(token_renewal_lock);
+                    if (token_renewal_depth > 0 && !--token_renewal_depth) {
+                        token_renewal_tid = 0;
+                        ++token_renewal_seq;
+                        token_renewal_cond.broadcast();
+                    }
+                });
+            }
         }
-        if (--token_gate_depth) {
-            token_request_gate.exit();
-            return;
+        if (report) {
+            reportLogin();
         }
-        token_gate_tid = 0;
-        token_request_gate.exit();
-        reportLogin();
     }
 
     #! Adds options to the report of the login, which is made now, or when the token request of this thread ends
@@ -15500,14 +15520,26 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return True;
     }
 
+    #! Appends a diagnostic note to a string error description if not already present
+    private:internal static auto addNoteText(auto desc, *string note) {
+        if (!note.val() || (exists desc && desc.typeCode() != NT_STRING)) {
+            return desc;
+        }
+        if (desc.val() && desc.find(note) >= 0) {
+            return desc;
+        }
+        return desc.val() ? sprintf("%s (%s)", desc, note) : note;
+    }
+
     #! Waits for another thread's token renewal to end, if one is running, and returns @ref True if the request's login
     #! was replaced
     /** Called when a request was refused within @ref MinimumTokenRefresh: makes no token request of its own, does not
         wait for the calling thread's own renewal or a request made inside a renewal, does not acquire
         \c token_request_gate, holds no other lock of the client while waiting, and ends with the client's time limit
-        or thread cancellation.
+        (setting \a wait_note and returning @ref False so the request ends with its own refused response) or thread
+        cancellation.
     */
-    private:internal bool waitForLoginReplacement(*string auth) {
+    private:internal bool waitForLoginReplacement(*string auth, *reference<*string> wait_note) {
         if (isLoginReplaced(auth)) {
             return True;
         }
@@ -15519,6 +15551,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return False;
         }
         int timeout_ms = getTimeout();
+        bool timed_out = False;
         {
             AutoLock al(token_renewal_lock);
             if (token_renewal_tid == gettid()) {
@@ -15533,15 +15566,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     } else {
                         int left = end - clock_get_monotonic_us();
                         if (left <= 0) {
-                            throw "REST-LOGIN-TIMEOUT", sprintf("another thread is getting a login for this client; "
-                                "its request did not end within the time limit of the client (%d ms)", timeout_ms);
+                            timed_out = True;
+                            break;
                         }
                         token_renewal_cond.wait(token_renewal_lock, max(1, left / 1000));
                     }
                 }
             }
         }
-        return isLoginReplaced(auth);
+        if (isLoginReplaced(auth)) {
+            return True;
+        }
+        if (timed_out) {
+            wait_note = sprintf("another thread's login renewal did not end within the client's time limit (%d ms)",
+                timeout_ms);
+        }
+        return False;
     }
 
     #! Renews the login of the client for a request, unless another thread has done it meanwhile
@@ -18299,18 +18339,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return HttpRedirectFollower::isSameOrigin(HTTPClient::getURL() ?? "", url);
     }
 
-    #! Gets a new token after a refused response
-    /** @param refused the redirect that already answered the request, if any: its target is not requested again if the
-        client has a URL of another origin with the new token
-        @param auth the header with the token of the refused request
-        @param renewals the number of ended renewals when the request was started
-    */
+    #! Prevents repeating a redirect target if the client's origin changed after a login replacement
     private:internal checkRefusedRedirectOrigin(reference<*hash<RefusedRedirectInfo>> refused) {
         if (refused.repeat && !isClientOrigin(refused.url)) {
             refused.repeat = False;
         }
     }
 
+    #! Gets a new token after a refused response
+    /** @param refused the redirect that already answered the request, if any: its target is not requested again if the
+        client has a URL of another origin with the new token
+        @param auth the header with the token of the refused request
+        @param renewals the number of ended renewals when the request was started
+    */
     private:internal getNewTokenForResponse(reference<*hash<RefusedRedirectInfo>> refused, *string auth,
             int renewals) {
         renewLogin(auth ?? "", renewals);
@@ -18338,6 +18379,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<RefusedRedirectInfo> refused;
         # if the errors of the request say that it was already answered
         bool add_note = False;
+        # note added to the refused error if waiting for another thread's renewal timed out
+        *string wait_note;
         on_error {
             # the Basic credential of the user name and password that the client sends is a request header too; each
             # masking reads the headers itself, so that a failure to read them fails it
@@ -18368,7 +18411,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             });
             # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
             set_masked_chain(safe.next);
-            rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, safe.arg;
+            auto desc = add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc;
+            rethrow safe.err, RestClient::addNoteText(desc, wait_note), safe.arg;
         }
         hash<auto> h;
 
@@ -18577,7 +18621,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         if (!wait_only) {
                             detail("RestClient: authorization error; trying to acquire a new token");
                             getNewTokenForResponse(\refused, req_auth, renewals);
-                        } else if (waitForLoginReplacement(req_auth)) {
+                        } else if (waitForLoginReplacement(req_auth, \wait_note)) {
                             checkRefusedRedirectOrigin(\refused);
                         } else {
                             answered = prev_answered;
@@ -18629,7 +18673,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     if (!wait_only) {
                         detail("RestClient: authorization response; trying to acquire a new token");
                         getNewTokenForResponse(\refused, req_auth, renewals);
-                    } else if (waitForLoginReplacement(req_auth)) {
+                    } else if (waitForLoginReplacement(req_auth, \wait_note)) {
                         checkRefusedRedirectOrigin(\refused);
                     } else {
                         add_note = prev_add_note;
@@ -18665,7 +18709,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         if (!wait_only) {
                             detail("RestClient: authorization error; trying to acquire a new token");
                             getNewTokenForResponse(\refused, req_auth, renewals);
-                        } else if ((!refused || refused.repeat) && waitForLoginReplacement(req_auth)) {
+                        } else if ((!refused || refused.repeat) && waitForLoginReplacement(req_auth, \wait_note)) {
                             checkRefusedRedirectOrigin(\refused);
                         } else if (refused && !refused.repeat && isLoginReplaced(req_auth)) {
                             checkRefusedRedirectOrigin(\refused);
