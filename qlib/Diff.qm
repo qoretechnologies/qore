@@ -483,7 +483,7 @@ printf("%s\n", diff_data_text(old_cfg, new_cfg));
         @par Example:
         @code{.py}
 string result = diff_chars("hello world", "hello there");
-# result (no color): "hello {-world-}{+there+}"
+# result (no color): "hello {-wo-}{+the+}r{-ld-}{+e+}"
         @endcode
 
         @param s1 the original string
@@ -842,9 +842,9 @@ string labeled = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
         @code{.py}
 string result = diff_side_by_side("line1\nold\nline3\n", "line1\nnew\nline3\n");
 # Output:
-# line1                          line1
-# old                           | new
-# line3                          line3
+# line1                                    line1
+# old                                    | new
+# line3                                    line3
         @endcode
 
         @param s1 the original string
