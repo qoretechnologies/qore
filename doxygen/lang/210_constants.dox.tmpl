@@ -54,6 +54,11 @@ const *string LABEL = NOTHING;
       not give that member, the constant depends on itself, and the parse fails with \c RECURSIVE-CONSTANT-REFERENCE;
       give the member in the value of the constant, or write the default value of the member without the constant
 
+    If the initialization expression of a constant names such a hashdecl itself, in a cast, with @ref new "new" or as a
+    type argument of a builtin class (ex: <tt>const Q = new Queue&lt;hash&lt;H&gt;&gt;()</tt>), the hashdecl is
+    initialized with the constant: if the initialization expression of a member of the hashdecl uses the constant, the
+    parse fails with a recursive constant reference, also if the value does not need that member.
+
     The names in a @ref closure "closure" in the value of a constant are resolved in the
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
     constant is initialized.

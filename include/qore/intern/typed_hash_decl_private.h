@@ -796,9 +796,10 @@ public:
     //! Returns true while this thread initializes a hashdecl (see parseInit())
     /** What is derived from the members of hashdecls is not final then, and must not be stored.
 
-        The count of the thread is enough: an unfinished declaration is reached only from this thread, as it is in the
-        cache of a generic hashdecl that is initialized with the parse lock of its Program held, and no user code runs
-        for the value of a constant before the parse is committed
+        The count of the thread is enough for the threads that parse or enter the Program: an unfinished declaration is
+        in the cache of a generic hashdecl that is initialized with the parse lock of its Program held, no thread can
+        enter the Program during the parse, and no user code runs for the value of a constant before the parse is
+        committed
     */
     DLLLOCAL static bool initInProgress();
 
