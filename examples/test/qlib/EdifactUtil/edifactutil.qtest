@@ -758,6 +758,8 @@ UNZ+1+REF001'";
     }
 
     wireTest() {
+        assertEq({}, EdifactBase::parseUnbSegment(()));
+        assertEq({}, EdifactBase::parseUnhSegment(()));
         EdifactBase base();
         assertEq(("",), base.parseElement(""));
         assertEq(("A:B", "", "猫"), base.parseElement("A?:B::猫"));
