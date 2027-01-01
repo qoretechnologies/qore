@@ -132,6 +132,95 @@ bool QoreIRToLLVM::materializeOwnedFastEntries(llvm::Module& module, std::string
         for (llvm::Instruction* inst : erase) {
             inst->eraseFromParent();
         }
+        // Two-body generic T/*T dispatch (qore#10312): if this owned fast entry dispatches a reference call
+        // before the prologue, pass ownership of the `taken` arguments into the slow path so temporaries are
+        // released once and at the write (matching ast):
+        // - AOT: clone `<fast_name>.ref_slow` with the same `taken` mask and redirect the call to it.
+        // - JIT: pass the `taken` bitmask in `owned_mask` (arg 3) of `qore_rt_exec_ir_generic_ref_fast()`.
+        if (std::find(taken.begin(), taken.end(), true) != taken.end()) {
+            const std::string slow_name = fast_fn->getName().str() + ".ref_slow";
+            uint64_t owned_bitmask = 0;
+            for (size_t i = 0; i < taken.size() && i < 64; ++i) {
+                if (taken[i]) {
+                    owned_bitmask |= (1ULL << i);
+                }
+            }
+            for (llvm::BasicBlock& bb : *owned) {
+                for (llvm::Instruction& inst : bb) {
+                    auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
+                    if (!call) {
+                        continue;
+                    }
+                    llvm::Function* callee = call->getCalledFunction();
+                    if (!callee) {
+                        continue;
+                    }
+                    if (callee->getName() == "qore_rt_exec_ir_generic_ref_fast" && call->arg_size() == 5) {
+                        call->setArgOperand(3, llvm::ConstantInt::get(
+                            llvm::Type::getInt64Ty(module.getContext()), owned_bitmask));
+                    } else if (callee->getName() == slow_name && !callee->isDeclaration()) {
+                        const std::string owned_slow_name = slow_name + QORE_OWNED_FAST_ENTRY_INFIX + taken_mask;
+                        llvm::Function* owned_slow = module.getFunction(owned_slow_name);
+                        if (!owned_slow) {
+                            llvm::ValueToValueMapTy slow_vmap;
+                            owned_slow = llvm::CloneFunction(callee, slow_vmap);
+                            std::vector<llvm::Instruction*> slow_erase;
+                            for (llvm::BasicBlock& sbb : *owned_slow) {
+                                for (llvm::Instruction& sinst : sbb) {
+                                    if (!sinst.getMetadata(QORE_FAST_ENTRY_ARG_REF_MD)) {
+                                        continue;
+                                    }
+                                    auto* scall = llvm::cast<llvm::CallInst>(&sinst);
+                                    auto* sarg = llvm::dyn_cast<llvm::Argument>(scall->getArgOperand(0));
+                                    if (sarg && sarg->getArgNo() < taken.size() && taken[sarg->getArgNo()]) {
+                                        slow_erase.push_back(scall);
+                                    }
+                                }
+                            }
+                            for (llvm::Instruction* sinst : slow_erase) {
+                                sinst->eraseFromParent();
+                            }
+                            std::vector<llvm::ReturnInst*> slow_early_exits;
+                            for (llvm::BasicBlock& sbb : *owned_slow) {
+                                auto* sret = llvm::dyn_cast_or_null<llvm::ReturnInst>(qoreGetTerminator(sbb));
+                                if (sret && sret->getMetadata(QORE_FAST_ENTRY_EARLY_EXIT_MD)) {
+                                    slow_early_exits.push_back(sret);
+                                }
+                            }
+                            if (!slow_early_exits.empty()) {
+                                llvm::FunctionCallee decref = module.getOrInsertFunction("qore_rt_decref",
+                                    llvm::FunctionType::get(llvm::Type::getVoidTy(module.getContext()),
+                                        {llvm::Type::getInt64Ty(module.getContext()),
+                                         llvm::PointerType::getUnqual(module.getContext())}, false));
+                                llvm::Value* sxsink = owned_slow->getArg(owned_slow->arg_size() - 1);
+                                for (llvm::ReturnInst* sret : slow_early_exits) {
+                                    llvm::IRBuilder<> sb(sret);
+                                    for (size_t i = 0; i < taken.size(); ++i) {
+                                        if (taken[i]) {
+                                            sb.CreateCall(decref, {owned_slow->getArg(static_cast<unsigned>(i)), sxsink});
+                                        }
+                                    }
+                                }
+                            }
+                            owned_slow->setName(owned_slow_name);
+                            owned_slow->setLinkage(llvm::Function::InternalLinkage);
+                            owned_slow->addFnAttr(llvm::Attribute::NoInline);
+                            owned_slow->addFnAttr(llvm::Attribute::Cold);
+                            for (size_t i = 0; i < taken_mask.size(); ++i) {
+                                if (taken_mask[i] == '1') {
+                                    owned_slow->addParamAttr(static_cast<unsigned>(i),
+                                        llvm::Attribute::get(owned_slow->getContext(), QORE_OWNED_FAST_ENTRY_ARG_ATTR));
+                                }
+                            }
+#ifdef DEBUG
+                            assert(!llvm::verifyFunction(*owned_slow, &llvm::errs()));
+#endif
+                        }
+                        call->setCalledFunction(owned_slow);
+                    }
+                }
+            }
+        }
         // the returns before the prologue acquires the parameters (the stack check and the debugger entry): the copy
         // owns the arguments whose references it takes over from its start, and releases them there
         {

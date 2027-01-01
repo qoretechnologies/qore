@@ -851,6 +851,11 @@ void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value);
 
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
+//! JIT-only fallback: executes a generic T/*T function in the IR interpreter when a parameter holds NT_REFERENCE (qore#10312)
+uint64_t qore_rt_exec_ir_generic_ref(const void* ir_func, ExceptionSink* xsink);
+//! JIT-only fast-entry fallback: binds fast-entry arguments on the TLS stack and executes in the IR interpreter (qore#10312)
+uint64_t qore_rt_exec_ir_generic_ref_fast(const void* ir_func, const uint64_t* args, int nargs,
+        uint64_t owned_mask, ExceptionSink* xsink);
 
 //! Reads a value that may be a reference element through, holding the reference while it reads (qore#6662)
 uint64_t qore_rt_read_access_base(uint64_t value, ExceptionSink* xsink);

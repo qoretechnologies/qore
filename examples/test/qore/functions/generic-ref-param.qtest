@@ -392,6 +392,109 @@ int sub assign_ref_in_body<T>(*T x, reference<int> target, int n) {
     return int(x);
 }
 
+# Raises an exception after writing through a reference parameter (verifies cleanup/refcount + exception line)
+sub ref_param_write_and_throw<T>(*T x, *Tracked obj) {
+    x = int(x) + 100;
+    throw "REF-BODY-ERR", sprintf("x=%d obj=%s", int(x), obj ? obj.label : "none");
+}
+
+# Direct caller for fast-entry ref dispatch + exception cleanup
+sub call_ref_param_write_and_throw(reference<int> x, string label) {
+    Tracked t(label);
+    ref_param_write_and_throw<reference<int>>(\x, t);
+}
+
+# Recursion from a call with a reference into a call without a reference
+int sub rec_ref_into_plain<T>(*T x, int depth) {
+    if (depth <= 0) {
+        x = int(x) + 1;
+        return int(x);
+    }
+    int inner = rec_ref_into_plain<int>(int(x) + 10, depth - 1);
+    x = inner + 100;
+    return int(x);
+}
+
+# R1: map and foreach over a T parameter holding a reference to a list whose body throws, caught in same function
+string sub map_ref_list_throw_in_try<T>(T lst) {
+    try {
+        list<int> r = map (int sub (int e) {
+            if (e == 2) {
+                throw "MAP-ERR", "hit 2";
+            }
+            return e * 10;
+        })($1), lst;
+        return "no-throw:" + string(r.size());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + ex.desc;
+    }
+}
+
+string sub foreach_ref_list_throw_in_try<T>(T lst) {
+    int sum = 0;
+    try {
+        foreach int e in (lst) {
+            if (e == 2) {
+                throw "FOREACH-ERR", "hit 2";
+            }
+            sum += e;
+        }
+        return "no-throw:" + string(sum);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + ex.desc + ":sum=" + string(sum);
+    }
+}
+
+# R2: function writing *T called with a reference and temporary Tracked object argument (owned fast entry)
+sub write_ref_and_overwrite_temp<T>(*T x, *Tracked obj, bool do_throw) {
+    push dtor_log, "before-overwrite";
+    obj = NOTHING;
+    push dtor_log, "after-overwrite";
+    x = int(x) + 1;
+    if (do_throw) {
+        throw "TEMP-ERR", "after-write";
+    }
+}
+
+sub call_write_ref_with_temp_obj(reference<int> ref_arg, string label, bool do_throw) {
+    write_ref_and_overwrite_temp<reference<int>>(\ref_arg, new Tracked(label), do_throw);
+}
+
+# S3: generic class with T/*T methods (read-only and written) and non-generic class with generic methods
+class GenericBox<T> {
+    public {
+        int tag;
+    }
+    constructor(int t = 0) {
+        tag = t;
+    }
+    int roRead(*T x, int n) {
+        int s = tag;
+        for (int i = 0; i < n; ++i) {
+            s += int(x);
+        }
+        return s;
+    }
+    int rwWrite(*T x, int v) {
+        x = v + tag;
+        return int(x);
+    }
+}
+
+class PlainHost {
+    int roMethod<T>(*T x, int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += int(x);
+        }
+        return s;
+    }
+    int rwMethod<T>(*T x, int v) {
+        x = v;
+        return int(x);
+    }
+}
+
 public class GenericRefParamTest inherits QUnit::Test {
     constructor() : Test("GenericRefParamTest", "1.0") {
         addTestCase("issue forms: generic function and generic method", \testIssueForms());
@@ -778,5 +881,58 @@ public class GenericRefParamTest inherits QUnit::Test {
         int target = 10;
         assertEq(15, assign_ref_in_body<reference<int>>(NOTHING, \target, 5));
         assertEq(15, target);
+
+        # exception raised in body with reference parameter (standard and direct/fast-entry caller):
+        # target write took effect, object argument released once, exception message/location preserved
+        dtor_log = ();
+        int ex_target = 7;
+        assertThrows("REF-BODY-ERR", "x=107 obj=ex1", sub () {
+            call_ref_param_write_and_throw(\ex_target, "ex1");
+        });
+        assertEq(107, ex_target);
+        assertEq(("dtor:ex1",), dtor_log);
+
+        # recursion from a call with a reference into a call without a reference
+        int rec_v = 5;
+        assertEq(116, rec_ref_into_plain<reference<int>>(\rec_v, 1));
+        assertEq(116, rec_v);
+
+        # R1: map and foreach over T holding a reference to a list whose body throws, caught in same function
+        list<int> ml = (1, 2, 3);
+        assertEq("MAP-ERR:hit 2", map_ref_list_throw_in_try<reference<list<int>>>(\ml));
+        assertEq("FOREACH-ERR:hit 2:sum=1", foreach_ref_list_throw_in_try<reference<list<int>>>(\ml));
+
+        # R2: temporary Tracked object handed to function writing *T with reference: destroyed at overwrite
+        dtor_log = ();
+        int r2v = 10;
+        call_write_ref_with_temp_obj(\r2v, "tmp1", False);
+        assertEq(11, r2v);
+        assertEq(("before-overwrite", "dtor:tmp1", "after-overwrite"), dtor_log);
+
+        dtor_log = ();
+        assertThrows("TEMP-ERR", "after-write", sub () {
+            call_write_ref_with_temp_obj(\r2v, "tmp2", True);
+        });
+        assertEq(12, r2v);
+        assertEq(("before-overwrite", "dtor:tmp2", "after-overwrite"), dtor_log);
+
+        # S3: generic class methods and generic methods on a non-generic class (read-only and written, with & without ref)
+        GenericBox<int> gb_val(10);
+        assertEq(22, gb_val.roRead(3, 4));
+        assertEq(15, gb_val.rwWrite(1, 5));
+
+        int gb_t = 3;
+        GenericBox<reference<int>> gb_ref(10);
+        assertEq(22, gb_ref.roRead(\gb_t, 4));
+        assertEq(15, gb_ref.rwWrite(\gb_t, 5));
+        assertEq(15, gb_t);
+
+        PlainHost ph();
+        assertEq(12, ph.roMethod<int>(3, 4));
+        assertEq(9, ph.rwMethod<int>(1, 9));
+        int ph_t = 3;
+        assertEq(12, ph.roMethod<reference<int>>(\ph_t, 4));
+        assertEq(9, ph.rwMethod<reference<int>>(\ph_t, 9));
+        assertEq(9, ph_t);
     }
 }

@@ -362,6 +362,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_take_param_raw_aot", reinterpret_cast<void*>(&qore_rt_take_param_raw_aot) },
     { "qore_rt_load_local_raw", reinterpret_cast<void*>(&qore_rt_load_local_raw) },
     { "qore_rt_value_is_reference", reinterpret_cast<void*>(&qore_rt_value_is_reference) },
+    { "qore_rt_exec_ir_generic_ref", reinterpret_cast<void*>(&qore_rt_exec_ir_generic_ref) },
+    { "qore_rt_exec_ir_generic_ref_fast", reinterpret_cast<void*>(&qore_rt_exec_ir_generic_ref_fast) },
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
     { "qore_rt_strip_plain_container_param", reinterpret_cast<void*>(&qore_rt_strip_plain_container_param) },
     { "qore_rt_strip_plain_borrowed_param", reinterpret_cast<void*>(&qore_rt_strip_plain_borrowed_param) },
@@ -18990,6 +18992,100 @@ static bool qore_rt_method_fast_call_eligible(const AbstractQoreFunctionVariant*
         ? mvb->isStaticallyFastMethodCallEligible()
         : qore_rt_user_fast_call_eligible(variant);
 }
+
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref(const void* ir_func_ptr, ExceptionSink* xsink) {
+    const auto* ir_func = static_cast<const QoreIRFunction*>(ir_func_ptr);
+    assert(ir_func);
+    const UserVariantBase* uvb = ir_func->source_variant
+        ? ir_func->source_variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    const LocalVar* excluded_selfid = (sig && sig->selfid && !runtime_get_stack_object()) ? sig->selfid : nullptr;
+    const StatementBlock* stmts = uvb ? uvb->getDebugEntryStatementBlock() : nullptr;
+    QoreProgram* pgm = getProgram();
+    QoreValue rv;
+    bool ok = QoreIRInterpreter::execute(*ir_func, rv, xsink, nullptr, nullptr, nullptr,
+        ir_func->cached_pre_instantiated, excluded_selfid, stmts, pgm);
+    if (*xsink) {
+        rv.discard(xsink);
+        return 0;
+    }
+    return qore_rt_ir_result(ok, rv, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref_fast(const void* ir_func_ptr,
+        const uint64_t* args, int nargs, uint64_t owned_mask, ExceptionSink* xsink) {
+    const auto* ir_func = static_cast<const QoreIRFunction*>(ir_func_ptr);
+    assert(ir_func);
+    const UserVariantBase* uvb = ir_func->source_variant
+        ? ir_func->source_variant->getUserVariantBase() : nullptr;
+    assert(uvb);
+    const UserSignature* sig = uvb->getUserSignature();
+    assert(sig && nargs == static_cast<int>(sig->numParams()));
+    // Bind each fast-entry argument onto the TLS LocalVar stack: an argument whose bit is set in owned_mask was
+    // handed over by the caller (no refSelf(); temporary is released at write, matching ast), while a borrowed
+    // argument takes 1 ref (caller keeps & releases its own).
+    for (int i = 0; i < nargs; ++i) {
+        const bool owned = (i < 64) && ((owned_mask & (1ULL << i)) != 0);
+        QoreValue val = owned ? fromBits(args[i]) : fromBits(args[i]).refSelf();
+        const QoreTypeInfo* param_ti = sig->getParamTypeInfo(i);
+        if (qore_rt_instantiate_fast_call_param(sig, i, val, param_ti, xsink)) {
+            // Release any remaining unconsumed owned arguments handed over by the caller.
+            for (int j = i + 1; j < nargs; ++j) {
+                if (j < 64 && ((owned_mask & (1ULL << j)) != 0)) {
+                    fromBits(args[j]).discard(xsink);
+                }
+            }
+            return 0;
+        }
+    }
+    bool argv_instantiated = false;
+    if (sig->argvid) {
+        if (qore_instantiate_call_argv(sig->argvid, nullptr, nullptr, xsink)) {
+            for (int i = nargs - 1; i >= 0; --i) {
+                sig->lv[i]->uninstantiate(xsink);
+            }
+            return 0;
+        }
+        argv_instantiated = true;
+    }
+    bool body_locals_instantiated = false;
+    if (!ir_func->ast_visible_body_locals.empty()) {
+        if (!qore_instantiate_local_list<QoreLocalListSkip::ClosureUse>(ir_func->ast_visible_body_locals, xsink)) {
+            if (argv_instantiated) {
+                sig->argvid->uninstantiate(xsink);
+            }
+            for (int i = nargs - 1; i >= 0; --i) {
+                sig->lv[i]->uninstantiate(xsink);
+            }
+            return 0;
+        }
+        body_locals_instantiated = true;
+    }
+    const LocalVar* excluded_selfid = (sig->selfid && !runtime_get_stack_object()) ? sig->selfid : nullptr;
+    const StatementBlock* stmts = uvb->getDebugEntryStatementBlock();
+    QoreProgram* pgm = getProgram();
+    QoreValue rv;
+    bool ok = QoreIRInterpreter::execute(*ir_func, rv, xsink, nullptr, nullptr, nullptr,
+        ir_func->cached_pre_instantiated, excluded_selfid, stmts, pgm);
+    if (body_locals_instantiated) {
+        for (int i = static_cast<int>(ir_func->ast_visible_body_locals.size()) - 1; i >= 0; --i) {
+            ir_func->ast_visible_body_locals[i]->uninstantiate(xsink);
+        }
+    }
+    if (argv_instantiated) {
+        sig->argvid->uninstantiate(xsink);
+    }
+    for (int i = nargs - 1; i >= 0; --i) {
+        sig->lv[i]->uninstantiate(xsink);
+    }
+    if (*xsink) {
+        rv.discard(xsink);
+        return 0;
+    }
+    return qore_rt_ir_result(ok, rv, xsink);
+}
+#endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // Keep the AOT entry points for owning native calls in JITRuntimeTakeOver.cpp; the consolidated context setup/teardown
 // lives in thread.cpp as QORE_INTERN_NOINLINE helpers that touch ThreadData directly without adding callers to
