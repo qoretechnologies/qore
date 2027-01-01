@@ -430,10 +430,6 @@ public class DpqlParser {
         int first_levels = 0;
         #! True while parsing a DPQL query (never True during condition parse()/parseWithInfo())
         bool in_query_mode = False;
-        #! Source text currently being parsed in query mode (for non-destructive peek after tokens)
-        *string query_text;
-        #! 1-based line start character offsets in \c query_text
-        *list<int> query_line_starts;
         #! Recorded token spans from the most recent parseQueryWithInfo() for positioned validation
         *hash<auto> query_spans;
     }
@@ -4200,8 +4196,6 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         whitespace_skipped = False;
 
         in_query_mode = True;
-        query_text = text;
-        query_line_starts = buildQueryLineStarts(text);
         hash<auto> qs = {};
         qs.where_fields = ();
         qs.output_items = ();
@@ -4216,11 +4210,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         query_spans = qs;
         on_exit {
             in_query_mode = False;
-            remove query_text;
-            remove query_line_starts;
         }
 
-        tokenizer = new DpqlTokenizer(text, operator_words);
+        tokenizer = newTokenizer(text);
 
         *hash<DataProviderQuery> query;
         bool parse_failed = False;
@@ -4347,55 +4339,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return diags;
     }
 
-    #! Builds 1-based line start character offsets for non-destructive query lookahead
-    private static list<int> buildQueryLineStarts(string text) {
-        list<int> starts = (0,);
-        int idx = 0;
-        int len = text.length();
-        for (int i = 0; i < len; ++i) {
-            if (text.substr(i, 1) == "\n") {
-                push starts, i + 1;
-            }
-        }
-        return starts;
-    }
-
-    #! Returns the non-whitespace characters immediately following \a tok in \c query_text
-    private string peekQueryTextAfter(hash<DpqlTokenInfo> tok, int max_chars = 32) {
-        if (!exists query_text || !query_line_starts || tok.end_line < 1
-                || tok.end_line > query_line_starts.size()) {
-            return "";
-        }
-        int char_pos = query_line_starts[tok.end_line - 1] + (tok.end_column - 1);
-        int total = query_text.length();
-        while (char_pos < total) {
-            string ch = query_text.substr(char_pos, 1);
-            if (ch != " " && ch != "\t" && ch != "\r" && ch != "\n") {
-                break;
-            }
-            ++char_pos;
-        }
-        if (char_pos >= total) {
-            return "";
-        }
-        int avail = total - char_pos;
-        return query_text.substr(char_pos, avail < max_chars ? avail : max_chars);
-    }
-
-    #! Returns True if \a text starts with a given case-insensitive word followed by a non-identifier boundary
-    private static bool startsWithWord(string text, string word) {
-        int wlen = word.length();
-        if (text.length() < wlen) {
-            return False;
-        }
-        if (text.substr(0, wlen).lwr() != word) {
-            return False;
-        }
-        if (text.length() == wlen) {
-            return True;
-        }
-        string next_ch = text.substr(wlen, 1);
-        return !(next_ch =~ /\A[a-zA-Z0-9_]\z/);
+    #! Creates the tokenizer for a query parse (overridable by test subclasses to inspect read-ahead work)
+    private DpqlTokenizer newTokenizer(string text) {
+        return new DpqlTokenizer(text, operator_words);
     }
 
     #! Returns True if the current peeked token starts a query clause
@@ -4413,7 +4359,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 return True;
             case "group":
             case "order":
-                return startsWithWord(peekQueryTextAfter(tok, 8), "by");
+                return tokenizer.peekAheadIsWord("by");
         }
         return False;
     }
@@ -4425,10 +4371,10 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
         if (tok.type == DPQL_TOK_IDENTIFIER) {
             string nlwr = tok.value.lwr();
-            if ((nlwr == "limit" || nlwr == "offset") && peekQueryTextAfter(tok, 8) =~ /^-?[0-9]/) {
+            if ((nlwr == "limit" || nlwr == "offset") && tokenizer.peekAheadIsSignedInt()) {
                 return True;
             }
-            if ((nlwr == "group" || nlwr == "order") && startsWithWord(peekQueryTextAfter(tok, 8), "by")) {
+            if ((nlwr == "group" || nlwr == "order") && tokenizer.peekAheadIsWord("by")) {
                 return True;
             }
         }
@@ -4568,7 +4514,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     int start_idx = tokens.size();
                     # Reject 0-arg count() inside where before parseOrExpr produces a generic paren error
                     if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
-                            && peekQueryTextAfter(peek(), 8) =~ /^\(\s*\)/) {
+                            && tokenizer.peekAheadIsEmptyParens()) {
                         addError("Aggregate 'count()' can only be used as a whole output item with 'as <name>', "
                             "not inside a condition or compound expression.", "DPQL-E064", peek());
                         throw "DPQL-PARSE-ERROR", "Aggregate 'count()' used in where";
@@ -4686,7 +4632,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     }
                     int start_idx = tokens.size();
                     if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
-                            && peekQueryTextAfter(peek(), 8) =~ /^\(\s*\)/) {
+                            && tokenizer.peekAheadIsEmptyParens()) {
                         addError("Aggregate 'count()' cannot be used inside 'having'; reference the aggregate's "
                             "output alias instead.", "DPQL-E064", peek());
                         throw "DPQL-PARSE-ERROR", "Aggregate 'count()' used in having";
@@ -4822,10 +4768,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
         if (start_tok.type == DPQL_TOK_IDENTIFIER) {
             string lwr = start_tok.value.lwr();
-            string after = peekQueryTextAfter(start_tok, 16);
 
             # count() -> DataProviderAggregate::Count; count(...) with args -> rejected with guidance
-            if (lwr == "count" && after.size() > 0 && after[0] == "(") {
+            if (lwr == "count" && tokenizer.peekAheadNonWhitespaceByte() == DpqlByteParenOpen) {
                 hash<DpqlTokenInfo> name_tok = nextToken();
                 skipWhitespace();
                 nextToken();  # consume '('
@@ -4847,7 +4792,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                         "(count @field) to count elements of a list.", "DPQL-E064", name_tok);
                     throw "DPQL-PARSE-ERROR", "count() with arguments in output";
                 }
-            } else if (DpqlQueryOnlyAggregates{lwr} && after.size() > 0 && after[0] == "(") {
+            } else if (DpqlQueryOnlyAggregates{lwr}
+                    && tokenizer.peekAheadNonWhitespaceByte() == DpqlByteParenOpen) {
                 # count_values(expr) / count_distinct(expr)
                 hash<DpqlTokenInfo> name_tok = nextToken();
                 skipWhitespace();
@@ -4860,7 +4806,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 }
                 int arg_start_idx = tokens.size();
                 if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
-                        && peekQueryTextAfter(peek(), 8) =~ /^\(\s*\)/) {
+                        && tokenizer.peekAheadIsEmptyParens()) {
                     addError("Nested aggregates are not allowed.", "DPQL-E064", peek());
                     throw "DPQL-PARSE-ERROR", "Nested aggregate";
                 }
@@ -4886,8 +4832,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                     throw "DPQL-PARSE-ERROR", sprintf("Expression around aggregate '%s()'", lwr);
                 }
                 agg = DpqlQueryAggregates{lwr};
-            } else if (DpqlQueryListReducerAggregates{lwr} && after.size() > 0 && after[0] == "("
-                    && after =~ /^\(\s*\)/) {
+            } else if (DpqlQueryListReducerAggregates{lwr} && tokenizer.peekAheadIsEmptyParens()) {
                 # sum() / avg() / min() / max() with 0 args -> clear DPQL-E064
                 addError(sprintf("Aggregate '%s()' requires exactly 1 expression argument.", lwr),
                     "DPQL-E064", start_tok);
@@ -4930,7 +4875,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             hash<DpqlTokenInfo> atok = peek();
             if (atok.type == DPQL_TOK_IDENTIFIER) {
                 string alwr = atok.value.lwr();
-                if ((alwr == "group" || alwr == "order") && startsWithWord(peekQueryTextAfter(atok, 8), "by")) {
+                if ((alwr == "group" || alwr == "order") && tokenizer.peekAheadIsWord("by")) {
                     addError("Expected an output name after 'as'.", "DPQL-E062", atok);
                     throw "DPQL-PARSE-ERROR", "Missing output alias before clause";
                 }
@@ -5009,12 +4954,19 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             throw "DPQL-PARSE-ERROR", sprintf("Invalid '%s' value", clause_name);
         }
         hash<DpqlTokenInfo> num_tok = nextToken();
-        if (num_tok.value =~ /[.eE]/ || num_tok.value.toInt() < 0) {
+        if (num_tok.value =~ /[.eE]/) {
             addError(sprintf("'%s' must be a non-negative integer (>= 0), got '%s'.", clause_name, num_tok.value),
                 "DPQL-E069", num_tok);
-            throw "DPQL-PARSE-ERROR", sprintf("Non-integer or negative '%s'", clause_name);
+            throw "DPQL-PARSE-ERROR", sprintf("Non-integer '%s'", clause_name);
         }
-        return num_tok.value.toInt();
+        string norm = regex_subst(num_tok.value, "^0+(?=[0-9])", "");
+        int val = num_tok.value.toInt();
+        if (val < 0 || string(val) != norm) {
+            addError(sprintf("'%s' must be a non-negative 64-bit integer (>= 0), got '%s'.", clause_name,
+                num_tok.value), "DPQL-E069", num_tok);
+            throw "DPQL-PARSE-ERROR", sprintf("Out-of-range or negative '%s'", clause_name);
+        }
+        return val;
     }
 
     #! Creates a positioned diagnostic using an optional token span (falling back to 1:1)

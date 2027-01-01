@@ -29,8 +29,11 @@ Group by field references. Each grouped output must be a group key or a whole ag
 Without group keys, aggregates describe the whole filtered input, even when it is empty.
 `count()` counts rows. `count_values(x)`, `count_distinct(x)`, `sum(x)`, `avg(x)`,
 `min(x)` and `max(x)` ignore missing and null values. To count the elements of a list
-in each row, use `output (count @items) as size`. Parenthesize prefix expressions that
-take commas. Use group keys or aggregate names in `having`.
+in each row, use `output (count @items) as size`. Likewise, `output sum(@items) as n`
+(or `output sum @items as n` where `sum` is a prefix operator) is the aggregate, while
+`output (sum(@items)) as n` (and the same for `avg`, `min` and `max`) is the per-row
+list function. Parenthesize prefix expressions that take commas. Use group keys or
+aggregate names in `having`.
 
 In `order by`, the output name wins over a source field of the same name. The default
 direction is ascending. Nulls sort last in either direction. Add a unique final key for

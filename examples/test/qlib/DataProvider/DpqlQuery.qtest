@@ -9,6 +9,34 @@
 
 %exec-class DpqlQueryTest
 
+class CountingQueryTokenizer inherits DpqlTokenizer {
+    constructor(string text, *hash<string, bool> operator_words) : DpqlTokenizer(text, operator_words) {
+    }
+
+    int getBytesAhead() {
+        return bytes_ahead;
+    }
+}
+
+class CountingQueryParser inherits DpqlParser {
+    private {
+        *CountingQueryTokenizer last_tok_obj;
+    }
+
+    constructor(*hash<string, hash<DataProviderExpressionInfo>> expressions,
+            *hash<string, AbstractDataField> fields) : DpqlParser(expressions, fields) {
+    }
+
+    int getLastBytesAhead() {
+        return last_tok_obj ? last_tok_obj.getBytesAhead() : 0;
+    }
+
+    private DpqlTokenizer newTokenizer(string text) {
+        last_tok_obj = new CountingQueryTokenizer(text, operator_words);
+        return last_tok_obj;
+    }
+}
+
 class DpqlQueryTest inherits QUnit::Test {
     private {
         hash<string, AbstractDataField> fields;
@@ -48,6 +76,8 @@ class DpqlQueryTest inherits QUnit::Test {
         addTestCase("schema validation and non-duplication", \testSchemaValidation());
         addTestCase("canonical serialization round-trip and refusals", \testSerializeRoundTripAndRefusals());
         addTestCase("tokens, completions, and signature help", \testEditorSupport());
+        addTestCase("long non-ASCII query lookahead, integer overflow, list reducers, and repeated group keys",
+            \testReviewRepairs());
 
         set_return_value(main());
     }
@@ -615,5 +645,80 @@ class DpqlQueryTest inherits QUnit::Test {
         sig = DataProvider::getDpqlQuerySignatureHelp(uq, uq.length());
         assertTrue(exists sig);
         assertEq(1, sig.active_parameter);
+    }
+
+    private testReviewRepairs() {
+        # S1: ~50,000-char query with one umlaut has identical O(1) lookahead bytes to ASCII (no O(N^2) UTF-8 scan)
+        string pad = strmul("a", 50000);
+        string tail = ' output @region, count() as n group by @region having @n > 0 order by n desc, region asc limit 5 offset 0';
+        string q_umlaut = 'where @status == "ä" || @region == "' + pad + '"' + tail;
+        string q_ascii = 'where @status == "a" || @region == "' + pad + '"' + tail;
+
+        CountingQueryParser cp(AbstractDataProvider::GenericExpressions, fields);
+        hash<DpqlQueryParseResult> ru = cp.parseQueryWithInfo(q_umlaut);
+        int bytes_umlaut = cp.getLastBytesAhead();
+        assertTrue(ru.success);
+        assertEq(0, ru.diagnostics.size());
+
+        hash<DpqlQueryParseResult> ra = cp.parseQueryWithInfo(q_ascii);
+        int bytes_ascii = cp.getLastBytesAhead();
+        assertTrue(ra.success);
+        assertEq(0, ra.diagnostics.size());
+
+        # Byte-indexed lookahead scans the exact same tiny bounded byte count regardless of non-ASCII chars or length
+        assertEq(bytes_ascii, bytes_umlaut);
+        assertTrue(bytes_umlaut < 128);
+        assertEq(5, ru.query.limit);
+        assertEq(0, ru.query.offset);
+        assertEq(2, ru.query.output.size());
+        assertEq(DataProviderAggregate::Count, ru.query.output[1].aggregate);
+
+        # S1: character-based error line/column stay exact after a multibyte char on a ~50,000-char query
+        string q_err = 'where @status == "ä" || @region == "' + pad + "\"\noutput count(@id) as n";
+        hash<DpqlQueryParseResult> rerr = cp.parseQueryWithInfo(q_err);
+        assertFalse(rerr.success);
+        assertEq("DPQL-E064", rerr.diagnostics[0].code);
+        assertEq(2, rerr.diagnostics[0].line);
+        assertEq(8, rerr.diagnostics[0].column);
+
+        # S1: wide whitespace inside count(   ) is still recognized by byte-indexed lookahead
+        hash<DpqlQueryParseResult> rwide = cp.parseQueryWithInfo("where count(            ) > 0 output *");
+        assertFalse(rwide.success);
+        assertEq("DPQL-E064", rwide.diagnostics[0].code);
+
+        # L1: sum/avg/min/max bare call vs parenthesized per-row list function
+        foreach string fn in (("sum", "avg", "min", "max")) {
+            hash<DataProviderQuery> q_agg = DataProvider::parseDpqlQuery(sprintf("output %s(@items) as n", fn));
+            assertEq(fn, q_agg.output[0].aggregate);
+            assertEq(<DataProviderFieldReference>{"field": "items"}, q_agg.output[0].expression);
+
+            hash<DataProviderQuery> q_fn = DataProvider::parseDpqlQuery(sprintf("output (%s(@items)) as n", fn));
+            assertFalse(exists q_fn.output[0].aggregate);
+            assertEq(fn, q_fn.output[0].expression.exp);
+            assertEq((<DataProviderFieldReference>{"field": "items"},), q_fn.output[0].expression.args);
+        }
+
+        # L2: limit/offset integer overflow must raise DPQL-E069 instead of silently clamping to MAXINT
+        foreach string bad in ((
+            "output * limit 99999999999999999999",
+            "output * offset 99999999999999999999",
+            "output * limit 9223372036854775808",
+            "output * offset 9223372036854775808",
+        )) {
+            hash<DpqlQueryParseResult> rb = cp.parseQueryWithInfo(bad);
+            assertFalse(rb.success);
+            assertEq("DPQL-E069", rb.diagnostics[0].code);
+        }
+        # Exact MAXINT and leading-zero non-negative integers remain valid
+        hash<DataProviderQuery> q_max = DataProvider::parseDpqlQuery("output * limit 9223372036854775807 offset 00042");
+        assertEq(9223372036854775807, q_max.limit);
+        assertEq(42, q_max.offset);
+
+        # L3: repeated group key remains allowed
+        hash<DataProviderQuery> q_rep = DataProvider::parseDpqlQuery(
+            "output @region, count() as n group by @region, @region");
+        assertEq(2, q_rep.group_by.size());
+        assertEq("region", q_rep.group_by[0].field);
+        assertEq("region", q_rep.group_by[1].field);
     }
 }

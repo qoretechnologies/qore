@@ -1077,5 +1077,68 @@ public class DataProviderQueryTest inherits QUnit::Test {
             )},
         }, opts));
         assertEq((1, 2, 3, 4), (map $1.id, r_not_nan_bet));
+
+        # S2: count_distinct stores seen sets in-place outside groups (O(N) without COW copying) and preserves limits
+        list<hash<DataProviderQueryOutput>> cd_specs = (
+            <DataProviderQueryOutput>{
+                "name": "uniq",
+                "expression": <DataProviderFieldReference>{"field": "k"},
+                "aggregate": DataProviderAggregate::CountDistinct,
+            },
+            <DataProviderQueryOutput>{
+                "name": "total",
+                "expression": <DataProviderFieldReference>{"field": "n"},
+                "aggregate": DataProviderAggregate::Sum,
+            },
+        );
+        DataProviderQueryAccumulator cd_acc(cd_specs, NOTHING, NOTHING, NOTHING);
+        for (int i = 0; i < 8000; ++i) {
+            cd_acc.addRecord({"k": "v" + string(i), "n": 1});
+        }
+        # Adding duplicates must not change distinct count or increase used_bytes
+        int bytes_after_8k = cd_acc.getUsedBytes();
+        for (int i = 0; i < 200; ++i) {
+            cd_acc.addRecord({"k": "v" + string(i), "n": 1});
+        }
+        assertEq(bytes_after_8k, cd_acc.getUsedBytes());
+        # Atomic rejection: non-numeric Sum on a record with a new CountDistinct key must not pollute distinct_seen
+        assertThrows("QUERY-TYPE-ERROR", sub () {
+            cd_acc.addRecord({"k": "should_not_be_stored", "n": "bad"});
+        });
+        assertEq(bytes_after_8k, cd_acc.getUsedBytes());
+        list<hash<auto>> cd_res = cd_acc.finish();
+        assertEq(1, cd_res.size());
+        assertEq(8000, cd_res[0].uniq);
+        assertEq(8200n, cd_res[0].total);
+
+        # S2: max_bytes enforced BEFORE storing new distinct key
+        DataProviderQueryAccumulator cd_lim((
+            <DataProviderQueryOutput>{
+                "name": "uniq",
+                "expression": <DataProviderFieldReference>{"field": "k"},
+                "aggregate": DataProviderAggregate::CountDistinct,
+            },
+        ), NOTHING, NOTHING, 300);
+        cd_lim.addRecord({"k": "a"});
+        int bytes_before_lim = cd_lim.getUsedBytes();
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            cd_lim.addRecord({"k": strmul("x", 500)});
+        });
+        assertEq(bytes_before_lim, cd_lim.getUsedBytes());
+        assertEq(1, cd_lim.finish()[0].uniq);
+
+        # L2: offset 1 with MAXINT limit must not overflow start + limit, and offset 1 with limit 0 must return ()
+        InMemoryQueryProvider lim_prov(({"id": 1}, {"id": 2}, {"id": 3}));
+        list<hash<auto>> r_max_lim = collect(lim_prov.searchQuery(<DataProviderQuery>{
+            "offset": 1,
+            "limit": 9223372036854775807,
+        }, opts));
+        assertEq((2, 3), (map $1.id, r_max_lim));
+
+        list<hash<auto>> r_zero_lim = collect(lim_prov.searchQuery(<DataProviderQuery>{
+            "offset": 1,
+            "limit": 0,
+        }, opts));
+        assertEq((), r_zero_lim);
     }
 }
