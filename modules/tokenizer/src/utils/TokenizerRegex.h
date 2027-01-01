@@ -56,7 +56,8 @@ public:
     //! Creates the match data; isValid() returns false if there is no memory for them
     explicit TokenizerRegexMatch(const pcre2_code* code) : code(code),
             md(pcre2_match_data_create_from_pattern(code, nullptr), pcre2_match_data_free),
-            context(pcre2_match_context_create(nullptr), pcre2_match_context_free) {
+            context(pcre2_match_context_create(nullptr), pcre2_match_context_free),
+            cancelled(std::make_shared<ExceptionSink>()) {
         if (context) {
             pcre2_set_callout(context.get(), callout, this);
         }
@@ -76,7 +77,7 @@ public:
         int rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR>(text.data()), text.size(), offset, options, md.get(),
             context.get());
         if (rc == PCRE2_ERROR_CALLOUT) {
-            throw TokenizerCancelled(std::move(cancelled));
+            throw TokenizerCancelled(cancelled);
         }
         return rc;
     }
@@ -90,7 +91,7 @@ private:
     const pcre2_code* code;
     std::unique_ptr<pcre2_match_data, decltype(&pcre2_match_data_free)> md;
     std::unique_ptr<pcre2_match_context, decltype(&pcre2_match_context_free)> context;
-    //! the exception of the cancellation
+    //! the exception of the cancellation; made before a match, as the callout must not run out of memory for it
     std::shared_ptr<ExceptionSink> cancelled;
     //! the number of positions tried in the text
     size_t positions = 0;
@@ -101,13 +102,8 @@ private:
         if (++self.positions % 100) {
             return 0;
         }
-        ExceptionSink xsink;
-        if (!qore_check_cancel(&xsink, "matching a regular expression of a tokenizer")) {
-            return 0;
-        }
-        self.cancelled = std::make_shared<ExceptionSink>();
-        self.cancelled->assimilate(xsink);
-        return PCRE2_ERROR_CALLOUT;
+        return qore_check_cancel(self.cancelled.get(), "matching a regular expression of a tokenizer")
+            ? PCRE2_ERROR_CALLOUT : 0;
     }
 };
 

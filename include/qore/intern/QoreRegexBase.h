@@ -395,7 +395,6 @@ private:
     bool checks_limits = true;
     //! the regular expression
     const QoreRegexBase& re;
-    //! the pattern
     //! the subject
     const char* subject;
     //! the size of the subject in bytes
@@ -469,6 +468,10 @@ public:
         mutable std::atomic<pcre2_code*> stop_code{nullptr};
         //! the pattern for a match with an offset limit, compiled when it is needed first
         mutable std::atomic<pcre2_code*> window_code{nullptr};
+        //! true if \c window_code is there and has JIT code, and the pattern can be matched in windows
+        /** Kept, as the matches of a global match on a large subject would look at the pattern again each time
+        */
+        mutable std::atomic<bool> use_windows{false};
 
         DLLLOCAL LimitedCodes() = default;
 
@@ -670,18 +673,21 @@ public:
           on; the number depends on the time that it takes;
         - an attempt that needs many steps is made with a callout before each item and with PCRE2's own match limit, or
           without these callouts if the pattern is too large for them;
-        - a pattern with \\G, \\K or a backtracking verb, and one that is anchored, is matched at all start offsets at
-          once, until an attempt needs many steps.
+        - a pattern with \\G or a backtracking verb, and one that is anchored, is matched at all start offsets at once,
+          until an attempt needs many steps;
+        - a pattern that PCRE2's interpreter runs is matched at all start offsets at once with a callout at its start,
+          and only an attempt that needs many steps is made alone.
 
-        A callout at the start of the pattern would be simpler, but with it PCRE2's JIT reads a run of characters that
-        the pattern starts with again at each start offset.
+        For the others, a callout at the start of the pattern would be simpler, but with it PCRE2's JIT reads a run of
+        characters that the pattern starts with again at each start offset.
 
         The results, also the error of PCRE2's own match limit, are those of a match without callouts.
 
         @param xsink the exception sink for the exception of the cancellation, or nullptr: the match is not cancelled
+        @param many_steps true if the match has already reached the first match limit
     */
     DLLLOCAL int matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options,
-            pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink) const;
+            pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink, bool many_steps = false) const;
 
 protected:
     //! Runs a match with PCRE2's own match limit and without callouts
@@ -730,6 +736,7 @@ static inline int qore_regex_host_match(const QoreRegexBase& re, PCRE2_SPTR8 sub
         if (rc != PCRE2_ERROR_MATCHLIMIT || jit_deferred) [[likely]] {
             return rc;
         }
+        return re.matchLong(subject, length, startoffset, options, md, scan, xsink, true);
     }
     return re.matchLong(subject, length, startoffset, options, md, scan, xsink);
 }

@@ -73,6 +73,7 @@ class RegexCancelTest inherits QUnit::Test {
         addTestCase("a request of another thread ends a long match", \otherThreadTest());
         addTestCase("a long match in code without a sandbox ends after the thread was cancelled", \hostTest());
         addTestCase("a match in code without a sandbox has the same results at all sizes", \hostResultTest());
+        addTestCase("a match of binary data in code without a sandbox", \hostBinaryTest());
         addTestCase("a search in a large text takes linear time", \linearTest());
         addTestCase("a deferred request does not end a match", \deferredTest());
         addTestCase("a long match without the PCRE2 JIT ends after the thread was cancelled", \noJitTest());
@@ -134,6 +135,32 @@ class RegexCancelTest inherits QUnit::Test {
         # many steps for some start offsets only
         string steps = strmul("x", 1000) + strmul("a", 3000) + strmul("x", 70000) + "ac";
         assertEq(("ac",), regex_extract(steps, "((?:a|b)+[cd])"));
+        # the same with PCRE2's interpreter, which makes only those attempts alone: the others are made in one match
+        assertEq(("ac",), regex_extract(steps, "(*NO_JIT)((?:a|b)+[cd])"));
+        assertFalse(regex("x" + strmul("a", 3000) + strmul("z", 3000000) + "x", "(*NO_JIT)x(?:a|b)+[cd]"));
+        steps = strmul("é", 1000) + strmul("a", 150) + strmul("é", 70000) + "ac";
+        assertEq(("a", "", ""), regex_extract(steps, "(*NO_JIT)(a*)(a*)(a*)[cd]"));
+        # an attempt with many steps at CR: whether the next one starts at LF depends on the newline setting
+        steps = "xx\r\n" + strmul("a", 150) + "\n";
+        foreach hash<auto> i in ({"(*CRLF)": "aa", "(*ANYCRLF)": "aa", "(*LF)": "\na"}.pairIterator()) {
+            string pattern = i.key + "(*NO_JIT)(?s)((?:[^x][^x](?:a*)(?:a*)(?:a*)[cd])|[^x]a)";
+            assertEq((i.value,), regex_extract(steps, pattern), i.key);
+        }
+        # global matches, which try the first start offsets before everything else, with the next match in them or not
+        foreach int size in ((1, 126, 127, 128, 129, 1200)) {
+            int count = 150000 / size;
+            string part = strmul("é", size) + "b\r\n";
+            string text = strmul(part, count);
+            foreach string setting in (("", "(*UTF)", "(*CRLF)", "(*NO_JIT)")) {
+                string desc = sprintf("%s: %d", setting, size);
+                assertEq((map "éb", xrange(count)), regex_extract(text, setting + "(.b)", RE_Global), desc);
+                # a match without a character, after which the next one cannot be at the same start offset
+                assertEq(strmul(strmul("é", size) + "-b\r\n", count),
+                    regex_subst(text, setting + "(?=b)", "-", RE_Global), desc);
+                assertEq(strmul(strmul("é", size) + "b-", count), regex_subst(text, setting + "\\s+", "-", RE_Global),
+                    desc);
+            }
+        }
         # a global match whose rest gets shorter than the size while it runs
         string words = strmul("ab cd\n", 12000);
         assertEq(24000, regex_extract(words, "(\\w+)", RE_Global).size());
@@ -152,6 +179,38 @@ class RegexCancelTest inherits QUnit::Test {
             assertThrows("REGEX-ERROR", \regex(), (strmul("a", 30000), "^a*[ab]*a*[ab]*a*[bc]" + tail));
         }
         assertThrows("REGEX-ERROR", \regex(), (strmul("a", 40) + "b", "(*LIMIT_MATCH=50)(a+)+$"));
+    }
+
+    #! binary data has no 0 byte at its end, and can end with bytes that are not valid UTF-8
+    hostBinaryTest() {
+        foreach hash<auto> i in ({
+            "(?s)(.*)(.*)(.*)[xy]": False,
+            # a pattern that is matched in windows also without JIT code
+            "(?s)(.*)(.*)(.*)(?:[xy]\\K|[vw](?R))": False,
+            "(?s)(.*)(.*)(.*)(?:[xy]|\r$)": True,
+        }.pairIterator()) {
+            assertEq(i.value, findBinary(i.key, binary(strmul("a", 255) + "\r")), i.key);
+        }
+        # the same result for a short value and for one that is matched in parts
+        foreach int size in ((10, 300, 70000)) {
+            foreach binary tail in ((<ff>, <80>, <e282>, <61ff>)) {
+                assertFalse(findBinary("x(?:a|b)+[cd]", binary("x" + strmul("a", size)) + tail),
+                    sprintf("%d, %y", size, tail));
+                assertEq(findBinary("a*?$", binary("aaa") + tail), findBinary("a*?$", binary(strmul("a", size)) + tail),
+                    sprintf("end: %d, %y", size, tail));
+            }
+        }
+    }
+
+    private static bool findBinary(string pattern, binary data) {
+        Socket sock();
+        PollPipeline p(sock);
+        p.addSetContextBinary("bin", data);
+        p.addCheckRegex("bin", pattern, "found");
+        while (!p.goalReached()) {
+            p.continuePoll();
+        }
+        return p.getResult().extra.found;
     }
 
     private longTestIntern(Program p) {
