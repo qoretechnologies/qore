@@ -410,8 +410,8 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
             if (url_proto != own_proto || url.host.lwr() != (own.host ?? "").lwr() || url_port != own_port) {
                 throw "GCS-UPLOAD-ERROR", sprintf("resumable upload session for %y in %y is hosted at "
                     "%s://%s:%d, which differs from connection origin %s://%s:%d (refusing to send credentials "
-                    "to another origin)", object, bucket, url_proto, url.host, url_port, own_proto, own.host,
-                    own_port);
+                    "to another origin)", object, bucket, get_masked_url_scheme(url_proto), url.host, url_port,
+                    get_masked_url_scheme(own_proto), own.host, own_port);
             }
         }
         return url.path;

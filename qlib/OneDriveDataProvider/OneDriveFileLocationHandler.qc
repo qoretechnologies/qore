@@ -309,7 +309,7 @@ public class OneDriveFileLocationHandler inherits FileLocationHandler::AbstractF
         hash<auto> own = parse_url(conn_url);
         if ((own.protocol ?? "").lwr() == "https" && parsed.protocol.lwr() != "https") {
             throw "ONEDRIVE-UPLOAD-ERROR", sprintf("refusing insecure %s uploadUrl %y for an https connection",
-                parsed.protocol, mask_diagnostic_url(upload_url));
+                get_masked_url_scheme(parsed.protocol), mask_diagnostic_url(upload_url));
         }
         return {
             "origin": sprintf("%s://%s%s", parsed.protocol, parsed.host,
