@@ -67078,7 +67078,8 @@ std::atomic<int> QoreDbgOpenSslProvider::timeout_ms{0};
 }
 
 //! Holds the calling background thread at its end while OpenSSL frees what it keeps for the thread, with OpenSSL's lock
-//! held, until another thread's fork() waits for it, for up to the given milliseconds
+//! held, until another thread's fork() waits for it, or the signal thread, for whose end fork() waits first; for up to
+//! the given milliseconds
 static QoreValue f_dbg_hold_openssl_thread_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     if (!QoreDbgOpenSslProvider::holdAtEnd(static_cast<int>(get_param_value(params, 0).getAsBigInt()))) {
         xsink->raiseException("DBG-ERROR", "OpenSSL did not register the function for the end of the thread");
@@ -67092,11 +67093,13 @@ static QoreValue f_dbg_wait_openssl_thread_end_held(const QoreListNode* params, 
     return qore_dbg_openssl_thread_end_wait_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
-//! Waits until the hold of dbg_hold_openssl_thread_end() has ended; returns True if fork() ended it and the held thread
-//! had the library's lock, for which fork() waits; False otherwise, or on timeout
-static QoreValue f_dbg_openssl_thread_end_guarded(const QoreListNode* params, RuntimeConfig& rc,
+//! Waits until the hold of dbg_hold_openssl_thread_end() has ended; returns what waited for the library's lock, which
+//! the held thread had, and so ended the hold: "fork" or "signal thread"; NOTHING otherwise, or on timeout
+static QoreValue f_dbg_openssl_thread_end_ended_by(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    return qore_dbg_openssl_thread_end_guarded(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    const char* by = qore_dbg_openssl_thread_end_ended_by(static_cast<int>(
+        get_param_value(params, 0).getAsBigInt()));
+    return by ? QoreValue(new QoreStringNode(by)) : QoreValue();
 }
 
 //! Holds the next background thread that ends for up to the given milliseconds in a thread-local destructor, after its
@@ -70966,8 +70969,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_wait_openssl_thread_end_held", f_dbg_wait_openssl_thread_end_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
-    qns.addBuiltinVariant("dbg_openssl_thread_end_guarded", f_dbg_openssl_thread_end_guarded, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_openssl_thread_end_ended_by", f_dbg_openssl_thread_end_ended_by, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_hold_thread_tid_released", f_dbg_hold_thread_tid_released, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_tls_exit", f_dbg_hold_next_thread_tls_exit, QCF_NO_FLAGS,

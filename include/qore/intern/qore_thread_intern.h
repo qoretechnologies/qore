@@ -4355,10 +4355,14 @@ DLLLOCAL void qore_dbg_hold_thread_tid_released(int ms);
 DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
 //! Waits until a finishing background thread is held; returns false on timeout
 DLLLOCAL bool qore_dbg_wait_thread_finish_held(int timeout_ms);
-//! Holds the calling thread, which ends in OpenSSL, until a thread calls fork(), for up to \a timeout_ms milliseconds
+//! Holds the calling thread, which ends in OpenSSL, until fork() waits for its lock, or the signal thread does, for
+//! whose end fork() waits first; for up to \a timeout_ms milliseconds
 DLLLOCAL void qore_dbg_openssl_thread_end_hold(int timeout_ms);
-//! Waits until the hold has ended; returns true if fork() ended it and the held thread had the lock that fork() takes
-DLLLOCAL bool qore_dbg_openssl_thread_end_guarded(int timeout_ms);
+//! Waits until the hold has ended; returns "fork" or "signal thread" for what ended it if the held thread had the lock
+//! that both take, otherwise nullptr
+DLLLOCAL const char* qore_dbg_openssl_thread_end_ended_by(int timeout_ms);
+//! The signal thread comes to its end in OpenSSL: ends the hold of another thread, whose lock it waits for
+DLLLOCAL void qore_dbg_openssl_signal_thread_ends();
 //! Waits until a thread is held by qore_dbg_openssl_thread_end_hold(); returns false on timeout
 DLLLOCAL bool qore_dbg_openssl_thread_end_wait_held(int timeout_ms);
 //! Releases a thread that qore_dbg_hold_next_thread_tls_exit() holds, if it is held (qore#6433)

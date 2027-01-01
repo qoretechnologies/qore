@@ -189,7 +189,9 @@ waits forever at its first use of OpenSSL, also for a hash (`Object::uniqueHash(
 A thread of the library therefore calls `OPENSSL_thread_stop()` itself at its end (`q_end_openssl_thread()`), after its
 Qore data have been released, with the lock of rank 1640 held, which `fork()` acquires. It holds the lock only while
 OpenSSL frees the data; OpenSSL's own lock serializes the ending threads in any case. The signal thread makes the call
-too: Qore's `fork()` waits for its end before the process is copied, but the `fork()` of native code does not.
+too: Qore's `fork()` waits for its end before the process is copied, but the `fork()` of native code does not. Qore's
+`fork()` therefore waits in `QoreSignalManager::preFork()` for a thread that needs this lock: no thread may keep the
+lock until `fork()` has reached its handlers.
 
 The native threads in which the library runs none of the code that can use OpenSSL do not make the call: the reapers of
 threads, the condition waker, the watchdog of the sandbox limits, the thread that compiles with LLVM, and the thread
@@ -197,7 +199,8 @@ that waits for a child process. A thread that did not use OpenSSL has no data th
 
 `examples/test/qore/threads/fork-ending-openssl-thread.qtest` holds an ending thread with OpenSSL's lock held (a debug
 hook registers an OpenSSL provider without algorithms, whose function for the end of a thread OpenSSL calls there) until
-`fork()` waits for it, and uses OpenSSL in a new thread of the child.
+the lock is waited for, and uses OpenSSL in a new thread of the child. With signal handling the signal thread waits for
+it first; the test runs itself again with `-b`, where `fork()` does.
 
 What remains is named under "What is not covered".
 
