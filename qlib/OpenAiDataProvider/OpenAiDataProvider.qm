@@ -483,7 +483,7 @@ module OpenAiDataProvider {
 /** @page openaidataprovider_relnotes Release Notes
 
     @section openaidataprovider_v1_18 OpenAiDataProvider v1.18
-    - conversation and response actions reject empty IDs and dot segments. Text items no longer receive an image
+    - file deletion, conversation and response actions reject empty IDs and dot segments. Text items no longer receive an image
       detail setting
     - responses accept queued and cancelled states and missing usage data. Chat completions accept Unix timestamps
       and an omitted system fingerprint. Simple chat returns the selected choice without a placeholder list

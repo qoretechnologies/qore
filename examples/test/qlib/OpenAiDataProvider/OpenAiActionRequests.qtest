@@ -59,6 +59,9 @@ public class OpenAiActionRequests inherits QUnit::Test {
     # https://developers.openai.com/api/reference/
     private list<hash<auto>> cases() {
         return (
+            {"name": "delete-file", "method": "DELETE", "path": "files/file_1",
+                "reply": {"id": "file_1", "object": "file", "deleted": True},
+                "expected": {"id": "file_1", "object": "file", "deleted": True}},
             {
                 "name": "create-conversation",
                 "input": {"metadata": {"key": "value"}},
@@ -469,10 +472,21 @@ public class OpenAiActionRequests inherits QUnit::Test {
         return op.doRequest(row.input);
     }
 
-    private checkAction(AbstractDataProvider root, OpenAiRecorder handler, hash<auto> row) {
+    private checkAction(OpenAiDataProvider::OpenAiDataProvider root, OpenAiRecorder handler, hash<auto> row) {
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
             OpenAiDataProvider::AppName, row.name);
-        AbstractDataProvider op = root.getChildProviderPath(action.path);
+        AbstractDataProvider op;
+        if (row.name == "delete-file") {
+            handler.calls = ();
+            handler.reject = False;
+            handler.replies = ({"object": "list", "data": ({"id": "file_1"},)},);
+            op = root.getChildProviderPath("/files/file_1/delete");
+            assertEq(1, handler.calls.size());
+            assertEq("GET", handler.calls[0].method);
+            assertEq("v1/files", handler.calls[0].path);
+        } else {
+            op = root.getChildProviderPath(action.path);
+        }
         handler.calls = ();
         handler.reject = False;
         handler.replies = (row.reply,);
@@ -492,6 +506,14 @@ public class OpenAiActionRequests inherits QUnit::Test {
         });
         foreach auto bad in (row.bad) {
             assertThrows("INVALID-REQUEST", sub () { invoke(op, row + {"input": bad}); });
+        }
+        if (row.name == "delete-file") {
+            foreach string invalid in ("", " ", ".", "..") {
+                assertThrows("INVALID-REQUEST", sub () {
+                    OpenAiFileDeleteDataProvider invalid_file(root.getRestClient(), {"id": invalid});
+                    invalid_file.doRequest();
+                });
+            }
         }
         assertEq(1, handler.calls.size());
         handler.calls = ();
