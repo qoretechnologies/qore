@@ -361,7 +361,7 @@ string seg = base.generateSegment("BGM", (("220",), ("PO12345",), ("9",)));
             @return a hash with interchange header information
         */
         static hash<auto> parseUnbSegment(list<auto> elems) {
-            hash<auto> result;
+            hash<auto> result = {};
 
             # Element 0: Syntax identifier (composite)
             if (elems.size() > 0 && elems[0].size() > 0) {
@@ -408,7 +408,7 @@ string seg = base.generateSegment("BGM", (("220",), ("PO12345",), ("9",)));
             @return a hash with message header information
         */
         static hash<auto> parseUnhSegment(list<auto> elems) {
-            hash<auto> result;
+            hash<auto> result = {};
 
             # Element 0: Message reference number
             if (elems.size() > 0 && elems[0].size() > 0) {
