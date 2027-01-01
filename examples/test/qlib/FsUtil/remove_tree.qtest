@@ -15,6 +15,7 @@ public class RemoveTreeTest inherits QUnit::Test {
     constructor() : Test ("RemoveTreeTest", "1.0") {
         addTestCase("remove_tree test", \test_remove_tree());
         addTestCase("remove_tree exception test", \test_remove_tree_exception());
+        addTestCase("remove_tree without fail_immediately", \test_remove_tree_rest());
         set_return_value(main());
     }
 
@@ -72,5 +73,30 @@ public class RemoveTreeTest inherits QUnit::Test {
         # ...and try and remove it with remove_tree which only removes directories
         assertThrows("DIR-READ-FAILURE", \remove_tree(), (file_path.path));
         assertTrue(is_file(file_path.path));
+    }
+
+    #! Everything that can be removed below a subdirectory is removed if the errors are collected
+    test_remove_tree_rest() {
+        if (!geteuid()) {
+            testSkip("the superuser can remove everything");
+        }
+        TmpDir tmp();
+        string sub_dir = join_paths(tmp.path, "tree", "sub");
+        mkdir(sub_dir, 0700, True);
+        # the locked directories are in the middle of the others in any order of the entries
+        list<string> locked = map join_paths(sub_dir, "locked" + $1), xrange(0, 3);
+        foreach string dir in (locked) {
+            mkdir(dir);
+            File f();
+            f.open2(join_paths(dir, "f"), O_CREAT | O_WRONLY, 0600);
+            chmod(dir, 0500);
+        }
+        on_exit map chmod($1, 0700), locked;
+        map mkdir(join_paths(sub_dir, "free" + $1)), xrange(0, 9);
+
+        assertThrows("REMOVE-TREE-ERROR", \remove_tree(), (join_paths(tmp.path, "tree"), False));
+        Dir d();
+        d.chdir(sub_dir);
+        assertEq(("locked0", "locked1", "locked2"), sort(d.listNames()));
     }
 }

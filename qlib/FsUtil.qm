@@ -136,6 +136,8 @@ module FsUtil {
       directory that is being copied, or to the copy, raises \c COPY-LOOP-ERROR
     - @ref FsUtil::copy_file() "copy_file()" with \c overwrite raises \c SAME-FILE-ERROR if the source and the
       destination are the same file by way of a symbolic link or of the destination directory
+    - @ref FsUtil::remove_tree() "remove_tree()" without \a fail_immediately removes the rest of a subdirectory as well
+      if one of its entries cannot be removed
 
     @subsection fsutil_v1_5 Version 1.5
     - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
@@ -776,12 +778,12 @@ b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 if (is_link(sub_path)) {
                     remove_file_intern(sub_path);
                 } else if (is_dir(sub_path)) {
-                    remove_tree_intern(sub_path);
+                    remove_tree_intern(sub_path, fail_immediately);
                 } else {
                     remove_file_intern(sub_path);
                 }
             } catch (hash<ExceptionInfo> err) {
-                if (fail_immediately) {
+                if (fail_immediately || is_cancellation(err)) {
                     rethrow;
                 }
 
