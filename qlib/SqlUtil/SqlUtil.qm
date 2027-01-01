@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.43";
+    version = "3.44";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -868,6 +868,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_44 SqlUtil v3.44
+    - fixed @ref SqlUtil::AbstractTable::upsertFromSelectCommit() "AbstractTable::upsertFromSelectCommit()" with the
+      \c commit_block option when both tables have the same datasource: the source rows are read into memory before the
+      first commit, and each row is given once
 
     @section sqlutilv3_43 SqlUtil v3.43
     - tables and databases restored from serialized data take from it exactly the members that the module writes: the

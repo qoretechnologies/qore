@@ -468,7 +468,10 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         #! default upsert option keys
         /** The following keys can be set for this option:
             - \c commit_block: the number of changes made before an automatic commit is made for upsert methods that
-              perform commits
+              perform commits; a commit ends the results of all statements of the same datasource, so an iterator
+              given to the method must not read from it, and upsertFromSelectCommit() holds all rows of a source table
+              with the same datasource in memory: select only the columns to be written, or give the source table a
+              datasource of its own to read the rows one by one
             - \c delete_others: if this option is @ref True "True", then the primary key values of the input data
               are kept as the input data is iterated; afterwards, every row of the table is read, and the rows whose
               primary key values are not those of an input row are deleted, so an empty input deletes every row.  The
@@ -510,7 +513,9 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         #! default insert option keys
         /** In addition to any @ref SqlDataCallbackOptions, the following keys can be set for this option:
             - \c info_callback: see @ref insert_info_callback
-            - \c commit_block: the number of changes made before an automatic commit is made for insert methods that perform commits
+            - \c commit_block: the number of changes made before an automatic commit is made for insert methods that perform commits;
+              a commit ends the results of all statements of the same datasource, so an iterator given to the method
+              must not read from it
         */
         const InsertFromIteratorOptions = SqlDataCallbackOptions + {
             "info_callback": "code",
@@ -7711,6 +7716,10 @@ hash<auto> h = table.upsertFromSelectCommit(table2, ("where": ("account_type": "
         on_success { ds.commit(); t.commit(); }
         on_error { ds.rollback(); t.rollback(); }
 
+        # a commit ends the result of every statement of its connection
+        if (opt.commit_block && t.getTable().ds == ds) {
+            return upsertFromIteratorIntern(t.selectRows(sh).iterator(), upsert_strategy, opt);
+        }
         return upsertFromIteratorIntern(t.getStatement(sh), upsert_strategy, opt);
     }
 
