@@ -2878,6 +2878,10 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
         @throw CREATE-RECORD-ERROR no \c recs option was given; an empty list of records creates no records
@@ -2930,6 +2934,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
@@ -2956,6 +2964,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format
 
         @throw INVALID-OPERATION the data provider does not support record creation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
 
         @since DataProvider 3.5
     */
@@ -2980,6 +2992,11 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @param create_options the create options after processing by validateCreateOptions()
 
         @return the data written to the data provider for each record in bulk format
+
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
 
         @since DataProvider 3.5
     */
@@ -3008,6 +3025,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values); @ref nothing for an empty list, which creates no record
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
         @throw CREATE-RECORD-ERROR an element of \a recs is not a hash; no record is written then
@@ -3030,6 +3051,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -3063,6 +3088,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -4137,7 +4166,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         after getRequestTypeWithData(): a required value is missing (which getRequestTypeWithData() accepts, as data
         can be partial), or, for a data provider whose getRequestTypeWithDataImpl() does not check the request, any
         value that the request type does not accept; the description names the original error, which is the \c ex
-        key of the exception argument
+        key of the exception argument; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
 
         @note data providers can raise other errors for requests that they check themselves
     */

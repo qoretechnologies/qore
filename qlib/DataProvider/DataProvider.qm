@@ -2757,12 +2757,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_80 DataProvider v3.80
-    - an error that ends the work of the thread (\c THREAD-CANCELLED, for example; see
-      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()") is raised
-      with its own code by the operations of @ref DataProvider::AbstractDataProvider "AbstractDataProvider" that give
-      other errors a code of their own, by the template references of a condition and by the DPQL actions; it was
-      raised as \c INVALID-REQUEST, \c CREATE-RECORD-ERROR or another error of the operation, so that the caller could
-      take it for a refused request
+    - an error that ends the work of the thread, such as \c THREAD-CANCELLED (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()"), is raised
+      with its own code by the operations of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", the
+      references in a condition and the DPQL actions
 
     @section dataprovider_v3_79 DataProvider v3.79
     - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with

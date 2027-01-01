@@ -1038,7 +1038,12 @@ class DpqlActionSessionTest inherits QUnit::Test {
         hash<auto> result = session.handleAction("dpql-eval", args);
         assertFalse(result.evaluation.executed);
         assertEq({"err": "MY-ERROR", "desc": "raised"}, result.evaluation.error);
-        foreach string ended in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "SANDBOX-TIMEOUT",
+        # a stack that is too small for the nesting of the expression is an error of the expression
+        err = "STACK-LIMIT-EXCEEDED";
+        result = session.handleAction("dpql-eval", args);
+        assertFalse(result.evaluation.executed);
+        assertEq({"err": "STACK-LIMIT-EXCEEDED", "desc": "raised"}, result.evaluation.error);
+        foreach string ended in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
             "SANDBOX-MEMORY-LIMIT") {
             err = ended;
             assertThrows(ended, "^raised$", \session.handleAction(), ("dpql-eval", args));

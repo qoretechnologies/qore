@@ -692,8 +692,8 @@ public final class DataProviderCondition {
                     bool valid = regex("", optimized, options);
                     remove valid;
                 } catch (hash<ExceptionInfo> ex) {
-                    throw "WHERE-ERROR", sprintf("field %y: operator %y has an invalid pattern: %s", field, op,
-                        ex.err);
+                    throw dp_raise_unchanged(ex.err) ? ex.err : "WHERE-ERROR", sprintf("field %y: operator %y has "
+                        "an invalid pattern: %s", field, op, ex.err);
                 }
                 rv.arg = optimized;
                 rv.regex_options = options;

@@ -622,8 +622,9 @@ public class DpqlActionSession {
                     "result": eval_result,
                 };
             } catch (hash<ExceptionInfo> ex) {
-                # the end of the work of the thread says nothing about the expression
-                if (dp_is_ended_error(ex.err)) {
+                # the end of the work of the thread says nothing about the expression; a stack that is too small for the
+                # nesting of the expression is an error of the expression, as in DpqlParser::isWorkEnded()
+                if (ex.err != "STACK-LIMIT-EXCEEDED" && dp_is_ended_error(ex.err)) {
                     rethrow;
                 }
                 rv.evaluation = {
