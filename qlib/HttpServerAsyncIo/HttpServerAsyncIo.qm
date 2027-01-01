@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
-%requires HttpServerUtil >= 1.26
+%requires HttpServerUtil >= 1.37
 %requires AsyncSocketIo >= 3.11
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -296,8 +296,9 @@ module HttpServerAsyncIo {
     |Bodies read before a thread has the request, but for those that arrive with the header|64 MiB|all HTTP/1.x \
         connections|a thread reads the body, after the authentication
 
-    The number of connections has no limit of its own: that of HTTP/1.x and HTTP/2 connections is bounded by the file
-    descriptors of the process or by a proxy, and that of HTTP/3 connections is 10,000 for each UDP socket of a listener.
+    The number of connections is limited by the \c max_connections option of the listener or the server.  Without it,
+    that of HTTP/1.x and HTTP/2 connections is bounded by the file descriptors of the process or by a proxy, and that
+    of HTTP/3 connections is 10,000 for each UDP socket of a listener.
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
@@ -312,6 +313,10 @@ module HttpServerAsyncIo {
       requests so streaming handlers can detect peer stream reset or connection loss without polling; the watch
       shares the stream's exclusive listener slot with SSE and refuses concurrent exclusive registrations with
       \c HTTP-STREAM-LISTENER-ERROR without replacing the existing listener
+    - added per-listener connection limit enforcement shared across HTTP/1.x, HTTP/2, WebSocket, SSE, and paired
+      HTTP/3 (QUIC) listeners, with immediate TCP close over the limit, exact-once slot release on every connection
+      exit, and 60-second rate-limited refusal warnings
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
 
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run
