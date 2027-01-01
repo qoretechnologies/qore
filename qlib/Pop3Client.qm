@@ -28,7 +28,7 @@
 %requires Mime >= 1.7
 %requires Util >= 3.13
 %requires(reexport) MailMessage >= 1.5
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 %requires(reexport) Logger >= 1.12
 
 %requires json
@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.7";
+    version = "2.8";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,11 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_8 Pop3Client 2.8
+    - the size that the client uses for the value 0 of the \c max_response_size option is not raised by a higher limit
+      of a connection's creator (see @ref ConnectionProvider::AbstractConnection::getClientLimits())
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection pop3client_v2_7 Pop3Client 2.7
     - the connection class checks a sandboxed caller with
@@ -3248,6 +3253,13 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
     #! returns \c "pop3"
     string getType() {
         return "pop3";
+    }
+
+    #! Returns the default maximum response size, which the client uses for the value 0
+    /** See AbstractConnection::getClientLimits() (qoretechnologies/qore#10305)
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return Pop3Client::DefaultMaxResponseSize;
     }
 
     #! returns @ref True, since this connection type supports the %Qore @ref Qore::Socket "Socket-based" polling API

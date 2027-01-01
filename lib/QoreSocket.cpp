@@ -14143,7 +14143,7 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
             err_hash->setKeyValue("err", new QoreStringNode("SSE-EVENT-TOO-LARGE"), xsink);
             QoreStringNode* desc = new QoreStringNode;
             desc->sprintf("the server-sent event exceeds the maximum event size of %lld bytes",
-                static_cast<long long>(MaxEventSize));
+                static_cast<long long>(max_event_size));
             err_hash->setKeyValue("desc", desc, xsink);
             queue->pushAndTakeRef(err_hash.release());
             queue->pushAndTakeRef(QoreValue());  // sentinel
@@ -14192,7 +14192,7 @@ bool SseAction::addData(const char* data, size_t len, ExceptionSink* xsink) {
             }
             continue;
         }
-        if (static_cast<int64>(framer.size()) > MaxEventSize) {
+        if (static_cast<int64>(framer.size()) > max_event_size) {
             too_large = true;
             framer.reset();
             // the event read so far and the rest of the data are discarded

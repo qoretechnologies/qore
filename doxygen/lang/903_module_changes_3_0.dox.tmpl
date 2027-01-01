@@ -76,6 +76,9 @@
       - @ref ConnectionProvider::FtpConnection "FtpConnection" has the \c max_response_body_size option (see
         @ref connectionprovider_3_36 "ConnectionProvider 3.36";
         <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
+      - the code that creates a connection can limit the size options of its clients with the \c limits key of the
+        configuration (see @ref ConnectionProvider::AbstractConnection::getClientLimits() "getClientLimits()";
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
       - @ref ConnectionProvider::FtpConnection "FtpConnection" now enforces \c timeout and drops ignored HTTP-only
         options with a warning on stored connections (see @ref connectionprovider_3_16 "ConnectionProvider 3.16" and
         @ref porting_3_0_ftp_smtp_options "FTP and SMTP Connections Drop Ignored HTTP-Only Options"; <a

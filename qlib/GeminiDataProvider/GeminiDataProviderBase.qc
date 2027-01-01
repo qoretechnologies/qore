@@ -214,6 +214,8 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         hash<auto> default_hdr = rest.getDefaultHeaders();
 
         HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        # the limit of the client for response bodies; a shared connection manager doesn't have it
+        int body_size_limit = rest.getMaxResponseBodySizeLimit();
 
         # Phase 1: Initiate resumable upload
         hash<auto> phase1_hdr = default_hdr + {
@@ -225,6 +227,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         };
         string metadata = make_json({"file": {"display_name": display_name}});
         HttpClientIo::HttpClientStreamHandle stream1 = mgr.acquireStream(rest.getUrl());
+        if (body_size_limit) {
+            stream1.limitMaxResponseBodySize(body_size_limit);
+        }
         hash<auto> phase1_resp = stream1.request("POST", "/upload/v1beta/files", phase1_hdr, metadata);
         if (phase1_resp.status_code != 200) {
             throw "UPLOAD-ERROR", sprintf("upload initiation failed with HTTP %d: %s",
@@ -250,6 +255,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
             "content-type": mime_type,
         };
         HttpClientIo::HttpClientStreamHandle stream2 = mgr.acquireStream(rest.getUrl());
+        if (body_size_limit) {
+            stream2.limitMaxResponseBodySize(body_size_limit);
+        }
         hash<auto> phase2_resp = stream2.request("PUT", upload_path, phase2_hdr, file_bytes);
         if (phase2_resp.status_code != 200) {
             throw "UPLOAD-ERROR", sprintf("file upload failed with HTTP %d: %s",

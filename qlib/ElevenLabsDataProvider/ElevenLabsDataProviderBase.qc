@@ -331,7 +331,9 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                 # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
                     hdr, msg, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
+                    rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{
+                        "sensitive_headers": rest.getSensitiveHeaders(),
+                    }));
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries, "POST")) {
@@ -386,7 +388,9 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                 # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
                     hdr, json_body, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
+                    rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{
+                        "sensitive_headers": rest.getSensitiveHeaders(),
+                    }));
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries, "POST")) {

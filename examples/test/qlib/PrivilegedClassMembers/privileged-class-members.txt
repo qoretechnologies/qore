@@ -43,6 +43,7 @@ ConnectionProvider::AbstractConnection method hasCreatorBoundClients()
 ConnectionProvider::AbstractConnection method isCreatorClassOption(string opt, auto value)
 ConnectionProvider::AbstractConnection method isCreatorClassUrl(auto url)
 ConnectionProvider::AbstractConnection method isRestrictedBorrower()
+ConnectionProvider::AbstractConnection method limitClientOptions(*hash<auto> client_opts, bool add = False)
 ConnectionProvider::AbstractConnection method mayGivePathErrorsTo(object client)
 ConnectionProvider::AbstractConnection method parseUrl(string url)
 ConnectionProvider::AbstractConnection method pingImpl()
@@ -58,6 +59,7 @@ ConnectionProvider::AbstractConnection method takeLentTargetSnapshot()
 ConnectionProvider::AbstractConnection method userNameIsCredential()
 ConnectionProvider::AbstractConnection method throwPathError(hash<::Qore::ExceptionInfo> ex)
 ConnectionProvider::AbstractConnection method validateOptions(hash<auto> options, bool check_required = True)
+ConnectionProvider::AbstractConnection method getZeroSizeMeaningImpl(string option)
 HttpServer::HttpServer member alt_svc_max_age
 HttpServer::HttpServer member asyncIo
 HttpServer::HttpServer member asyncTarget

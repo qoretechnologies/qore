@@ -760,7 +760,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             headers += opts.ping_headers;
             try {
                 return givePathErrors(new HttpPingPollOperation(url, opts.ping_method, opts.ping_path,
-                    opts{keys ConnectionScheme.options} + {"url": url}, headers,
+                    limitClientOptions(opts{keys ConnectionScheme.options} + {"url": url}, True), headers,
                     (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
                     "HttpConnection"));
             } catch (hash<ExceptionInfo> ex) {
@@ -843,7 +843,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         req_headers += headers;
         try {
             return givePathErrors(new HttpRequestPollOperation(url, method, path, body,
-                opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger));
+                limitClientOptions(opts{keys ConnectionScheme.options} + {"url": url}, True), req_headers, logger));
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -854,7 +854,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         try {
-            return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
+            return HttpClientIo::http_client_ca_trust_options(limitClientOptions({"url": url} + opts, True),
+                "CONNECTION-OPTION-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;

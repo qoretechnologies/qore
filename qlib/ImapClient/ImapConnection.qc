@@ -205,6 +205,11 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         return "imap";
     }
 
+    #! Returns @ref nothing: the client refuses the size 0 (see AbstractConnection::getClientLimits(); qore#10305)
+    private *int getZeroSizeMeaningImpl(string option) {
+        return NOTHING;
+    }
+
     #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
     bool hasDataProvider() {
         return True;

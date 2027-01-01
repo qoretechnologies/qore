@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires JsonRpcClientIo
+%requires YamlRpcClientIo
+%requires McpClient
+%requires A2aClient
+%requires AgUi
+%requires OneRecordClient
+%requires json
+%requires yaml
+
+%exec-class ServiceClientBodySizeLimitTest
+
+#! Answers every request with a body of at least the size set, in the form that the client expects
+class SizedAnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        int size = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string pad = strmul("x", size);
+        if (hdr.method == "GET") {
+            # an agent card, or the information on a ONE Record server; McpClient's event stream is refused
+            return hdr.accept =~ /event-stream/
+                ? makeResponse(405, "")
+                : makeResponse(200, make_json({"name": "test", "pad": pad}), {"Content-Type": "application/json"});
+        }
+        if (hdr.path =~ /yaml/) {
+            return makeResponse(200, make_yaml({"yamlrpc": "1.0", "result": pad}), {"Content-Type": "text/x-yaml"});
+        }
+        hash<auto> request = parse_json(body.toString());
+        if (hdr.path =~ /agent/) {
+            return makeResponse(200, sprintf("data: %s\n\ndata: %s\n\n", make_json({"type": "RUN_STARTED",
+                "threadId": "t1", "runId": "r1", "pad": pad}), make_json({"type": "RUN_FINISHED", "threadId": "t1",
+                "runId": "r1"})), {"Content-Type": "text/event-stream"});
+        }
+        hash<auto> answer = {
+            "jsonrpc": "2.0",
+            "id": request.id,
+            "result": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "serverInfo": {"name": "test", "version": "1"},
+                "kind": "status-update",
+                "pad": pad,
+            },
+        };
+        return request.method == "message/stream"
+            ? makeResponse(200, sprintf("data: %s\n\n", make_json(answer)), {"Content-Type": "text/event-stream"})
+            : makeResponse(200, make_json(answer), {"Content-Type": "application/json"});
+    }
+}
+
+#! The limit of the maximum response body size of the clients that make a connection manager of their own (qore#10305)
+public class ServiceClientBodySizeLimitTest inherits QUnit::Test {
+    private {
+        #! The limit
+        const Limit = 2000;
+
+        #! A larger body
+        const Large = 100000;
+
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+
+        HttpServer server;
+        SizedAnswerHandler handler();
+        string url;
+
+        #! The clients: the code that makes one with options, and the code that makes a request
+        const Clients = {
+            "JsonRpcClientIo": {
+                "make": auto sub (string url, hash<auto> opts) { return new JsonRpcClientIo(url + "/json", opts); },
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "YamlRpcClientIo": {
+                "make": auto sub (string url, hash<auto> opts) { return new YamlRpcClientIo(url + "/yaml", opts); },
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "McpClient": {
+                "make": auto sub (string url, hash<auto> opts) {
+                    return new McpClient::McpClient(url + "/mcp", opts + {"protocol_version": "2025-03-26"});
+                },
+                "request": sub (auto client) {
+                    if (client.isInitialized()) {
+                        client.listTools();
+                    } else {
+                        client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+                    }
+                },
+            },
+            "A2aClient": {
+                "make": auto sub (string url, hash<auto> opts) { return new A2aClient::A2aClient(url + "/a2a", opts); },
+                "request": sub (auto client) { client.sendMessage({"role": "user", "parts": ()}); },
+            },
+            "A2aClient, agent card": {
+                "make": auto sub (string url, hash<auto> opts) { return new A2aClient::A2aClient(url + "/a2a", opts); },
+                "request": sub (auto client) { client.getAgentCard(); },
+            },
+            "OneRecordClient": {
+                "make": auto sub (string url, hash<auto> opts) {
+                    return new OneRecordClient(url, cast<hash<OneRecordClientOptions>>(opts));
+                },
+                "request": sub (auto client) { client.getServerInfo(); },
+                "reusable": False,
+            },
+        };
+    }
+
+    constructor() : Test("ServiceClientBodySizeLimit", "1.0") {
+        foreach hash<auto> i in (Clients.pairIterator()) {
+            addTestCase(i.key, \clientTest(), (i.key, i.value));
+        }
+        addTestCase("A2aClient, event stream", \a2aStreamTest());
+        addTestCase("A2aClient, copy", \a2aCopyTest());
+        addTestCase("AgUiHttpAgent", \agUiTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer();
+        server.setDefaultHandler("sized", handler);
+        url = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Makes a request with a large answer, which must be refused
+    private assertRefused(code request, string label, string err = TooLarge, int limit = Limit) {
+        handler.size = Large;
+        on_exit handler.size = 0;
+        *hash<ExceptionInfo> ex;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        # some clients raise an error of their own with the text of the cause
+        assertRegex(err, ex.err + " " + ex.desc, label);
+        assertRegex(sprintf("%d bytes", limit), ex.desc ?? "", label);
+    }
+
+    #! Makes a request with a large answer, which is accepted
+    private assertAccepted(code request, string label) {
+        handler.size = Large;
+        on_exit handler.size = 0;
+        *hash<ExceptionInfo> ex;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertNothing(ex.err, label);
+    }
+
+    clientTest(string name, hash<auto> info) {
+        foreach hash<auto> opts in ({}, {"max_response_body_size": 0}, {"max_response_body_size": Large * 2}) {
+            string label = sprintf("%y", opts);
+            auto client = info.make(url, opts);
+            assertEq(0, client.getMaxResponseBodySizeLimit(), label);
+            assertAccepted(sub () { info.request(client); }, label + ": no limit");
+            assertThrows("HTTPCLIENT-OPTION-ERROR", sub () { client.limitMaxResponseBodySize(0); });
+            client.limitMaxResponseBodySize(Limit);
+            # a higher limit has no effect
+            client.limitMaxResponseBodySize(Large * 2);
+            assertEq(Limit, client.getMaxResponseBodySizeLimit(), label);
+            assertRefused(sub () { info.request(client); }, label + ": limit");
+            if (info.reusable ?? True) {
+                client.close();
+                assertEq(Limit, client.getMaxResponseBodySizeLimit(), label + ": after close()");
+                assertRefused(sub () { info.request(client); }, label + ": after close()");
+            }
+            # an answer that is not larger than the limit is accepted
+            info.request(client);
+        }
+        # a lower maximum of the client stays
+        auto client = info.make(url, {"max_response_body_size": Limit});
+        client.limitMaxResponseBodySize(Limit * 2);
+        assertRefused(sub () { info.request(client); }, "lower option");
+    }
+
+    private static a2aStream(A2aClient::A2aClient client) {
+        client.sendMessageStream({"role": "user", "parts": ()}, sub (string type, hash<auto> data) {});
+    }
+
+    a2aStreamTest() {
+        A2aClient::A2aClient client(url + "/a2a");
+        assertAccepted(sub () { ServiceClientBodySizeLimitTest::a2aStream(client); }, "no limit");
+        client.limitMaxResponseBodySize(Limit);
+        assertRefused(sub () { ServiceClientBodySizeLimitTest::a2aStream(client); }, "limit", "SSE-EVENT-TOO-LARGE");
+        ServiceClientBodySizeLimitTest::a2aStream(client);
+    }
+
+    #! A copy uses the manager of the original, whose limit does not change with that of the copy
+    a2aCopyTest() {
+        A2aClient::A2aClient client(url + "/a2a");
+        A2aClient::A2aClient copied = client.copy();
+        copied.limitMaxResponseBodySize(Limit);
+        assertEq((0, Limit), (client.getMaxResponseBodySizeLimit(), copied.getMaxResponseBodySizeLimit()));
+        hash<auto> requests = {
+            "message": sub (A2aClient::A2aClient c) { c.sendMessage({"role": "user", "parts": ()}); },
+            "agent card": sub (A2aClient::A2aClient c) { c.getAgentCard(); },
+        };
+        foreach hash<auto> i in (requests.pairIterator()) {
+            assertAccepted(sub () { i.value(client); }, "original: " + i.key);
+            assertRefused(sub () { i.value(copied); }, "copy: " + i.key);
+        }
+        assertAccepted(sub () { ServiceClientBodySizeLimitTest::a2aStream(client); }, "original: event stream");
+        assertRefused(sub () { ServiceClientBodySizeLimitTest::a2aStream(copied); }, "copy: event stream",
+            "SSE-EVENT-TOO-LARGE");
+        # the copy gets a manager of its own when it is closed
+        copied.close();
+        assertEq((0, Limit), (client.getMaxResponseBodySizeLimit(), copied.getMaxResponseBodySizeLimit()));
+        assertRefused(sub () { requests.message(copied); }, "closed copy");
+        assertAccepted(sub () { requests.message(client); }, "original after the close of the copy");
+        # a copy has the limit of its original
+        client.limitMaxResponseBodySize(Limit * 2);
+        copied = client.copy();
+        assertEq(Limit * 2, copied.getMaxResponseBodySizeLimit());
+        assertRefused(sub () { requests.message(copied); }, "copy of a limited client", TooLarge, Limit * 2);
+        copied.limitMaxResponseBodySize(Limit);
+        assertRefused(sub () { requests.message(copied); }, "lower limit of a copy");
+        assertRefused(sub () { requests.message(client); }, "limited original", TooLarge, Limit * 2);
+    }
+
+    agUiTest() {
+        AgUiHttpAgent agent(url + "/agent");
+        code<nothing()> run = nothing sub () {
+            agent.run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+        };
+        assertEq(0, agent.getMaxResponseBodySizeLimit());
+        assertAccepted(run, "no limit");
+        agent.limitMaxResponseBodySize(Limit);
+        agent.limitMaxResponseBodySize(Limit * 2);
+        assertEq(Limit, agent.getMaxResponseBodySizeLimit());
+        assertRefused(run, "limit", "SSE-EVENT-TOO-LARGE");
+        run();
+    }
+}

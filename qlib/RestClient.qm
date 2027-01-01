@@ -40,8 +40,8 @@
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.7
-%requires(reexport) ConnectionProvider >= 3.41
-%requires HttpClientIo >= 1.52
+%requires(reexport) ConnectionProvider >= 3.42
+%requires HttpClientIo >= 1.57
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.59";
+    version = "2.60";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,12 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_60 RestClient v2.60
+    - the clients of a REST connection have at most the size limits that the connection's creator gave, and the limit
+      of @ref Qore::HTTPClient::limitMaxResponseBodySize() "limitMaxResponseBodySize()" is also that of the copies of
+      the client and of its token requests
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section restclientv2_59 RestClient v2.59
     - the connection class checks a sandboxed caller with
@@ -12547,6 +12553,13 @@ hash<auto> ans = rest.del("/orders/1");
         }
     }
 
+    #! Gives a client that this one made the limit of this client's maximum response body size (qore#10305)
+    private:internal giveLimit(HTTPClient client) {
+        if (int limit = getMaxResponseBodySizeLimit()) {
+            client.limitMaxResponseBodySize(limit);
+        }
+    }
+
     #! Gives a copy of this client the owner and the URL path mask of this client (qore#7864)
     /** The copy was constructed by the caller of copyWithUrl(); it gets the URL path mask of this client (see
         setUrlPathMask())
@@ -12561,6 +12574,7 @@ hash<auto> ans = rest.del("/orders/1");
             }
             rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
+            giveLimit(rc);
             # the copy's validator is restricted as this client's is (see setValidator())
             # (the validator, its flag and its base path are read together, as setValidator() changes them together)
             RestSchemaValidator::AbstractRestSchemaValidator v;
@@ -16439,6 +16453,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } else if (configured) {
             applyOriginTls(rv, configured_origin_tls);
         }
+        giveLimit(rv);
         return rv;
     }
 
@@ -20343,7 +20358,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (userinfo_error) {
             throw userinfo_error.err, userinfo_error.desc;
         }
-        hash<auto> rv = real_opts;
+        # a size option has at most the limit of the connection's creator (qore#10305)
+        hash<auto> rv = limitClientOptions(real_opts, True);
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }

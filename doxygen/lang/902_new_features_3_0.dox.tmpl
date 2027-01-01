@@ -652,6 +652,12 @@
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
 
+    @par Limits for the Maximum Response Size of Clients
+    @ref Qore::HTTPClient::limitMaxResponseBodySize() "HTTPClient::limitMaxResponseBodySize()" and
+    @ref Qore::FtpClient::limitMaxResponseBodySize() "FtpClient::limitMaxResponseBodySize()" set a limit that code that
+    is given the client cannot raise
+    (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>).
+
     @par Per-Connection CA Certificates
     The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
     "HttpConnection" and the connections based on it, and of the IMAP, POP3, SMTP, Redis, Memcached and MLLP schemes,

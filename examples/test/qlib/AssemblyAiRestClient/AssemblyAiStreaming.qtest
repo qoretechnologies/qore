@@ -133,6 +133,7 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         addTestCase("audio is delivered before upload completion", \uploadTest());
         addTestCase("HTTP errors fail and cancellation rejects further writes", \errorTest());
         addTestCase("response timeout cancels an upload", \timeoutTest());
+        addTestCase("the limit of the client for a response body (qore#10305)", \uploadLimitTest());
         addTestCase("SSE data arrives before response completion", \sseTest());
         addTestCase("WebSocket endpoint and bare-key authentication", \webSocketTest());
         addTestCase("invalid native configuration fails before transport", \configTest());
@@ -212,6 +213,22 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         assertThrows("ASSEMBLYAI-UPLOAD-ERROR", sub () { upload.sendAudio(binary()); });
         assertThrows("ASSEMBLYAI-CONFIG-ERROR", sub () { client.openAudioUpload("unknown"); });
         assertThrows("ASSEMBLYAI-CONFIG-ERROR", sub () { client.openAudioUpload("sync", {}, "audio/pcm"); });
+    }
+    private uploadLimitTest() {
+        # the response has 50 bytes
+        foreach hash<auto> i in (({"limit": 49, "ok": False}, {"limit": 50, "ok": True})) {
+            AssemblyAiStreamFixture server();
+            on_exit server.stop();
+            AssemblyAiLocalStreamClient client(server.port);
+            client.limitMaxResponseBodySize(i.limit);
+            AssemblyAiAudioUpload upload = client.openAudioUpload("sync", {});
+            on_exit upload.close();
+            if (i.ok) {
+                assertEq("Fixture transcript.", upload.finish().text);
+            } else {
+                assertThrows("ASSEMBLYAI-UPLOAD-ERROR", "exceeds 49 bytes", \upload.finish());
+            }
+        }
     }
     private timeoutTest() {
         AssemblyAiStreamFixture server("timeout");

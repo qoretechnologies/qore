@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.58
+%requires(reexport) RestClient >= 2.60
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.56
+%requires(reexport) HttpClientIo >= 1.57
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.45";
+    version = "1.46";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -288,6 +288,13 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_46 Version 1.46
+    - added @ref RestClientIo::RestClientIo::limitMaxResponseBodySize(), which sets the highest maximum response body
+      size that the client uses, also for a request with a maximum of its own; a client that is made from another one
+      with the \c url_path_mask_source option has the limit of that client, and
+      @ref RestClientIo::RestClientIo::limitRequestOptions() gives it to a request made with the connection manager
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection restclientio_v1_45 Version 1.45
     - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
@@ -1545,7 +1552,9 @@ hash<RestResponseInfo> resp = f.get(30s);
           masks with the masking method of the source, and so keeps a reference to the source while it or a copy of
           it exists (see @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()";
           qoretechnologies/qore#8810); a client made with the options of the source also shares its OAuth2 login (see
-          @ref restclient_shared_login); the option is not kept in the options that @ref getConstructorOptions()
+          @ref restclient_shared_login); the new client also gets the limit of the maximum response body size that the
+          source has (see @ref RestClientIo::RestClientIo::limitMaxResponseBodySize() "limitMaxResponseBodySize()"); the
+          option is not kept in the options that @ref getConstructorOptions()
           returns
         - \c username: username for HTTP authentication (Basic, and Digest after a Digest challenge; see
           @ref setUserPassword()) when no OAuth2 grant type is configured, and for the \c password grant type
@@ -1735,6 +1744,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! True if this instance owns the connection manager (should close on close())
             bool owns_mgr = True;
+
+            #! The highest maximum size of a response body of this client on a shared connection manager; 0 means any
+            /** On its own manager the limit is that of the manager; see @ref limitMaxResponseBodySize()
+            */
+            int body_size_limit = 0;
 
             #! The maximum number of redirects of the requests of this client, if not that of its connection manager
             /** 0 for the client of a non-blocking OAuth2 token request (see @ref startOAuth2PollRefreshToken()), which
@@ -2886,6 +2900,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             } else if (mask_source) {
                 inheritUrlPathMaskIntern(mask_source);
             }
+            # the limit of the client that the client is derived from, before the first request (qore#10305)
+            if (mask_source && mask_source.hasCallableMethod("getMaxResponseBodySizeLimit")
+                    && (*int limit = call_object_method(mask_source, "getMaxResponseBodySizeLimit"))) {
+                limitMaxResponseBodySize(limit);
+            }
             if (*object access = getLoginAccess()) {
                 noteLoginOptions(access);
             }
@@ -2994,8 +3013,115 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Returns the underlying connection manager
+        /** @note The requests that are made with the manager itself do not have the settings of this client, such as
+            its login.  A maximum response body size that was set with @ref limitMaxResponseBodySize() applies to them
+            only if the client created the manager: a manager that was given to the constructor is used by others too
+            and is not changed
+        */
         HttpClientIo::HttpClientConnectionManager getConnectionManager() {
             return mgr;
+        }
+
+        #! Lowers the highest maximum size of a response body that the client uses
+        /** After this call, a response body is limited to \a limit also if the \c max_response_body_size option of the
+            client is higher or not set, and also for a request that is given a higher maximum or 0 (no limit).  A limit
+            is only ever lowered: a call with a higher value than the current limit changes nothing, and there is no way
+            to raise or remove a limit.
+
+            The code that made a client can use this to keep its bound when it gives the client to other code.  Every
+            code that has the client can lower the limit, for all users of the client.
+
+            With the connection manager that the client created, the limit is that of the manager (see
+            @ref HttpClientIo::HttpClientConnectionManager::limitMaxResponseBodySize()), and so applies to the copies of
+            the client as well, and to all requests that are made with the manager.  A shared connection manager given
+            to the constructor is not changed, as its other users keep their limits: the limit goes with the requests of
+            this client, and @ref getConnectionManager() returns a manager that does not have it; the body of an
+            asynchronous request is then checked when it was received.
+
+            The limit is also that of an event of an event stream, whether it is read with @ref restSseReader() or given
+            to observers by @ref restObserveSse().  The event streams of AWS services in the AwsRestClient module have a
+            fixed maximum for each event instead.
+
+            @param limit the limit in bytes, which must be positive
+
+            @par Example
+            @code{.py}
+RestClientIo rest({"url": "https://api.example.com"});
+# response bodies of at most 10 MiB, whatever a request asks for
+rest.limitMaxResponseBodySize(10 * 1024 * 1024);
+            @endcode
+
+            @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+            @see @ref getMaxResponseBodySizeLimit()
+
+            @since RestClientIo 1.46
+        */
+        limitMaxResponseBodySize(int limit) {
+            if (owns_mgr) {
+                mgr.limitMaxResponseBodySize(limit);
+                return;
+            }
+            AutoWriteLock al(config_lock);
+            int new_limit = HttpClientIo::http_client_lower_body_size_limit(limit, body_size_limit);
+            # not needed if the manager has a limit that is not higher, as with a copy of a client that has one
+            int mgr_limit = mgr.getMaxResponseBodySizeLimit();
+            if (!mgr_limit || mgr_limit > new_limit) {
+                body_size_limit = new_limit;
+            }
+        }
+
+        #! Returns the highest maximum size of a response body that the client uses; 0 means any
+        /** @return the limit set with @ref limitMaxResponseBodySize(), or that of a shared connection manager if it is
+            lower; 0 if there is none
+
+            @since RestClientIo 1.46
+        */
+        int getMaxResponseBodySizeLimit() {
+            int mgr_limit = mgr.getMaxResponseBodySizeLimit();
+            return body_size_limit
+                ? HttpClientIo::http_client_limit_body_size(mgr_limit, body_size_limit)
+                : mgr_limit;
+        }
+
+        #! Returns the options of a request with the limit of this client on a shared connection manager
+        /** Every request of the client that has options is made with the options that this method returns.  Code that
+            makes a request with the connection manager of the client (see @ref getConnectionManager()) gives the
+            request options to this method first, so that the limit applies to it too.
+
+            @param opts the options of the request
+
+            @return the options, with a maximum response body size that is not higher than the limit of the client
+
+            @par Example
+            @code{.py}
+hash<auto> h = rest.getConnectionManager().request(rest.getUrl(), "GET", "/file", rest.getDefaultHeaders(), NOTHING,
+    NOTHING, True, rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{}));
+            @endcode
+
+            @since RestClientIo 1.46
+        */
+        hash<HttpClientIo::HttpClientRequestOptions> limitRequestOptions(
+                hash<HttpClientIo::HttpClientRequestOptions> opts) {
+            if (body_size_limit) {
+                opts.max_response_body_size = HttpClientIo::http_client_limit_body_size(
+                    opts.max_response_body_size ?? mgr.getMaxResponseBodySize(), body_size_limit);
+            }
+            return opts;
+        }
+
+        #! Gives a stream that the client acquired its limit on a shared connection manager
+        private:internal limitStream(HttpClientIo::HttpClientStreamHandle stream) {
+            if (body_size_limit) {
+                stream.limitMaxResponseBodySize(body_size_limit);
+            }
+        }
+
+        #! Gives a client that this one made its limit
+        private:internal giveLimit(object client) {
+            if (*int limit = getMaxResponseBodySizeLimit()) {
+                client.limitMaxResponseBodySize(limit);
+            }
         }
 
         #! Sets the code that is called once, when the first request is submitted on a connection of the client
@@ -3479,6 +3605,7 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             copy.addRestrictedMakers(HttpClientIo::HttpClientOwnerIdentity::getClassOwner(self));
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
+            giveLimit(copy);
             # the copy with another validator is used in place of this client: it has its current state (qore#9686)
             if (new_validator) {
                 copy.takeStateIntern(self);
@@ -3601,7 +3728,7 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             if (exists request_max_redirects) {
                 rv.max_redirects = request_max_redirects;
             }
-            return rv;
+            return limitRequestOptions(rv);
         }
 
         #! Strips user information from a URL using parsed components so authority boundaries are preserved
@@ -4633,6 +4760,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                             rf.getHeaders()))
                         : mgr.acquireAndStartStreaming(origin, method, req_path,
                             addClientCookiesIntern(origin, req_path, hdr), False, prepared.serialized_body);
+                    limitStream(stream);
                     if (on_stream) {
                         on_stream(stream);
                     }
@@ -4844,7 +4972,8 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
             - \c error_passthru (\c *bool)
             - \c max_redirects (\c *int)
             - \c max_response_body_size (\c *int): replaces the client's response body size limit for this call
-              (including when larger than the client's limit or \c 0 for unlimited, matching
+              (including when larger than the client's option or \c 0 for unlimited, but at most the limit set with
+              @ref limitMaxResponseBodySize(), matching
               @ref HttpClientIo::HttpClientRequestOptions::max_response_body_size
               "HttpClientRequestOptions.max_response_body_size")
             - \c pre_encoded_urls (\c *bool)
@@ -5744,6 +5873,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (exists call_opts.attempt_cause_reason) {
                 req_opts.attempt_cause_reason = call_opts.attempt_cause_reason;
             }
+            req_opts = limitRequestOptions(req_opts);
             bool stop_redirect = !exists max_redirects && isAppWrite(method);
             *bool allow_resume;
             if (stop_redirect) {
@@ -7242,6 +7372,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 stream = mgr.acquireStream(url);
                 request_hdr = addClientCookiesIntern(url, path, hdr);
             }
+            limitStream(stream);
             # the body is received as octets for response_body_raw; buildResponse() decodes text
             stream.setDecodeText(False);
             RestClientIoSubmitScope::setStream(stream);
@@ -7323,6 +7454,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 stream = rf ? mgr.acquireRedirectStream(rf) : mgr.acquireStream(origin);
                 request_hdr = addClientCookiesIntern(origin, path, hdr);
             }
+            limitStream(stream);
             stream.setDecodeText(False);
             RestClientIoSubmitScope::setStream(stream);
             return stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr), body, notifier) + {
@@ -7730,6 +7862,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
             RestClientIoSubmitScope::setStream(stream);
+            limitStream(stream);
             return stream.submitAsyncWithNotifier(method, path, request_headers,
                 prepared.serialized_body, notifier) + {
                 "stream": stream,
@@ -8569,6 +8702,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (accept_all) {
                 sender.acceptAllCertificates(True);
             }
+            giveLimit(sender);
             return sender;
         }
 
@@ -8650,6 +8784,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # again to its target: the limit is a constructor option, which the copies keep (qore#9035)
             token_opts.request_max_redirects = 0;
             RestClientIo token_client(token_opts, token_mgr);
+            giveLimit(token_client);
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(token_mgr_owner ?? mgr_owner);
             }
@@ -15733,6 +15868,10 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         @throw HTTPCLIENT-CANCELLED the startup was cancelled; the stream is released
     */
     private setPendingStream(HttpClientIo::HttpClientStreamHandle stream) {
+        # a client on a shared connection manager can have a lower limit than the manager (qore#10305)
+        if (*int limit = rcio.getMaxResponseBodySizeLimit()) {
+            stream.limitMaxResponseBodySize(limit);
+        }
         {
             AutoLock al(m);
             if (!done) {

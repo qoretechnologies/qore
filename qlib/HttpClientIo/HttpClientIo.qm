@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.56";
+    version = "1.57";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,20 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_57 Version 1.57
+    - added @ref HttpClientIo::HttpClientConnectionManager::limitMaxResponseBodySize() and
+      @ref HttpClientIo::HttpClientStreamHandle::limitMaxResponseBodySize(), which set the highest maximum response
+      body size that a manager or a stream uses, also for a request with a maximum of its own, and the functions
+      @ref HttpClientIo::http_client_limit_body_size() and @ref HttpClientIo::http_client_lower_body_size_limit()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the maximum response body size set with
+      @ref HttpClientIo::HttpClientStreamHandle::setMaxResponseBodySize() applies to a body without a content encoding
+      as well (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the maximum response body size is also that of a server-sent event of a stream whose events are parsed for a
+      Queue, as with @ref HttpClientStreamingIo::SseObservable "SseObservable"; before, such an event could always have
+      128 MiB
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -1289,7 +1303,9 @@ public namespace HttpClientIo {
         /** 0 means no limit.  A larger body fails the request with \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE as soon as
             the limit is exceeded: the octets received (before the content encoding is decoded) are counted as they
             arrive, and the decoded body is limited too.  This limit replaces the \c max_response_body_size option of
-            the connection manager for the request, also when it is larger or 0.  The request is made with a
+            the connection manager for the request, also when it is larger or 0, but not higher than the limit of the
+            connection manager, if it has one (see
+            @ref HttpClientConnectionManager::limitMaxResponseBodySize()).  The request is made with a
             @ref HttpClientRequestPollOperation, except in the continuePoll() of a poll operation (see
             @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"), where it
             cannot wait for another poll operation: there its response is received as a stream with the same limits
@@ -1724,7 +1740,9 @@ public namespace HttpClientIo {
             as the limit is exceeded, so a huge body or a small compressed body that expands to a huge size (a
             "decompression bomb") cannot exhaust memory.  A body delivered incrementally to a streaming consumer is
             not limited; see @ref HttpClientStreamingIo::SseStreamReader "SseStreamReader" for the limits of an
-            event stream.
+            event stream.  A request can have another maximum (see
+            @ref HttpClientRequestOptions::max_response_body_size); see
+            @ref HttpClientConnectionManager::limitMaxResponseBodySize() for a limit that it cannot go over.
         */
         int max_response_body_size = 0;
 
@@ -3500,6 +3518,51 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         }
         return (inner.arg.typeCode() == NT_INT && inner.arg == Err::ECONNREFUSED)
             || (inner.desc.typeCode() == NT_STRING && inner.desc =~ /Connection refused/i);
+    }
+
+    #! Returns a maximum size of a response body, lowered to a limit
+    /** @param size the maximum size; <= 0 means no maximum
+        @param limit the highest value that the maximum size can have; 0 means any
+
+        @return \a size, or \a limit if \a limit is given and \a size is higher or means no maximum
+
+        @par Example:
+        @code{.py}
+# at most 1 MiB, whatever the caller asks for
+int max_size = http_client_limit_body_size(opts.max_response_body_size ?? 0, 1024 * 1024);
+        @endcode
+
+        @see @ref HttpClientConnectionManager::limitMaxResponseBodySize()
+
+        @since HttpClientIo 1.57
+    */
+    public int sub http_client_limit_body_size(int size, int limit) {
+        return limit && (size <= 0 || size > limit) ? limit : size;
+    }
+
+    #! Returns the lower one of a new limit and the current limit of the maximum size of a response body
+    /** @param limit the new limit
+        @param current the current limit; 0 means none
+
+        @return the lower limit
+
+        @par Example:
+        @code{.py}
+limit = http_client_lower_body_size_limit(new_limit, limit);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref HttpClientConnectionManager::limitMaxResponseBodySize()
+
+        @since HttpClientIo 1.57
+    */
+    public int sub http_client_lower_body_size_limit(int limit, int current) {
+        if (limit <= 0) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("the limit of the maximum response body size must be positive "
+                "(value passed: %d)", limit);
+        }
+        return current ? min(limit, current) : limit;
     }
 
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked

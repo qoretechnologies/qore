@@ -473,6 +473,11 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient *hash<auto> creator_target;
 
+        #! The limits that the code that created the connection gave for its clients (qore#10305)
+        /** Assigned only when the connection is created, also when it is deserialized; see getClientLimits()
+        */
+        *hash<string, int> creator_limits;
+
         #! Whether the code that created the connection may load Java and Python classes and native code (qore#5742)
         /** Taken when the connection is created, also when it is deserialized: @ref False "False" if the creating code
             is restricted from the \c UNCONTROLLED_API functional domain (with
@@ -519,6 +524,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - url (required string): the connection URL
         - opts (optional hash): connection options
         - logger (optional LoggerInterface object): logger for the connection
+        - limits (optional hash): limits for the clients of the connection: names of size options of
+          @ref CreatorLimitOptions that the connection's scheme declares, each with a value in bytes greater than 0; the
+          clients use the lower of the option's value and the limit, whoever gives the option, and the options of the
+          connection are shown as given; see getClientLimits() (since %ConnectionProvider 3.42)
         @param attr optional connection attributes
         - monitor (optional bool): should the connection be monitored? Default: True
         - enabled (optional bool): is the connection enabled? Default: True
@@ -526,7 +535,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute; a key of \c limits is no size
+        option of the connection's scheme, or its value is not an integer greater than 0
         @throw OPTION-ARG-ERROR a \c monitor, \c enabled, \c locked or \c debug_data attribute that is not a
         \c bool or a string that is a boolean value (see @ref connectionprovider_bool_options)
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
@@ -772,7 +782,13 @@ constructor(hash<auto> config) : RestConnection(config) {
         }
         # the redirect's location is derived from the connection's members (qore#7327)
         # no client is created here
-        return getLentTargetSourceIntern().getFileLocationRedirectImpl(path, write);
+        *hash<FileLocationRedirect> rv = getLentTargetSourceIntern().getFileLocationRedirectImpl(path, write);
+        # the options are given as the connection has them, which the options of a location are compared with; the
+        # location handler applies the limits (qore#10305)
+        if (rv && creator_limits) {
+            rv.limits = creator_limits;
+        }
+        return rv;
     }
 
     #! Returns @ref True if this connection provides a native file location handler
@@ -2125,8 +2141,10 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! returns options for creating a new connection
+    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits()
+    */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return orig_opts + rtopts;
+        return limitClientOptions(orig_opts + rtopts, True);
     }
 
     #! returns the underlying connection object
@@ -2141,12 +2159,20 @@ constructor(hash<auto> config) : RestConnection(config) {
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
         checkCallerClientDomains(); qore#6954)
 
+        @note A size option for which the connection's creator gave a limit has at most this value also in \a rtopts: a
+        higher value, or none, gives the limit (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since %ConnectionProvider 3.1 a connection that is made marks the connection up
     */
     object get(bool connect = True, *hash<auto> rtopts) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
             requireSandboxAccess(True);
+        }
+        # a size option has at most the limit of the connection's creator (qore#10305)
+        if (creator_limits) {
+            rtopts = limitClientOptions(rtopts);
         }
         # the module's code creates the clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to (qore#6954)
@@ -2169,6 +2195,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         if (!connect) {
             try {
                 object o = src.getReadCaSource(True, rtopts).getImpl(False, rtopts);
+                limitClient(o);
                 delegateClientLogger(src, o);
                 postProcess(o);
                 return o;
@@ -2185,6 +2212,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         try {
             object o = src.getReadCaSource(True, rtopts).getImpl(True, rtopts);
+            limitClient(o);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: a connection made with the connection proves that it is up
@@ -2242,6 +2270,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
         checkCallerClientDomains(); qore#6954)
 
+        @note A size option for which the connection's creator gave a limit has at most this value also in \a rtopts: a
+        higher value, or none, gives the limit (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since ConnectionProvider 2.2
 
         @see getAsyncImpl()
@@ -2250,6 +2282,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
             requireSandboxAccess(True);
+        }
+        # a size option has at most the limit of the connection's creator (qore#10305)
+        if (creator_limits) {
+            rtopts = limitClientOptions(rtopts);
         }
         # the module's code creates the async clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to, as get() (qore#6954)
@@ -2273,6 +2309,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         if (!connect) {
             try {
                 object o = src.getReadCaSource(False, rtopts).getAsyncImpl(False, rtopts);
+                limitClient(o);
                 delegateClientLogger(src, o);
                 postProcess(o);
                 watchFirstConnection(o);
@@ -2285,6 +2322,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         try {
             object o = src.getReadCaSource(False, rtopts).getAsyncImpl(True, rtopts);
+            limitClient(o);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: an async object does not prove that the connection is up, as async objects connect on
@@ -2554,6 +2592,10 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @see hasDataProvider()
 
+        @note The data provider's client has at most the limits that the connection's creator gave for size options,
+        whatever \a constructor_options gives (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since
         - ConnectionProvider 1.3
         - ConnectionProvider 2.0 added the optional \c constructor_options argument
@@ -2576,6 +2618,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         - hasDataProvider()
         - getDataProviderSubtypes()
 
+        @note The data provider's client has at most the limits that the connection's creator gave for size options,
+        whatever \a constructor_options gives (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since ConnectionProvider 2.0
     */
     AbstractDataProvider getDataProvider(string subtype, *hash<auto> constructor_options) {
@@ -2583,7 +2629,9 @@ constructor(hash<auto> config) : RestConnection(config) {
             return getDataProvider(constructor_options);
         }
         # the data provider's client is created from the connection's members (qore#7327)
-        return getLentDataProviderSource(constructor_options).getDataProviderImpl(subtype, constructor_options);
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # its size options have at most the limits of the connection's creator (qore#10305)
+        return src.getDataProviderImpl(subtype, limitClientOptions(constructor_options));
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -2662,7 +2710,9 @@ constructor(hash<auto> config) : RestConnection(config) {
         # the client is created from a private copy with the creator's target for restricted code (qore#7327)
         AbstractConnection src = getLentTargetSourceIntern().getReadCaSource(True);
         try {
-            return src.getImpl(False);
+            object o = src.getImpl(False);
+            limitClient(o);
+            return o;
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -3252,6 +3302,227 @@ constructor(hash<auto> config) : RestConnection(config) {
         return src.getReadCaSource(False, constructor_options);
     }
 
+    #! Returns the object to create a client from: it can read its CA certificates, and its size options are limited
+    /** See getReadCaSourceIntern() and getLimitedSource()
+
+        @param sync @ref True for a synchronous client
+        @param rtopts the runtime options of the client
+
+        @return the connection, or a private copy
+    */
+    private:internal AbstractConnection getReadCaSource(bool sync = False, *hash<auto> rtopts) {
+        AbstractConnection src = getReadCaSourceIntern(sync, rtopts);
+        return creator_limits ? src.getLimitedSource() : src;
+    }
+
+    #! Returns the object to create a client from whose size options have at most the creator's limits (qore#10305)
+    /** The options of the connection stay as they were given, or as other code changed them since: they are lowered for
+        each client, on a private copy
+
+        @return the connection, or a private copy with lower options
+    */
+    private:internal AbstractConnection getLimitedSource() {
+        hash<auto> limited = {};
+        foreach string m in (getLentOptionMembers()) {
+            hash<auto> o = self{m} ?? {};
+            *hash<auto> l = limitClientOptions(o, True);
+            if (l !== o) {
+                limited{m} = l;
+            }
+        }
+        if (!limited) {
+            return self;
+        }
+        return copyWith(sub (AbstractConnection c) {
+            c.setLimitedOptions(limited);
+        });
+    }
+
+    #! Sets the options with the creator's limits; only on a private copy
+    /** If the copy has the members that the connection's creator set, the limited ones are those of the copy's creator
+        as well: the copy can be checked again when the client is created (see checkLentTarget())
+    */
+    private:internal setLimitedOptions(hash<auto> limited) {
+        bool own = creator_target === getLentTarget();
+        self += limited;
+        if (own) {
+            creator_target = getLentTarget();
+        }
+    }
+
+    #! The size options that the creator of a connection can limit for its clients (qore#10305)
+    /** See getClientLimits()
+
+        @since %ConnectionProvider 3.42
+    */
+    const list<string> CreatorLimitOptions = ("max_frame_size", "max_message_size", "max_response_body_size",
+        "max_response_size");
+
+    #! The methods with which a client takes a limit that it keeps, for options that a client can change afterwards
+    private:internal {
+        const ClientLimitMethods = {
+            "max_message_size": "limitMaxMessageSize",
+            "max_response_body_size": "limitMaxResponseBodySize",
+            "max_response_size": "limitMaxResponseSize",
+        };
+    }
+
+    #! Returns the limits that the connection's creator gave for its clients
+    /** The code that creates a connection can give limits for size options in the \c limits key of the constructor's
+        configuration.  Every client that the connection creates then uses the lower of the option's value and the
+        limit; an option without a value gives the lower of the option's default and the limit, and the value 0 gives
+        the limit unless it means a lower size (see getZeroSizeMeaningImpl()).  This is so whoever gives the value: the
+        connection's creator, code that changes the connection's options or gives runtime or data provider options, or
+        code that holds the client: a client whose class has a \c limitMaxResponseBodySize(),
+        \c limitMaxResponseSize() or \c limitMaxMessageSize() method keeps the limit, which can only be lowered.  Such a
+        limit is that of the client, so if a connection class returns a client that it shares with other code, it is
+        lower for that code too; a class that shares a client beyond its connection has to create a client of its own
+        for a connection with limits.
+
+        A higher value is no error.  getInfo() and getRealOptions() return the options as they were given, and
+        getConnectionOptions() with the limits.  Copies of the connection have its limits, and they are serialized with
+        it (a version of the module without limits ignores them).
+
+        @note
+        - a limit has the meaning of its option: \c max_response_body_size limits a body that is received into memory as
+          a whole, not one that is read piece by piece from a stream
+        - a token request with sealed OAuth2 credentials is not limited: the object with the credentials makes it, with
+          settings of its own, at the token server that the credentials name; neither are the token requests with which
+          clients for the cloud services of Azure and Google exchange their own credentials, nor the requests to the
+          Google Discovery service, whose answers are kept for the process
+        - the option of a scheme whose clients have a smaller default than the limit declares this default, otherwise an
+          option without a value gives the limit
+        - the clients of a connection with limits are created from a private copy of the connection if an option is
+          higher, also for unrestricted code: a connection class whose copy method copies the connection itself then
+          gets a \c CONNECTION-COPY-ERROR
+
+        @return the limits by option name, or @ref nothing if the connection has none
+
+        @since %ConnectionProvider 3.42
+    */
+    *hash<string, int> getClientLimits() {
+        return creator_limits;
+    }
+
+    #! Returns the size that the value 0 of the given size option means for the clients of the connection
+    /** A client with a limit of the connection's creator gets the limit in place of the value 0 if this value means a
+        higher size or no limit.  A connection class whose clients take 0 for a size of their own returns this size, and
+        one whose clients refuse the value returns @ref nothing, so that they still refuse it
+
+        @param option the name of the option, one of @ref CreatorLimitOptions
+
+        @return the size in bytes, or 0 if the value 0 means that there is no limit, as in this base class;
+        @ref nothing if the clients refuse the value 0
+
+        @since %ConnectionProvider 3.42
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return 0;
+    }
+
+    #! Returns options of a client whose size options have at most the limits of the connection's creator
+    /** A connection class that gives a client options that it does not take from the object of getLentTargetSource()
+        limits them with this method; see getClientLimits()
+
+        @param client_opts the options
+        @param add @ref True to add the options that have a limit and are not given; @ref False if the options are only
+        some of the client's
+
+        @return the options
+
+        @since %ConnectionProvider 3.42
+    */
+    final private *hash<auto> limitClientOptions(*hash<auto> client_opts, bool add = False) {
+        if (!creator_limits) {
+            return client_opts;
+        }
+        # not narrowed to the type of the values
+        hash<auto> rv = {};
+        rv += client_opts;
+        foreach string opt in (keys creator_limits) {
+            if (exists rv{opt}) {
+                rv{opt} = getLimitedValue(opt, rv{opt});
+            } else if (add || rv.hasKey(opt)) {
+                rv{opt} = getLimitedDefault(opt, getConnectionSchemeInfo().options{opt}.default_value)
+                    ?? creator_limits{opt};
+            }
+        }
+        return client_opts || rv ? rv : NOTHING;
+    }
+
+    #! Returns the lower of an option's default and its limit, or @ref nothing without a default
+    private:internal auto getLimitedDefault(string opt, auto default_value) {
+        return exists default_value ? getLimitedValue(opt, default_value) : NOTHING;
+    }
+
+    #! Returns the lower of an option's value and its limit
+    /** A value that is no size, such as a negative number, is returned as it is: the client refuses it
+    */
+    private:internal auto getLimitedValue(string opt, auto value) {
+        *number size;
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                size = value.toNumber();
+                break;
+            case NT_STRING:
+                # a client can convert a number that is given as text
+                if (value =~ /^\s*[-+]?[0-9.]/) {
+                    size = value.toNumber();
+                }
+                break;
+        }
+        if (!exists size) {
+            return value;
+        }
+        int limit = creator_limits{opt};
+        # a fraction is 0 for a client that takes an integer
+        if (size > -1 && size < 1) {
+            *int zero = getZeroSizeMeaningImpl(opt);
+            return exists zero && (!zero || zero > limit) ? limit : value;
+        }
+        return size > limit ? limit : value;
+    }
+
+    #! Gives a new client the limits of the connection's creator, which it keeps (qore#10305)
+    private:internal limitClient(object client) {
+        foreach hash<auto> i in (creator_limits.pairIterator()) {
+            *string method = ClientLimitMethods{i.key};
+            if (method && client.hasCallableMethod(method)) {
+                call_object_method(client, method, i.value);
+            }
+        }
+    }
+
+    #! Checks and returns the limits in the configuration of the connection; the errors name the options
+    private:internal *hash<string, int> checkLimits(auto limits) {
+        if (!exists limits) {
+            return;
+        }
+        string conn_name = DataProvider::AbstractDataProvider::getErrorName(name);
+        if (limits.typeCode() != NT_HASH) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limits are of type %y; expecting a hash",
+                conn_name, limits.type());
+        }
+        *hash<string, hash<ConnectionOptionInfo>> declared = getConnectionSchemeInfo().options;
+        *hash<string, int> rv;
+        foreach hash<auto> i in (limits.pairIterator()) {
+            if (!inlist(i.key, CreatorLimitOptions) || !declared{i.key}) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limits have the key %s, which is no size "
+                    "option of the connection that can be limited (options: %y)", conn_name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key),
+                    (select CreatorLimitOptions, exists declared{$1}));
+            }
+            if (i.value.typeCode() != NT_INT || i.value <= 0) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limit for the option %y must be an "
+                    "integer greater than 0", conn_name, i.key);
+            }
+            rv{i.key} = i.value;
+        }
+        return rv;
+    }
+
     #! Returns the object to create a client from that can read its CA certificates when it connects
     /** Under a sandbox file-system policy, such a client names the paths of its CA certificates in an error that no
         code of the connection sees.  If environment variables were replaced in them, and the calling code may not
@@ -3268,7 +3539,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @return the connection, or a private copy with a trust store in place of the paths
     */
-    private:internal AbstractConnection getReadCaSource(bool sync = False, *hash<auto> rtopts) {
+    private:internal AbstractConnection getReadCaSourceIntern(bool sync, *hash<auto> rtopts) {
         if (!(exists given_opts.ssl_ca_file || exists given_opts.ssl_ca_path)
             || SandboxManager::callerMayReceiveHostSecrets()
             # the clients of code that is restricted from the network as well read the paths that the connection's
@@ -3780,16 +4051,35 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! Returns options for each data provider subtype
-    /**
+    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits()
+
         @param subtype_options subtype option descriptions
         @param constructor_options any additional constructor options required by the data provider
     */
     private *hash<auto> getSubtypeOptions(*hash<string, hash<DataProviderOptionInfo>> subtype_options,
             *hash<auto> constructor_options) {
         *hash<auto> opts = getRealOptions();
-        return map {$1.key: $1.value},
+        *hash<auto> rv = map {$1.key: $1.value},
             (map {$1: constructor_options{$1} ?? opts{$1}}, keys subtype_options).pairIterator(),
             exists $1.value;
+        if (!creator_limits) {
+            return rv;
+        }
+        # the data provider's client has at most the limits of the connection's creator; an option that has no value and
+        # no declared default is left out, as the limit could be higher than the client's default (qore#10305)
+        hash<auto> limited = {};
+        limited += rv;
+        foreach string opt in (keys creator_limits) {
+            if (exists limited{opt}) {
+                limited{opt} = getLimitedValue(opt, limited{opt});
+            } else {
+                auto value = getLimitedDefault(opt, subtype_options{opt}.default_value);
+                if (exists value) {
+                    limited{opt} = value;
+                }
+            }
+        }
+        return limited;
     }
 
     #! performs the internal ping
@@ -4705,6 +4995,10 @@ scheme://user:pass@hostname:port/path
         - url (required string): the connection URL
         - opts (optional hash): connection options
         - logger (optional LoggerInterface object): logger for the connection
+        - limits (optional hash): limits for the clients of the connection: names of size options of
+          @ref CreatorLimitOptions that the connection's scheme declares, each with a value in bytes greater than 0; the
+          clients use the lower of the option's value and the limit, whoever gives the option, and the options of the
+          connection are shown as given; see getClientLimits() (since %ConnectionProvider 3.42)
         @param attr optional connection attributes
         - monitor (optional bool): should the connection be monitored?
         - enabled (optional bool): is the connection enabled?
@@ -4764,6 +5058,8 @@ scheme://user:pass@hostname:port/path
         *hash<auto> given = getHash(config, "opts");
         opts = validateOptions(given ?? {});
         orig_opts = opts;
+        # the limits are neither options nor shown as such (qore#10305)
+        creator_limits = checkLimits(config.limits);
         # the options in which environment variables were replaced, as they were written
         foreach hash<auto> i in (given.pairIterator()) {
             if (i.value.typeCode() == NT_STRING && i.value.find("$") != -1 && opts{i.key}.typeCode() == NT_STRING
@@ -5043,6 +5339,8 @@ scheme://user:pass@hostname:port/path
         SandboxManager::restrictBorrowedMemberChanges(self);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
+        # the limits are checked as when a connection is created (qore#10305)
+        creator_limits = checkLimits(members.creator_limits);
         # the target of the deserialized connection, which the deserializing code creates (qore#7327)
         creator_target = getLentTarget();
         # the parsed URL is made again from the URL, as when the connection is created, so that the url_hash of the

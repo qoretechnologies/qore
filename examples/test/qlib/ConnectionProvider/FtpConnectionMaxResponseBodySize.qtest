@@ -84,6 +84,7 @@ class FtpConnectionMaxResponseBodySizeTest inherits QUnit::Test {
 
         addTestCase("connection option", \connectionTest());
         addTestCase("the ftppoller data provider has the limit of the connection", \subtypeTest());
+        addTestCase("the ftppoller data provider has the limit of the connection's creator", \creatorLimitTest());
         addTestCase("poller options", \pollerOptionsTest());
         addTestCase("the poller skips a file that is too large", \pollerTest());
         addTestCase("the data provider reads files with the limit", \dataProviderTest());
@@ -200,6 +201,37 @@ class FtpConnectionMaxResponseBodySizeTest inherits QUnit::Test {
         makeDir("subtype2", {"a_big": strmul("x", 501), "b_small": "small"});
         assertEq(("b_small",), getEvents(getConnection(tmp.path + DirSep + "subtype2",
             {"max_response_body_size": 500}).getDataProvider("ftppoller", {"poll_interval": 1})));
+    }
+
+    #! The limit that the creator of the connection gives applies to the client of the poller too (qore#10305)
+    creatorLimitTest() {
+        int count = 0;
+        code make = FtpConnection sub (*int given, *int limit) {
+            # the poller deletes the files that it reports
+            string dir = makeDir("creator" + ++count, {"a_big": strmul("x", 501), "b_small": "small"});
+            hash<auto!> config = {"name": "ftp", "url": getUrl(dir)};
+            # not narrowed to the type of the values
+            config.opts = {} + (exists given ? {"max_response_body_size": given} : {});
+            config += limit ? {"limits": {"max_response_body_size": limit}} : {};
+            return new FtpConnection(config);
+        };
+        code events = list<string> sub (*int given, *int limit, *hash<auto> opts) {
+            return getEvents(make(given, limit).getDataProvider("ftppoller", {"poll_interval": 1} + opts));
+        };
+        assertEq(("a_big",), events(), "no limit");
+        foreach *int given in ((NOTHING, 0, 500, 1000)) {
+            string label = sprintf("%y", given);
+            assertEq(("b_small",), events(given, 500), label);
+            # the connection's value can be repeated
+            assertEq(("b_small",), events(given, 500, {"max_response_body_size": given ?? 0}), label + ", repeated");
+        }
+        # a lower value of the connection
+        assertEq(("b_small",), events(500, 1000));
+        assertEq(("a_big",), events(NOTHING, 1000));
+        foreach list<auto> i in (((1000, 500, 499), (400, 500, 401), (400, 500, 0), (NOTHING, 500, -1))) {
+            assertThrows("DATA-PROVIDER-ERROR", "max_response_body_size", \make(i[0], i[1]).getDataProvider(),
+                ("ftppoller", {"max_response_body_size": i[2]}), sprintf("%y", i));
+        }
     }
 
     #! Returns the names of the files of the first event

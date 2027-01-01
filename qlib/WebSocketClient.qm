@@ -34,7 +34,7 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.31";
+    version = "2.32";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -534,6 +534,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_32 v2.32
+    - the size that the client uses for the value 0 of the \c max_message_size option is not raised by a higher limit
+      of a connection's creator (see @ref ConnectionProvider::AbstractConnection::getClientLimits())
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section wsc_v2_31 v2.31
     - the connection class checks a sandboxed caller with
@@ -3282,7 +3287,8 @@ WebSocketClient ws(\event(), {
           \c Cookie header with the initial HTTP WebSocket upgrade request
         - \c max_message_size: maximum incoming message size in bytes on HTTP/1.1, HTTP/2 and HTTP/3, also
           applied to the decompressed payload with permessage-deflate; 0 (default) uses the 16 MiB frame limit
-          and the extension's decompression limit
+          and the extension's decompression limit; it does not limit the body of a response that refuses the
+          connection
         - \c extensions: a list of @ref WebSocketUtil::AbstractWebSocketExtension "AbstractWebSocketExtension" instances
           to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression); an exception
           of an extension's @ref WebSocketUtil::AbstractWebSocketExtension::transformIncoming() "transformIncoming()"
@@ -10807,6 +10813,13 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     #! returns \c "ws"
     string getType() {
         return "ws";
+    }
+
+    #! Returns the size of the built-in limit of 16 MiB, which the client uses for the value 0
+    /** See AbstractConnection::getClientLimits() (qoretechnologies/qore#10305)
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return 16 * 1024 * 1024;
     }
 
     #! returns runtime options

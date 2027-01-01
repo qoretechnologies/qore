@@ -420,6 +420,24 @@ public:
     */
     DLLEXPORT int64 getMaxResponseBodySize() const;
 
+    //! Lowers the highest value that the maximum size of a file or a directory listing received into memory can have
+    /** A higher maximum size, or 0 (no limit), is then the limit given here, whether it was set before or is set later;
+        a limit is only ever lowered
+
+        @param limit the limit in bytes; it must be positive
+        @param xsink if \a limit is not positive, \c FTP-OPTION-ERROR is raised here
+
+        @return 0 = OK, -1 = exception raised, the limit is not changed
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int limitMaxResponseBodySize(int64 limit, ExceptionSink* xsink);
+
+    //! Returns the highest value that the maximum size of a received file or listing can have, 0 = any
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT int64 getMaxResponseBodySizeLimit() const;
+
     //! Returns the socket connection status
     /** @return the socket connection status
 
