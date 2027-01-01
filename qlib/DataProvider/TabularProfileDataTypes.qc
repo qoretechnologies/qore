@@ -54,6 +54,8 @@ public const TabularFindingCodeValues = (
         "short_desc": "A column has data but no header"},
     <AllowedValueInfo>{"value": "formulas", "display_name": "Formulas",
         "short_desc": "The sheet has formulas"},
+    <AllowedValueInfo>{"value": "header_row_uncertain", "display_name": "Header row uncertain",
+        "short_desc": "Another row can be the header row as well"},
     <AllowedValueInfo>{"value": "hidden_sheet", "display_name": "Hidden sheet",
         "short_desc": "The sheet is hidden"},
     <AllowedValueInfo>{"value": "leading_zero_identifiers", "display_name": "Leading zero identifiers",
