@@ -124,6 +124,13 @@ module AsyncApi {
     - <b>behaviour change</b>: every schema of a composition, and every \c not, accepts the value with its lists: a text
       for \c {allOf: [text, list of text]} is refused, where a list was sent, as is a single value whose list a
       \c not of the elements excludes
+    - <b>behaviour change</b>: an object with single values for two lists can be refused if an alternative accepts it
+      as it is, but not with the list that the schema around it makes: no other alternative is asked for a list then.
+      It was accepted, and is accepted if its lists are sent as lists (see @ref asyncapi_single_values)
+    - <b>behaviour change</b>: a value that is accepted only with a single value as a list can end with
+      \c SCHEMA-CHECK-LIMIT-ERROR earlier than before if several nested levels of alternatives each have the type
+      \c array and a \c not, for example from 7 levels with two alternatives each (see
+      @ref asyncapi_check_limit)
     - for \c {oneOf: [list, integer]} with a \c not for the elements of the list, a single value is accepted if the list
       accepts it; it was refused, as the \c not was "not decided"
     - <b>behaviour change</b>: a single value that is sent for an array is refused with \c INVALID-REFERENCE if the
@@ -400,6 +407,12 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     A list that a \c oneOf makes stays a list for an \c anyOf in the same schema, and both have to accept it.  Other
     conversions, as of dates and binary values, are not made in steps.
 
+    An alternative that accepts the value as it is can refuse it with the list that the schema around it makes.  No
+    other alternative is asked for lists then, and the value is refused.  For example, the schema
+    <tt>{type: object, properties: {q: {type: array}}, oneOf: [{not: {required: [q], properties: {q: {type: array}}}},
+    {properties: {r: {type: array}}}]}</tt> refuses <tt>{q: "b", r: "c"}</tt>, but accepts
+    <tt>{q: ["b"], r: ["c"]}</tt>: send lists as lists to such a schema.
+
     @since AsyncApi 1.14
 
     @section asyncapi_null null for Arrays
@@ -514,6 +527,13 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     alternatives for lists or objects, or one beside the \c items or \c properties of the same schema.  Such a message
     can have about 900,000 values at most if the composition checks all of them, and fewer if several alternatives or
     members check the same values.
+
+    A value in which a single value is taken as a list with one element can reach the limit with only a few levels, if
+    the schemas of several nested levels each have alternatives, the type \c array and a \c not: each \c not asks for
+    the value with its lists, which about doubles the checks at each level.  How many levels are possible depends on
+    the schema.  For example, with an \c anyOf of two alternatives at each level, of which the first one refuses the
+    value, such a value reaches the limit from 7 levels; the same value with its lists written as lists is accepted
+    there without reaching the limit.
 */
 /** @page asyncapi_generator AsyncApi Schema Generator
 

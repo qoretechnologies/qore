@@ -119,6 +119,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
         addTestCase("large flat values are accepted", \flatTest());
         addTestCase("objects that name their kind are accepted at many levels", \kindTest());
         addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("a single value for a list at many levels with a not", \singleValueTest());
         addTestCase("a check of a long list or a wide object counts as more than one", \wideTest());
         addTestCase("the error of the limit is not taken as a refusal", \callerTest());
         addTestCase("a cancelled check is not taken as a refusal", \cancelTest());
@@ -354,6 +355,33 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
         }
         # the next check starts again
         assertEq("ok", check(makeNested("allOf", 3), makeValue("allOf", 3, "x")));
+    }
+
+    #! A "not" at each level asks for the value with its lists, which multiplies the checks
+    private singleValueTest() {
+        requireLimit();
+        hash<auto> nots = {"its type": {"type": "integer"}, "its elements": {"items": {"type": "integer"}}};
+        foreach hash<auto> i in (nots.pairIterator()) {
+            foreach int levels in (6, 7, 8, 16) {
+                hash<auto> schemas = {
+                    "s0": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                };
+                foreach int n in (xrange(1, levels + 1)) {
+                    schemas{"s" + n} = {
+                        "type": "array",
+                        "anyOf": ({"type": "array", "minItems": 3}, {"$ref": "#/components/schemas/s" + (n - 1)}),
+                        "not": i.value,
+                    };
+                }
+                schemas.value = {"type": "object", "properties": {"p": {"$ref": "#/components/schemas/s" + levels}}};
+                AsyncApi3Schema api = load(makeApi(({"$ref": "#/components/schemas/value"},), schemas));
+                string name = sprintf("%d levels, a not for %s", levels, i.key);
+                foreach hash<auto> j in ({"single value": "b", "lists": ("b",)}.pairIterator()) {
+                    assertEq(j.key == "lists" || levels < 7 ? "ok" : Limit,
+                        check(api, parse_json(make_json({"p": (("a",), j.value)}))), name + ", " + j.key);
+                }
+            }
+        }
     }
 
     private wideTest() {

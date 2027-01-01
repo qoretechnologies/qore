@@ -560,6 +560,13 @@ or a date, and a \c date-time string property of an object alternative a date
     only that its check would take too long, so no other alternative is tried.  The limit is the one of the DataProvider
     module (@ref dataprovider_check_limit), whose types report the error with this code, too.
 
+    A value in which a single value is taken as a list with one element can reach the limit with only a few levels, if
+    the schemas of several nested levels each have alternatives, the type \c array and a \c not: each \c not asks for
+    the value with its lists, which about doubles the checks at each level.  How many levels are possible depends on
+    the schema.  For example, with an \c anyOf of two alternatives at each level, of which the first one refuses the
+    value, such a value reaches the limit from 6 levels; the same value with its lists written as lists is accepted
+    there without reaching the limit.
+
     @section openapi3_path_parameters Path Parameters
 
     The text of a path parameter is read in the parameter's \c style, then converted to the type of its schema and
@@ -667,6 +674,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
     - <b>behaviour change</b>: every schema of a composition, and every \c not, accepts the value that is sent or
       received with its lists: a text for \c {allOf: [text, list of text]} is refused in every order, where a list was
       sent if the text came first, as is a value that no alternative accepts because of a \c not
+    - <b>behaviour change</b>: a value that is accepted only with a single value as a list can end with
+      \c SCHEMA-CHECK-LIMIT-ERROR earlier than before if several nested levels of alternatives each have the type
+      \c array and a \c not, for example from 6 levels with two alternatives each (see
+      @ref openapi3_check_limit)
     - <b>behaviour change</b>: the data type of a discriminator mapping refuses a value with \c TYPE-VALUE-ERROR, as other
       data types do, and no longer with \c SCHEMA-VALIDATION-ERROR
     - a \c not in one of several alternatives for an object is decided also if the object has properties that this
