@@ -157,7 +157,8 @@ class PineconeBatchWire inherits QUnit::Test {
         return (
             op("update-documents", "POST", docs + "update", ns, {"matched_records": 2}, 202,
                 {"filter": {"fruit": {"$eq": "pear"}}, "set_fields": {"ripe": True}}),
-            op("delete-documents", "POST", docs + "delete", ns, {"matched_records": 1}, 202, {"ids": ("d1",)}),
+            op("delete-documents", "POST", docs + "delete", ns, {"matched_records": 1}, 202,
+                {"filter": {"ripe": {"$eq": True}}}),
             op("list-documents", "POST", docs + "list", ns,
                 ns + {"documents": ({"_id": "d1"},), "usage": {"read_units": 1}}, 200,
                 {"prefix": "d", "limit": 4}),
