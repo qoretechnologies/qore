@@ -83,15 +83,27 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
                 "alternative 1: Property \"z\" is not valid for object \"v\", as its schema has "
                 "\"additionalProperties: false\"; valid properties: [\"a\"]"),
             # no value is given
-            ({"oneOf": (Number, Object + {"properties": {"a": {"type": "boolean"}}})}, Value, "POST /a: value for \"v\" does not match any of the oneOf schemas"),
+            ({"oneOf": (Number, Object + {"properties": {"a": {"type": "boolean"}}})}, Value,
+                "POST /a: value for \"v\" does not match any of the oneOf schemas"),
             ({"oneOf": (Number, {"type": "array", "items": A + Closed})}, (Value,),
                 "POST /a: property \"v\" does not satisfy oneOf; alternative 2: Property \"z\" is not valid"),
+        );
+
+        #! The name, the schema of the values of a map, and a value that it accepts and one that it refuses
+        const MapRows = (
+            ("text", Text, "x", A),
+            ("integer", {"type": "integer"}, 1, "x"),
+            ("object", A + {"required": ("a",)}, {"a": "x"}, {}),
+            ("map", Object + {"additionalProperties": {"type": "integer"}}, {"q": 1}, {"q": "x"}),
+            ("reference", {"$ref": "#/components/schemas/n"}, {"a": 1}, {"a": "x"}),
+            ("text or null", {"type": ("string", "null")}, NOTHING, A),
         );
     }
 
     constructor() : Test("OpenApi3ClosedObjectsTest", "1.0", \ARGV) {
         addTestCase("undeclared properties", \rowsTest());
         addTestCase("errors", \errorsTest());
+        addTestCase("values of a map", \mapTest());
         addTestCase("other keywords", \keywordsTest());
         set_return_value(main());
     }
@@ -125,6 +137,47 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
             *string error = getError(load(row[0]), True, True, row[1]);
             assertEq(row[2], (error ?? "").substr(0, row[2].size()), row[2]);
         }
+    }
+
+    mapTest() {
+        foreach list<auto> row in (MapRows) {
+            # with and without a type
+            foreach hash<auto> base in (Object, {}) {
+                string label = sprintf("%s, %y", row[0], base);
+                OpenApi3Schema schema = load(base + {"additionalProperties": row[1]});
+                foreach bool send in (True, False) {
+                    assertEq(NOTHING, getError(schema, send, send, {"k": row[2]}), label);
+                    *string error = getError(schema, send, send, {"k": row[3]});
+                    assertEq(True, error.val(), label);
+                    # the error names the key of the map
+                    assertEq(True, (error ?? "") =~ /"k"/, label);
+                }
+            }
+            AbstractDataProviderType type = load(Object + {"additionalProperties": row[1]}).components.schemas.a
+                .getDataType(True);
+            assertEq({"k": row[2]}, type.acceptsValue({"k": row[2]}), row[0]);
+            assertEq(True, isFieldRefused(type, {"k": row[3]}), row[0]);
+        }
+
+        # a schema without a type refuses no value that is not an object
+        OpenApi3Schema untyped = load({"additionalProperties": Text});
+        map assertEq(NOTHING, getError(untyped, True, True, $1)), ("x", 1, (1,));
+
+        # null for a value that is not nullable: the check takes it as it does for a property that is not required
+        OpenApi3Schema schema = load(Object + {"additionalProperties": Text});
+        assertEq(NOTHING, getError(schema, True, True, {"k": NOTHING}));
+        assertEq(NOTHING, getError(schema, False, False, {"k": NOTHING}));
+        assertEq(True, isFieldRefused(schema.components.schemas.a.getDataType(True), {"k": NOTHING}));
+    }
+
+    #! Returns @ref True if the data type refuses the value of "k"
+    private static bool isFieldRefused(AbstractDataProviderType type, hash<auto> value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.desc =~ /default field "k"/;
+        }
+        return False;
     }
 
     keywordsTest() {
@@ -168,7 +221,7 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
             "openapi": "3.1.0",
             "info": {"title": "test", "version": "1"},
             "paths": {},
-            "components": {"schemas": {"a": schema}},
+            "components": {"schemas": {"a": schema, "n": Number}},
         }), True);
     }
 }

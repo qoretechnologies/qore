@@ -507,6 +507,8 @@ SCHEMA-VALIDATION-ERROR: Property "z" is not valid for object "body", as its sch
     - the data type that is made from a schema does not know if a value is sent or received: it refuses an undeclared
       property, unless the \c additionalProperties or an \c allOf allows it, and it accepts every value for a schema
       that has nothing but \c additionalProperties
+    - \c null as the value of an undeclared property is accepted by the check, as for a property that is not required;
+      the data type refuses it if the schema in \c additionalProperties is not nullable
     - in a \c not, a schema without \c additionalProperties matches an object with any other property (see
       @ref openapi3_not)
     - in a document that was serialized by an older version of this module, \c false in a member of an \c allOf is still
@@ -547,7 +549,7 @@ SCHEMA-VALIDATION-ERROR: Property "z" is not valid for object "body", as its sch
     - a schema with a keyword that the check does not evaluate, such as \c minProperties, \c maxProperties,
       \c multipleOf, \c patternProperties, \c unevaluatedProperties, \c contains or \c if, with an \c enum that
       is not one of texts, numbers or booleans for its type, with limits for a text or integer whose format makes it
-      a date or binary data, or with limits for lists or other properties without the type \c array or \c object
+      a date or binary data, or with limits for lists without the type \c array
     - as of OpenAPI 3.1, a schema with limits beside a \c "$ref"
     - a schema of a document that was serialized by an older version of this module
 
@@ -761,6 +763,9 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       response is accepted with a property that the document neither declares nor excludes, where it was refused if it
       was not in an alternative (see @ref openapi3_undeclared and
       <a href="https://github.com/qoretechnologies/qore/issues/10467">issue 10467</a>)
+    - <b>behaviour change</b>: the schema in \c additionalProperties is used also if the schema that has it has no
+      \c type and no \c properties; the values of an object were not checked there
+      (<a href="https://github.com/qoretechnologies/qore/issues/10467">issue 10467</a>)
 
     @section openapi3_1_25 OpenApi3 v1.25
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
@@ -9220,7 +9225,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             "maxItems": {"array": True},
             "uniqueItems": {"array": True},
             "properties": {"object": True},
-            "additionalProperties": {"object": True},
+            "additionalProperties": {"object": True, "any": True},
             "required": {"object": True, "any": True},
         };
 
@@ -12601,8 +12606,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         */
         # Check every declared property even when arbitrary additional properties are allowed.  The latter
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
-        # A schema without a type restricts an object, too, if it allows no properties.
-        if ((type != "any" || isClosed()) && !no_check_others) {
+        # A schema without a type restricts an object, too, if it allows no properties or has a schema for them.
+        if ((type != "any" || additionalProperties instanceof SchemaObject || isClosed()) && !no_check_others) {
             *SchemaVisit part = SchemaVisit::enterPart();
             # without a declaration of a property there is nothing to check in the values
             *hash<auto> before;

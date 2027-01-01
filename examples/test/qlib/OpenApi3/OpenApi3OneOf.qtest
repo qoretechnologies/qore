@@ -187,7 +187,7 @@ class OpenApi3OneOf inherits QUnit::Test {
             ("no other properties, without a type, or closed", {"oneOf": ({"additionalProperties": False}, ClosedText)},
                 PR, Refused),
             ("only integers, without a type, or closed", {"oneOf": ({"additionalProperties": Integer}, ClosedText)}, PR,
-                PR),
+                Refused),
             ("only integers in a member of an allOf, or closed", {"oneOf": ({"allOf": (Object + {
                 "additionalProperties": Integer},)}, ClosedText)}, PR, PR),
             ("limit beside a reference in a property, or closed", {"oneOf": (Object + {"properties": {"p": {
@@ -266,7 +266,7 @@ class OpenApi3OneOf inherits QUnit::Test {
             ("no other properties, without a type, or null", {"oneOf": ({"additionalProperties": False}, NullText)}, PQ,
                 P),
             ("only integers, without a type, or null", {"oneOf": ({"additionalProperties": Integer}, NullText)}, PQ,
-                Refused),
+                P),
             ("only integers in a member of an allOf, or null", {"oneOf": ({"allOf": (Object + {
                 "additionalProperties": Integer},)}, NullText)}, PQ, Refused),
             ("limit beside a reference in a property, or null", {"oneOf": (Object + {"properties": {"p": {
