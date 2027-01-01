@@ -334,7 +334,7 @@
     overwrites or removes the parameter; see @ref temporary_lifetime "the lifetime of temporary values".
 
     @par The Operand of a Compound Assignment to an int or float Variable Lives Until the End of the Statement
-    In <tt>r = (sum += f()) + g()</tt> with an \c int, \c float or \c bool variable \c sum, an object returned by
+    In <tt>r = (sum += f()) + g()</tt> with an \c int or \c float variable \c sum, an object returned by
     \c f() is now destroyed after \c g() has run, and if its destructor raises an exception, \c r has been assigned
     already; before, it was destroyed when \c += ended; see @ref temporary_lifetime "the lifetime of temporary values".
 
