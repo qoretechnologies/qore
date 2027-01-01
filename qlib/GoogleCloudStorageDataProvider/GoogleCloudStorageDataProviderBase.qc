@@ -476,11 +476,16 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
     }
 
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project
-    /** @param hdr more headers; with an \c Authorization header, those of getCallAuthHeaders(), no token is added
+    /** @param hdr more headers, which have precedence; with an \c Authorization header, such as that of
+        getCallAuthHeaders(), no token is read, and only the quota project is added
     */
     private hash<auto> getGcsHeaders(*hash<auto> hdr) {
         if (hdr.Authorization) {
-            return hdr;
+            hash<auto> rv = {};
+            if (auth.quota_project_id.val()) {
+                rv."x-goog-user-project" = auth.quota_project_id;
+            }
+            return rv + hdr;
         }
         return GoogleCloudStorageRestClient::gcsAuthHeaders(getStorageToken(), auth.quota_project_id)
             + (hdr ?? {});

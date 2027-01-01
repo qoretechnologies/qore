@@ -119,6 +119,13 @@ sub host(string name, auto want, code c) {
     push results, {"name": name, "want": want, "got": outcome(c)};
 }
 
+#! More calls than code of the host can make after a limit
+const int MaxCalls = 100000;
+
+#! A call that does nothing
+sub no_work() {
+}
+
 #! Runs the code in a governed call
 sub guest(string name, auto want, code c) {
     host(name, want, auto sub () { return SandboxManager::callGoverned(c, governed); });
@@ -812,8 +819,10 @@ sub objectRows() {
     });
     guest("JSON provider: copy by governed code", Read, auto sub () { return records(lent.copy()); });
 
-    # a grant ends also if a limit stopped the call and a cleanup used up the time that the cleanups have
-    {
+    # a grant ends also if a limit stopped the call and a cleanup used up the time that the cleanups have in a wait, or
+    # this time and then all calls that are left
+    foreach string use in (("wait", "calls")) {
+        string label = "grant of a stopped call, cleanup with " + use + ": ";
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
@@ -828,7 +837,8 @@ sub objectRows() {
         *EnvReferenceProof proof = EnvReferenceProof::create(JsonLocation);
         auto granted;
         *string cleanup_err;
-        host("grant of a stopped call: the call", "SANDBOX-TIMEOUT", auto sub () {
+        list<string> refused = ();
+        host(label + "the call", "SANDBOX-TIMEOUT", auto sub () {
             p.callFunction("run", sub () {
                 EnvReferenceGrant grant = proof.grant();
                 on_exit {
@@ -836,7 +846,21 @@ sub objectRows() {
                         never.get(60s);
                     } catch (hash<ExceptionInfo> ex) {
                         cleanup_err = ex.err;
-                        rethrow;
+                        if (use == "wait") {
+                            rethrow;
+                        }
+                    }
+                    # the calls that code of the host has after that time, and then those that its cleanups have;
+                    # no loop statement is used, as it would stop by itself
+                    try {
+                        auto none = (select xrange(0, MaxCalls), no_work());
+                    } catch (hash<ExceptionInfo> ex) {
+                        push refused, ex.err;
+                    }
+                    try {
+                        auto none = (select xrange(0, MaxCalls), no_work());
+                    } catch (hash<ExceptionInfo> ex) {
+                        push refused, ex.err;
                     }
                 }
                 granted = outcome(read_json);
@@ -844,9 +868,12 @@ sub objectRows() {
             });
             return "not stopped";
         });
-        host("grant of a stopped call: the grant", Read, auto sub () { return granted; });
-        host("grant of a stopped call: the cleanup", "SANDBOX-TIMEOUT", auto sub () { return cleanup_err; });
-        host("grant of a stopped call: after the call", Refused, auto sub () {
+        host(label + "the grant", Read, auto sub () { return granted; });
+        host(label + "the cleanup", "SANDBOX-TIMEOUT", auto sub () { return cleanup_err; });
+        host(label + "the calls that are left", use == "wait" ? 0 : 2, auto sub () {
+            return (select refused, $1 == "SANDBOX-TIMEOUT").size();
+        });
+        host(label + "after the call", Refused, auto sub () {
             return SandboxManager::callGoverned(read_json, governed);
         });
     }

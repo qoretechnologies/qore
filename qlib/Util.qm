@@ -28,6 +28,9 @@
 # do not use $ for vars, assume local var scope
 %modern
 
+# the register of grants has weak references to them
+%allow-weak-references
+
 # require type definitions everywhere
 
 # enable all warnings
@@ -5134,8 +5137,11 @@ class EnvReferenceRegistry {
         #! the lock of \c grants
         Mutex lock();
 
-        #! the open grants by thread, innermost last; each has the \c id of its EnvReferenceGrant object, its \c proof
-        #! and the \c frame of the code that made it
+        #! the open grants by thread, innermost last; each has the \c id of its EnvReferenceGrant object, a weak
+        #! reference to this object as \c grant, its \c proof and the \c frame of the code that made it
+        /** A record counts only as long as its object exists: a limit of a sandbox can end the thread's cleanup before
+            the object's destructor has removed the record
+        */
         hash<string, list<hash<auto>>> grants = {};
     }
 
@@ -5143,10 +5149,13 @@ class EnvReferenceRegistry {
         SandboxManager::shareObject(self);
     }
 
-    #! Adds a grant for the given thread; the caller holds \c lock
-    addGrant(string tid, string id, EnvReferenceProof proof, int frame) {
-        hash<auto> entry = {"id": id, "proof": proof, "frame": frame};
-        SandboxManager::updateSharedObject(self, sub () { grants{tid} += (entry,); });
+    #! Adds a grant for the given thread, and removes those whose objects are gone; the caller holds \c lock
+    addGrant(string tid, EnvReferenceGrant grant, EnvReferenceProof proof, int frame) {
+        hash<auto> entry = {"id": get_object_unique_hash(grant), "proof": proof, "frame": frame};
+        entry.grant := grant;
+        SandboxManager::updateSharedObject(self, sub () {
+            grants{tid} = (select (grants{tid} ?? ()), $1.grant) + (entry,);
+        });
     }
 
     #! Removes the grant with the given ID of the given thread, if there is one; the caller holds \c lock
@@ -5379,7 +5388,7 @@ public final class EnvReferenceProof {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         if (caller && !caller.restricted) {
             AutoLock al(reg.lock);
-            reg.addGrant(string(gettid()), get_object_unique_hash(rv), self, caller.frame);
+            reg.addGrant(string(gettid()), rv, self, caller.frame);
         }
         return rv;
     }
@@ -5562,6 +5571,10 @@ SSLTrustStore store = EnvReferenceProof::readLocation(opts.ssl_ca_path, SSLTrust
         AutoLock al(r.lock);
         *list<hash<auto>> l = r.grants{string(gettid())};
         for (int i = l.size() - 1; i >= 0; --i) {
+            # false if the object of the grant is gone
+            if (!l[i].grant) {
+                continue;
+            }
             EnvReferenceProof granted = l[i].proof;
             if (granted.texts{text} && l[i].frame >= trusted_frame) {
                 return granted;
