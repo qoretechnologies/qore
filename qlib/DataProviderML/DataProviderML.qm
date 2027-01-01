@@ -1670,6 +1670,12 @@ module DataProviderML {
       classification, or a gradient-boosted model for credit scoring, without needing Python at
       runtime (requires ONNX Runtime)
 
+    @section dataproviderml_sandbox Tokenizers in a Sandbox
+
+    Models whose \c tokenizer.json has a \c Split or \c Replace component with a regular expression are not available to
+    sandboxed code without the host's permission (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()"); the error is \c SANDBOX-ACCESS-ERROR.
+
     @section dataproviderml_example Pipeline Example: Transaction Monitoring
 
     A typical pipeline might combine several processors to analyze incoming transactions:

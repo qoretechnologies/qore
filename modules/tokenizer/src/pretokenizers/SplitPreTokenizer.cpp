@@ -72,16 +72,28 @@ static std::string extractPattern(const QoreHashNode* config, const std::string&
     if (ph) {
         // {"Regex": "pattern_string"} or {"String": "literal"}
         QoreValue rv = ph->getKeyValue("Regex");
-        if (!rv.isNullOrNothing()) {
+        bool regex = !rv.isNullOrNothing();
+        if (!regex) {
+            rv = ph->getKeyValue("String");
+        }
+        if (rv.getType() != NT_STRING) {
+            xsink->raiseException("PRETOKENIZER-CONFIG-ERROR", "%s.pattern must have a string in \"Regex\" or "
+                "\"String\"", path.c_str());
+            return "";
+        }
+        if (regex) {
+            if (checkOwnExpression("Split", path + ".pattern.Regex", xsink)) {
+                return "";
+            }
             return configString(rv, "Split pattern 'Regex'", xsink);
         }
-        rv = ph->getKeyValue("String");
-        if (!rv.isNullOrNothing()) {
-            std::string str = configString(rv, "Split pattern 'String'", xsink);
-            return *xsink ? std::string() : escapeLiteral(str);
-        }
+        std::string str = configString(rv, "Split pattern 'String'", xsink);
+        return *xsink ? std::string() : escapeLiteral(str);
     }
-    // Plain string
+    // a plain string is an expression, too
+    if (checkOwnExpression("Split", path + ".pattern", xsink)) {
+        return "";
+    }
     return configString(pv, "configuration value 'pattern'", xsink);
 }
 

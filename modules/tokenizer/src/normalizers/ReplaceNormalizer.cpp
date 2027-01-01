@@ -16,7 +16,8 @@ using namespace QoreTokenizer;
 
 namespace QoreTokenizer {
 
-ReplaceNormalizer::ReplaceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, const char* error)
+ReplaceNormalizer::ReplaceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, const std::string& path,
+        const char* error)
         : error(error) {
     const QoreHashNode* patterns = config ? safeGetHashKey(config, "pattern") : nullptr;
     bool regex = patterns && patterns->existsKey("Regex");
@@ -24,6 +25,9 @@ ReplaceNormalizer::ReplaceNormalizer(const QoreHashNode* config, ExceptionSink* 
     const QoreHashNode* source = patterns ? patterns : config;
     if (!source || source->getKeyValue(key).getType() != NT_STRING) {
         xsink->raiseException(error, "Replace requires a string or regex pattern");
+        return;
+    }
+    if (regex && checkOwnExpression("Replace", path + ".pattern.Regex", xsink)) {
         return;
     }
     pattern = configStringKey(source, key, xsink);
