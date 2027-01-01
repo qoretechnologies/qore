@@ -23,8 +23,9 @@
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
-    - new @ref char "char" type for single Unicode codepoints with \c c'...' literals; a single string index and
-      string iteration yield \c char values (@ref no-string-index-char "%no-string-index-char" restores strings)
+    - new @ref char "char" type for single Unicode codepoints with \c c'...' literals. A single string index and
+      @ref Qore::StringIterator "StringIterator" yield \c char values. Outside @ref modern "%modern",
+      @ref no-string-index-char "%no-string-index-char" restores strings for single indexes only
     - new @ref string_escape_chars "Unicode string escapes" \c \\u{...}, \c \\uXXXX and \c \\UXXXXXXXX
     - @ref negative-offsets "%negative-offsets" for from-end indexes and slices, implied by @ref modern "%modern"
     - @ref function_named_arguments "named arguments" in calls of functions, methods and constructors and through
