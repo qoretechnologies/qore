@@ -81,7 +81,8 @@ public hashdecl FileLoadInfo {
     bool isModule = False;
 
     #! @ref True if the file is a workspace library file
-    /** A file with the extension .ql, a .qc file outside a split module, or the file of an application object
+    /** A file with the extension .ql, .qfd, .qclass, .qstep, .qjob, .qwf or .qconn, or a .qc file outside a split
+        module
     */
     bool isLibrary = False;
 

@@ -65,8 +65,8 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
 
         #! Constructor options
         /** The \c backend_type option selects where the registry is: in a
-            directory, in the \c ml_models, \c ml_versions and \c ml_blobs
-            tables of a database, or behind a REST API.
+            directory, in tables of a database (by default \c ml_models,
+            \c ml_versions and \c ml_blobs), or behind a REST API.
         */
         const ConstructorOptions = {
             "backend_type": <DataProviderOptionInfo>{
@@ -74,7 +74,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "short_desc": "Storage backend type for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of storage backend to use: 'filesystem' (default), "
-                    "'database' (the ml_models, ml_versions and ml_blobs tables), "
+                    "'database' (by default the ml_models, ml_versions and ml_blobs tables), "
                     "or 'rest' (the models REST API of a server).",
                 "allowed_values": BackendTypes,
                 "default_value": "filesystem",
