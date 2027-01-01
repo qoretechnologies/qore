@@ -2,6 +2,7 @@
 # Copyright (C) 2027 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpServer
 %requires HttpServerUtil
@@ -36,22 +37,25 @@ class FirecrawlActionRequests inherits QUnit::Test {
     constructor() : Test("FirecrawlActionRequests", "1.0", \ARGV) {
         string url = "https://example.invalid/";
         # The crawl and batch status and cancellation replies omit success.
-        # checkResponse currently rejects them. Cover those requests with API errors.
+        hash<auto> completed = {"status": "completed", "total": 0, "completed": 0, "creditsUsed": 0, "data": ()};
+        hash<auto> cancelled = {"status": "cancelled"};
         hash<auto> agent = {"success": True, "status": "completed", "data": {"count": 0}};
         foreach hash<auto> row in ((
-            {"name": "crawl", "path": "crawl", "input": {"url": url, "limit": 1}},
+            {"name": "crawl", "path": "crawl", "input": {"url": url, "limit": 1}, "result": completed},
             {"name": "agent", "path": "agent", "input": {"prompt": "Count links", "urls": (url,)},
                 "result": agent},
-            {"name": "batch-scrape", "path": "batch/scrape", "input": {"urls": (url,)}},
-            {"name": "get-batch-scrape-status", "path": "batch/scrape"},
+            {"name": "batch-scrape", "path": "batch/scrape", "input": {"urls": (url,)},
+                "result": completed},
+            {"name": "get-batch-scrape-status", "path": "batch/scrape", "result": completed},
+            {"name": "get-crawl-status", "path": "crawl", "result": completed},
             {"name": "get-agent-status", "path": "agent", "result": agent},
             {"name": "get-extract-status", "path": "extract",
                 "result": {"success": True, "status": "completed", "data": {}}},
             {"name": "cancel-agent", "path": "agent", "result": {"success": True}},
-            {"name": "cancel-crawl", "path": "crawl"},
-            {"name": "cancel-batch-scrape", "path": "batch/scrape"},
+            {"name": "cancel-crawl", "path": "crawl", "result": cancelled},
+            {"name": "cancel-batch-scrape", "path": "batch/scrape", "result": cancelled},
         )) {
-            addTestCase(row.name + (row.result ? "" : " request and error only"), \checkAction(), row);
+            addTestCase(row.name, \checkAction(), row);
         }
         set_return_value(main());
     }
@@ -73,16 +77,27 @@ class FirecrawlActionRequests inherits QUnit::Test {
         assertEq(0, handler.requests.size());
         hash<auto> expected = {"method": method, "path": method == "POST" ? path : path + "/j1",
             "body": row.input};
-        if (row.result) {
-            handler.submit = method == "POST";
-            handler.answer = row.result;
-            auto result = provider.doRequest(request);
-            assertEq(row.result, result);
-            assertEq(result, provider.getResponseType().acceptsValue(result));
-            assertEq(handler.submit ? 2 : 1, handler.requests.size());
-            assertEq(expected, handler.requests[0]);
+        handler.submit = method == "POST";
+        handler.answer = row.result;
+        auto result = provider.doRequest(request);
+        assertEq(row.result, result);
+        assertEq(result, provider.getResponseType().acceptsValue(result));
+        assertEq(handler.submit ? 2 : 1, handler.requests.size());
+        assertEq(expected, handler.requests[0]);
+        if (handler.submit) {
+            assertEq({"method": "GET", "path": path + "/j1", "body": NOTHING}, handler.requests[1]);
+        }
+        if (row.path != "agent" && row.path != "extract" && method != "DELETE") {
+            handler.answer = {"status": "failed", "error": "job stopped", "duration": 1.5,
+                "createdAt": "2026-01-01T10:00:00Z", "completedAt": "2026-01-01T10:00:01.500Z"};
             if (handler.submit) {
-                assertEq({"method": "GET", "path": path + "/j1", "body": NOTHING}, handler.requests[1]);
+                assertThrows("FIRECRAWL-JOB-FAILED", "job stopped", \provider.doRequest(), (request,));
+            } else {
+                auto failure = provider.doRequest(request);
+                assertEq(handler.answer, failure);
+                hash<auto> typed = provider.getResponseType().acceptsValue(failure);
+                assertEq("job stopped", typed.error);
+                assertEq(1.5, typed.duration);
             }
         }
         handler.submit = False;

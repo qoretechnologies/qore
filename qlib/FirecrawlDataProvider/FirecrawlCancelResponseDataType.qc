@@ -34,7 +34,7 @@ public class FirecrawlCancelResponseDataType inherits HashDataType {
                 "display_name": "Success",
                 "short_desc": "Whether the cancellation succeeded",
                 "desc": "Whether the cancellation request completed successfully",
-                "type": SoftBoolType,
+                "type": SoftBoolOrNothingType,
             },
             "status": {
                 "display_name": "Status",
