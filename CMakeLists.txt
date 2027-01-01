@@ -5236,6 +5236,7 @@ if (TARGET mongodb)
 else()
     message(STATUS "mongodb module not built - MongoDbDataProvider module will not be built")
 endif()
+qore_user_module("qlib/RedditDataProvider" "reddit-logo.svg")
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules
