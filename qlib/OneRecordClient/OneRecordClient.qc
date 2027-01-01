@@ -209,6 +209,47 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         return url;
     }
 
+    #! Limits the maximum size of a response body for all requests of the client
+    /** A maximum size given in the options of the client that is higher than the limit, or that is \c 0 (no limit), is
+        lowered to it; a response body that exceeds it raises an exception.  The limit can only be lowered, and applies
+        until the client is destroyed, also after @ref close(): a higher limit than the current one has no effect.  Any
+        code that has the client can lower the limit, for all users of the client.
+
+        The limit applies also to the requests that the client makes to another origin.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+client.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since OneRecordClient 1.12
+    */
+    limitMaxResponseBodySize(int limit) {
+        # pinned: the client can be deleted while the call waits
+        Mutex lck_pin = other_lck;
+        AutoLock al(lck_pin);
+        mgr.limitMaxResponseBodySize(limit);
+        # a manager that is made later gets the limit of the client's manager
+        if (other_mgr) {
+            other_mgr.limitMaxResponseBodySize(limit);
+        }
+    }
+
+    #! Returns the highest maximum size of a response body that the client uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(); 0 if there is none
+
+        @since OneRecordClient 1.12
+    */
+    int getMaxResponseBodySizeLimit() {
+        return mgr.getMaxResponseBodySizeLimit();
+    }
+
     #! Closes the client connection
     /** Closes the connections of the client's connection manager and of the manager of its requests to another
         origin; both are closed also when closing the first one raises an exception, and the first exception is then

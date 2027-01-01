@@ -151,6 +151,9 @@ public class MemcachedClient {
 
         #! Maximum response size in bytes (0 = no limit)
         int max_response_size = DefaultMaxResponseSize;
+
+        #! The highest maximum response size in bytes (0 = any); it is only ever lowered (qore#10305)
+        int max_response_size_limit = 0;
     }
 
     #! Creates the client with the given options
@@ -240,9 +243,54 @@ public class MemcachedClient {
     }
 
     #! Sets the maximum response size in bytes (0 = no limit)
+    /** A higher value than the limit of the client, or 0, sets the limit if there is one (see
+        @ref limitMaxResponseSize())
+    */
     setMaxResponseSize(int max_size) {
         AutoLock al(m);
-        max_response_size = checkMaxResponseSize(max_size);
+        max_response_size = getLimitedResponseSize(checkMaxResponseSize(max_size));
+    }
+
+    #! Lowers the highest maximum response size that the client can have
+    /** After this call, setMaxResponseSize() with a higher value, or with 0 (no limit), sets the limit given here; a
+        maximum response size that is higher now, or not set, is lowered at once.  A limit is only ever lowered: a call
+        with a higher value than the current limit changes nothing, and there is no way to raise or remove a limit.
+
+        The code that made a client can use this to keep its bound when it gives the client to other code.  Every code
+        that has the client can lower the limit, for all users of the client.
+
+        @param limit the limit in bytes, which must be positive
+
+        @throw MEMCACHED-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseSizeLimit()
+
+        @since MemcachedDataProvider 1.8
+    */
+    limitMaxResponseSize(int limit) {
+        if (limit <= 0) {
+            throw "MEMCACHED-OPTION-ERROR", sprintf("the limit of the maximum response size must be positive; got %d",
+                limit);
+        }
+        AutoLock al(m);
+        if (!max_response_size_limit || limit < max_response_size_limit) {
+            max_response_size_limit = limit;
+        }
+        max_response_size = getLimitedResponseSize(max_response_size);
+    }
+
+    #! Returns the highest maximum response size that the client can have; 0 means any
+    /** @since MemcachedDataProvider 1.8
+    */
+    int getMaxResponseSizeLimit() {
+        return max_response_size_limit;
+    }
+
+    #! Returns the given maximum response size, lowered to the limit of the client if there is one
+    private:internal int getLimitedResponseSize(int max_size) {
+        return max_response_size_limit && (!max_size || max_size > max_response_size_limit)
+            ? max_response_size_limit
+            : max_size;
     }
 
     #! Returns the verification setting of the server in TLS connections

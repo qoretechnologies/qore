@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The limits of a connection's creator with clients for which the size 0 has different meanings (qore#10305)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires FtpClientIo
+%requires MemcachedDataProvider
+%requires Pop3Client
+%requires RedisDataProvider
+%requires TelnetClient
+%requires WebSocketClient
+
+%exec-class ConnectionZeroSizeLimitsTest
+
+const BorrowerCode = "%modern
+%requires ConnectionProvider
+string sub setSize(object client, string method, int size) {
+    try { call_object_method(client, method, size); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+";
+
+#! The options that the last client of a connection was created with
+class SeenOptions {
+    public {
+        static *hash<auto> opts;
+    }
+}
+
+#! A POP3 connection that notes the options of its clients
+class SeenPop3Connection inherits Pop3Connection {
+    constructor(hash<auto> config) : Pop3Connection(config) {
+    }
+
+    private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
+        SeenOptions::opts = opts + rtopts;
+        return Pop3Connection::getImpl(connect, rtopts);
+    }
+}
+
+#! A WebSocket connection that notes the options of its clients
+class SeenWebSocketConnection inherits WebSocketConnectionObject {
+    constructor(hash<auto> config) : WebSocketConnectionObject(config) {
+    }
+
+    private WebSocketClient::WebSocketClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        SeenOptions::opts = opts + rtopts;
+        return WebSocketConnectionObject::getImpl(connect, rtopts);
+    }
+}
+
+public class ConnectionZeroSizeLimitsTest inherits QUnit::Test {
+    private {
+        const Limit = 1000;
+        const Large = 100000;
+        const MiB = 1024 * 1024;
+
+        #! The connections whose clients have no limit with the size 0, and keep a limit that they are given
+        const Unlimited = {
+            "FTP": {
+                "cls": "FtpConnection", "url": "ftp://user:invented@127.0.0.1:1", "opt": "max_response_body_size",
+                "suffix": "MaxResponseBodySize", "err": "FTP-OPTION-ERROR",
+            },
+            "Memcached": {
+                "cls": "MemcachedConnection", "url": "memcached://127.0.0.1:1", "opt": "max_response_size",
+                "suffix": "MaxResponseSize", "err": "MEMCACHED-OPTION-ERROR",
+            },
+            "Redis": {
+                "cls": "RedisConnection", "url": "redis://127.0.0.1:1", "opt": "max_response_size",
+                "suffix": "MaxResponseSize", "err": "REDIS-OPTION-ERROR",
+            },
+            "telnet": {
+                "cls": "TelnetConnection", "url": "telnet://127.0.0.1:1", "opt": "max_response_size",
+                "suffix": "MaxResponseSize", "err": "TELNET-OPTION-ERROR",
+            },
+        };
+
+        #! The connections whose clients have a size of their own for the value 0
+        const OwnSize = {
+            "POP3": {
+                "cls": "SeenPop3Connection", "url": "pop3://user:invented@127.0.0.1:1", "opt": "max_response_size",
+                "zero": 64 * MiB,
+            },
+            "WebSocket": {
+                "cls": "SeenWebSocketConnection", "url": "ws://127.0.0.1:1", "opt": "max_message_size",
+                "zero": 16 * MiB,
+            },
+        };
+
+        Program borrower(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO);
+    }
+
+    constructor() : Test("ConnectionZeroSizeLimitsTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+        foreach hash<auto> i in (Unlimited.pairIterator()) {
+            addTestCase(i.key + ": size of the clients", \unlimitedTest(), i.value);
+            addTestCase(i.key + ": limit of a client", \clientTest(), i.value);
+            addTestCase(i.key + ": the holder of the client", \holderTest(), i.value);
+        }
+        foreach hash<auto> i in (OwnSize.pairIterator()) {
+            addTestCase(i.key + ": size of the clients", \ownSizeTest(), i.value);
+        }
+        set_return_value(main());
+    }
+
+    private static AbstractConnection make(hash<auto> info, *hash<auto> opts, *int limit) {
+        hash<auto!> config = {"name": "limited", "url": info.url};
+        # not narrowed to the type of the values
+        config.opts = {} + opts;
+        config += limit ? {"limits": {info.opt: limit}} : {};
+        return create_object(info.cls, config);
+    }
+
+    private static auto call(object client, string prefix, hash<auto> info, string suffix = "") {
+        return call_object_method(client, prefix + info.suffix + suffix);
+    }
+
+    unlimitedTest(hash<auto> info) {
+        code get = int sub (*int given, *int limit) {
+            object client = ConnectionZeroSizeLimitsTest::make(info, exists given ? {info.opt: given} : NOTHING, limit)
+                .get(False);
+            assertEq(limit ?? 0, call(client, "get", info, "Limit"), sprintf("%y, %y", given, limit));
+            return call(client, "get", info);
+        };
+        assertEq(0, get(), "no limit");
+        assertEq(Large, get(Large), "no limit");
+        assertEq(Limit, get(NOTHING, Limit), "not given");
+        assertEq(Limit, get(0, Limit), "0");
+        assertEq(Limit, get(Large, Limit), "higher");
+        assertEq(Limit - 1, get(Limit - 1, Limit), "lower");
+    }
+
+    #! A limit is only lowered, and the maximum with it
+    clientTest(hash<auto> info) {
+        object client = ConnectionZeroSizeLimitsTest::make(info).get(False);
+        string set = "set" + info.suffix;
+        string limit = "limit" + info.suffix;
+        foreach int value in ((0, -1, MININT)) {
+            assertThrows(info.err, "positive", \call_object_method(), (client, limit, value));
+        }
+        assertEq(0, call(client, "get", info, "Limit"));
+        call_object_method(client, set, Large);
+        foreach hash<auto> i in (
+            {"limit": Large * 2, "size": Large, "expected": Large * 2},
+            {"limit": Limit, "size": Limit, "expected": Limit},
+            {"limit": Limit * 2, "size": Limit, "expected": Limit},
+            {"limit": 10, "size": 10, "expected": 10},
+        ) {
+            call_object_method(client, limit, i.limit);
+            assertEq(i.expected, call(client, "get", info, "Limit"), sprintf("%y", i));
+            assertEq(i.size, call(client, "get", info), sprintf("%y", i));
+        }
+        foreach hash<auto> i in (
+            {"set": 0, "size": 10},
+            {"set": 9, "size": 9},
+            {"set": 11, "size": 10},
+            {"set": MAXINT, "size": 10},
+        ) {
+            call_object_method(client, set, i.set);
+            assertEq(i.size, call(client, "get", info), sprintf("%y", i));
+        }
+        # a value that is refused changes nothing
+        assertThrows(info.err, \call_object_method(), (client, set, -1));
+        assertEq(10, call(client, "get", info));
+    }
+
+    holderTest(hash<auto> info) {
+        object client = ConnectionZeroSizeLimitsTest::make(info, NOTHING, Limit).get(False);
+        foreach int size in ((0, Large)) {
+            assertEq("done", borrower.callFunction("setSize", client, "set" + info.suffix, size));
+            assertEq(Limit, call(client, "get", info), sprintf("%d", size));
+            assertEq("done", borrower.callFunction("setSize", client, "limit" + info.suffix, Large));
+            assertEq(Limit, call(client, "get", info), sprintf("%d", size));
+        }
+        assertEq("done", borrower.callFunction("setSize", client, "set" + info.suffix, Limit - 1));
+        assertEq(Limit - 1, call(client, "get", info));
+    }
+
+    #! A limit that is higher than the size that 0 stands for doesn't raise it
+    ownSizeTest(hash<auto> info) {
+        code get = *int sub (*int given, *int limit) {
+            ConnectionZeroSizeLimitsTest::make(info, exists given ? {info.opt: given} : NOTHING, limit).get(False);
+            return SeenOptions::opts{info.opt};
+        };
+        # the size that the client uses for the option
+        code size = int sub (*int given, *int limit) {
+            return get(given, limit) ?: info.zero;
+        };
+        assertEq(0, get(0), "no limit");
+        foreach *int given in ((NOTHING, 0)) {
+            string label = sprintf("%y", given);
+            assertEq(Limit, size(given, Limit), label);
+            assertEq(info.zero, size(given, info.zero), label);
+            assertEq(info.zero, size(given, info.zero * 2), label + ": a limit does not raise the size");
+            assertEq(info.zero - 1, size(given, info.zero - 1), label);
+        }
+        assertEq(Limit, size(Large, Limit), "higher");
+        assertEq(Limit - 1, size(Limit - 1, Limit), "lower");
+        assertEq(info.zero * 2, size(info.zero * 3, info.zero * 2), "a higher value than the client's own");
+    }
+}

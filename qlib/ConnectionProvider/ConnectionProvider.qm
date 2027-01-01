@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.79
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.2
-%requires HttpClientIo >= 1.6
+%requires HttpClientIo >= 1.57
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
 %requires reflection
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.42";
+    version = "3.43";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -435,6 +435,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_43 ConnectionProvider 3.43
+    - the code that creates a connection can limit the size options of its clients with the new \c limits key of the
+      connection's configuration, whoever gives the options or holds the clients; see
+      @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()".  A
+      connection class that returns clients in its own way calls the new method
+      @ref ConnectionProvider::AbstractConnection::limitClient() "AbstractConnection::limitClient()" for them, which is
+      final, so a subclass can have no method of its own with this name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section connectionprovider_3_42 ConnectionProvider 3.42
     - added the \c redditrest connection scheme of the \c RedditDataProvider module
@@ -1582,6 +1591,19 @@ public hashdecl FileLocationRedirect {
         @since ConnectionProvider 3.1
     */
     *list<string> fixed_opts;
+
+    #! Limits of the connection's creator for size options of the target scheme's handler, by option name
+    /** The \c conn:// location handler uses the lower of an option's value and the limit, also for an option that a
+        location gives, after it was compared with \c opts; an option without a value, or with the value 0, gives the
+        limit.  AbstractConnection::getFileLocationRedirect() sets them from
+        @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+        @note versions of the \c FileLocationHandler module before 3.30 ignore these limits
+
+        @since ConnectionProvider 3.43
+    */
+    *hash<string, int> limits;
 
     #! Options of \c fixed_opts whose value the connection keeps secret
     /** A location option with one of these names that has a value is refused whatever its value, also the

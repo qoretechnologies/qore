@@ -424,7 +424,12 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
                 mgr_opts.client_pk = new SSLPrivateKey(key, options.ssl_key_password);
             }
         }
-        return new HttpClientIo::HttpClientConnectionManager(mgr_opts);
+        HttpClientIo::HttpClientConnectionManager rv(mgr_opts);
+        # the limit of a synchronous client that the data provider was created from (qore#10305)
+        if (options.max_response_body_size_limit) {
+            rv.limitMaxResponseBodySize(options.max_response_body_size_limit);
+        }
+        return rv;
     }
 
     #! Returns data provider constructor options from the configuration of a synchronous HTTP client
@@ -482,6 +487,9 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         }
         if (config.max_response_body_size) {
             rv.max_response_body_size = config.max_response_body_size;
+        }
+        if (config.max_response_body_size_limit) {
+            rv.max_response_body_size_limit = config.max_response_body_size_limit;
         }
         if (exists config.ssl_cert_data) {
             rv.ssl_cert_data = config.ssl_cert_data;

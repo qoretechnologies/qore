@@ -847,6 +847,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       delivered incrementally to a callback or an output stream is not limited, except when it has to be buffered
       to decode its content encoding.  Over HTTP/1.x the connection is closed when the limit is exceeded; over HTTP/2
       and HTTP/3 only the stream is canceled; see HTTPClient::setMaxResponseBodySize()
+    - \c max_response_body_size_limit: The highest value in bytes that the maximum response body size of the client can
+      have, also when it is set later or not at all; it must be positive; see HTTPClient::limitMaxResponseBodySize()
     - \c password: The password for HTTP basic authentication; only used if no username or password is set in the URL
       and if the \c username option is also used
     - \c pre_encoded_urls: If @ref True "True" then all URI paths in URLs are assumed to be already
@@ -1006,6 +1008,7 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       - \c http_fields_at_top_level
       - \c http3_mode
       - \c max_response_body_size
+      - \c max_response_body_size_limit
       - \c ssl_ca_file
       - \c ssl_ca_path
       - \c ssl_pinned_cert
@@ -2746,7 +2749,9 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @param max_event_size the maximum size of an event in bytes; an event that grows beyond this size before it
     ends raises \c SSE-EVENT-TOO-LARGE, so that a stream that never ends an event, or a small compressed stream that
     expands to a huge event, cannot exhaust memory; \c 0 (the default) means the maximum response body size of the
-    client if set (see setMaxResponseBodySize()), and otherwise a limit of 128 MiB; a negative value means no limit
+    client if set (see setMaxResponseBodySize()), and otherwise a limit of 128 MiB; a negative value means no limit;
+    if the client has a limit for the maximum response body size (see limitMaxResponseBodySize()), a higher or a
+    negative value is this limit
 
     @return SseMessageInfo hash or NOTHING for EOF
 
@@ -2762,6 +2767,12 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
         int max_event_size = 0) [flags=NAMED_ARGS] {
     // a negative value means no limit
     int64 max = max_event_size ? max_event_size : client->getMaxSseEventSize();
+    // the call cannot exceed the limit of the client (qore#10305)
+    if (int64 limit = client->getMaxResponseBodySizeLimit()) {
+        if (max < 0 || max > limit) {
+            max = limit;
+        }
+    }
     bool eof;
     ReferenceHolder<QoreHashNode> rv(
         client->readServerSentEventConnMgr(content_encoding, timeout_ms, max, eof, xsink), xsink);
@@ -4347,6 +4358,7 @@ httpclient.setMaxResponseBodySize(10 * 1024 * 1024);
     @see
     - HTTPClient::getMaxResponseBodySize()
     - the \c max_response_body_size option of HTTPClient::constructor()
+    - HTTPClient::limitMaxResponseBodySize()
 
     @since %Qore 3.0
 */
@@ -4368,6 +4380,56 @@ int max = httpclient.getMaxResponseBodySize();
 */
 int HTTPClient::getMaxResponseBodySize() [flags=CONSTANT] {
     return client->getMaxResponseBodySize();
+}
+
+//! Lowers the highest value that the maximum response body size of the client can have
+/** After this call, setMaxResponseBodySize() with a higher value, or with \c 0 (no limit), sets the limit given here;
+    a maximum response body size that is higher now, or not set, is lowered at once.  A limit is only ever lowered: a
+    call with a higher value than the current limit changes nothing, and there is no way to raise or remove a limit.
+
+    The code that made a client can use this to keep its bound for the client when it gives the client to other code.
+    Every code that has the client can lower the limit, for all users of the client, as it can lower the maximum
+    response body size.
+
+    The limit is included in getHttpConfig() and is serialized with the client, so that a client made from either one
+    has it too.
+
+    @param limit the limit in bytes; it must be positive
+
+    @par Example:
+    @code{.py}
+# response bodies of at most 10 MiB, whatever is set later
+httpclient.limitMaxResponseBodySize(10 * 1024 * 1024);
+    @endcode
+
+    @throw HTTP-CLIENT-OPTION-ERROR \a limit is not positive
+
+    @note A request that has already started keeps the maximum that it started with
+
+    @see
+    - HTTPClient::getMaxResponseBodySizeLimit()
+    - HTTPClient::setMaxResponseBodySize()
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::limitMaxResponseBodySize(int limit) [flags=NAMED_ARGS] {
+    client->limitMaxResponseBodySize(limit, xsink);
+}
+
+//! Returns the highest value that the maximum response body size of the client can have
+/** @return the highest value in bytes that the maximum response body size can have; \c 0 means any value
+
+    @par Example:
+    @code{.py}
+int limit = httpclient.getMaxResponseBodySizeLimit();
+    @endcode
+
+    @see HTTPClient::limitMaxResponseBodySize()
+
+    @since %Qore 3.0
+*/
+int HTTPClient::getMaxResponseBodySizeLimit() [flags=CONSTANT] {
+    return client->getMaxResponseBodySizeLimit();
 }
 
 //! Returns the default maximum size of a server-sent event in bytes
