@@ -76,9 +76,7 @@ public class GeminiCachedContentDeleteDataProvider inherits GeminiDataProviderBa
         } else {
             throw "DELETE-CACHED-CONTENT-ERROR", "missing 'cachedContent' option";
         }
-        if (name !~ /^cachedContents\//) {
-            name = "cachedContents/" + name;
-        }
+        name = "cachedContents/" + geminiResourceId("cachedContents", name);
         doRestCommand("DELETE", name);
         return {"deleted": True, "name": name};
     }
