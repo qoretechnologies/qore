@@ -150,7 +150,7 @@ list<string> parts = base.splitWithRelease("A+B?+C+D", "+");
             @code{.py}
 EdifactBase base();
 hash<EdifactSegment> seg = base.parseSegment("BGM+220+PO12345+9");
-# Returns: {"tag": "BGM", "elements": (("220",), ("PO12345",), ("9",)), "raw": "BGM+220+PO12345+9"}
+# Returns: {"tag": "BGM", "data_elements": (("220",), ("PO12345",), ("9",)), "raw": "BGM+220+PO12345+9"}
             @endcode
         */
         hash<EdifactSegment> parseSegment(string segment_str) {
