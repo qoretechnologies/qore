@@ -147,6 +147,9 @@ public hashdecl RestSchemaActionSetOptionInfo {
         is first built instead of by the constructor; an application test suite should build every output type,
         for example by calling getActionInfo() and resolving each action through the catalog.
 
+        @note An output type kept after its action or action set has been replaced raises \c SCHEMA-DOCUMENT-DESTROYED
+        at the first read of a deferred field that has not been built yet.
+
         @see setEagerResponseTypes()
     */
     bool lazy_response_types = False;
@@ -164,6 +167,9 @@ public hashdecl RestSchemaActionSetOptionInfo {
 
         A definition with \c message_formats, which are checked against the options when the action is registered, has
         its options built when it is generated.
+
+        @note A request or output type kept after its action or action set has been replaced raises
+        \c SCHEMA-DOCUMENT-DESTROYED at the first read of a deferred field that has not been built yet.
 
         @see setEagerResponseTypes()
 

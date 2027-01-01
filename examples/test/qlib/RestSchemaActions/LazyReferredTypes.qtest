@@ -418,17 +418,19 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         });
         chain_schema.setLazyReferredFields(True);
         HashDataType r0 = cast<HashDataType>(chain_schema.getTypeForReference("R0"));
-        assertTrue(r0.hasLazyFields());
+        assertTrue(r0.hasUnbuiltLazyFields());
         assertEq(("next", "val"), sort(keys r0.getFields()));
+        assertFalse(r0.hasUnbuiltLazyFields());
         HashDataType r1 = cast<HashDataType>(r0.getField("next").getType());
-        assertTrue(r1.hasLazyFields());
+        assertTrue(r1.hasUnbuiltLazyFields());
         # Reading R1 materializes R1, leaving R2 unbuilt
         assertEq(("next", "val"), sort(keys r1.getFields()));
+        assertFalse(r1.hasUnbuiltLazyFields());
         HashDataType r2 = cast<HashDataType>(r1.getField("next").getType());
-        assertTrue(r2.hasLazyFields());
+        assertTrue(r2.hasUnbuiltLazyFields());
         assertNothing(r2.getDefaultValue());
         # Still unbuilt after getDefaultValue()
-        assertTrue(r2.hasLazyFields());
+        assertTrue(r2.hasUnbuiltLazyFields());
         # Walk to end
         AbstractDataProviderType cur = r2;
         for (int i = 2; i < depth - 1; ++i) {
@@ -436,13 +438,21 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         }
         assertEq(("val",), keys cur.getFields());
 
-        # 3. replaceTypeForReference() with a default value preserves the default value
+        # 3. replaceTypeForReference() turns lazy_referred_fields off so defaults propagate eagerly:
+        # P requires Outer, Outer requires replaced Inner; building P first accepts {}
         OpenApi3Schema rep_schema("", {
             "openapi": "3.0.3",
             "info": {"title": "ReplacedDefault", "version": "1.0.0"},
             "paths": {},
             "components": {
                 "schemas": {
+                    "P": {
+                        "type": "object",
+                        "required": ("outer",),
+                        "properties": {
+                            "outer": {"$ref": "#/components/schemas/Outer"},
+                        },
+                    },
                     "Outer": {
                         "type": "object",
                         "required": ("inner",),
@@ -460,17 +470,20 @@ list<string> sub read_nested(AbstractDataProviderType t) {
             },
         });
         rep_schema.setLazyReferredFields(True);
+        assertTrue(rep_schema.getLazyReferredFields());
         # Populate Inner's cache first (replaceTypeForReference replaces a cached reference type)
         rep_schema.getTypeForReference("Inner");
         HashDataType custom_inner("CustomInner");
         custom_inner.addField(new QoreDataField("tag", "Tag", StringType, "default-tag"));
         assertEq({"tag": "default-tag"}, custom_inner.getDefaultValue());
         rep_schema.replaceTypeForReference("Inner", custom_inner);
+        assertFalse(rep_schema.getLazyReferredFields());
         assertEq({"tag": "default-tag"}, rep_schema.getTypeForReference("Inner").getDefaultValue());
-        HashDataType outer = cast<HashDataType>(rep_schema.getTypeForReference("Outer"));
-        assertEq(("inner",), keys outer.getFields());
-        assertEq({"tag": "default-tag"}, outer.getField("inner").getType().getDefaultValue());
-        assertEq({"inner": {"tag": "default-tag"}}, outer.getDefaultValue());
+        # Build P before Outer has ever been read: P must accept {} and fill the default
+        HashDataType p_type = cast<HashDataType>(rep_schema.getTypeForReference("P"));
+        assertFalse(p_type.hasLazyFields());
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.acceptsValue({}));
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.getDefaultValue());
     }
 
     # M3: serialize() of a plain HashDataType and a restored hashdecl type has the exact base members (no optional_members)

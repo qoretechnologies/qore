@@ -217,6 +217,11 @@ public class HashDataType inherits QoreDataType {
         return exists lazy_fields;
     }
 
+    #! Returns @ref True if this type has deferred fields that have not been built yet (qore#10474)
+    bool hasUnbuiltLazyFields() {
+        return exists lazy_fields && !lazy_fields.isBuilt();
+    }
+
     #! Returns the runner that executes a lazy field builder inside its schema's type-build lock, if any
     *code getLazyFieldsRunner() {
         return lazy_fields_run;
@@ -553,7 +558,8 @@ auto v = t.getDefaultValue();
         caller of the type: a default value that the type refuses, or whose own check reaches the limit, is removed.  A
         check that fails in the context of its caller (see the exceptions above) is not kept, and neither is a failed
         check by a caller that a sandbox governs, which gets no default value from that call, as its sandbox can deny
-        something to the code of the type (qore#7734)
+        something to the code of the type (qore#7734).  A type whose deferred fields have not been read yet returns
+        @ref nothing without building them.
     */
     *hash<auto> getDefaultValue() {
         if (lazy_fields) {
