@@ -14,6 +14,13 @@
 
 #! runs part 3 of 3 of the cases of ActionProviderClassBase: the other modules in the module path
 class ActionProviderClassPart3 inherits ActionProviderClassBase {
+    globalSetUp() {
+        # checkModules() excludes applications owned by TypeScriptActionInterface. Still load the module,
+        # but avoid starting its application catalogues in this test process, as ProviderIndex workers do.
+        unsetenv("QORE_TYPESCRIPT_MASTER_ACTION_SCRIPT");
+        unsetenv("QORE_TYPESCRIPT_ACTION_SCRIPTS");
+    }
+
     constructor() : ActionProviderClassBase("ActionProviderClassPart3", 3) {
     }
 }
