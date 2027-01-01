@@ -2048,6 +2048,8 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     its members or the %Program of its class, and it fails closed: an object owned by a sandbox, one created in a
     detached call, a copy that governed code made, and one that the code of a sandboxed %Program created when no sandbox
     manager governed it count as governed.
+    @ref Qore::SandboxManager::hasSandboxOwner() "SandboxManager::hasSandboxOwner()" tells whether a sandbox owns the
+    object, and did not only govern its creation.
 
     @anchor sandbox_logger_restricted
     A host gives code that may not change a logger (sandboxed code, another tenant's code) a

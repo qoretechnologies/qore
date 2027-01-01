@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.56
+%requires(reexport) HttpClientIo >= 1.57
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -308,6 +308,10 @@ resp = rc.restGet("/api/data");
     - connection manager methods called in \c getTimeout() and the blocking token request (\c getRequestTimeout(),
       \c hasRemoteProxy()) and the destructors of state replaced in \c takeStateIntern() run without holding
       \c config_lock (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
+    - the host sets and inherits the URL path mask of a client that it created in a call of sandboxed code once the call
+      has returned, also for copies and for the clients that the client holds
+      (@ref RestClientIo::RestClientIo::setHeldUrlPathMask() "setHeldUrlPathMask()"); requires HttpClientIo 1.57
+      (<a href="https://github.com/qoretechnologies/qore/issues/10247">issue 10247</a>)
 
     @subsection restclientio_v1_45 Version 1.45
     - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
@@ -899,6 +903,14 @@ thread_local *hash<auto> rest_io_validator_copy;
     it has (qore#9124)
 */
 thread_local *hash<auto> rest_io_copy_mgr;
+
+#! The change of the URL path mask of a client that RestClientIo::setHeldUrlPathMask() or
+#! RestClientIo::inheritHeldUrlPathMask() grants on the thread with host authority (qore#10247)
+/** \c obj: the client whose setUrlPathMask() or inheritUrlPathMaskFrom() accepts the call; \c holder: the client that
+    passes on its mask; \c mask: the mask for setUrlPathMask(), \c source: the source for inheritUrlPathMaskFrom();
+    taken by the first call that it matches, so that it accepts that call only
+*/
+thread_local *hash<auto> rest_io_mask_grant;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
@@ -1658,6 +1670,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             */
             *HttpClientIo::HttpClientCreatorProof creator_proof;
 
+            #! The proof of the code that created the client, for the registration of its masks (qore#10247)
+            /** As \c creator_proof, which a copy for another origin does not have, as it does not share the cookies of
+                the original; a client that is derived from another one of the host and uses its manager has the proof
+                of that one.  Used only for a client that is the host's own, see registerLogMaskIntern()
+            */
+            transient *HttpClientIo::HttpClientCreatorProof mask_proof;
+
             #! The program of the code that the client's options and secrets are of (qore#7861)
             /** The creator of the client, or for a client that the connection of the host created for code that was lent
                 it, the host that the creator proof is of; see setUpdateOptionsCode()
@@ -1670,6 +1689,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 one too
             */
             transient list<HttpClientIo::HttpClientOwnerIdentity> restricted_makers = ();
+
+            #! True if the host made the client for itself (qore#10247)
+            /** Recorded when the client is made, and for a copy also when it is copied: a client that the code of a
+                sandbox made or copied, or that a connection of the host made for such code, is not the host's own; see
+                isHostOwnIntern()
+            */
+            transient bool host_made = False;
 
             #! Shared lifetime owner for an internally created connection manager
             /** This reference is copied to every @ref copyWithUrl() sibling so destruction of
@@ -1696,6 +1722,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             /** The manager masks what it logs with the masks that its clients registered.
             */
             transient *string log_mask_id;
+
+            #! True if the mask comes from a client that is not the host's own (qore#10247)
+            /** Such as the mask of a client that a sandbox owns, also when clients of the host passed it on, or of a
+                synchronous client that a sandbox governs, for which this cannot be told: it is registered without the
+                proof of the creator of a manager.  Changed with \c log_mask_id.
+            */
+            transient bool foreign_mask = False;
 
             #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
             transient *MaskingLoggerWrapper log_masker;
@@ -2502,6 +2535,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the mask of the source and its registration with a manager that the client creates
             *code<string(string)> own_mgr_mask;
             *string own_mgr_mask_id;
+            # True if that mask comes from a client that is not the host's own
+            bool own_mask_foreign;
             on_error {
                 *hash<auto> mex = mask_source
                     ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -2862,6 +2897,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # (qore#7262)
                 creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url,
                     opts{"proxy", "ssl_ca_file", "ssl_ca_path"});
+                mask_proof = creator_proof;
                 # created directly by the client, which owns the manager: the owner of the client owns it too
                 hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = getConnectionManagerOptions(opts,
                     credentials);
@@ -2870,7 +2906,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # caller check applies, also for code that was lent the client that the client is derived from, for
                 # which the manager is the creator's of that client (see HttpClientCreatorProof)
                 if (mask_source) {
-                    own_mgr_mask = RestClientIo::getSourceMaskIntern(mask_source);
+                    own_mgr_mask = RestClientIo::getSourceMaskIntern(mask_source, \own_mask_foreign);
                     if (own_mgr_mask) {
                         own_mgr_mask_id = get_random_bytes(16).toHex();
                         mgr_opts.log_masks = {
@@ -2894,17 +2930,28 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (maker.isRestricted()) {
                 restricted_makers = (maker,);
             }
+            host_made = madeByHostIntern();
             if (mask_source instanceof RestClientIo) {
                 addRestrictedMakers(cast<RestClientIo>(mask_source).restricted_makers);
                 addRestrictedMakers(HttpClientIo::HttpClientOwnerIdentity::getClassOwner(mask_source));
+                # on the manager of a client of the host, this client registers its masks as that one does
+                # (qore#10247)
+                if (mgr == cast<RestClientIo>(mask_source).mgr && isHostOwnIntern()
+                    && cast<RestClientIo>(mask_source).isHostOwnIntern()) {
+                    mask_proof = cast<RestClientIo>(mask_source).mask_proof;
+                }
             }
 
             # the mask of the client that the client is derived from, before the first request (qore#8810): with the
             # manager that the client created, it is registered when the manager is created (see below)
             if (own_mgr_mask) {
-                setUrlPathMaskIntern(own_mgr_mask, own_mgr_mask_id);
+                setUrlPathMaskIntern(own_mgr_mask, own_mgr_mask_id,
+                    own_mask_foreign || !sourceAllowsCreatorProofIntern(mask_source));
             } else if (mask_source) {
-                inheritUrlPathMaskIntern(mask_source);
+                # a manager of the same owner takes the proof of the source, if both clients are the host's own, such as
+                # the manager of a held client for another origin (qore#10247)
+                inheritUrlPathMaskIntern(mask_source,
+                    mask_source instanceof RestClientIo ? cast<RestClientIo>(mask_source) : NOTHING);
             }
             if (*object access = getLoginAccess()) {
                 noteLoginOptions(access);
@@ -3484,6 +3531,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             if (other_mgr) {
                 # the copy for another origin uses the copy of the manager, which its owner closes (qore#9124)
                 copy.useOtherOriginManager(other_mgr, other_mgr_owner, mgr);
+                # the copy of the manager has the same owner, which registers the masks of the copy (qore#10247)
+                copy.mask_proof = mask_proof;
             } else if (copy.getConnectionManager() == mgr) {
                 # An override may intentionally construct the copy with a different manager; only
                 # propagate this lifetime owner when the manager itself was actually shared.
@@ -3492,9 +3541,12 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 copy.setCookieJar(cookie_jar);
                 # and the proof of the host, which the manager accepts for the jar that they share (qore#7837)
                 copy.setCreatorProof(creator_proof);
+                copy.mask_proof = mask_proof;
             }
             # the options of the copy are the original's: it has the same owner, whoever made the copy (qore#7861)
             copy.setOwnerProgramId(owner_pgm_id, restricted_makers);
+            # the copy is the host's own only if this client is and the host makes the copy (qore#10247)
+            copy.host_made = copy.host_made && host_made && copy.madeByHostIntern();
             # the methods of this client gave the copy its options and its manager (qore#9992)
             copy.addRestrictedMakers(HttpClientIo::HttpClientOwnerIdentity::getClassOwner(self));
             # the copy masks as this client does (qore#8630)
@@ -9461,7 +9513,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             calling code may change the client and owns the manager (qore#9655): code that got the client from
             another owner that keeps the manager (by a transfer to its sandbox, for example) is refused with
             \c SANDBOX-OBJECT-ACCESS-ERROR, and the client is not changed; with a connection manager given to the
-            constructor, the caller checks of the manager apply
+            constructor, the caller checks of the manager apply, unless it is the manager of the client given with the
+            \c url_path_mask_source option and both clients are the host's own
+
+            @note the host sets the mask of a client that it created in a call of sandboxed code (which a sandbox
+            governs then) as of a client of its own, also on the connection manager that the client created for
+            itself or that is the one of the host's client that it is derived from (qore#10247), once it no longer acts
+            for that code: until the call returns, this method is refused and the mask is given with the
+            \c url_path_mask_source option.  This does not apply to a client that
+            belongs to the code of a sandbox: one that such code made or copied, that a connection of the host made for
+            such code, or that a sandbox owns (see @ref Qore::SandboxManager::hasSandboxOwner()
+            "SandboxManager::hasSandboxOwner()"), for which the manager checks the caller.  A client that holds another
+            client passes its mask on with setHeldUrlPathMask()
 
             @note the %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another
             %Program of the same manager that holds the client (a %Program next to the one that created it, or a child
@@ -9473,17 +9536,19 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         setUrlPathMask(*code<string(string)> mask) {
-            # the callback sees every diagnostic text of the client: only the owner sets it
-            SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            # the callback sees every diagnostic text of the client: only the owner sets it, or the client that holds
+            # this one passes on its mask with host authority (see setHeldUrlPathMask(); qore#10247)
+            *RestClientIo holder = RestClientIo::takeMaskGrantIntern(self, "mask", mask);
+            if (!holder) {
+                SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            }
             # registered first: a manager that refuses the caller leaves the client as it was; the manager that the
             # client created for itself registers it for whoever may change the client, such as the code of another
             # Program of the same SandboxManager, whose own caller check goes by the ID of the Program that created the
             # manager, through the closure that the client took when it created the manager (qore#9655)
             *string id;
             if (mask) {
-                *code<string(code<string(string)>)> add_mask = mgr_owner ? mgr_owner.getLogMaskAdder(mgr) : NOTHING;
-                code<string(string)> text_mask = RestDiagnostics::getUrlPathTextMask(mask);
-                id = add_mask ? add_mask(text_mask) : mgr.addLogMask(text_mask);
+                id = registerLogMaskIntern(RestDiagnostics::getUrlPathTextMask(mask), holder);
             }
             # a registration that the client does not keep is removed (setUrlPathMaskIntern() can raise at its lock,
             # a cancellation point; qore#9668)
@@ -9544,6 +9609,12 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @param source the client that this client was derived from
 
+            @note the host gives a client that it created in a call of sandboxed code the mask of another client as
+            setUrlPathMask() describes (qore#10247), except the mask of a client that is not the host's own, also when
+            another client passed it on, and of a synchronous client that the host created in such a call: that mask
+            is registered with the caller checks of the connection manager only, which refuse it for a manager that a
+            sandbox governs
+
             @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to give a mask
             to a client that its sandbox did not create
             @throw PERMISSION-DENIED code that a sandbox restricts tried to register the mask with a connection manager
@@ -9559,9 +9630,171 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (source == self || !RestClientIo::sourceHasUrlPathMaskIntern(source)) {
                 return;
             }
-            # the mask sees every diagnostic text of the client: only the owner sets it
+            # the mask sees every diagnostic text of the client: only the owner sets it, or the client that holds this
+            # one passes on its mask with host authority (see inheritHeldUrlPathMask(); qore#10247)
+            *RestClientIo holder = RestClientIo::takeMaskGrantIntern(self, "source", source);
+            if (!holder) {
+                SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            }
+            inheritUrlPathMaskIntern(source, holder);
+        }
+
+        #! Sets the URL path mask of a client that this client holds, with host authority where the host changes this
+        #! client
+        /** A client that holds another client and gives it its URL path mask (such as a client of a service that sends
+            some requests with a client for another endpoint) calls this method in its own \c setUrlPathMask() instead
+            of the \c setUrlPathMask() method of the other client.  When a sandbox governed the creation of the clients
+            (such as clients that the host creates in a call of sandboxed code), the code of this client acts for
+            sandboxed code, so the other client would refuse the change also when the host makes it; this method lets
+            the other client accept this one call, as the host's (qore#10247), only if all of these hold:
+            - the code that calls the method of this client may change this client (see
+              @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"),
+              which is checked first
+            - code that no sandbox restricts started the call, past the library modules that it called
+            - both clients are the host's own: the host made them, and copied them if they are copies, no sandbox owns
+              them, and neither is of a class of a sandboxed %Program
+            - a sandbox governed the creation of \a obj
+
+            Otherwise \a obj checks the caller as setUrlPathMask() does.  With the grant, \a obj registers the mask
+            with its connection manager with the proof of the creator of the manager that this client, or the host's
+            client that it is derived from, created for itself, which a manager of the same owner accepts (see
+            @ref HttpClientIo::HttpClientConnectionManager::addLogMaskForCreator()
+            "HttpClientConnectionManager::addLogMaskForCreator()"); any other manager checks the caller itself.  The
+            grant is taken by the call that it is for and is not left on the thread after this method returns, also
+            when the call raises an exception.
+
+            @param obj the client whose mask is set
+            @param mask the mask, or @ref nothing "NOTHING" to clear it (see setUrlPathMask())
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR see setUrlPathMask()
+            @throw PERMISSION-DENIED see setUrlPathMask()
+
+            @since RestClientIo 1.46
+        */
+        private final setHeldUrlPathMask(RestClientIo obj, *code<string(string)> mask) {
             SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
-            inheritUrlPathMaskIntern(source);
+            *hash<auto> old = rest_io_mask_grant;
+            rest_io_mask_grant = hostPassesMaskIntern(obj)
+                ? {"obj": obj, "holder": self, "mask": mask}
+                : NOTHING;
+            on_exit rest_io_mask_grant = old;
+            obj.setUrlPathMask(mask);
+        }
+
+        #! Gives a client that this client holds the URL path mask of this client, with host authority where the host
+        #! changes this client
+        /** As setHeldUrlPathMask(), with inheritUrlPathMaskFrom() and this client as the source of the mask
+
+            @param obj the client that gets the mask
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR see inheritUrlPathMaskFrom()
+            @throw PERMISSION-DENIED see inheritUrlPathMaskFrom()
+
+            @since RestClientIo 1.46
+        */
+        private final inheritHeldUrlPathMask(RestClientIo obj) {
+            SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            *hash<auto> old = rest_io_mask_grant;
+            rest_io_mask_grant = hostPassesMaskIntern(obj)
+                ? {"obj": obj, "holder": self, "source": self}
+                : NOTHING;
+            on_exit rest_io_mask_grant = old;
+            obj.inheritUrlPathMaskFrom(self);
+        }
+
+        #! Returns @ref True if the host passes the mask of this client to a client that it holds (see
+        #! setHeldUrlPathMask())
+        private:internal bool hostPassesMaskIntern(RestClientIo obj) {
+            return obj != self && SandboxManager::isGovernedObject(obj)
+                && isHostOwnIntern() && obj.isHostOwnIntern() && RestClientIo::startedByTrustedCodeIntern();
+        }
+
+        #! Returns @ref True if the running call, which makes this client, is the host's (qore#10247)
+        /** For the constructor and copyWithUrl(): no sandbox governs the client, or code that is not restricted made
+            it past the library modules, and no sandbox owns it
+        */
+        private:internal bool madeByHostIntern() {
+            return !SandboxManager::isGovernedObject(self)
+                || (!SandboxManager::hasSandboxOwner(self) && RestClientIo::startedByTrustedCodeIntern());
+        }
+
+        #! Returns @ref True if this client is the host's own, so that its creator proof may be used for a mask
+        /** The host made it for itself (see \c host_made), no sandbox owns it, also not one that the host handed it to
+            later (the owner check of a client that a sandbox owns accepts host code that acts for the sandbox), and
+            its class is not of a sandboxed %Program (qore#10247)
+        */
+        private:internal bool isHostOwnIntern() {
+            return host_made && !SandboxManager::hasSandboxOwner(self)
+                && !SandboxManager::isFromSandboxedProgram(self);
+        }
+
+        #! Returns @ref True if the mask of a client that this client is derived from may be registered with the proof
+        #! of the creator of the manager (qore#10247)
+        /** Not for a client of a class of a sandboxed %Program, nor for a client that a sandbox governed the creation
+            of, unless it is a RestClientIo client that is the host's own (see isHostOwnIntern()) and has the same
+            owner as this client (a client that the host created for itself in a call of sandboxed code)
+        */
+        private:internal bool sourceAllowsCreatorProofIntern(object source) {
+            if (SandboxManager::isFromSandboxedProgram(source)) {
+                return False;
+            }
+            if (!SandboxManager::isGovernedObject(source)) {
+                return True;
+            }
+            return source instanceof RestClientIo && exists owner_pgm_id
+                && cast<RestClientIo>(source).owner_pgm_id == owner_pgm_id
+                && cast<RestClientIo>(source).isHostOwnIntern();
+        }
+
+        #! Takes the grant of setHeldUrlPathMask() or inheritHeldUrlPathMask() for this call, if there is one for it
+        /** @param obj the client whose method is called
+            @param key \c "mask" or \c "source"
+            @param val the argument of the call
+
+            @return the holder that passes on its mask, or @ref nothing "NOTHING" if the call has no grant
+        */
+        private:internal static *RestClientIo takeMaskGrantIntern(RestClientIo obj, string key, auto val) {
+            *hash<auto> g = rest_io_mask_grant;
+            if (!g || g.obj != obj || !g.hasKey(key) || g{key} != val) {
+                return;
+            }
+            # one call only; the method that granted it restores the grant that it replaced
+            remove rest_io_mask_grant;
+            return g.holder;
+        }
+
+        #! Returns @ref True if code that is not restricted started the running call, past the library modules that it
+        #! called
+        /** The walk of @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()"
+            passes the frames of each library module that it reaches, until it reaches other code: the code of a
+            %Program that is not restricted, for which it returns @ref True; restricted code, code whose caller is
+            unknown, or library code that is not the code of a registered module end it with @ref False, as does an
+            error of the walk (as Logger::LoggerOwnerDelegation does for a logger; qore#10247)
+        */
+        private:internal static bool startedByTrustedCodeIntern() {
+            list<string> modules = ();
+            while (True) {
+                *hash<ImmediateCallerInfo> c;
+                try {
+                    c = modules
+                        ? SandboxManager::getImmediateCallerPast(modules)
+                        : SandboxManager::getImmediateCaller();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the caller cannot be determined: fails closed
+                    return False;
+                }
+                if (!c || c.restricted) {
+                    return False;
+                }
+                if (!c.library) {
+                    return True;
+                }
+                # a module whose frames were passed already cannot be the caller; fails closed
+                if (!exists c.module || inlist(c.module, modules)) {
+                    return False;
+                }
+                modules += c.module;
+            }
         }
 
         #! Returns @ref True if a client that another client is derived from has a URL path mask to inherit
@@ -9582,32 +9815,81 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** For inheritUrlPathMaskFrom(), and for the constructor with the \c url_path_mask_source option: no other
             code has the client while it is constructed
         */
-        private:internal inheritUrlPathMaskIntern(object source) {
+        private:internal inheritUrlPathMaskIntern(object source, *RestClientIo holder) {
             if (source == self) {
                 return;
             }
             if (source instanceof RestClientIo) {
-                cast<RestClientIo>(source).copyUrlPathMaskIntern(self);
+                cast<RestClientIo>(source).copyUrlPathMaskIntern(self, holder);
                 return;
             }
-            *code<string(string)> mask = RestClientIo::getSourceMaskIntern(source);
+            bool foreign;
+            *code<string(string)> mask = RestClientIo::getSourceMaskIntern(source, \foreign);
             if (!mask) {
                 return;
             }
+            # the source is checked after its mask was read, see copyUrlPathMaskIntern()
+            foreign = foreign || !sourceAllowsCreatorProofIntern(source);
             # registered first: a manager that refuses the caller leaves the client as it was
-            string id = mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask));
+            string id = registerLogMaskIntern(RestDiagnostics::getUrlPathTextMask(mask), holder, !foreign);
             on_error mgr.removeLogMask(id);
-            setUrlPathMaskIntern(mask, id);
+            setUrlPathMaskIntern(mask, id, foreign);
+        }
+
+        #! Registers a mask with the connection manager of this client, with the caller checks of the manager
+        /** The manager that the client created for itself registers it through the closure that the client took when
+            it created the manager, for whoever may change the client (qore#9655); without the closure (the client was
+            created in a call that a sandbox governs, which governs the client and the manager as well), through the
+            proof of the manager's creator, only if this client is the host's own (see isHostOwnIntern()), which the
+            manager accepts only for trusted code that calls it through library code (qore#10247); so does the manager
+            of the host's client that this client is derived from; any other manager registers it with its own caller
+            checks
+
+            A client without a proof of its own gives the manager the proof of its holder (see setHeldUrlPathMask()):
+            the manager accepts it only if it has the same owner, such as the manager of the holder or a copy of it for
+            another origin (see
+            @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin()
+            "HttpClientConnectionManager::copyForOtherOrigin()")
+
+            @param text_mask the mask of the texts that the manager logs
+            @param holder the client that passes on its mask with host authority, if any: the client that holds this
+            one, or the client that this one is derived from when it is created
+            @param proof_ok @ref False if the mask comes from a client that is not the host's own (see
+            \c foreign_mask): no proof is given then
+
+            @return the ID of the registration
+        */
+        private:internal string registerLogMaskIntern(code<string(string)> text_mask, *RestClientIo holder,
+                bool proof_ok = True) {
+            if (*code<string(code<string(string)>)> add_mask = mgr_owner ? mgr_owner.getLogMaskAdder(mgr) : NOTHING) {
+                return add_mask(text_mask);
+            }
+            if (proof_ok && isHostOwnIntern()) {
+                if (mask_proof) {
+                    return mgr.addLogMaskForCreator(text_mask, mask_proof);
+                }
+                if (holder && holder.isHostOwnIntern() && holder.mask_proof) {
+                    return mgr.addLogMaskForCreator(text_mask, holder.mask_proof);
+                }
+            }
+            return mgr.addLogMask(text_mask);
         }
 
         #! Returns the mask that a client derived from another client masks with, if the other client has a mask
         /** @param source the client that the client is derived from: for a RestClientIo client, its mask; for a
             RestClient client, a mask that masks with its public masking method (RestClient::maskDiagnosticPath()), so
             that its mask is not given out; another object has no mask
+            @param foreign set to @ref True if the mask of a RestClientIo client comes from another client that is not
+            the host's own (see \c foreign_mask), otherwise to @ref False
         */
-        private:internal static *code<string(string)> getSourceMaskIntern(object source) {
+        private:internal static *code<string(string)> getSourceMaskIntern(object source, reference<bool> foreign) {
+            foreign = False;
             if (source instanceof RestClientIo) {
-                return cast<RestClientIo>(source).getUrlPathMask();
+                RestClientIo async_source = cast<RestClientIo>(source);
+                # read together: they are changed with this lock held
+                AutoReadLock al(async_source.config_lock);
+                foreign = async_source.foreign_mask;
+                return async_source.url_path_mask;
             }
             if (source instanceof RestClient::RestClient) {
                 RestClient::RestClient sync_source = cast<RestClient::RestClient>(source);
@@ -9628,8 +9910,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param target the client that gets the mask; a later change of the mask of either client does not change
             the other's
         */
-        private:internal copyUrlPathMaskIntern(RestClientIo target) {
+        private:internal copyUrlPathMaskIntern(RestClientIo target, *RestClientIo holder) {
             code<string(string)> mask;
+            bool foreign;
             *string id;
             {
                 AutoReadLock al(config_lock);
@@ -9637,17 +9920,25 @@ rest.addSensitiveHeaders("Qorus-Token");
                     return;
                 }
                 mask = url_path_mask;
+                foreign = foreign_mask;
                 if (log_mask_id && target.mgr == mgr) {
                     id = mgr.copyLogMask(log_mask_id);
                 }
             }
             # the private member, not getConnectionManager(), which a subclass can override
             HttpClientIo::HttpClientConnectionManager target_mgr = target.mgr;
-            if (!id) {
-                id = target_mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask));
+            on_error if (id) {
+                target_mgr.removeLogMask(id);
             }
-            on_error target_mgr.removeLogMask(id);
-            target.setUrlPathMaskIntern(mask, id);
+            # the mask of a client that is not the host's own gets no proof, as its function would see everything that
+            # the manager logs.  This client is checked after its mask was read: an owner is never removed, so a mask
+            # that the code of a sandbox set is always seen with the owner (qore#10247)
+            foreign = foreign || !target.sourceAllowsCreatorProofIntern(self);
+            if (!id) {
+                # with the checks of the manager of the target, as the target registers a mask of its own (qore#10247)
+                id = target.registerLogMaskIntern(RestDiagnostics::getUrlPathTextMask(mask), holder, !foreign);
+            }
+            target.setUrlPathMaskIntern(mask, id, foreign);
         }
 
         #! Returns the form of an exception masked by the URL path mask of a client that another client is derived from
@@ -9668,8 +9959,9 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Sets the URL path mask, its registration with the connection manager and the masking logger
         /** @param mask the mask, if any
             @param id the registration of the mask with the connection manager, which the client owns from now on
+            @param foreign @ref True if the mask comes from a client that is not the host's own (see \c foreign_mask)
         */
-        private:internal setUrlPathMaskIntern(*code<string(string)> mask, *string id) {
+        private:internal setUrlPathMaskIntern(*code<string(string)> mask, *string id, bool foreign = False) {
             *string old_id;
             # what the client held is released after the locks
             hash<auto> old;
@@ -9679,6 +9971,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 old = storeUrlPathMaskIntern(mask);
                 old_id = log_mask_id;
                 log_mask_id = id;
+                foreign_mask = foreign;
             }
             # removed only after the lock is released: copyWithUrl() copies the registration under the lock
             if (old_id) {
