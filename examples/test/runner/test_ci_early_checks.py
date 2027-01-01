@@ -669,22 +669,27 @@ for spawn_escaped in (False, True):
         "SPAWN_ESCAPED": "1" if spawn_escaped else "0",
         "TMPDIR": str(root),
     }
-    proc = subprocess.Popen(
-        ["sh", str(root / "examples/test/docker_test/test-early-checks.sh")],
-        cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True, preexec_fn=enable_subreaper,
-    )
+    # a file, not a pipe: nobody reads the output while the script is waited for, and a new pipe holds only one or two
+    # pages when the user has many pipes (/proc/sys/fs/pipe-user-pages-soft), so that the script would block
+    out_path = root / "script.out"
+    with open(out_path, "w") as out_f:
+        proc = subprocess.Popen(
+            ["sh", str(root / "examples/test/docker_test/test-early-checks.sh")],
+            cwd=root, env=env, stdout=out_f, stderr=subprocess.STDOUT,
+            start_new_session=True, preexec_fn=enable_subreaper,
+        )
     sibling = None
     try:
-        assert wait_for(root / "in-script"), f"did not reach run_tests.sh (escaped={spawn_escaped})"
+        assert wait_for(root / "in-script"), (f"did not reach run_tests.sh (escaped={spawn_escaped}): "
+            + out_path.read_text(errors="replace"))
         sibling = subprocess.Popen(
             [sys.executable, "-I", "-S", "-c", "import time; time.sleep(600)"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
         (root / "sibling-ready").touch()
-        out, err = proc.communicate(timeout=30)
-        combined = out + err
+        proc.wait(timeout=30)
+        combined = out_path.read_text(errors="replace")
         assert sibling.poll() is None, f"sibling killed (escaped={spawn_escaped}): {combined}"
         os.kill(sibling.pid, 0)
         if spawn_escaped:
