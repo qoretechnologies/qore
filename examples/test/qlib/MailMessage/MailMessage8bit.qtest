@@ -54,6 +54,7 @@ public class MailMessage8bitTest inherits QUnit::Test {
     }
 
     constructor() : Test("MailMessage8bitTest", "1.0", \ARGV) {
+        addTestCase("Header decoding, replacement and message completeness", \headerFields());
         addTestCase("multipart message with an 8-bit part", \multipart());
         addTestCase("single-part 8-bit message", \singlePart());
         addTestCase("nested 8-bit part", \nested());
@@ -175,5 +176,35 @@ public class MailMessage8bitTest inherits QUnit::Test {
                 assertEq("body", msg.getBody(), label + " body");
             }
         }
+    }
+
+    headerFields() {
+        string encoded = "=?UTF-8?Q?caf=C3=A9?=";
+        assertEq({"Subject": "café"}, MailMessage::Message::parseHeader("Subject: " + encoded));
+        assertEq({"Subject": encoded}, MailMessage::Message::parseHeader("Subject: " + encoded, False));
+        assertEq({"X-Test": "a:b"}, MailMessage::Message::parseHeader("  X-Test: a:b  "));
+        foreach string invalid in (("", "missing", ": no name", "X-Test: ")) {
+            assertThrows("HEADER-ERROR", sub () { MailMessage::Message::parseHeader(invalid); });
+        }
+
+        MailMessage::Message msg("sender@example.com", "order");
+        msg.setHeader("X-Test: é");
+        assertEq(("X-Test: é",), msg.getHeader());
+        msg.setHeader(("X-One: a", "X-Two: b"));
+        assertEq(("X-One: a", "X-Two: b"), sort(msg.getHeader()));
+        string text = strmul("猫", 2048);
+        msg.setHeader({"X-Note": text});
+        assertEq(("X-Note: " + text,), msg.getHeader());
+        assertThrows("HEADER-ERROR", sub () { msg.setHeader("bad"); });
+        assertThrows("HEADER-ERROR", sub () { msg.setHeader(("X-Test: a", "bad")); });
+
+        assertEq(False, msg.sendPossible());
+        assertThrows("MESSAGE-ERROR", \msg.checkSendPossible());
+        msg.addCC("copy@example.com");
+        assertEq(False, msg.sendPossible());
+        assertThrows("MESSAGE-ERROR", \msg.checkSendPossible());
+        msg.setBody(text);
+        assertEq(True, msg.sendPossible());
+        assertNothing(msg.checkSendPossible());
     }
 }
