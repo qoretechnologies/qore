@@ -123,7 +123,9 @@ static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, b
 */
 static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, const QoreValue& value,
         std::string& reason) {
-    // a list or hash without elements has nothing to convert to an element type
+    // a list without elements has nothing to convert to an element type, and a hash without elements nothing to convert
+    // to the type of its values; but it can itself be converted to a hashdecl, also as the element of a soft list
+    bool empty_hash = false;
     switch (value.getType()) {
         case NT_LIST:
             if (value.get<const QoreListNode>()->empty()) {
@@ -131,15 +133,13 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
             }
             break;
         case NT_HASH:
-            if (value.get<const QoreHashNode>()->empty() && !QoreTypeInfo::getTypedHash(type_info)) {
-                return nullptr;
-            }
+            empty_hash = value.get<const QoreHashNode>()->empty();
             break;
         default:
             return nullptr;
     }
 
-    return typed_hash_decl_private::findInitializationCode(type_info, reason);
+    return typed_hash_decl_private::findInitializationCode(type_info, reason, empty_hash);
 }
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {

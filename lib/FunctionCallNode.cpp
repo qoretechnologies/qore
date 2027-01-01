@@ -1149,7 +1149,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
     }
 
     // the arguments of a call of builtin code are converted to the types of its parameters, which can be made of the
-    // type arguments of the receiver or of the call (qore#9207); inferred type arguments are the types of the arguments
+    // type arguments of the receiver or of the call (qore#9207); inferred type arguments come from the types of the
+    // arguments: a value with such a type gets into the expression only by a creation, a cast or a constant, which are
+    // recorded already
     if (parse_context.user_code && parse_context.user_code->empty()) {
         typed_hash_decl_private::parseRecordReceiverUserCode(receiver_type_info, parse_context);
         for (const QoreTypeInfo* type_arg : explicit_type_args) {

@@ -47,9 +47,9 @@ const *string LABEL = NOTHING;
     The value is also converted when the parse is committed if the initialization expression of a member of such a
     hashdecl uses the constant, directly or through another constant, as the hashdecl is then still being initialized
     when the constant is. This has two consequences:
-    - the value of a member of an enum of the same parse cannot use the constant (\c PARSE-EXCEPTION). This can depend
-      on the order of the declarations: if the constant is initialized before the hashdecl, its value can be converted
-      at once, and the member of the enum can use it
+    - the value of a member of an enum of the same parse cannot use the constant (\c PARSE-EXCEPTION). This does not
+      depend on the order of the declarations: if the constant is initialized first, the parse fails with a recursive
+      constant reference
     - if the conversion of the value needs the initialization expression that uses the constant, because the value does
       not give that member, the constant depends on itself, and the parse fails with \c RECURSIVE-CONSTANT-REFERENCE;
       give the member in the value of the constant, or write the default value of the member without the constant

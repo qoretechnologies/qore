@@ -1256,7 +1256,9 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
     // noted below without an allocation once it is published
     if (priv->unfinished) {
         try {
-            unfinished_forms.reserve(unfinished_forms.size() + 1);
+            if (unfinished_forms.size() == unfinished_forms.capacity()) {
+                unfinished_forms.reserve(2 * unfinished_forms.size() + 1);
+            }
         } catch (...) {
             typed_hash_decl_private::get(*priv->thd)->deref();
             throw;
@@ -1576,7 +1578,7 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
 }
 
 const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreTypeInfo* type_info,
-        std::string& reason) {
+        std::string& reason, bool empty_hash) {
     if (!type_info) {
         return nullptr;
     }
@@ -1594,7 +1596,9 @@ const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreT
         const QoreTypeInfo* ti = types.back();
         types.pop_back();
         for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
-            add(accept.spec.getComplexHash());
+            if (!empty_hash || ti != type_info) {
+                add(accept.spec.getComplexHash());
+            }
             add(accept.spec.getComplexList());
             const TypedHashDecl* hd = accept.spec.getHashDecl();
             if (!hd || !found.insert(hd).second) {

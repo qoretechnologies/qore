@@ -473,7 +473,8 @@ while later members, or the parent, are not resolved (`init_phase`).
   counts as code until it is finished.
 - While a thread initializes any hashdecl (`initInProgress()`), no answer that is derived from members is stored: not in
   the types (`store_check_cache`, `store_entries_cache`, `convert_runs_code_cache`) nor in the hashdecls (`code_init`,
-  `parent_code_init`, `hier_code_init`). Types made of the form in that time could not be reset later.
+  `parent_code_init`, `hier_code_init`). Types made of the form in that time could not be reset later. The list of
+  `getCodeInitMembers()` is stored, as it belongs to one hashdecl: it is reset when a form is completed.
 - `equalHead()` also compares the type arguments while one of the two declarations is unfinished.
 
 The forms that the loader of an AOT binary makes before the members are loaded are `incomplete` instead, and are

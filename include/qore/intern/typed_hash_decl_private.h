@@ -504,10 +504,13 @@ public:
         @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
         initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or
         that the hashdecl itself is not complete (see isUnfinished())
+        @param empty_hash if true, the value is a hash without elements: the type of the values of a hash that
+        \a type_info names itself is left out
 
         @return the hashdecl that the type names, or nullptr if there is none
     */
-    DLLLOCAL static const TypedHashDecl* findInitializationCode(const QoreTypeInfo* type_info, std::string& reason);
+    DLLLOCAL static const TypedHashDecl* findInitializationCode(const QoreTypeInfo* type_info, std::string& reason,
+            bool empty_hash = false);
 
     //! Records the conversion to a type, or the instantiation of it, in an expression that may not use user code
     /** Only if it can run the initializers of a hashdecl (qore#9207); see findInitializationCode()
