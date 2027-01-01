@@ -2523,8 +2523,8 @@ public class QLSServer {
     }
 
     #! Returns @ref True if the file is a standalone script that can be checked with the Qore parser
-    /** Module, class and Qorus files are parts of a larger program and would report errors for the parts that
-        they do not contain.
+    /** Files of modules, classes and applications are parts of a larger program and would report errors for the
+        parts that they do not contain.
     */
     static bool isStandaloneScript(string path) {
         *string ext = (path =~ x/\.([^.\/]+)$/)[0];

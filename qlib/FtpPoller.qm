@@ -419,10 +419,8 @@ poller.waitStop();
       the poller only for each poll; before, the thread kept the poller, and itself, alive
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - without the \c "start_thread" option, the \c start_thread capability of the thread that creates the poller is
       used, as a host sets it for the code it runs with @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope"
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - a failed setup of a new FTP connection given with
       @ref FtpPoller::FtpPoller::updateOptions() "FtpPoller::updateOptions()" is retried after the \c "error_delay"
       option's delay, and the login directory, user and URL of the previous connection are not kept for the new

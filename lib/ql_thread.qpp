@@ -2127,7 +2127,7 @@ release() {
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller passed code that is not its own
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can defer cancellation only for its own code: code of a
     %Program that allows what the caller may not.  The caller's own code (a closure, or a method that a class of the
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
@@ -2276,7 +2276,7 @@ list<auto> results = map $1.get(), futures;
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller passed code that is not its own
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can schedule only its own code: code of a %Program that
     allows what the caller may not.  The caller's own code (a closure, or a method that a class of the caller
     overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example <em>the
@@ -2751,7 +2751,7 @@ list<auto> hashes = parallel_map(auto sub(auto pw) {
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller passed code that is not its own
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can run in other threads only its own code: code of a
     %Program that allows what the caller may not.  The caller's own code (a closure, or a method that a class of the
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
@@ -2817,7 +2817,7 @@ try {
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller passed code that is not its own
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can run in other threads only its own code: code of a
     %Program that allows what the caller may not.  The caller's own code (a closure, or a method that a class of the
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example

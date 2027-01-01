@@ -58,8 +58,8 @@ public hashdecl LlmRequestClassification {
     examples; the classifier asks the configured LLM backend to classify the
     request semantically and returns a normalized result.
 
-    The implementation deliberately avoids product-specific policy.  Products
-    such as Qorus should define their own allowed domains and blocked
+    The implementation deliberately avoids product-specific policy.
+    Applications should define their own allowed domains and blocked
     categories in the caller, then use this class through
     @ref qoreguardrailsintro "QoreGuardrails"
     or directly in their request pipeline.

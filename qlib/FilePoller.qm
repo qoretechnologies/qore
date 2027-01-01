@@ -260,10 +260,8 @@ module FilePoller {
       the poller only for each poll; before, the thread kept the poller, and itself, alive
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - without the \c "start_thread" option, the \c start_thread capability of the thread that creates the poller is
       used, as a host sets it for the code it runs with @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope"
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - an error raised while a polled file is handled (ex: an observer that refuses the file event) is logged, and the
       file is polled again on the next poll; previously polling stopped (see @ref filepollererrors;
       <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)

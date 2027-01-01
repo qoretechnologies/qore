@@ -105,7 +105,7 @@ public const DebugMcpFields = {
     "url": {
         "display_name": "URL",
         "type": AbstractDataProviderTypeMap."string",
-        "desc": "The URL of the debug server, such as `ws://localhost:8001` or `wss://qorus:8011/debug`; `ws://` is "
+        "desc": "The URL of the debug server, such as `ws://localhost:8001` or `wss://myhost:8011/debug`; `ws://` is "
             "added if it has no scheme",
         "example_value": "ws://localhost:8001",
     },
@@ -279,7 +279,7 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
     public {
         #! the instructions of the server for the agents
         const Instructions = "Debugs Qore programs. Start with qore_debug_launch (a script, which pauses at its start) "
-            "or qore_debug_attach (a debug server such as qdbg-server or Qorus). Set breakpoints with "
+            "or qore_debug_attach (a debug server such as qdbg-server). Set breakpoints with "
             "qore_debug_set_breakpoint, and data breakpoints, which pause the thread that changes a variable, with "
             "qore_debug_set_data_breakpoint, then resume with qore_debug_continue, which returns when a thread pauses, the "
             "program ends, or its timeout passes (then the program is paused). Read qore_debug_stack, "
@@ -377,7 +377,7 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
                 "that breakpoints can be set before it runs; an earlier session ends",
                 ("script", "args", "define", "time_zone"), \launchTool());
         }
-        addTool("qore_debug_attach", "Attaches to a debug server, such as qdbg-server or Qorus, whose programs "
+        addTool("qore_debug_attach", "Attaches to a debug server, such as qdbg-server, whose programs "
             "are then debugged; an earlier session ends",
             ("url", "token"), \attachTool());
         addTool("qore_debug_set_breakpoint", "Sets a breakpoint on a line, a statement of a line or the start "
