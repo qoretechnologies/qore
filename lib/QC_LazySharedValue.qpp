@@ -123,7 +123,7 @@ class MySchema {
     }
 
     private:internal static OpenApi3Schema load() {
-        return OpenApi3Loader::fromFile(get_module_dir() + "/schema.json");
+        return OpenApi3Loader::fromFile(get_script_dir() + "/schema.json");
     }
 }
     @endcode
