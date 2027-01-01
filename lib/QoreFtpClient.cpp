@@ -265,6 +265,8 @@ public:
         std::lock_guard<std::mutex> lck(m);
         assert(!queue);
         queue = q;
+        // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+        QoreSandboxReceivedData received;
         for (BinaryNode* b : pending) {
             queue->pushAndTakeRef(b);
         }

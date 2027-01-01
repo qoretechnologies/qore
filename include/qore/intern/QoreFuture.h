@@ -35,6 +35,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreCondition.h>
 #include <qore/QoreFuture.h>
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <string>
 
@@ -116,6 +117,9 @@ public:
         if (promise_obj) {
             promise_obj->tDeref();
         }
+        if (sb_owner) {
+            sb_owner->deref();
+        }
     }
 
     //! Resolves the future with a value
@@ -131,6 +135,7 @@ public:
         @throw PROMISE-ERROR the state is no longer pending
     */
     DLLLOCAL void set(QoreValue val, ExceptionSink* xsink) {
+        qore_sb_adopt_put(sb_owner, val);
         storeChecked(val, nullptr, false, xsink);
     }
 
@@ -139,6 +144,7 @@ public:
         code restricted from external information gets by their file names (qore#9181)
     */
     DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, bool host_origin, ExceptionSink* xsink) {
+        qore_sb_adopt_put(sb_owner, arg);
         QoreFutureRejection rej(err, desc);
         storeChecked(arg, &rej, host_origin, xsink);
     }
@@ -357,6 +363,8 @@ private:
     bool future_retrieved;
     //! the Future object was deleted; see futureDestroyed()
     bool future_destroyed;
+    //! the charge of the sandbox call that created the Promise, with a reference, or nullptr (qore#10483)
+    QoreSandboxCharge* const sb_owner = qore_sb_ref_owner();
     //! the Future object that hands this state out (a transient reference), or nullptr (qore#6948)
     QoreObject* future_obj = nullptr;
     //! the Promise object whose private data holds this state (a transient reference), or nullptr (qore#6948)

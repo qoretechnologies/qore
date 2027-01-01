@@ -185,6 +185,7 @@ public:
 
     //! Non-blocking send of a value that the library sends
     DLLLOCAL bool trySend(QoreValue val) {
+        qore_sb_adopt_put(sb_owner, val);
         return trySend(val, nullptr, nullptr);
     }
 
@@ -281,6 +282,7 @@ public:
         @return true if the value was sent; the caller keeps its reference otherwise
     */
     DLLLOCAL bool trySendAndClose(QoreValue val) {
+        qore_sb_adopt_put(sb_owner, val);
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
         bool sent = false;
@@ -523,6 +525,9 @@ protected:
         if (dropped) {
             consume_hook->consumed(dropped);
         }
+        if (sb_owner) {
+            sb_owner->deref();
+        }
     }
 
 private:
@@ -741,10 +746,17 @@ private:
     }
 
     //! Accounts the memory of the buffer in the sandbox memory accounting, as for the storage of a list
-    /** Called with the lock held whenever the number of values in the buffer has changed
+    /** Called with the lock held whenever the number of values in the buffer has changed.  If the thread has no charge
+        (the host's or the library's), a buffer without one is charged to the call that created the channel, as the
+        entries of a queue are
     */
     DLLLOCAL void syncChargeLocked() {
-        sb.sync(buffer.size() * sizeof(QoreValue));
+        const size_t size = buffer.size() * sizeof(QoreValue);
+        if (sb_owner && !sb.charge && !qore_sb_mem.charge) {
+            sb.adopt(sb_owner, size);
+            return;
+        }
+        sb.sync(size);
     }
 
     DLLLOCAL static void raiseSendTimeout(int64 timeout_ms, ExceptionSink* xsink) {
@@ -835,6 +847,8 @@ private:
     std::deque<QoreValue> buffer;
     //! the sandbox memory charge of the buffer's places; see syncChargeLocked()
     QoreSandboxChargeRecord sb;
+    //! the charge of the sandbox call that created the channel, with a reference, or nullptr
+    QoreSandboxCharge* const sb_owner = qore_sb_ref_owner();
     int cap;
     bool closed;
     bool deleted;

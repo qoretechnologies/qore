@@ -14113,6 +14113,8 @@ QoreHashNode* parseSseEvent(ExceptionSink* xsink, const QoreString& buf) {
 // --- SseAction implementation ---
 
 void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
     AsyncActionLocker lg(mtx);
     // nothing is delivered after the end of the stream to an action whose stream has a single dispatch owner: its
     // consumer has read the end, so it would never read the events (qore#8527)
@@ -14423,6 +14425,8 @@ int EventStreamAction::nextFrameLocked(size_t& off, bool& pushed, ExceptionSink*
 }
 
 void EventStreamAction::execute(QoreValue output, ExceptionSink* xsink) {
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
     AsyncActionLocker lg(mtx);
     // the stream is discarded after an error; its data counts as consumed
     if (failed) {

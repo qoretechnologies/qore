@@ -489,6 +489,7 @@ int qore_queue_private::checkWriteIntern(ExceptionSink* xsink, bool always_error
 }
 
 void qore_queue_private::pushAndTakeRef(QoreValue n) {
+    adoptPut(n);
     {
         Locker al(*this);
         if (getLenIntern() != Queue_Deleted && err.empty()) {
@@ -511,6 +512,8 @@ void qore_queue_private::pushAndTakeRef(QoreValue n) {
 }
 
 QoreQueue::TryPushResult qore_queue_private::tryPush(ExceptionSink* xsink, QoreValue n, bool ignore_max) {
+    // data that waits for room is charged as well: it is kept for this queue
+    adoptPut(n);
     QoreQueue::TryPushResult rv;
     {
         Locker al(*this);
@@ -961,6 +964,8 @@ void QoreQueue::push(ExceptionSink* xsink, QoreObject* self, QoreValue n, int ti
 }
 
 void QoreQueue::push(ExceptionSink* xsink, QoreValue n, int timeout_ms, bool* to) {
+    // only the library pushes without the queue's object
+    priv->adoptPut(n);
     push(xsink, nullptr, n, timeout_ms, to);
 }
 

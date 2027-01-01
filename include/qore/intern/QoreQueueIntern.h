@@ -131,7 +131,7 @@ private:
     QoreQueueNode* head,
                     * tail;
     //! the charge of the sandbox call that created the queue, with a reference, or nullptr (see QoreQueueNode)
-    QoreSandboxCharge* const sb_owner = getOwnerCharge();
+    QoreSandboxCharge* const sb_owner = qore_sb_ref_owner();
     //! told about the values taken from the queue and those dropped with it, if set; see QoreConsumeHook
     std::shared_ptr<QoreConsumeHook> consume_hook;
     //! told when the queue has room after tryPush() found it full, and when it is deleted or set to an error state
@@ -229,15 +229,6 @@ private:
     */
     DLLLOCAL int waitToStoreIntern(SafeLocker& sl, ExceptionSink* xsink, int timeout_ms, bool& to,
             QoreStoredValueCheck* check);
-
-    //! Returns the charge of the current sandbox call with a memory limit with a new reference, or nullptr
-    DLLLOCAL static QoreSandboxCharge* getOwnerCharge() {
-        QoreSandboxCharge* rv = qore_sb_mem.charge;
-        if (rv) {
-            rv->ref();
-        }
-        return rv;
-    }
 
     DLLLOCAL void pushNode(QoreValue v);
     DLLLOCAL void pushIntern(QoreValue v);
@@ -477,6 +468,11 @@ public:
         object to count the values with.
     */
     DLLLOCAL void countValues(QoreObject& self);
+
+    //! Charges a value that the library adds on an I/O thread to the creator of the queue; called without the lock
+    DLLLOCAL void adoptPut(const QoreValue& v) const {
+        qore_sb_adopt_put(sb_owner, v);
+    }
 
     //! push at the end of the queue
     /** @param check the check of the value for the methods of the Queue class (see QoreStoredValueCheck); nullptr

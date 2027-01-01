@@ -39,6 +39,9 @@
 #include "qore/intern/StringOutputStream.h"
 #include "qore/intern/TransformOutputStream.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
+#include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_thread_intern.h"
@@ -48,6 +51,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <new>
 #include <unordered_map>
@@ -402,7 +406,7 @@ QoreNeverDestroyed<QoreForkStdMutex> sb_binary_fork_handler{sb_binary_lock, QFLR
 
 std::atomic<int64_t> qore_sb_binary_count{0};
 
-void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size) {
+void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size, QoreSandboxCharge* current) {
     QoreSandboxCharge* charge;
     size_t charged;
     {
@@ -419,7 +423,7 @@ void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size) {
                 qore_sb_binary_count.fetch_sub(1, std::memory_order_relaxed);
             }
         } else {
-            charge = qore_sb_mem.charge;
+            charge = current;
             if (!charge || new_size <= old_size) {
                 return;
             }
@@ -466,14 +470,13 @@ static QoreNeverDestroyed<std::mutex> sb_adopt_lock_storage;
 static std::mutex& sb_adopt_lock = sb_adopt_lock_storage.value;
 static QoreNeverDestroyed<QoreForkStdMutex> sb_adopt_fork_handler{sb_adopt_lock, QFLR_LEAF, "sandbox_adopted_strings"};
 
-static void sb_adopt_string(const QoreStringNode* node) {
+static void sb_adopt_string(const QoreStringNode* node, QoreSandboxCharge* current) {
     const qore_string_private* str = qore_string_private::get(*node);
     // a view has no storage of its own: it holds that of its parent
     while (str->view_parent) {
         str = qore_string_private::get(*str->view_parent);
     }
     QoreSandboxChargeRecord& record = const_cast<qore_string_private*>(str)->sb;
-    QoreSandboxCharge* current = qore_sb_mem.charge;
     size_t size = str->allocated;
     {
         std::lock_guard<std::mutex> lock(sb_adopt_lock);
@@ -486,40 +489,97 @@ static void sb_adopt_string(const QoreStringNode* node) {
     qore_sb_charge(current, size);
 }
 
-static void sb_adopt_value(const QoreValue& v) {
+static void sb_adopt_value(const QoreValue& v, QoreSandboxCharge* charge) {
     switch (v.getType()) {
         case NT_STRING:
             // a short string is stored in the value itself
             if (v.hasNode()) {
-                sb_adopt_string(v.get<const QoreStringNode>());
+                sb_adopt_string(v.get<const QoreStringNode>(), charge);
             }
             break;
         case NT_BINARY:
-            qore_sb_adopt_binary(*v.get<const BinaryNode>());
+            qore_sb_adopt_binary(*v.get<const BinaryNode>(), charge);
             break;
     }
 }
 
 void qore_sb_adopt_intern(const QoreValue& v) {
+    QoreSandboxCharge* charge = qore_sb_mem.charge;
     switch (v.getType()) {
         case NT_HASH: {
             ConstHashIterator i(v.get<const QoreHashNode>());
             while (i.next()) {
-                sb_adopt_value(i.get());
+                sb_adopt_value(i.get(), charge);
             }
             break;
         }
         case NT_LIST: {
             ConstListIterator i(v.get<const QoreListNode>());
             while (i.next()) {
-                sb_adopt_value(i.getValue());
+                sb_adopt_value(i.getValue(), charge);
             }
             break;
         }
         default:
-            sb_adopt_value(v);
+            sb_adopt_value(v, charge);
             break;
     }
+}
+
+thread_local constinit bool qore_sb_received_data = false;
+
+//! the most levels below a value that qore_sb_adopt_put() charges
+constexpr int SB_PUT_DEPTH = 4;
+
+static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int depth) {
+    switch (v.getType()) {
+        case NT_HASH: {
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            // the storage of a hash or list that other code holds too is not touched: that code can change it now
+            if (h->is_unique()) {
+                qore_hash_private::get(*const_cast<QoreHashNode*>(h))->adoptCharge(owner);
+            }
+            if (!depth) {
+                break;
+            }
+            // the argument of an error is data of the library, and that of an event the value that the program gave
+            const bool skip_arg = depth == SB_PUT_DEPTH && !h->existsKey("err");
+            ConstHashIterator i(h);
+            while (i.next()) {
+                if (!skip_arg || strcmp(i.getKey(), "arg")) {
+                    sb_adopt_put_value(owner, i.get(), depth - 1);
+                }
+            }
+            break;
+        }
+        case NT_LIST: {
+            const QoreListNode* l = v.get<const QoreListNode>();
+            if (l->is_unique()) {
+                qore_list_private::get(*const_cast<QoreListNode*>(l))->adoptCharge(owner);
+            }
+            if (!depth) {
+                break;
+            }
+            ConstListIterator i(l);
+            while (i.next()) {
+                sb_adopt_put_value(owner, i.getValue(), depth - 1);
+            }
+            break;
+        }
+        default:
+            sb_adopt_value(v, owner);
+            break;
+    }
+}
+
+void qore_sb_adopt_put_intern(QoreSandboxCharge* owner, const QoreValue& v) {
+    assert(owner);
+    // any other thread puts values of its caller in the container
+    if (!v.hasNode() || (!qore_sb_received_data && !qore_on_async_io_thread()
+            && !qore_in_async_io_continue_poll_worker())) {
+        return;
+    }
+    sb_adopt_put_value(owner, v, SB_PUT_DEPTH);
 }
 
 void qore_sb_adopt_stream_intern(StreamBase* stream) {

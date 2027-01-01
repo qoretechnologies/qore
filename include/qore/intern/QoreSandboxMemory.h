@@ -540,6 +540,15 @@ struct QoreSandboxChargeRecord {
         charged = size;
     }
 
+    //! Charges storage that has no charge to the given one, whichever call the current thread runs
+    DLLLOCAL void adopt(QoreSandboxCharge* c, size_t size) {
+        if (!charge && size) {
+            charge = c;
+            charged = size;
+            qore_sb_charge(c, size);
+        }
+    }
+
     //! Releases what is charged
     DLLLOCAL void release() {
         if (charge) {
@@ -628,8 +637,8 @@ static inline void qore_sb_recheck() {
     }
 }
 
-//! Charges the buffer of a binary value to the current thread's call, if it is not charged yet
-DLLLOCAL void qore_sb_adopt_binary(const BinaryNode& b);
+//! Charges the buffer of a binary value to the given charge, if it is not charged yet
+DLLLOCAL void qore_sb_adopt_binary(const BinaryNode& b, QoreSandboxCharge* charge);
 
 //! Charges the data for qore_sb_adopted()
 DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_intern(const QoreValue& v);
@@ -652,6 +661,68 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE T qore_sb_adopted(T v) {
         qore_sb_adopt_intern(v);
     }
     return v;
+}
+
+//! true while the thread hands over data that an I/O thread received earlier (see QoreSandboxReceivedData)
+DLLLOCAL extern thread_local constinit bool qore_sb_received_data;
+
+//! Marks that what the library puts in a container in this scope is received data, whichever thread runs (qore#10483)
+/** For code that gives data that arrived before the container was known, such as the data of a stream before its queue
+    was registered, on the thread of the caller.  No %Qore code is run in the scope
+*/
+class QoreSandboxReceivedData {
+public:
+    DLLLOCAL QoreSandboxReceivedData() : old(qore_sb_received_data) {
+        qore_sb_received_data = true;
+    }
+
+    DLLLOCAL ~QoreSandboxReceivedData() {
+        qore_sb_received_data = old;
+    }
+
+    DLLLOCAL QoreSandboxReceivedData(const QoreSandboxReceivedData&) = delete;
+    DLLLOCAL QoreSandboxReceivedData& operator=(const QoreSandboxReceivedData&) = delete;
+
+private:
+    const bool old;
+};
+
+//! Charges the data for qore_sb_adopt_put()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_put_intern(QoreSandboxCharge* owner, const QoreValue& v);
+
+//! Charges a value that the library puts in a Queue, a Channel or a Promise on an I/O thread to the call that created
+//! the container (qore#10483)
+/** An I/O thread has no call; the container belongs to the one that waits for the data.  Only for values of the
+    library, never for one that %Qore code stores: the value of other code is not charged to the container's creator.
+
+    Charged are strings, binary values, and the storage of the hashes and lists that only this value holds, in the value
+    and up to four levels down.  That is as deep as the values of the library go: an error, the response in its
+    argument, the fields of the response, and the values of a field that was sent more than once.  Objects are not
+    followed, and neither is the \c "arg" key of an event, which has the value that the program gave for its events.
+
+    Nothing is done on a thread that is not an I/O thread, unless it hands over received data (see
+    QoreSandboxReceivedData): what it puts in a container are values of its caller.
+
+    Storage that is charged already stays charged as it is.  The bytes charged keep the charge alive, so the value can
+    outlive the container.
+
+    @param owner the charge of the container's creator, or nullptr, where nothing is done; the container keeps it alive
+    @param v the value; the caller holds no lock of the container.  Nothing is raised, no code is run and nothing is
+    waited for but the leaf locks of the accounting
+*/
+static inline void qore_sb_adopt_put(QoreSandboxCharge* owner, const QoreValue& v) {
+    if (owner) {
+        qore_sb_adopt_put_intern(owner, v);
+    }
+}
+
+//! Returns the charge of the current thread's call with a new reference, or nullptr: the owner of a container
+static inline QoreSandboxCharge* qore_sb_ref_owner() {
+    QoreSandboxCharge* rv = qore_sb_mem.charge;
+    if (rv) {
+        rv->ref();
+    }
+    return rv;
 }
 
 //! Charges the data for qore_sb_adopt_stream()
@@ -725,7 +796,9 @@ private:
 };
 
 //! Sets the sandbox charge of a binary buffer; a sparse table, since BinaryNode has no private data
-DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size);
+/** @param current the charge for a buffer that is not charged yet and grows, or nullptr
+*/
+DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size, QoreSandboxCharge* current);
 
 //! Releases the sandbox charge of a binary buffer that is freed or leaves the node
 DLLLOCAL void qore_sb_binary_free(const void* node, size_t size);
@@ -736,7 +809,7 @@ DLLLOCAL extern std::atomic<int64_t> qore_sb_binary_count;
 //! Accounts a change in the size of the buffer of a binary node
 static inline void qore_sb_binary_resize_check(const void* node, size_t old_size, size_t new_size) {
     if (qore_sb_mem.charge || qore_sb_binary_count.load(std::memory_order_relaxed)) {
-        qore_sb_binary_resize(node, old_size, new_size);
+        qore_sb_binary_resize(node, old_size, new_size, qore_sb_mem.charge);
     }
 }
 

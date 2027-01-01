@@ -180,6 +180,11 @@ struct qore_list_private {
         }
     }
 
+    //! Charges the storage to the given charge if it is not charged; for the only holder of the list
+    DLLLOCAL void adoptCharge(QoreSandboxCharge* charge) {
+        sb.adopt(charge, sizeof(QoreValue) * allocated);
+    }
+
     DLLLOCAL static QoreListNode* newList(bool needs_eval) {
         // Use autoTypeInfo to prevent type stripping when entries are evaluated.
         // Without it, push() → stripVal() → copy_strip_complex_types() strips

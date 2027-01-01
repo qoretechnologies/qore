@@ -5521,6 +5521,8 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
     ConnectStreamQueue& e = connect_stream_queues_[stream_id];
     e.queue = queue_holder.release();
 
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
     // the data taken from an earlier registration is pushed first, then the data buffered before the registration,
     // whose stream credit a server defers when it arrives (h3RecvDataCallback()): it is withheld from here on like that
     // of data the queue has no room for, and granted when the queue takes it
@@ -11098,6 +11100,8 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue) {
     EndedQuicConsumer earlier(mtx_);
     // the registration can end at once, see below
     EndedQuicConsumer ended(mtx_);
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
 
     // Drain any already-buffered datagrams from the internal deque into the
     // Queue so no frame is lost in the switch; order is preserved because the

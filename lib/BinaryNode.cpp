@@ -137,16 +137,16 @@ public:
     DLLLOCAL static int reserve(BinaryNode& b, size_t new_len);
 
     //! charges the buffer to the memory limit of the current thread's call, if it is not charged yet (qore#10368)
-    DLLLOCAL static void adoptSandboxCharge(const BinaryNode& b) {
+    DLLLOCAL static void adoptSandboxCharge(const BinaryNode& b, QoreSandboxCharge* charge) {
         if (b.ptr) {
             // a buffer that is charged keeps its charge, which is its capacity already
-            qore_sb_binary_resize_check(&b, 0, b.capacity());
+            qore_sb_binary_resize(&b, 0, b.capacity(), charge);
         }
     }
 };
 
-void qore_sb_adopt_binary(const BinaryNode& b) {
-    qore_binary_node_private::adoptSandboxCharge(b);
+void qore_sb_adopt_binary(const BinaryNode& b, QoreSandboxCharge* charge) {
+    qore_binary_node_private::adoptSandboxCharge(b, charge);
 }
 
 int qore_binary_node_private::reserve(BinaryNode& b, size_t new_len) {

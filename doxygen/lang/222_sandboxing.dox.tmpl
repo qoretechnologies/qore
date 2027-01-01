@@ -6466,11 +6466,15 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
       takes it, and data written to a @ref Qore::BinaryOutputStream "BinaryOutputStream" or a
       @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive that is
       larger than what is left of the limit is refused in advance; a call that receives without a size is not stopped
-      by the limit while it runs, so set a maximum size for the socket or the client as well.  Data that
-      arrives in the background is not counted where it is put in a @ref Qore::Thread::Queue "Queue", a
-      @ref Qore::Thread::Promise "Promise" or a @ref Qore::Thread::Channel "Channel" for the code, such as server-sent
-      events, event-stream messages, FTP transfers to a queue, the data of HTTP/2 and HTTP/3 streams that have a queue,
-      QUIC datagrams, and results of asynchronous operations.
+      by the limit while it runs, so set a maximum size for the socket or the client as well.
+    - <b>Data that arrives in the background.</b>  Data that an asynchronous operation puts in a
+      @ref Qore::Thread::Queue "Queue", a @ref Qore::Thread::Promise "Promise" or a
+      @ref Qore::Thread::Channel "Channel", such as server-sent events, event-stream messages, WebSocket
+      messages, the data of HTTP/2 and HTTP/3 streams that have a queue, QUIC datagrams, and results of asynchronous
+      operations, counts from the time it is put there, for the sandbox whose code created the queue, promise or
+      channel.  It is not counted in one that the host created, also if sandboxed code starts the operation.  A call
+      that waits finds that the limit was exceeded when its wait ends; the operation goes on meanwhile.  Use a queue
+      with a maximum size, where the operation allows one, to bound what it delivers until then.
     - <b>Queues.</b>  Threads of different sandboxes and of the host can use one @ref Qore::Thread::Queue "Queue", so
       each entry is charged on its own: to the sandbox of the code that adds it, or, if this code has no memory limit
       (such as the host's code, or a thread of the library that reports events), to the sandbox that created the queue.

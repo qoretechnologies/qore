@@ -702,13 +702,42 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
     received it gives the stream back, with an error or without (`qore_sb_adopt_stream()`), and at the latest when
     `getData()` takes it. The nodes of a hash that the I/O thread made are not charged, and neither are strings more
     than one level down, such as header fields, whose size the limits for headers bound.
-  - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, only the entry of the
-    queue or the place in the channel, as these carry the host's data as well. Examples are server-sent events
-    (`SseAction`), event-stream messages (`EventStreamAction`), FTP
-    transfers to a queue (`FtpRelayOutputStream`), the data of HTTP/2 and HTTP/3 streams that have a queue
-    (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams that have one, and the
-    results of completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that
-    is where the charge of the call could be recorded.
+  - What the library puts in a `Queue`, a `Channel` or a `Promise` on an I/O thread is charged to the call that created
+    the container (`qore_sb_adopt_put()`), which keeps a reference to the charge of that call (`sb_owner`; also the
+    places of a channel's buffer are charged to it if the thread has no charge). Examples are server-sent events
+    (`SseAction`), event-stream messages (`EventStreamAction`), WebSocket messages, the data of an FTP transfer
+    on its way to a stream that only the calling thread can write (`FtpRelayOutputStream`), the data of HTTP/2 and
+    HTTP/3 streams that have a queue (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and
+    datagrams that have one, the events of an `HTTPClient`, and the results of completion actions. The rules:
+    - A container that the host created, or that was created without a memory limit, is not charged, also if sandboxed
+      code starts the operation: it carries the host's data. Putting a value in it costs one test.
+    - Only the library's own way in charges: `pushAndTakeRef()`, `tryPush()` and `push()` without the queue's object,
+      `trySend()` without a check and `trySendAndClose()`, and the `set()` and `setError()` of the C++ Promise. The
+      methods that Qore code calls do not, so a value of the host is never charged to the sandbox. Other threads than
+      I/O threads charge only where they hand over data that arrived earlier (`QoreSandboxReceivedData`): in the parsers
+      of response streams and WebSocket messages, which can be installed when data has arrived, and where a QUIC stream
+      or an FTP transfer gets its queue.
+    - Charged are strings, binary values, and the storage of hashes and lists that only the value holds, up to four
+      levels down (`SB_PUT_DEPTH`): an error, the response in its argument, the fields of the response, and the list of
+      the values of a field that was sent more than once. The frames of an event stream need two levels.
+    - Not charged: objects and what they hold; deeper levels; the storage of a hash or list that other code holds too
+      (its strings are charged), as that code can change it at the same time; the `arg` of an event, which is the value
+      that the program gave for its events; the text of an error in a promise, which is no Qore value; and the result
+      hash of `AsyncIoController::submit()`, which has the objects, an error, and the submitter's own value: the data is
+      taken from the operation with `getOutput()`, which charges it to the caller.
+    - It is done before the container is locked. It runs no code and takes only the leaf locks of the accounting. The
+      bytes charged keep the charge alive, so a value, and a container, can outlive the sandbox.
+    - An I/O thread cannot be stopped for the limit, and it does not wake the threads of the call. A call that waits
+      finds the limit when its wait ends (`qore_sb_recheck()`): a wait for the container ends with each value; `sleep()`
+      or a wait for something else ends when it would end anyway. Until then, the usage can pass the limit by what the
+      operation still delivers. That is bounded for response streams over HTTP/2 and HTTP/3 (the flow-control window, as
+      credit is given when the consumer takes the data), for a bounded queue on a server's stream or a CONNECT stream
+      (its maximum and one window), for datagrams (`DatagramLimits`), for WebSocket messages on an HTTP/2 or HTTP/3
+      stream, and for a promise (one value, whose size the limits of the client bound). It is not bounded for a response
+      stream over HTTP/1, for `WebSocketClientPollOperationBase`, for an FTP transfer while the program's own
+      stream is being written (`FtpRelayOutputStream`: the calling thread empties the queue), and for a server's
+      stream or a CONNECT stream with a queue without a maximum: these have no flow control of their own that waits for
+      the consumer.
   - While a receiving call runs, its data is not charged; it counts at the end of the call. A call that receives without
     a size, such as `Socket::recvToOutputStream()` up to the end of the connection, is bound by the limits of the
     process until then, and by the maximum size options of the socket or the client. A chunked body that is written to a

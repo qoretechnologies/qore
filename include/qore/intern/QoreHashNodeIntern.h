@@ -792,6 +792,11 @@ public:
         }
     }
 
+    //! Charges the members to the given charge if they are not charged; for the only holder of the hash
+    DLLLOCAL void adoptCharge(QoreSandboxCharge* charge) {
+        sb.adopt(charge, sb_bytes);
+    }
+
     //! Accounts the removal of all members
     DLLLOCAL void sbClear() {
         sb_bytes = 0;
