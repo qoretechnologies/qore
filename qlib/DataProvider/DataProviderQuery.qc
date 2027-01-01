@@ -845,15 +845,15 @@ public class DataProviderQueryEvaluator {
                 return NOTHING;
             }
             if (op == DP_OP_PLUS) {
-                return lhs + rhs;
+                return dp_add(lhs, rhs);
             }
             if (op == DP_OP_MINUS) {
-                return lhs - rhs;
+                return dp_sub(lhs, rhs);
             }
             if (op == DP_OP_MULT) {
-                return lhs * rhs;
+                return dp_mul(lhs, rhs);
             }
-            return lhs / rhs;
+            return dp_div(lhs, rhs);
         }
 
         throw "UNSUPPORTED-OPERATOR",

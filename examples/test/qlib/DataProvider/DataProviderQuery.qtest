@@ -186,6 +186,7 @@ public class DataProviderQueryTest inherits QUnit::Test {
         addTestCase("QoreGroupByProcessor legacy unchanged vs exact/null_groups mode", \testGroupByProcessorCompatibility());
         addTestCase("differential reference test (pushed vs forced-local vs independent reference)", \testDifferentialReference());
         addTestCase("review R2: NaN, NULL IN (), float vs exact, Min/Max max_bytes, operator/arity & text refusals", \testReviewR2Cases());
+        addTestCase("local arithmetic delegates to dp_* with numeric results preserved", \testLocalArithmeticNumericCompatibility());
         set_return_value(main());
     }
 
@@ -1090,5 +1091,39 @@ public class DataProviderQueryTest inherits QUnit::Test {
             )},
         }, opts));
         assertEq((1, 2, 3, 4), (map $1.id, r_not_nan_bet));
+    }
+
+    private testLocalArithmeticNumericCompatibility() {
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+        InMemoryQueryProvider prov((
+            {"id": 1, "i": 6, "j": 3, "f": 2.5, "n": 1.25n, "miss": NOTHING},
+        ));
+        list<hash<auto>> rows = collect(prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "add_ii", "expression": <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "sub_ii", "expression": <DataProviderExpression>{"exp": DP_OP_MINUS, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "mul_ii", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "div_ii", "expression": <DataProviderExpression>{"exp": DP_OP_DIV, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "mul_if", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "j"}, <DataProviderFieldReference>{"field": "f"})}},
+                <DataProviderQueryOutput>{"name": "mul_in", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "j"}, <DataProviderFieldReference>{"field": "n"})}},
+                <DataProviderQueryOutput>{"name": "add_fn", "expression": <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (<DataProviderFieldReference>{"field": "f"}, <DataProviderFieldReference>{"field": "n"})}},
+                <DataProviderQueryOutput>{"name": "mul_miss", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "miss"})}},
+            ),
+        }, opts));
+        assertEq(1, rows.size());
+        assertEq(9, rows[0].add_ii);
+        assertEq("integer", rows[0].add_ii.type());
+        assertEq(3, rows[0].sub_ii);
+        assertEq("integer", rows[0].sub_ii.type());
+        assertEq(18, rows[0].mul_ii);
+        assertEq("integer", rows[0].mul_ii.type());
+        assertEq(2, rows[0].div_ii);
+        assertEq(7.5, rows[0].mul_if);
+        assertEq("float", rows[0].mul_if.type());
+        assertEq(3.75n, rows[0].mul_in);
+        assertEq("number", rows[0].mul_in.type());
+        assertEq(3.75n, rows[0].add_fn);
+        assertEq("number", rows[0].add_fn.type());
+        assertEq(NULL, rows[0].mul_miss);
     }
 }
