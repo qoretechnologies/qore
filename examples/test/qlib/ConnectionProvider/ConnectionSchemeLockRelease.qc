@@ -38,9 +38,6 @@ class ConnectionSchemeLockReleaseBase inherits QUnit::Test {
         #! how many small frames of each of two kinds are added at each depth, for the same reason
         const Pads = 4;
 
-        #! the limit for an answer of the registry to another thread; reached only if the lock is kept
-        const AnswerLimit = 20s;
-
         #! the depths that are tried for the first call; the search ends when the call is no longer reached
         const MaxDepth = 1 << 16;
 
@@ -275,44 +272,52 @@ auto sub snapshot(int revision) {
         }
     }
 
-    #! Returns a description if the registry does not answer another thread
+    #! Returns a description if the registry does not answer another thread, as the current thread kept its lock
+    /** It must be called by the thread that made the call to check, as only that thread can have kept a lock.
+    */
     private *string checkOtherThread(string name = "http") {
-        Queue answer();
-        code<nothing()> ask = sub () {
-            try {
-                answer.push(exists ConnectionSchemeCache::getScheme(name) ? "ok" : "no scheme");
-            } catch (hash<ExceptionInfo> ex) {
-                answer.push(ex.err + ": " + ex.desc);
-            }
-        };
+        if (*string err = askOtherThread(sub () { ConnectionSchemeCache::getScheme(name); })) {
+            return err;
+        }
         # a pending scheme too: its initialization takes the locks that a registered scheme does not need
         string pending = sprintf("lock-release-check-%d", ++seq);
-        code<nothing()> ask_pending = sub () {
-            try {
-                # here and not in the calling thread, which would wait without a limit for a lock that is kept
-                ConnectionSchemeCache::registerPendingScheme(pending, sub () {
-                    ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
-                });
-                answer.push(exists ConnectionSchemeCache::getScheme(pending) ? "ok" : "no scheme");
-            } catch (hash<ExceptionInfo> ex) {
-                answer.push(ex.err + ": " + ex.desc);
-            }
-        };
-        background ask();
-        background ask_pending();
-        for (int i = 0; i < 2; ++i) {
-            string str;
-            try {
-                str = answer.get(AnswerLimit);
-            } catch (hash<ExceptionInfo> ex) {
-                return "no answer for another thread: " + ex.err;
-            }
-            if (str != "ok") {
-                return str;
-            }
+        if (*string err = askOtherThread(sub () {
+            ConnectionSchemeCache::registerPendingScheme(pending, sub () {
+                ConnectionSchemeCache::registerScheme(pending, HttpConnection::ConnectionScheme);
+            });
+            ConnectionSchemeCache::getScheme(pending);
+        })) {
+            return err;
         }
-        # no lock is kept, so that this call does not wait
         ConnectionSchemeCache::deregisterScheme(pending);
+    }
+
+    #! Makes a call in another thread and waits for its end; returns a description of the exception that ended it
+    /** The wait has no time limit, as a loaded host can delay a thread for any time: the other thread holds a lock
+        during its call, and the current thread waits for that lock.  If the other thread waits for a lock that the
+        current thread kept, the two waits are a deadlock, and Qore raises THREAD-DEADLOCK in one of the threads at
+        once.
+    */
+    private static *string askOtherThread(code<nothing()> ask) {
+        Mutex asking();
+        Queue started();
+        *string err;
+        background sub () {
+            AutoLock guard(asking);
+            started.push(True);
+            try {
+                ask();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc;
+            }
+        }();
+        started.get();
+        try {
+            AutoLock guard(asking);
+            return err;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
     }
 
     #! Cancels the current thread from another one; returns when the request is there
@@ -327,7 +332,7 @@ auto sub snapshot(int revision) {
                 on_exit done.dec();
                 cancel_thread(tid, "test");
             }();
-            done.waitForZero(AnswerLimit);
+            done.waitForZero();
         });
         if (!thread_cancelled()) {
             throw "TEST-ERROR", "the thread is not cancelled";
@@ -360,8 +365,6 @@ auto sub snapshot(int revision) {
         foreach hash<auto> i in (calls.pairIterator()) {
             code<nothing()> call = i.value;
             Queue result();
-            # stays alive until the other thread has its answer, as the end of a thread releases its locks
-            Counter checked(1);
             background sub () {
                 string err = "";
                 try {
@@ -373,14 +376,11 @@ auto sub snapshot(int revision) {
                 }
                 # the request stays until then: the thread would end at its next wait, which releases its locks
                 clear_thread_cancel();
-                result.push(err);
-                checked.waitForZero();
+                result.push({"err": err, "kept": checkOtherThread()});
             }();
-            {
-                on_exit checked.dec();
-                assertEq("THREAD-CANCELLED", result.get(), i.key);
-                assertNothing(checkOtherThread(), i.key + ": released");
-            }
+            hash<auto> rv = result.get();
+            assertEq("THREAD-CANCELLED", rv.err, i.key);
+            assertNothing(rv.kept, i.key + ": released");
         }
     }
 
@@ -407,26 +407,19 @@ auto sub snapshot(int revision) {
     }
 
     #! A lookup by the thread that holds the lock leaves it held, and the outer call releases it
+    /** This also shows that the check of the other cases finds a lock that the current thread holds.
+    */
     private nestedTest() {
-        Queue started();
-        Queue answer();
-        bool early;
+        *string nested;
         auto rv = ConnectionSchemeCache::publishStableRegistrySnapshot(ConnectionSchemeCache::getRegistryRevision(),
             auto sub () {
-                auto nested = ConnectionSchemeCache::getScheme("http");
-                background sub () {
-                    started.push(True);
-                    ConnectionSchemeCache::getScheme("http");
-                    answer.push(True);
-                }();
-                started.get();
-                # the other thread cannot have an answer, as the nested lookup did not release the lock
-                early = !answer.empty();
-                return nested;
+                auto scheme = ConnectionSchemeCache::getScheme("http");
+                # another thread gets no answer, as the nested lookup did not release the lock
+                nested = checkOtherThread();
+                return scheme;
             });
         assertTrue(exists rv, "nested lookup");
-        assertFalse(early, "the nested lookup keeps the lock of the outer call");
-        assertTrue(answer.get(AnswerLimit), "the outer call released the lock");
+        assertRegex("^THREAD-DEADLOCK: ", nested, "the nested lookup keeps the lock of the outer call");
         assertNothing(checkOtherThread(), "after the nested lookup");
     }
 }
