@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DebugUtil
+%requires DebugCmdLine
+%requires Util
+%requires QUnit
+
+%exec-class DebugHelpersTest
+
+#! Records the requests and text of a command line with no debug server.
+class MemoryCommandLine inherits DebugCommandLine {
+    public {
+        list<hash<auto>> requests = ();
+        hash<auto> answers = {};
+        string output = "";
+    }
+
+    constructor() : DebugCommandLine() {
+        setContextValue("programId", 7);
+    }
+
+    public printfImpl(string fmt, ...) {
+        output += vsprintf(fmt, argv);
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        push requests, data;
+        if (answers.hasKey(data.cmd)) {
+            return {"result": answers{data.cmd}};
+        }
+    }
+
+    public arguments(string text) {
+        rawArgs = text;
+    }
+
+    public pending(int tid) {
+        pendingDisplayTid = tid;
+    }
+}
+
+class DebugHelpersTest inherits QUnit::Test {
+    constructor() : Test("Debug command helpers", "1.0", \ARGV) {
+        addTestCase("variable paths", \pathsTest());
+        addTestCase("frame counts", \countsTest());
+        addTestCase("source columns", \columnsTest());
+        addTestCase("visible frames", \stackTest());
+        addTestCase("frame selection", \selectTest());
+        addTestCase("step targets", \targetsTest());
+        addTestCase("command help", \helpTest());
+        addTestCase("display numbering", \displayTest());
+        addTestCase("display evaluation", \evaluateTest());
+        addTestCase("global watch", \watchTest());
+        addTestCase("breakpoint completion", \completionTest());
+        addTestCase("breakpoint options", \optionsTest());
+        addTestCase("breakpoint text", \textTest());
+        addTestCase("local variables", \localsTest());
+        addTestCase("source request", \sourceTest());
+        addTestCase("program and file names", \namesTest());
+        set_return_value(main());
+    }
+
+    pathsTest() {
+        assertEq({"name": "count", "path": ()}, DebugCommandLine::parseVariablePath("count"));
+        hash<auto> parsed = DebugCommandLine::parseVariablePath("Order::h.lines[0]{\"café au lait\"}{total}");
+        assertEq("Order::h", parsed.name);
+        assertEq(("lines", 0, "café au lait", "total"), parsed.path);
+        assertEq(NT_INT, parsed.path[1].typeCode());
+        foreach string bad in (("", "2h", "h.", "h[-1]", "h[", "h{unfinished", "h[1]tail")) {
+            assertThrows("DEBUG-COMMAND", sub () { DebugCommandLine::parseVariablePath(bad); });
+        }
+    }
+
+    countsTest() {
+        assertEq(1, DebugCommandLine::getFrameCount(()));
+        assertEq(12, DebugCommandLine::getFrameCount(("12",)));
+        foreach list<auto> bad in ((("0",), ("-1",), ("2.5",), ("3", "4"))) {
+            assertThrows("DEBUG-COMMAND", sub () { DebugCommandLine::getFrameCount(bad); });
+        }
+    }
+
+    columnsTest() {
+        assertEq(1, DebugCommandLine::getCharColumn("", 0));
+        assertEq(6, DebugCommandLine::getCharColumn(NOTHING, 5));
+        assertEq(3, DebugCommandLine::getCharColumn("é日x", 5));
+        MemoryCommandLine cli();
+        cli.answers."program/7/file/list" = {"/src/main.q": {}};
+        cli.answers."program/7/file/source" = {"code": "é日x"};
+        assertEq("main.q:3", cli.formatLocation("main.q", 3, -1));
+        assertEq((), cli.requests);
+        assertEq("main.q:3:3", cli.formatLocation("main.q", 3, 5));
+        assertEq("/src/main.q", cli.requests.last().file);
+        assertEq(3, cli.requests.last().line);
+        assertNothing(cli.getSourceLine("missing.q", 1));
+    }
+
+    stackTest() {
+        MemoryCommandLine cli();
+        assertEq((), DebugCommandLine::getShownFrames(()));
+        assertFalse(cli.showThreadStack(9, ()));
+        list<auto> stack = ({"programid": 7, "file": "main.q", "line": 3},
+            {"programid": 7, "function": "add", "type": "new-thread"}, {"programid": 8});
+        list<hash<auto>> frames = DebugCommandLine::getShownFrames(stack);
+        assertEq(1, frames.size());
+        assertEq("add", frames[0].name);
+        assertEq("add() at main.q:3", cli.formatFrame(frames[0]));
+        assertTrue(cli.showThreadStack(9, stack));
+        assertRegex("add\\(\\) at main.q:3", cli.output);
+        assertNothing(stack[0].name);
+        assertRegex("add\\(\\).*main.q:3", cli.getThreadStackStr({"function": "add", "file": "main.q",
+            "line": 3, "type": "user"}));
+    }
+
+    selectTest() {
+        MemoryCommandLine cli();
+        cli.setContextValue("threadId", 9);
+        cli.answers."thread/stack" = ({}, {"function": "inner"});
+        cli.answers."thread/debug/frame/get" = 1;
+        cli.moveFrame(-1);
+        assertEq("thread/debug/frame/set", cli.requests.last().cmd);
+        assertEq(0, cli.requests.last().value);
+        cli.selectFrame(1);
+        assertEq(1, cli.requests.last().value);
+        assertThrows("DEBUG-COMMAND", sub () { cli.selectFrame(-1); });
+        assertThrows("DEBUG-COMMAND", sub () { cli.moveFrame(1); });
+        assertEq("thread/stack", cli.requests.last().cmd);
+    }
+
+    targetsTest() {
+        MemoryCommandLine cli();
+        hash<auto> event = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "func": "exit"};
+        assertTrue(DebugCommandLine::isThreadEnd(event));
+        event.func = "step";
+        assertFalse(DebugCommandLine::isThreadEnd(event));
+        cli.setContextValue("threadId", 2);
+        cli.answers."thread/stack" = ();
+        assertThrows("DEBUG-COMMAND", sub () { cli.getOnlyStepInTarget(); });
+        cli.answers."thread/stack" = ({"statementid": 13, "file": "main.q"},);
+        cli.answers."program/7/statement/stepintargets" = ();
+        assertThrows("DEBUG-COMMAND", sub () { cli.getOnlyStepInTarget(); });
+        hash<auto> target = {"name": "add", "start_line": 4, "start_column": -1};
+        cli.answers."program/7/statement/stepintargets" = (target,);
+        assertEq("1", cli.getOnlyStepInTarget());
+        assertEq(13, cli.requests.last().value.id);
+        cli.answers."program/7/statement/stepintargets" = (target, target + {"name": "sum"});
+        assertThrows("DEBUG-COMMAND", sub () { cli.getOnlyStepInTarget(); });
+        assertRegex("1: add", cli.output);
+        assertRegex("2: sum", cli.output);
+    }
+
+    helpTest() {
+        MemoryCommandLine cli();
+        hash<auto> choices = {
+            "next": {"aliases": ("n",), "desc": "Next line. More details."},
+            "n": {"aliasOf": "next"},
+            "back": {"*": {"desc": "Move back."}},
+        };
+        assertNothing(DebugCommandLine::getCmdDesc({}));
+        assertEq("Move back.", DebugCommandLine::getCmdDesc(choices.back));
+        assertEq("back, next (n)", cli.listVariantCmds(choices));
+        assertEq("  back      Move back.\n  next (n)  Next line.\n", cli.getVariantHelp(choices));
+        assertTrue(cli.findCmd(("hel",)).variants.hasKey("help"));
+        assertTrue(inlist("help", cli.getLineCompletions("hel")));
+        assertEq((), cli.getLineCompletions("xyz_unknown"));
+    }
+
+    displayTest() {
+        MemoryCommandLine cli();
+        cli.addDisplay("a");
+        cli.addDisplay("b + 1");
+        cli.removeDisplay(1);
+        assertThrows("DEBUG-COMMAND", sub () { cli.removeDisplay(0); });
+        assertThrows("DEBUG-COMMAND", sub () { cli.removeDisplay(2); });
+        cli.listDisplays();
+        assertEq("1: b + 1\n", cli.output);
+        cli.output = "";
+        cli.removeDisplay(NOTHING);
+        cli.listDisplays();
+        assertEq("no display expressions\n", cli.output);
+        assertEq((), cli.requests);
+    }
+
+    evaluateTest() {
+        MemoryCommandLine cli();
+        cli.addDisplay("a");
+        cli.addDisplay("b");
+        cli.answers."thread/evaluate" = {"value": "42"};
+        cli.showDisplays(9, 1);
+        assertEq("2: b = 42\n", cli.output);
+        assertEq("b", cli.requests.last().expression);
+        cli.output = "";
+        cli.pending(4);
+        cli.showPendingDisplays();
+        cli.showPendingDisplays();
+        assertEq("1: a = 42\n2: b = 42\n", cli.output);
+        assertEq(3, cli.requests.size());
+        assertEq(4, cli.requests.last().tid);
+    }
+
+    watchTest() {
+        MemoryCommandLine cli();
+        assertThrows("DEBUG-COMMAND", sub () { cli.createWatch(NOTHING); });
+        cli.arguments("a[");
+        assertThrows("DEBUG-COMMAND", sub () { cli.createWatch(NOTHING); });
+        assertEq((), cli.requests);
+        cli.arguments("cart.items[3]");
+        cli.answers."program/7/databreakpoint//create" = {"id": 8};
+        assertEq(8, cli.createWatch(NOTHING).id);
+        assertEq({"global": "cart"}, cli.requests.last().root);
+        assertEq(("items", 3), cli.requests.last().path);
+    }
+
+    completionTest() {
+        MemoryCommandLine cli();
+        cli.answers."program/7/breakpoint//list" = ({"id": 8}, {"id": 20});
+        cli.answers."program/7/databreakpoint//list" = ({"id": 12},);
+        assertEq((8, 20), DebugCommandLine::enumBreakpointId(cli, ("",), ()));
+        assertEq((12,), DebugCommandLine::enumDataBreakpointId(cli, (), ()));
+        cli.answers."program/7/databreakpoint//list" = ();
+        assertEq((), DebugCommandLine::enumDataBreakpointId(cli, (), ()));
+    }
+
+    optionsTest() {
+        MemoryCommandLine cli();
+        string expr = "name == \"a  b\"";
+        cli.arguments(expr);
+        assertEq(expr, cli.getRawArgs());
+        cli.setBreakpointOption(3, "condition", ("name", "==", "a  b"));
+        assertEq("program//breakpoint/3/condition/set", cli.requests.last().cmd);
+        assertEq(expr, cli.requests.last().value);
+        cli.setDataBreakpointOption(5, "condition", ("name", "==", "a  b"));
+        assertEq("program//databreakpoint/5/condition/set", cli.requests.last().cmd);
+        assertEq(expr, cli.requests.last().value);
+        cli.setBreakpointOption(3, "condition", ());
+        assertNothing(cli.requests.last().value);
+        cli.setDataBreakpointOption(5, "condition", ());
+        assertNothing(cli.requests.last().value);
+    }
+
+    textTest() {
+        MemoryCommandLine cli();
+        hash<auto> bp = {"id": 3, "description": "h.a", "programId": 1, "enabled": True};
+        assertEq("3: h.a (global variable of program 1; enabled)", DebugCommandLine::formatDataBreakpoint(bp));
+        assertEq("no condition", DebugCommandLine::formatDataBreakpointOptions(bp));
+        bp.condition = "n > 1";
+        bp.hitCondition = "5";
+        assertEq("condition: n > 1, hitcondition: 5", DebugCommandLine::formatDataBreakpointOptions(bp));
+        cli.showDataBreakpoints(NOTHING);
+        assertEq("no data breakpoints\n", cli.output);
+        cli.output = "";
+        cli.showDataBreakpoints((bp + {"active": False},));
+        assertRegex("ended.*condition: n > 1.*hitcondition: 5", cli.output);
+        cli.output = "";
+        cli.showBreakpoints(({"id": 9}, {"id": 1}));
+        assertRegex("id: 1 [\\s\\S]*id: 9 ", cli.output);
+    }
+
+    localsTest() {
+        MemoryCommandLine cli();
+        cli.setContextValue("threadId", 2);
+        cli.answers."thread/local//list" = ();
+        cli.showLocals();
+        assertRegex("no local vars", cli.output);
+        cli.output = "";
+        cli.printVar("count", AbstractDebugControl::serialize(42), NOTHING);
+        assertRegex("count = 42", cli.output);
+        cli.output = "";
+        cli.printHuman({"count": 42}, ">");
+        assertRegex("^>.*count.*42", cli.output);
+        cli.arguments("a[-1]");
+        assertThrows("DEBUG-COMMAND", sub () { cli.variableCommand(("a[-1]",)); });
+        assertEq(1, cli.requests.size());
+    }
+
+    sourceTest() {
+        MemoryCommandLine cli();
+        cli.answers."program/7/file/source" = {"code": "return 42;", "startline": 6};
+        cli.processGetSource("file", ("main.q",), ("6", "1"));
+        assertEq("main.q", cli.requests.last().file);
+        assertEq(6, cli.requests.last().line);
+        assertEq(1, cli.requests.last().count);
+        assertRegex("return 42", cli.output);
+    }
+
+    namesTest() {
+        MemoryCommandLine cli();
+        cli.showFileNames(NOTHING);
+        assertEq("", cli.output);
+        cli.showFileNames({"main.q": {"library.q": 19}});
+        assertRegex("main.q.*19 library.q", cli.output);
+        cli.output = "";
+        cli.showPrograms({"10": {"scriptName": "beta.q"}, "7": {"scriptName": "alpha.q"}}, False);
+        assertRegex("7\\*.*alpha.q[\\s\\S]*10 .*beta.q", cli.output);
+    }
+}
