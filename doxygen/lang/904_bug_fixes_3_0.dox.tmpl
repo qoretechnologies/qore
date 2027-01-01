@@ -1311,6 +1311,10 @@
       releases values held by a catch block, list operation or failed object construction or deserialization
       (<a href="https://github.com/qoretechnologies/qore/issues/8447">issue 8447</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/8467">issue 8467</a> and <a href="https://github.com/qoretechnologies/qore/issues/8468">issue 8468</a>)
+    - JIT and compiled code raises an @ref exception_memory "allocation exception" when memory for the arguments of a
+      call, a string literal, a new list or the copy of a shared list or string cannot be allocated, and a call that
+      fails in this way releases the parameters that it has bound
+      (<a href="https://github.com/qoretechnologies/qore/issues/8958">issue 8958</a>)
     - if %Qore cannot allocate the parameters for a @ref background "background thread", it releases the reserved
       thread ID and raises an @ref exception_memory "allocation exception"
       (<a href="https://github.com/qoretechnologies/qore/issues/8324">issue 8324</a>)

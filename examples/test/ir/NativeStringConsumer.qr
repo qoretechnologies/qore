@@ -1,5 +1,4 @@
 %modern
-%no-strict-parse-errors
 
 %ifdef QoreDebug
 int sub measure_parts(int n, string left, int value, string right) {

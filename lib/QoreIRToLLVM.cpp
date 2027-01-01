@@ -2750,8 +2750,6 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     // Invoke helpers
     module.getOrInsertFunction("qore_rt_invoke_expr",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-    module.getOrInsertFunction("qore_rt_make_string",
-            llvm::FunctionType::get(i64_type, {ptr_type}, false));
     // Dynamic images must reach the runtime identity check even under eager binding on an older
     // library. The matching runtime always provides these helpers. A static link needs strong references.
     auto allocation_helper = [&](const char* name, llvm::FunctionType* type) {
@@ -44012,14 +44010,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
-            // the AOT helper raises AOT-TYPE-ERROR when the element type path does not resolve; the exception goes
-            // to the handler of an enclosing try block (the instruction's exception target)
-            // either helper raises TYPE-LIMIT-ERROR if the type is refused, which only a type parameter can cause here
-            if (aot_mode ? inst->element_type != nullptr
-                    : qore_type_contains_type_parameter(inst->element_type)
-                        || QoreTypeInfo::isRefused(inst->element_type)) {
-                emitExceptionCheck(module, llvm_func, inst);
-            }
+            // the helper raises MEMORY-ALLOCATION-ERROR when the list cannot be allocated, TYPE-LIMIT-ERROR when its
+            // type is refused, and the AOT helper AOT-TYPE-ERROR when the path of the element type does not resolve;
+            // the exception goes to the handler of an enclosing try block (the instruction's exception target)
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::ListAppend: {
@@ -44284,11 +44278,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     typed_list_data_ptrs[inst->result.id] =
                         builder->CreateCall(data_helper, {result}, "typed_output_data");
                 }
-            } else if (aot_mode ? inst->element_type != nullptr
-                    : qore_type_contains_type_parameter(inst->element_type)
-                        || QoreTypeInfo::isRefused(inst->element_type)) {
-                // the AOT helper raises AOT-TYPE-ERROR when the element type path does not resolve, and either helper
-                // TYPE-LIMIT-ERROR when the type is refused
+            } else {
+                // the helper raises MEMORY-ALLOCATION-ERROR when the list cannot be allocated, TYPE-LIMIT-ERROR when its
+                // type is refused, and the AOT helper AOT-TYPE-ERROR when the path of the element type does not resolve
                 emitExceptionCheck(module, llvm_func, inst);
             }
             return true;

@@ -11069,29 +11069,47 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     argv->deref(xsink);
 }
 
+//! Makes a list for the arguments of a call with storage for \a size entries, if not 0
+/** @return the list, or nullptr if memory cannot be allocated, with MEMORY-ALLOCATION-ERROR raised in \a xsink; without
+    a sink it fails with std::bad_alloc
+*/
+static QORE_INTERN_NOINLINE QoreListNode* new_call_args(size_t size, ExceptionSink* xsink) {
+    try {
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+        qore_list_private* p = qore_list_private::get(**args);
+        p->implicit_argv = true;
+        if (size) {
+            p->reserve(size);
+        }
+        return args.release();
+    } catch (const std::bad_alloc&) {
+        if (!xsink) {
+            throw;
+        }
+        qore_raise_allocation_failure(xsink, "the arguments of a call");
+        return nullptr;
+    }
+}
+
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args_small() {
+QoreListNode* thread_take_call_args_small(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     if (QoreListNode* args = td->takeSpareImplicitArgv()) {
         qore_list_private::prepareReuse(*args);
         return args;
     }
-    // held until it is returned: the reservation below can fail with std::bad_alloc
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
-    qore_list_private* p = qore_list_private::get(**args);
-    p->implicit_argv = true;
     // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
     // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
     // the spare lists
-    p->reserve(1);
-    assert(p->allocated == LIST_PAD + 1);
-    return args.release();
+    QoreListNode* args = new_call_args(1, xsink);
+    assert(!args || qore_list_private::get(*args)->allocated == LIST_PAD + 1);
+    return args;
 }
 
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args(size_t nargs) {
+QoreListNode* thread_take_call_args(size_t nargs, ExceptionSink* xsink) {
     if (nargs <= LIST_PAD) [[likely]] {
-        return thread_take_call_args_small();
+        return thread_take_call_args_small(xsink);
     }
     ThreadData* td = thread_data.get();
     // a call of more arguments than a small spare list holds takes the larger spare list, whose storage is kept up to
@@ -11101,9 +11119,7 @@ QoreListNode* thread_take_call_args(size_t nargs) {
         return args;
     }
     // a new list, which the call grows to its size; it is kept as the larger spare list when the call returns
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
-    qore_list_private::get(*args)->implicit_argv = true;
-    return args;
+    return new_call_args(0, xsink);
 }
 
 // documented in qore_thread_intern.h

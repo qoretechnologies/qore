@@ -277,11 +277,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_throw_value", reinterpret_cast<void*>(&qore_rt_throw_value) },
     { "qore_rt_has_exception", reinterpret_cast<void*>(&qore_rt_has_exception) },
     { "qore_rt_invoke_expr", reinterpret_cast<void*>(&qore_rt_invoke_expr) },
-    { "qore_rt_make_string", reinterpret_cast<void*>(&qore_rt_make_string) },
-    { "qore_rt_make_string_len", reinterpret_cast<void*>(&qore_rt_make_string_len) },
     { "qore_rt_make_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_string_len_v2) },
     { "qore_rt_aot_key", reinterpret_cast<void*>(&qore_rt_aot_key) },
-    { "qore_rt_make_ascii_string_len", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len) },
     { "qore_rt_make_ascii_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len_v2) },
     { "qore_rt_backquote", reinterpret_cast<void*>(&qore_rt_backquote) },
     { "qore_rt_backquote_throwing", reinterpret_cast<void*>(&qore_rt_backquote_throwing) },
@@ -423,7 +420,6 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_make_hash_by_type_path", reinterpret_cast<void*>(&qore_rt_make_hash_by_type_path) },
     { "qore_rt_make_hash_by_type_path_cached",
         reinterpret_cast<void*>(&qore_rt_make_hash_by_type_path_cached) },
-    { "qore_rt_hash_reserve", reinterpret_cast<void*>(&qore_rt_hash_reserve) },
     { "qore_rt_hash_reserve_v2", reinterpret_cast<void*>(&qore_rt_hash_reserve_v2) },
     { "qore_rt_make_hash_const_keys", reinterpret_cast<void*>(&qore_rt_make_hash_const_keys) },
     { "qore_rt_make_hash_const_keys_by_type_path",
@@ -705,8 +701,6 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_constant_aot", reinterpret_cast<void*>(&qore_rt_load_constant_aot) },
     { "qore_rt_list_assignment_value", reinterpret_cast<void*>(&qore_rt_list_assignment_value) },
     { "qore_rt_list_assignment_value_throwing", reinterpret_cast<void*>(&qore_rt_list_assignment_value_throwing) },
-    { "qore_rt_list_push_int_in_place_unchecked_v1",
-        reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v1) },
     { "qore_rt_list_push_int_in_place_unchecked_v2",
         reinterpret_cast<void*>(&qore_rt_list_push_int_in_place_unchecked_v2) },
     { "qore_rt_load_static_var_by_path", reinterpret_cast<void*>(&qore_rt_load_static_var_by_path) },
@@ -1616,6 +1610,37 @@ static QORE_INTERN_ALWAYS_INLINE void clearGivenArgCleanups([[maybe_unused]] uin
     }
 }
 
+//! Makes the list of the arguments of a call from \a first on; returns nullptr if memory cannot be allocated
+/** Out of line, so that the handler costs nothing in the calls that need no list.  Nothing is raised: a fast call
+    raises the exception when it releases what it bound before (qore_rt_unwind_fast_call_argv())
+*/
+static QORE_INTERN_NOINLINE QoreListNode* qore_rt_try_new_call_arg_list(const uint64_t* args, int first, int nargs,
+        ExceptionSink* xsink) {
+    try {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+        qore_list_private* priv = qore_list_private::get(**l);
+        // the storage is allocated before the arguments are referenced: a std::bad_alloc leaves no reference owned by
+        // nobody (qore#8468)
+        priv->reserve(nargs - first);
+        for (int i = first; i < nargs; ++i) {
+            // pushIntern() preserves complex types (ex: hash<string, bool>)
+            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        }
+        return l.release();
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+//! Makes the list of all arguments of a call; raises MEMORY-ALLOCATION-ERROR and returns nullptr if it cannot
+static QoreListNode* qore_rt_new_call_arg_list(const uint64_t* args, int nargs, ExceptionSink* xsink) {
+    QoreListNode* l = qore_rt_try_new_call_arg_list(args, 0, nargs, xsink);
+    if (!l) [[unlikely]] {
+        qore_raise_allocation_failure(xsink, "the arguments of a call");
+    }
+    return l;
+}
+
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 extern "C" DLLEXPORT void qore_rt_clear_arg_cleanups(uint64_t** arg_cleanups,
         int32_t count, ExceptionSink* xsink) {
@@ -2196,12 +2221,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_invoke_expr(uint64_t expr_bits, ExceptionS
     return qore_rt_raise_ir_ast_fallback(expr_bits, xsink, "qore_rt_invoke_expr");
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_string(const char* str) {
-    QoreStringNode* s = new QoreStringNode(str);
-    QoreValue v(s);
-    return toBits(v);
-}
-
 // the keys converted by qore_rt_aot_key(), owned for the lifetime of the process: the slot of an image keeps a pointer
 // to its key
 static QoreNeverDestroyed<std::mutex> qore_aot_key_lock_storage;
@@ -2252,26 +2271,18 @@ extern "C" DLLEXPORT const char* qore_rt_aot_key(QoreAotKeySlot* slot, Exception
     return slot->key;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_string_len(const char* str, uint64_t len) {
+extern "C" DLLEXPORT uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink) try {
     QoreStringNode* s = new QoreStringNode(str, static_cast<size_t>(len), QCS_UTF8);
     QoreValue v(s);
     return toBits(v);
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink) try {
-    return qore_rt_make_string_len(str, len);
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-//! As qore_rt_make_string_len() for a literal that is ASCII text: the string has its ASCII prefix known (qore#6625)
-extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len) {
+//! As qore_rt_make_string_len_v2() for a literal that is ASCII text: the string has its ASCII prefix known (qore#6625)
+extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len,
+        ExceptionSink* xsink) try {
     QoreStringNode* s = new QoreStringNode(str, static_cast<size_t>(len), QCS_UTF8);
     qore_string_private::get(*s)->setOwnedAsciiText();
     return toBits(QoreValue(s));
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len,
-        ExceptionSink* xsink) try {
-    return qore_rt_make_ascii_string_len(str, len);
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink) {
@@ -2286,7 +2297,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_find(uint64_t exp_bits, uint64_t find_exp_
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_find_mode(uint64_t exp_bits, uint64_t find_exp_bits,
-        uint64_t where_bits, int32_t mode, ExceptionSink* xsink) {
+        uint64_t where_bits, int32_t mode, ExceptionSink* xsink) try {
     QoreValue exp = fromBits(exp_bits);
     QoreValue find_exp = fromBits(find_exp_bits);
     QoreValue where = fromBits(where_bits);
@@ -2334,10 +2345,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_find_mode(uint64_t exp_bits, uint64_t find
 
         if (!rv->isNothing()) {
             if (!lrv) {
-                lrv = new QoreListNode(autoTypeInfo);
-                qore_list_private::pushCanonical(*lrv, rv.release(), xsink);
-                qore_list_private::pushCanonical(*lrv, result.takeReferencedValue(), xsink);
-                rv = lrv;
+                ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+                qore_list_private::pushCanonical(**l, rv.release(), xsink);
+                qore_list_private::pushCanonical(**l, result.takeReferencedValue(), xsink);
+                lrv = *l;
+                rv = l.release();
             } else {
                 qore_list_private::pushCanonical(*lrv, result.takeReferencedValue(), xsink);
             }
@@ -2347,7 +2359,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_find_mode(uint64_t exp_bits, uint64_t find
     }
 
     return toBits(rv.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // Thread-local stack for catch exception context
 // Tracks the raw QoreException* and the saved previous td->catchException
@@ -3012,8 +3024,9 @@ static QoreListNode* qore_build_compiled_call_args(const void* ctx) {
     if (!call_args.nargs) {
         return nullptr;
     }
-    QoreListNode* l = qore_list_private::newReserved(autoTypeInfo, call_args.nargs);
-    qore_list_private* priv = qore_list_private::get(*l);
+    // the copy of a container that is held weakly can fail
+    ReferenceHolder<QoreListNode> l(qore_list_private::newReserved(autoTypeInfo, call_args.nargs), nullptr);
+    qore_list_private* priv = qore_list_private::get(**l);
     for (int i = 0; i < call_args.nargs; ++i) {
         uint64_t bits = call_args.args[i];
         switch (call_args.kinds[i]) {
@@ -3037,7 +3050,7 @@ static QoreListNode* qore_build_compiled_call_args(const void* ctx) {
             }
         }
     }
-    return l;
+    return l.release();
 }
 
 //! the source of the arguments of a compiled call: none if the code does not know the call (a negative number of
@@ -3048,14 +3061,14 @@ static QoreCallArgsSource qore_compiled_call_args_source(const QoreCompiledCallA
 }
 
 extern "C" DLLEXPORT void qore_rt_check_call_target_after_args(uint64_t call_bits, uint64_t target_bits,
-        const uint64_t* args, const uint8_t* kinds, int32_t nargs, ExceptionSink* xsink) {
+        const uint64_t* args, const uint8_t* kinds, int32_t nargs, ExceptionSink* xsink) try {
     QoreCompiledCallArgs call_args{args, kinds, nargs};
     qore_check_call_target_after_args(fromBits(call_bits), fromBits(target_bits),
         qore_compiled_call_args_source(call_args), xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT void qore_rt_check_call_target_after_args_aot(QoreAOTContext* ctx, int32_t slot,
-        uint64_t target_bits, const uint64_t* args, const uint8_t* kinds, int32_t nargs, ExceptionSink* xsink) {
+        uint64_t target_bits, const uint64_t* args, const uint8_t* kinds, int32_t nargs, ExceptionSink* xsink) try {
     QoreCompiledCallArgs call_args{args, kinds, nargs};
     QoreCallArgsSource source = qore_compiled_call_args_source(call_args);
     if (!ctx->exprs[slot] || !fromBits(ctx->exprs[slot]).hasNode()) {
@@ -3070,7 +3083,7 @@ extern "C" DLLEXPORT void qore_rt_check_call_target_after_args_aot(QoreAOTContex
         return;
     }
     qore_check_call_target_after_args(fromBits(ctx->exprs[slot]), fromBits(target_bits), source, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 //! Checks the value of a return statement against the declared return type, as the AST interpreter checks it in the
 //! return statement (ReturnStatement::execImpl()); see QoreIROpcode::CheckReturnValue
@@ -8268,25 +8281,18 @@ extern "C" DLLEXPORT void qore_rt_hash_set_key_value(uint64_t hash_bits, uint64_
     // the JIT function's exit cleanup or the IR value map cleanup mechanism.
 } QORE_RT_CATCH_ALLOCATION_FAILURE()
 
-extern "C" DLLEXPORT void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity) {
+extern "C" DLLEXPORT void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink) try {
     if (capacity <= 0) {
         return;
     }
     QoreValue hash_val = fromBits(hash_bits);
-    if (hash_val.getType() == NT_HASH) {
-        qore_hash_private::get(*hash_val.get<QoreHashNode>())->hm.reserve(
-            static_cast<size_t>(capacity));
-    }
-}
-
-extern "C" DLLEXPORT void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink) try {
-#ifdef DEBUG
-    if (capacity <= 0 || fromBits(hash_bits).getType() != NT_HASH) {
+    if (hash_val.getType() != NT_HASH) {
         return;
     }
+#ifdef DEBUG
     qore_dbg_rt_helper_creation_fail_point();
 #endif
-    qore_rt_hash_reserve(hash_bits, capacity);
+    qore_hash_private::get(*hash_val.get<QoreHashNode>())->hm.reserve(static_cast<size_t>(capacity));
 } QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 // --- Reverse iterator creation helper ---
@@ -8436,10 +8442,10 @@ extern "C" DLLEXPORT void qore_rt_implicit_loop_end(void* slot) {
     thread_implicit_loop_end(*static_cast<QoreImplicitLoopContext*>(slot));
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list(ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list(ExceptionSink* xsink) try {
     QoreListNode* list = new QoreListNode(autoTypeInfo);
     return toBits(QoreValue(list));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Resolves an AOT type path for a value in the current call and substitutes its type parameters
 /** a type parameter of a generic function or method signature is resolved with the signature of the type parameter
@@ -9285,14 +9291,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_complex_buffer_from_value_kind_by_type
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list_typed(const QoreTypeInfo* element_type,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     element_type = qore_substitute_type_params_if_needed(element_type);
     if (qore_check_new_container_type(element_type, "list", xsink)) {
         return toBits(QoreValue());
     }
     QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
     return toBits(QoreValue(list));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list_by_type_path(const char* element_type_path,
         ExceptionSink* xsink) {
@@ -9321,7 +9327,11 @@ extern "C" DLLEXPORT void qore_rt_list_append(uint64_t list_bits, uint64_t value
     }
 }
 
-extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits) {
+extern "C" DLLEXPORT int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
     qore_list_private* priv = qore_list_private::get(*list);
     QoreValue value = fromBits(value_bits);
@@ -9334,34 +9344,53 @@ extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t
     // (qore#8468)
     priv->reserveForPush();
     priv->pushIntern(value.refSelf());
-}
-
-extern "C" DLLEXPORT int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
-        ExceptionSink* xsink) try {
-#ifdef DEBUG
-    qore_dbg_rt_helper_creation_fail_point();
-#endif
-    qore_rt_list_append_exact(list_bits, value_bits);
     return 0;
 } QORE_RT_CATCH_ALLOCATION_FAILURE(-1)
 
+//! Pushes a value on a copy of a shared list and returns the copy
+/** Out of line, as qore_rt_list_push_to_new(): the copy and a new list can fail with std::bad_alloc, and the push to a
+    list that is not shared, which raises the exception itself, needs no handler
+*/
+static QORE_INTERN_NOINLINE uint64_t qore_rt_list_push_to_copy(QoreValue list_val, QoreValue push_val,
+        ExceptionSink* xsink) try {
+    const QoreListNode* l = list_val.get<const QoreListNode>();
+    qore_trace_cow_copy(l);
+    ReferenceHolder<QoreListNode> copy(l->copy(), xsink);
+    qore_list_private::pushCanonicalRaising(**copy, push_val.refSelf(), xsink);
+    if (xsink && *xsink) {
+        return toBits(QoreValue());
+    }
+    // the copy of a list held through an opaque reference is held through one (see qore_value_with_copy())
+    const QoreValue rv = qore_value_with_copy(list_val, *copy);
+    copy.release();
+    return toBits(rv);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
+//! Pushes a value on a new list, for an lvalue without a value, and returns the list
+static QORE_INTERN_NOINLINE uint64_t qore_rt_list_push_to_new(QoreValue push_val, const QoreTypeInfo* element_type,
+        ExceptionSink* xsink) try {
+    element_type = qore_substitute_type_params_if_needed(element_type);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
+    qore_list_private::pushCanonicalRaising(**l, push_val.refSelf(), xsink);
+    if (xsink && *xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(QoreValue(l.release()));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+#ifdef DEBUG
+    if (qore_dbg_rt_helper_unhandled_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
     if (list_val.getType() == NT_LIST) {
         QoreListNode* l = list_val.get<QoreListNode>();
         // a list pushed into itself (push l, l) is the value that the operand had: the list is copied first, also
         // when the operand did not take a reference of its own (qore#7622)
         if (l->reference_count() > 1 || push_val.getInternalNode() == l) {
-            qore_trace_cow_copy(l);
-            ReferenceHolder<QoreListNode> copy(l->copy(), xsink);
-            qore_list_private::pushCanonicalRaising(**copy, push_val.refSelf(), xsink);
-            if (xsink && *xsink) {
-                return toBits(QoreValue());
-            }
-            // the copy of a list held through an opaque reference is held through one (see qore_value_with_copy())
-            const QoreValue rv = qore_value_with_copy(list_val, *copy);
-            copy.release();
-            return toBits(rv);
+            return qore_rt_list_push_to_copy(list_val, push_val, xsink);
         }
         qore_list_private::pushCanonicalRaising(*l, push_val.refSelf(), xsink);
         if (xsink && *xsink) {
@@ -9382,15 +9411,7 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
     }
 
     if (list_val.isNothing()) {
-        // Auto-vivify empty list (already has refcount 1 from new)
-        element_type = qore_substitute_type_params_if_needed(element_type);
-        ReferenceHolder<QoreListNode> l(
-            new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
-        qore_list_private::pushCanonicalRaising(**l, push_val.refSelf(), xsink);
-        if (xsink && *xsink) {
-            return toBits(QoreValue());
-        }
-        return toBits(QoreValue(l.release()));
+        return qore_rt_list_push_to_new(push_val, element_type, xsink);
     }
 
     // Not a list - raise error
@@ -9422,19 +9443,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_in_place(uint64_t list_bits,
     return xsink && *xsink ? toBits(QoreValue()) : list_bits;
 }
 
-static uint64_t qore_rt_list_push_native_in_place_unchecked(uint64_t list_bits,
-        QoreValue value) {
-    QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
-    qore_list_private::get(*list)->pushIntern(value);
-    return list_bits;
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked(
-        uint64_t list_bits, double value) {
-    return qore_rt_list_push_native_in_place_unchecked(list_bits,
-        QoreValue(value));
-}
-
 template <typename T>
 static inline uint64_t qore_rt_push_scalar(uint64_t list_bits, T value, ExceptionSink* xsink) try {
     QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
@@ -9455,20 +9463,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint
     return qore_rt_push_scalar(list_bits, value, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked(
-        uint64_t list_bits, int64_t value) {
-    return qore_rt_list_push_native_in_place_unchecked(list_bits,
-        QoreValue(value != 0));
-}
-
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
         int64_t value, ExceptionSink* xsink) {
     return qore_rt_push_scalar(list_bits, value != 0, xsink);
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v1(
-        uint64_t list_bits, int64_t value) {
-    return qore_rt_list_push_native_in_place_unchecked(list_bits, QoreValue(value));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
@@ -9770,13 +9767,9 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_rt_value_to_st
     return str;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_to_string(uint64_t val_bits) {
+extern "C" DLLEXPORT uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink) try {
     QoreValue val = fromBits(val_bits);
     return toBits(QoreValue(qore_rt_value_to_string_node(val, val.getType())));
-}
-
-extern "C" DLLEXPORT uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink) try {
-    return qore_rt_to_string(val_bits);
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- string(), int() and float() of values that the builtin may not accept (issue #5660) ---
@@ -9793,7 +9786,7 @@ __attribute__((noinline, cold)) bool qore_rt_builtin_conversion_call(int kind, Q
 }
 
 __attribute__((noinline, cold)) bool qore_rt_builtin_function_call(const char* qualified_name, QoreValue val,
-        QoreValue& rv, ExceptionSink* xsink) {
+        QoreValue& rv, ExceptionSink* xsink) try {
     assert(!strncmp(qualified_name, "Qore::", 6));
     QoreProgram* pgm = getProgram();
     const QoreFunction* func = pgm ? reinterpret_cast<const QoreFunction*>(pgm->findFunction(qualified_name))
@@ -9811,7 +9804,7 @@ __attribute__((noinline, cold)) bool qore_rt_builtin_function_call(const char* q
     }
     rv = result.release();
     return true;
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(false)
 
 // The checked int and float conversions cost no more than the unchecked ones for the values that the builtin accepts:
 // an int or float value is converted inline, and any other value is converted first and its type is checked only when
@@ -9906,7 +9899,7 @@ static inline __attribute__((always_inline)) bool qore_rt_to_float_checked_inter
 }
 
 //! the checked string() conversion; returns nullptr if the value is not accepted, with the error raised
-/** The string conversion dispatches on the type of the value in any case (qore_rt_to_string() for the unchecked
+/** The string conversion dispatches on the type of the value in any case (qore_rt_to_string_v2() for the unchecked
     conversion)
 */
 static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_checked_intern(QoreValue val,
@@ -10061,12 +10054,8 @@ extern "C" DLLEXPORT __attribute__((noinline)) double qore_rt_to_float_checked_t
     return rv;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_int_to_string(int64_t value) {
-    return toBits(QoreValue(new QoreStringNodeMaker(QLLD, (int64)value)));
-}
-
 extern "C" DLLEXPORT uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink) try {
-    return qore_rt_int_to_string(value);
+    return toBits(QoreValue(new QoreStringNodeMaker(QLLD, (int64)value)));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT int64_t qore_rt_int_to_string_measure(int64_t value) {
@@ -13122,28 +13111,18 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_get_value_noref_held(uint64_t list_va
     return rv;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink) {
-    return qore_rt_create_sized_list_typed(capacity, autoTypeInfo, xsink);
-}
-
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_typed(int64_t capacity,
-        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+        const QoreTypeInfo* element_type, ExceptionSink* xsink) try {
     element_type = qore_substitute_type_params_if_needed(element_type);
     if (qore_check_new_container_type(element_type, "list", xsink)) {
         return toBits(QoreValue());
     }
-    QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
+    ReferenceHolder<QoreListNode> list(new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
     if (capacity > 0) {
-        // the list is released if its storage cannot be allocated (qore#7466); the handler is out of the normal path
-        try {
-            qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
-        } catch (...) {
-            list->deref(nullptr);
-            throw;
-        }
+        qore_list_private::get(**list)->reserve(static_cast<size_t>(capacity));
     }
-    return toBits(QoreValue(list));
-}
+    return toBits(QoreValue(list.release()));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_by_type_path(int64_t capacity,
         const char* element_type_path, ExceptionSink* xsink) {
@@ -13156,7 +13135,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_by_type_path(int64_t cap
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_fixed_list_typed(int64_t size,
-        const QoreTypeInfo* element_type, ExceptionSink* xsink) {
+        const QoreTypeInfo* element_type, ExceptionSink* xsink) try {
     element_type = qore_substitute_type_params_if_needed(element_type);
     if (qore_check_new_container_type(element_type, "list", xsink)) {
         return toBits(QoreValue());
@@ -13171,7 +13150,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_fixed_list_typed(int64_t size,
         priv->length = static_cast<size_t>(size);
     }
     return toBits(QoreValue(list.release()));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_fixed_list_by_type_path(int64_t size,
         const char* element_type_path, ExceptionSink* xsink) {
@@ -13655,11 +13634,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
     }
 
     // Build single-element list with pre-allocated capacity
-    ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
-    // the storage is allocated before the argument is referenced: a std::bad_alloc leaves no reference owned by
-    // nobody (qore#8468)
-    qore_list_private::get(**arg_list)->reserve(1);
-    qore_list_private::get(**arg_list)->pushIntern(qore_ref_call_arg(fromBits(arg0_bits), xsink));
+    ReferenceHolder<QoreListNode> arg_list(qore_rt_new_call_arg_list(&arg0_bits, 1, xsink), xsink);
+    if (!arg_list) [[unlikely]] {
+        return toBits(QoreValue());
+    }
 
     // Call directly with the single-element list (execValue borrows it)
     QoreValue result = callref->invoke(*arg_list, xsink);
@@ -13738,12 +13716,12 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
     }
 
     // Build QoreListNode from NaN-boxed args
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -13794,15 +13772,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_fast_consume_args(uint64_t re
     return qore_rt_call_closure_fast_impl(ref_bits, args, arg_cleanups, nargs, xsink);
 }
 
-static qore_list_private* qore_rt_prepare_map_result(QoreListNode& result, size_t size) {
+//! Reserves the storage of the result of a map helper
+/** @return the list for qore_rt_append_map_result(), or nullptr if the values are pushed one by one, or if the storage
+    cannot be allocated, with MEMORY-ALLOCATION-ERROR raised
+*/
+static qore_list_private* qore_rt_prepare_map_result(QoreListNode& result, size_t size, ExceptionSink* xsink) {
     static constinit QoreEnvFlag enabled_env("QORE_DISABLE_IR_MAP_RESULT_FAST_APPEND");
     const bool enabled = !enabled_env.get();
     if (!enabled) {
         return nullptr;
     }
     qore_list_private* priv = qore_list_private::get(result);
-    if (size) {
-        priv->reserve(size);
+    if (size && priv->reserve(size, xsink)) {
+        return nullptr;
     }
     return priv;
 }
@@ -13817,7 +13799,8 @@ static void qore_rt_append_map_result(qore_list_private* priv, QoreListNode& res
 }
 
 // Optimized map operations - native loops that return lists
-extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int_checked(uint64_t list_val, int64_t scale, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int_checked(uint64_t list_val, int64_t scale,
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -13852,7 +13835,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int_checked(uint64_t list_val, i
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         qore_rt_append_map_result(result_priv, **result,
             QoreValue(qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale)), xsink);
@@ -13860,9 +13846,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int_checked(uint64_t list_val, i
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_map_scale_float_checked(uint64_t list_val, double scale, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_scale_float_checked(uint64_t list_val, double scale,
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -13897,7 +13884,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_float_checked(uint64_t list_val,
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         qore_rt_append_map_result(result_priv, **result,
             QoreValue(l->retrieveEntry(i).getAsFloat() * scale), xsink);
@@ -13905,9 +13895,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_float_checked(uint64_t list_val,
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int_checked(uint64_t list_val, int64_t offset, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int_checked(uint64_t list_val, int64_t offset,
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -13942,7 +13933,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int_checked(uint64_t list_val, 
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         qore_rt_append_map_result(result_priv, **result,
             QoreValue(qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset)), xsink);
@@ -13950,9 +13944,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int_checked(uint64_t list_val, 
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_map_offset_float_checked(uint64_t list_val, double offset, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_offset_float_checked(uint64_t list_val, double offset,
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -13987,7 +13982,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_float_checked(uint64_t list_val
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         qore_rt_append_map_result(result_priv, **result,
             QoreValue(l->retrieveEntry(i).getAsFloat() + offset), xsink);
@@ -13995,9 +13993,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_float_checked(uint64_t list_val
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_map_square_int_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_square_int_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -14033,7 +14031,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_int_checked(uint64_t list_val, 
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
         qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_mul(val, val)), xsink);
@@ -14041,9 +14042,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_int_checked(uint64_t list_val, 
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_map_square_float_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_map_square_float_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         // NOTHING returns NOTHING
@@ -14079,7 +14080,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_float_checked(uint64_t list_val
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
         double val = l->retrieveEntry(i).getAsFloat();
         qore_rt_append_map_result(result_priv, **result, QoreValue(val * val), xsink);
@@ -14087,7 +14091,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_float_checked(uint64_t list_val
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Returns element \a i of \a l, with a reference of its own in \a hold if it is not a hash
 /** The native map and select forms below hold the element while its member is read, and end at the list's current
@@ -14122,7 +14126,7 @@ static QORE_ALWAYS_INLINE int qore_rt_append_held_map_result(qore_list_private* 
 // AST map pushes it to its result list; the result list has the common type of the values that it holds after that, or
 // the type of that list if they have none or if there are no values, as the AST map gives it
 static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* key, const QoreListNode* typed,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14131,7 +14135,10 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     const QoreTypeInfo* value_type = nullptr;
     bool common_type = false;
     const qore_list_private* typed_priv = typed ? qore_list_private::get(*typed) : nullptr;
@@ -14192,7 +14199,7 @@ static uint64_t qore_rt_map_hash_key_value_impl(uint64_t list_val, const char* k
         qore_list_private::get(**result)->complexTypeInfo = typed_priv->complexTypeInfo;
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key,
         ExceptionSink* xsink) {
@@ -14217,7 +14224,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_value_checked(uint64_t list_v
 // a key access on a hash<string, int> returns *int (the key may be absent), and a missing key yields NOTHING; the
 // result has the common type of its values, or list<*int> if there are none, as with the reference (AST) implementation
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val, const char* key,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14226,7 +14233,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode, xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     size_t found = 0;
     QoreElementCancelCheck cancel;
     for (size_t i = 0;; ++i) {
@@ -14268,11 +14278,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
     qore_list_private::get(**result)->complexTypeInfo = qore_get_complex_list_type(!n || (found && found != n)
         ? bigIntOrNothingTypeInfo : found ? bigIntTypeInfo : nothingTypeInfo);
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // note: int-typed element values only; see qore_rt_map_hash_key_int_checked() above
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t list_val, const char* key,
-        int64_t offset, ExceptionSink* xsink) {
+        int64_t offset, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14281,7 +14291,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t l
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     QoreElementCancelCheck cancel;
     for (size_t i = 0;; ++i) {
         if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
@@ -14304,11 +14317,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t l
         qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_add(value, offset)), xsink);
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         const char* key, size_t key_hash, bool prehashed, int64_t offset,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue value = fromBits(list_val);
     if (value.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14318,7 +14331,10 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
     const QoreListNode* list = *snapshot;
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
     size_t size = list->size();
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, size);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, size, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     static constinit QoreEnvFlag scalar_fast_path_env("QORE_DISABLE_IR_MAP_HASH_OFFSET_ANY_SCALAR_FAST_PATH");
     const bool scalar_fast_path = !scalar_fast_path_env.get();
     QoreElementCancelCheck cancel;
@@ -14377,7 +14393,7 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         }
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_any(uint64_t list_val,
         const char* key, int64_t offset, ExceptionSink* xsink) {
@@ -14393,7 +14409,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_any_prehashed(
 
 // note: int-typed element values only; see qore_rt_map_hash_key_int_checked() above
 extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t list_val, const char* key,
-        int64_t scale, ExceptionSink* xsink) {
+        int64_t scale, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14402,7 +14418,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t li
     const QoreListNode* l = *snapshot;
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
+    qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz, xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     QoreElementCancelCheck cancel;
     for (size_t i = 0;; ++i) {
         if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
@@ -14425,7 +14444,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t li
         qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_mul(value, scale)), xsink);
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! The keys of a hash map with a member of each element as the key and another one as the value
 struct QoreRtHashMapKeys {
@@ -14505,7 +14524,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_hash_map_two_keys_no_h
 // common type of the values (with the value of the first element starting it), and a key set twice keeps the last
 // value
 static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* key1, size_t key1_hash,
-        const char* key2, size_t key2_hash, bool prehashed, ExceptionSink* xsink) {
+        const char* key2, size_t key2_hash, bool prehashed, ExceptionSink* xsink) try {
     QoreValue value = fromBits(list_val);
     if (value.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14543,7 +14562,7 @@ static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* ke
     }
     result_priv->unpinCommonType();
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_hash_map_two_keys(uint64_t list_val, const char* key1,
         const char* key2, ExceptionSink* xsink) {
@@ -14559,7 +14578,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_hash_map_two_keys_prehashed(uint64_t list_
 }
 
 // Optimized select operations - native loops that filter lists
-extern "C" DLLEXPORT uint64_t qore_rt_select_positive_int_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_select_positive_int_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14577,7 +14596,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_positive_int_checked(uint64_t list_
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Adds the hash of an element that is not a hash to \a result if its member \a key is greater than zero
 /** The element is no value or a weak reference to a hash, which is held while it is read, see
@@ -14606,7 +14625,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_select_weak_hash_posit
 }
 
 static uint64_t qore_rt_select_hash_key_positive_int_impl(uint64_t list_val,
-        const char* key, size_t key_hash, bool prehashed, ExceptionSink* xsink) {
+        const char* key, size_t key_hash, bool prehashed, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14648,7 +14667,7 @@ static uint64_t qore_rt_select_hash_key_positive_int_impl(uint64_t list_val,
         }
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_select_hash_key_positive_int(uint64_t list_val,
         const char* key, ExceptionSink* xsink) {
@@ -14662,7 +14681,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_hash_key_positive_int_prehashed(
         qore_rt_select_precomputed_hash(hash64, hash32), true, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_select_positive_float_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_select_positive_float_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14680,9 +14699,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_positive_float_checked(uint64_t lis
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_int_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_int_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14700,9 +14719,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_int_checked(uint64_t list_v
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_float_checked(uint64_t list_val, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_float_checked(uint64_t list_val, ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14720,11 +14739,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_nonzero_float_checked(uint64_t list
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // Fused map+select operations - filter positive then transform in single pass
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_scale_positive_int_checked(uint64_t list_val, int64_t scale,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14742,10 +14761,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_scale_positive_int_checke
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_scale_positive_float_checked(uint64_t list_val, double scale,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14763,10 +14782,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_scale_positive_float_chec
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_offset_positive_int_checked(uint64_t list_val, int64_t offset,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14784,10 +14803,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_offset_positive_int_check
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_offset_positive_float_checked(uint64_t list_val, double offset,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14805,10 +14824,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_offset_positive_float_che
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_square_positive_int_checked(uint64_t list_val,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14826,10 +14845,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_square_positive_int_check
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_square_positive_float_checked(uint64_t list_val,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return toBits(QoreValue());
@@ -14847,7 +14866,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_square_positive_float_che
         return toBits(QoreValue());
     }
     return toBits(result.release());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // Fused map+foldl operations - map and reduce in single pass, no intermediate list
 // Pattern: foldl $1 + $2, (map $1 * c, list) -> sum(list[i] * c)
@@ -15103,13 +15122,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_concat(uint64_t left, uint64_t righ
     if (lv.getType() == NT_STRING && rv.getType() == NT_STRING) {
         QoreStringNodeValueHelper ls(lv);
         QoreStringNodeValueHelper rs(rv);
-        QoreStringNode* result = new QoreStringNode(**ls);
+        SimpleRefHolder<QoreStringNode> result(new QoreStringNode(**ls));
         result->concat(*rs, xsink);
         if (xsink && *xsink) {
-            result->deref();
             return toBits(QoreValue());
         }
-        return toBits(QoreValue(result));
+        return toBits(QoreValue(result.release()));
     }
     // Not both strings: fall back to generic add
     return qore_rt_add_any(left, right, xsink);
@@ -15773,13 +15791,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_add_typed(uint64_t left, uint64_t r
     // Both are strings - concatenate
     QoreStringNodeValueHelper ls(lv);
     QoreStringNodeValueHelper rs(rv);
-    QoreStringNode* result = new QoreStringNode(**ls);
+    SimpleRefHolder<QoreStringNode> result(new QoreStringNode(**ls));
     result->concat(*rs, xsink);
     if (xsink && *xsink) {
-        result->deref();
         return toBits(QoreValue());
     }
-    return toBits(QoreValue(result));
+    return toBits(QoreValue(result.release()));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 //! Appends a value that is not a string to a string local as its string (issue #6266)
@@ -15790,9 +15807,42 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_add_typed(uint64_t left, uint64_t r
 */
 template <typename Append>
 static __attribute__((noinline)) uint64_t qore_rt_string_append_converted(QoreValue right, ExceptionSink* xsink,
-        Append append) {
+        Append append) try {
     ReferenceHolder<QoreStringNode> right_node(QoreStringNodeValueHelper(right).getReferencedValue(), xsink);
     return append(toBits(QoreValue(*right_node)));
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
+//! Returns a copy of the string \a left with the string \a right appended, or nullptr if an exception was raised
+/** Out of line, as qore_rt_list_push_to_copy(): the copy, and the string made of an inline short string, can fail with
+    std::bad_alloc; the append of a string node to a string that is not shared raises the exception itself and needs no
+    handler
+*/
+static QORE_INTERN_NOINLINE QoreStringNode* qore_rt_string_append_to_copy(QoreValue left, QoreValue right,
+        ExceptionSink* xsink) try {
+    QoreStringValueHelper left_string(left);
+    QoreStringValueHelper right_string(right);
+    ReferenceHolder<QoreStringNode> result(new QoreStringNode(**left_string), xsink);
+    qore_string_private::get(*result)->concatRaising(*right_string, xsink);
+    return xsink && *xsink ? nullptr : result.release();
+} QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
+
+//! Appends a string that is not a string node, an inline short string or an enum value, to \a str
+/** Out of line, as the string made of an inline short string can fail with std::bad_alloc
+*/
+static QORE_INTERN_NOINLINE void qore_rt_string_append_value(QoreStringNode* str, QoreValue right,
+        ExceptionSink* xsink) try {
+    QoreStringValueHelper right_string(right);
+    qore_string_private::get(*str)->concatRaising(*right_string, xsink);
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
+
+//! Appends the string \a right, whose node is \a right_node if it is a string node, to \a str
+static QORE_ALWAYS_INLINE void qore_rt_string_append_string(QoreStringNode* str, QoreValue right,
+        const QoreStringNode* right_node, ExceptionSink* xsink) {
+    if (right_node) {
+        qore_string_private::get(*str)->concatRaising(right_node, xsink);
+    } else {
+        qore_rt_string_append_value(str, right, xsink);
+    }
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
@@ -15822,7 +15872,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
         });
     }
 
-    QoreStringValueHelper right_string(right);
     // only a string node held as an ordinary pointer is appended to in place: not an inline short string, and not an
     // enum value, which does not own the string node of its member's base value, whose reference count does not show
     // the enum values that share it (see qore_enum_value_copy_for_write()); a string is never held opaquely
@@ -15830,7 +15879,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
     // the base value of an enum value on the right is its member's, which holds a reference of its own (qore#6254)
     QoreStringNode* right_node = right.isShortString() || right.isEnum() ? nullptr : right.get<QoreStringNode>();
     if (left_node && left_node != right_node && left_node->reference_count() == 1) {
-        qore_string_private::get(*left_node)->concatRaising(*right_string, xsink);
+        qore_rt_string_append_string(left_node, right, right_node, xsink);
         if (xsink && *xsink) {
             return toBits(QoreValue());
         }
@@ -15841,13 +15890,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
     if (left_node) {
         qore_trace_cow_copy(left_node);
     }
-    QoreStringValueHelper left_string(left);
-    ReferenceHolder<QoreStringNode> result(new QoreStringNode(*left_string), xsink);
-    qore_string_private::get(*result)->concatRaising(*right_string, xsink);
-    if (xsink && *xsink) {
+    QoreStringNode* result = qore_rt_string_append_to_copy(left, right, xsink);
+    if (!result) {
         return toBits(QoreValue());
     }
-    return toBits(QoreValue(result.release()));
+    return toBits(QoreValue(result));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
@@ -15885,7 +15932,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
         });
     }
 
-    QoreStringValueHelper right_string(right);
     // only a string node held as an ordinary pointer is appended to in place: not an inline short string, and not an
     // enum value, which does not own the string node of its member's base value, whose reference count does not show
     // the enum values that share it (see qore_enum_value_copy_for_write()); a string is never held opaquely
@@ -15893,26 +15939,30 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
     // the base value of an enum value on the right is its member's, which holds a reference of its own (qore#6254)
     QoreStringNode* right_node = right.isShortString() || right.isEnum() ? nullptr : right.get<QoreStringNode>();
     if (left_node && left_node != right_node && left_node->reference_count() == 1) {
-        qore_string_private::get(*left_node)->concatRaising(*right_string, xsink);
+        qore_rt_string_append_string(left_node, right, right_node, xsink);
         return xsink && *xsink ? toBits(QoreValue()) : left_bits;
     }
 
     if (left_node) {
         qore_trace_cow_copy(left_node);
     }
-    QoreStringValueHelper left_string(left);
-    ReferenceHolder<QoreStringNode> result(new QoreStringNode(*left_string), xsink);
-    qore_string_private::get(*result)->concatRaising(*right_string, xsink);
-    if (xsink && *xsink) {
+    QoreStringNode* result = qore_rt_string_append_to_copy(left, right, xsink);
+    if (!result) {
         return toBits(QoreValue());
     }
 
-    uint64_t result_bits = toBits(QoreValue(result.release()));
+    uint64_t result_bits = toBits(QoreValue(result));
     *owner = result_bits;
     *cache = result_bits;
     left.discard(nullptr);
     return result_bits;
 }
+
+//! Appends a string to itself; out of line, as the copy that is appended can fail with std::bad_alloc
+static QORE_INTERN_NOINLINE int qore_rt_string_append_self(QoreStringNode* str, ExceptionSink* xsink) try {
+    SimpleRefHolder<QoreStringNode> copy(new QoreStringNode(*str));
+    return qore_string_private::get(*str)->concatRaising(*copy, xsink);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(-1)
 
 extern "C" DLLEXPORT uint64_t qore_rt_string_append_in_place(
         uint64_t left_bits, uint64_t right_bits, ExceptionSink* xsink) {
@@ -15932,12 +15982,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_in_place(
     QoreStringNode* left_string = left.get<QoreStringNode>();
     // the base value of an enum value on the right is its member's, which holds a reference of its own (qore#6254)
     QoreStringNode* right_node = right.isShortString() || right.isEnum() ? nullptr : right.get<QoreStringNode>();
-    QoreStringValueHelper right_string(right);
     if (left_string == right_node) {
-        ReferenceHolder<QoreStringNode> right_copy(new QoreStringNode(*right_string), xsink);
-        qore_string_private::get(*left_string)->concatRaising(*right_copy, xsink);
+        qore_rt_string_append_self(left_string, xsink);
     } else {
-        qore_string_private::get(*left_string)->concatRaising(*right_string, xsink);
+        qore_rt_string_append_string(left_string, right, right_node, xsink);
     }
     return xsink && *xsink ? toBits(QoreValue()) : left_bits;
 }
@@ -15964,7 +16012,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_concat_multi(uint64_t* args, int na
     }
 
     // Second pass: build the result string
-    QoreStringNode* result = new QoreStringNode(enc);
+    SimpleRefHolder<QoreStringNode> result(new QoreStringNode(enc));
     result->reserve(total_len);
 
     for (int i = 0; i < nargs; ++i) {
@@ -15977,14 +16025,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_concat_multi(uint64_t* args, int na
                 result->concat(*s, xsink);
             }
             if (xsink && *xsink) {
-                result->deref();
                 return toBits(QoreValue());
             }
         }
         // NOTHING values are skipped (treated as empty string)
     }
 
-    return toBits(QoreValue(result));
+    return toBits(QoreValue(result.release()));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 static size_t qore_short_string_utf8_length(QoreValue value);
@@ -16330,7 +16377,7 @@ extern "C" DLLEXPORT int64_t qore_rt_string_concat_multi_measure(
 
 extern "C" DLLEXPORT int64_t qore_rt_string_concat_multi_search(
         uint64_t* args, int nargs, uint64_t pattern_bits, int32_t operation,
-        int64_t offset, ExceptionSink* xsink) {
+        int64_t offset, ExceptionSink* xsink) try {
     return qore_rt_string_fast_path(xsink, [&](bool& failed) {
         int64_t result = qore_rt_string_concat_multi_search_work(args, nargs, pattern_bits, operation, offset, xsink);
         failed = xsink && *xsink;
@@ -16348,13 +16395,13 @@ extern "C" DLLEXPORT int64_t qore_rt_string_concat_multi_search(
             static_cast<QoreStringSearchCall>(operation), offset, xsink);
         return operation >= 3 ? result.getAsBigInt() : (result.getAsBool() ? 1 : 0);
     });
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT int64_t qore_rt_string_concat_multi_pipeline_search(
         uint64_t* args, int nargs, int64_t start, int64_t length,
         int32_t has_substr, int32_t has_length, uint64_t pattern_bits,
         int32_t operation, int64_t offset, int32_t transform,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     auto work = [&]() {
         return qore_rt_string_concat_multi_pipeline_search_work(args, nargs, start, length, has_substr, has_length,
             pattern_bits, operation, offset, transform, xsink);
@@ -16390,7 +16437,7 @@ extern "C" DLLEXPORT int64_t qore_rt_string_concat_multi_pipeline_search(
             static_cast<QoreStringSearchCall>(operation), offset, xsink);
         return operation >= 3 ? result.getAsBigInt() : (result.getAsBool() ? 1 : 0);
     });
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 //! Concatenate a bounded string expression and apply substr() before releasing the intermediate string.
 extern "C" DLLEXPORT uint64_t qore_rt_string_concat_multi_substr(uint64_t* args, int nargs,
@@ -16803,7 +16850,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_with_args_consume_args(uint64_t expr_
 #endif
 
 static uint64_t qore_rt_call_with_args_impl(uint64_t expr_bits, uint64_t* args,
-        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) try {
     QoreValue expr = fromBits(expr_bits);
     if (!expr.hasNode()) {
         return toBits(QoreValue());
@@ -16860,15 +16907,11 @@ static uint64_t qore_rt_call_with_args_impl(uint64_t expr_bits, uint64_t* args,
         }
     }
 
-    // Build QoreListNode from the NaN-boxed args array
-    // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
-    {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
-        }
+    // the node of the call takes a list also if there are no arguments
+    ReferenceHolder<QoreListNode> arg_list(qore_rt_new_call_arg_list(args, nargs, xsink), xsink);
+    if (!arg_list) [[unlikely]] {
+        clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+        return toBits(QoreValue());
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
         return toBits(QoreValue());
@@ -16913,11 +16956,9 @@ static uint64_t qore_rt_call_with_args_impl(uint64_t expr_bits, uint64_t* args,
     } else if (auto* call = qore_get_call_reference_call_node(expr.getInternalNode())) {
         // a CallReferenceCallNode is a ParseNode
         const QoreProgramLocation* loc = call->loc;
-        QoreValue exp = call->getExp();
-        if (exp.needsRef()) {
-            exp = exp.refSelf();
-        }
-        QoreValue call_expr(new CallReferenceCallNode(loc, exp, arg_list.release()));
+        // held until the node that takes it is allocated
+        ValueHolder exp(call->getExp().refSelf(), xsink);
+        QoreValue call_expr(new CallReferenceCallNode(loc, exp.release(), arg_list.release()));
         ValueHolder call_holder(call_expr, nullptr);
         bool needs_deref = true;
         result = call_expr.getInternalNode()->eval(needs_deref, xsink);
@@ -16939,6 +16980,11 @@ static uint64_t qore_rt_call_with_args_impl(uint64_t expr_bits, uint64_t* args,
     }
 
     return toBits(result);
+} catch (const std::bad_alloc&) {
+    // such as the list of the arguments that a named call binds by name
+    qore_rt_raise_allocation_failure(xsink);
+    clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+    return toBits(QoreValue());
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
@@ -17119,7 +17165,7 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
         ExceptionSink* xsink,
-        const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) try {
     // A direct call must always carry a resolved function: a variant belongs to a function,
     // so a null func reaching here means the func pointer was lost upstream (a codegen/lowering
     // bug).  assert() catches it in debug builds; the runtime guard turns it into a clean error
@@ -17140,11 +17186,14 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
     // them when the call has returned if the called code kept no reference to it (qore#8056)
     assert(!SmallArgs || (nargs > 0 && nargs <= LIST_PAD));
-    QoreCallArgsHolder arg_list(SmallArgs ? thread_take_call_args_small()
-        : (nargs > 0 ? thread_take_call_args(nargs) : nullptr), xsink);
+    QoreCallArgsHolder arg_list(SmallArgs ? thread_take_call_args_small(xsink)
+        : (nargs > 0 ? thread_take_call_args(nargs, xsink) : nullptr), xsink);
     if (SmallArgs || nargs > 0) {
+        if (!arg_list || qore_list_private::get(**arg_list)->reserve(nargs, xsink)) [[unlikely]] {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
+        }
         qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = qore_ref_call_arg(fromBits(args[i]), xsink);
             if constexpr (InlineStore) {
@@ -17172,6 +17221,11 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         xsink, explicit_type_param_instantiation);
 
     return toBits(result);
+} catch (const std::bad_alloc&) {
+    // the copy of a container that is held weakly can fail as well, when an argument is stored
+    qore_rt_raise_allocation_failure(xsink);
+    clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+    return toBits(QoreValue());
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
@@ -17235,20 +17289,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_with_inst_consume_arg
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
-//! Returns a new argument list with storage for \a nargs arguments, or nullptr with MEMORY-ALLOCATION-ERROR raised if it
-//! cannot be allocated (qore#8176)
-/** For the call helper of AOT code below: the std::bad_alloc ended the process when it left native code.  Out of line,
-    so that the helper itself has no handler
-*/
-static QORE_INTERN_NOINLINE QoreListNode* qore_rt_new_call_arg_list(int nargs, ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(xsink);
-    try {
-        l = new QoreListNode(autoTypeInfo);
-        qore_list_private::get(**l)->reserve(nargs);
-    } QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
-    return l.release();
-}
-
 //! Call a function with dynamic variant resolution (no pre-resolved variant)
 /** Used when the variant could not be determined at AOT compile/load time
     (e.g., overloaded builtins like int() where the FunctionCallNode was
@@ -17261,15 +17301,12 @@ static uint64_t qore_rt_call_function_dynamic_impl(const QoreFunction* func,
     assert(func);
 
     // Build QoreListNode from the NaN-boxed args array
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? qore_rt_new_call_arg_list(nargs, xsink) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        if (!arg_list) {
-            // the arguments are still the caller's, whose cleanup releases them
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
             return toBits(QoreValue());
-        }
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -18685,7 +18722,7 @@ static __attribute__((noinline, cold)) uint64_t qore_rt_fast_call_mismatch_stati
         const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
     // evalTmpArgs() preserves the references in the evaluated arguments
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
     return toBits(qore_method_private::evalTmpArgs(*method, xsink, rc_get_current_ref(), nullptr, *arg_list, nullptr,
@@ -19232,11 +19269,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, use_direct_params ? 0 : num_params, nullptr, xsink);
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
 
@@ -20385,14 +20422,12 @@ QoreIRFunctionRefCallOutcome qore_rt_try_call_function_reference_ir(const Abstra
         result = toBits(callref->invoke(nullptr, xsink));
         return QoreIRFunctionRefCallOutcome::Called;
     }
-    ReferenceHolder<QoreListNode> arg_list(new QoreListNode(autoTypeInfo), xsink);
-    qore_list_private* priv = qore_list_private::get(**arg_list);
-    // the storage is allocated before the arguments are referenced: a std::bad_alloc leaves no reference owned by
-    // nobody (qore#8468)
-    priv->reserve(nargs);
-    for (int i = 0; i < nargs; ++i) {
-        priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+    ReferenceHolder<QoreListNode> arg_list(qore_rt_new_call_arg_list(args, nargs, xsink), xsink);
+    if (!arg_list) [[unlikely]] {
+        result = toBits(QoreValue());
+        return QoreIRFunctionRefCallOutcome::Called;
     }
+    qore_list_private* priv = qore_list_private::get(**arg_list);
     if (nargs < 2) {
         // a single argument has no order
         result = toBits(callref->invoke(*arg_list, xsink));
@@ -21398,11 +21433,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     // Build argv for excess arguments (varargs)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, use_direct_params ? 0 : num_params,
+                selfid_instantiated ? selfid : nullptr, xsink);
+            return toBits(QoreValue());
         }
     }
 
@@ -21726,11 +21761,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_with_target_t(uint64
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, num_params, nullptr, xsink);
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
 
@@ -21873,12 +21908,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_fast_with_target_consume_args(uint64_
 template <bool CONSUME>
 static QORE_INTERN_NOINLINE uint64_t qore_rt_call_self_recursive_fallback(const AbstractQoreFunctionVariant* variant,
         const UserVariantBase* uvb, uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
     if constexpr (CONSUME) {
@@ -21987,11 +22022,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_self_recursive_t(const Ab
     // Build and instantiate argv for excess arguments (varargs)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, num_params, nullptr, xsink);
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
     // all or none with the parameters and self bound before it (qore#8470)
@@ -22122,12 +22157,12 @@ static uint64_t qore_rt_call_method_direct_impl(const QoreMethod* method,
 
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -22226,12 +22261,12 @@ static uint64_t qore_rt_call_self_method_dispatch_impl(const QoreAOTCallTarget& 
         }
     }
 
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; ++i) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -22395,11 +22430,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, use_direct_params ? 0 : num_params,
+                selfid_instantiated ? selfid : nullptr, xsink);
+            return toBits(QoreValue());
         }
     }
 
@@ -26992,14 +27027,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_binary_mut(
 //! qore_rt_lv_path_compound_consume()
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_binary_mut_consume(
         QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
-        uint64_t rhs_bits, ExceptionSink* xsink) {
+        uint64_t rhs_bits, ExceptionSink* xsink) try {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_lv_path_binary_mut_impl(inst, dyn_vals, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLVPath& path_copy,
         const QoreValue& offset_val, const QoreValue& length_val, const QoreValue& replacement_val,
@@ -28052,11 +28087,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_direct_aot_impl_t(QoreAOT
         // Build argv for excess arguments (varargs)
         ReferenceHolder<QoreListNode> argv(xsink);
         if (nargs > (int)num_params) {
-            argv = new QoreListNode(autoTypeInfo);
-            qore_list_private* argv_priv = qore_list_private::get(**argv);
-            argv_priv->reserve(nargs - num_params);
-            for (int i = num_params; i < nargs; ++i) {
-                argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+            argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+            if (!argv) [[unlikely]] {
+                qore_rt_unwind_fast_call_argv(sig, num_params, nullptr, xsink);
+                return toBits(QoreValue());
             }
         }
         // all or none with the parameters and self bound before it (qore#8470)
@@ -28258,7 +28292,7 @@ private:
 // The fast entry can have its caller's context. Resolve the standard native symbol in the
 // executing Program on the debug path, including when several variants have the same name.
 extern "C" DLLEXPORT uint64_t qore_rt_debug_aot_fast_function(const char* name, AotFunctionPtr standard,
-        const uint64_t* args, const uint8_t* kinds, unsigned count, ExceptionSink* xsink) {
+        const uint64_t* args, const uint8_t* kinds, unsigned count, ExceptionSink* xsink) try {
     QoreProgram* pgm = getProgram();
     QoreTypeParamInstantiation inst;
     const FunctionEntry* fe = qore_aot_resolve_function_ref(pgm, name, nullptr, inst.type_args);
@@ -28276,8 +28310,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_debug_aot_fast_function(const char* name, 
                 continue;
             }
             ReferenceHolder<QoreListNode> argv(count ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
-            if (count) {
-                qore_list_private::get(**argv)->reserve(count);
+            if (count && qore_list_private::get(**argv)->reserve(count, xsink)) {
+                return toBits(QoreValue());
             }
             for (unsigned i = 0; i < count; ++i) {
                 if (i && !(i % 100) && qore_check_cancel(xsink, "AOT debugger argument binding")) {
@@ -28305,7 +28339,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_debug_aot_fast_function(const char* name, 
     }
     xsink->raiseException("AOT-ERROR", "could not find the debugger body of the compiled function '%s'", name);
     return toBits(QoreValue());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT QoreAOTContext* qore_rt_get_aot_call_target_context(
         QoreAOTContext* ctx, int32_t slot, ExceptionSink* xsink) {
@@ -28927,11 +28961,10 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     // Argv for excess args (rare for self-recursive)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, num_params, nullptr, xsink);
+            return toBits(QoreValue());
         }
     }
     // all or none with the parameters and self bound before it (qore#8470)
@@ -29460,12 +29493,28 @@ struct RefForeachState {
     QoreValue ln;                      // result accumulator (one ref owned)
 };
 
+//! Releases the values of a state and deletes it
+struct RefForeachStateDeleter {
+    ExceptionSink* xsink;
+
+    DLLLOCAL void operator()(RefForeachState* state) const {
+        state->ln.discard(xsink);
+        state->tlist.discard(xsink);
+        if (state->vr) {
+            state->vr->deref(xsink);
+        }
+        delete state;
+    }
+};
+
+using RefForeachStateHolder = std::unique_ptr<RefForeachState, RefForeachStateDeleter>;
+
 // the IR interpreter keeps the state in a value slot (see QoreIRPointerSlot.h)
 QORE_IR_POINTER_SLOT_TYPE_CHECK(RefForeachState);
 
 // Initialize reference foreach state from a ParseReferenceNode expression.
 // Returns an opaque state pointer (as uint64_t), or 0 on error.
-extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_init(uint64_t parse_ref_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_init(uint64_t parse_ref_bits, ExceptionSink* xsink) try {
     QoreValue parse_ref = fromBits(parse_ref_bits);
     ParseReferenceNode* r = parse_ref.get<ParseReferenceNode>();
     if (!r) {
@@ -29473,38 +29522,42 @@ extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_init(uint64_t parse_ref_bits, 
         return 0;
     }
 
-    auto* state = new RefForeachState();
+    // what the state holds is released unless the state is returned
+    RefForeachStateHolder state(new RefForeachState, RefForeachStateDeleter{xsink});
 
     // Evaluate ParseReferenceNode to get runtime ReferenceNode
     state->vr = r->evalToRef(xsink);
     if (*xsink) {
-        delete state;
         return 0;
     }
     // a reference to NOTHING (\NOTHING) has no lvalue: the loop has no iterations and nothing is written back, as in
     // the AST interpreter (issue #6480)
     if (!state->vr) {
-        return reinterpret_cast<uint64_t>(state);
+        return reinterpret_cast<uint64_t>(state.release());
     }
 
     // Get the current value of the lvalue expression
     state->tlist = state->vr->eval(xsink);
     if (*xsink) {
-        state->vr->deref(xsink);
-        delete state;
         return 0;
     }
 
     state->l_tlist = (state->tlist.getType() == NT_LIST)
         ? state->tlist.get<QoreListNode>() : nullptr;
 
-    // Create result accumulator
+    // Create result accumulator, with the storage of every element that the loop records and the finalization adds
+    // (a push keeps one entry free), so that they do not grow the list
     if (state->l_tlist) {
-        state->ln = new QoreListNode(autoTypeInfo);
+        QoreListNode* ln = new QoreListNode(autoTypeInfo);
+        state->ln = ln;
+        if (!state->l_tlist->empty()
+                && qore_list_private::get(*ln)->reserve(state->l_tlist->size() + 1, xsink)) {
+            return 0;
+        }
     }
 
-    return reinterpret_cast<uint64_t>(state);
-}
+    return reinterpret_cast<uint64_t>(state.release());
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // Get the iteration count for a reference foreach state.
 // Returns 0 for NOTHING/empty, list size for lists, 1 for scalars.
@@ -29549,7 +29602,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_get_entry(uint64_t state_ptr, 
 
 // Record the modified loop variable value after body execution.
 extern "C" DLLEXPORT void qore_rt_ref_foreach_record(uint64_t state_ptr, uint64_t value_bits,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     auto* state = reinterpret_cast<RefForeachState*>(state_ptr);
     // no state, as the other functions of the state accept (qore#6451)
     if (!state) {
@@ -29557,38 +29610,28 @@ extern "C" DLLEXPORT void qore_rt_ref_foreach_record(uint64_t state_ptr, uint64_
     }
     QoreValue value = fromBits(value_bits);
     if (state->l_tlist) {
+        // the list has the storage (see qore_rt_ref_foreach_init()), but a value that a weak reference designates is
+        // stored as a copy, which can fail with std::bad_alloc
         qore_list_private::pushCanonical(*state->ln.get<QoreListNode>(), value.refSelf(), nullptr);
     } else {
         state->ln.discard(nullptr);
         state->ln = value.refSelf();
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 // Finalize: optionally fill remaining elements (on break), write back to reference, and clean up.
 // If *xsink is set (exception path), does cleanup without write-back.
 // fill_remaining: 1 = fill remaining elements from original (break case), 0 = write back as-is
 extern "C" DLLEXPORT void qore_rt_ref_foreach_finalize(uint64_t state_ptr, int64_t fill_remaining,
-        ExceptionSink* xsink) {
-    auto* state = reinterpret_cast<RefForeachState*>(state_ptr);
-    if (!state) {
+        ExceptionSink* xsink) try {
+    if (!state_ptr) {
         return;
     }
+    // what the state holds is released on every path
+    RefForeachStateHolder state(reinterpret_cast<RefForeachState*>(state_ptr), RefForeachStateDeleter{xsink});
 
-    if (*xsink) {
-        // Exception path: clean up without write-back
-        state->ln.discard(xsink);
-        state->tlist.discard(xsink);
-        if (state->vr) {
-            state->vr->deref(xsink);
-        }
-        delete state;
-        return;
-    }
-    // a reference to NOTHING: nothing to write back (issue #6480)
-    if (!state->vr) {
-        state->ln.discard(xsink);
-        state->tlist.discard(xsink);
-        delete state;
+    // Exception path: clean up without write-back; a reference to NOTHING: nothing to write back (issue #6480)
+    if (*xsink || !state->vr) {
         return;
     }
 
@@ -29604,31 +29647,18 @@ extern "C" DLLEXPORT void qore_rt_ref_foreach_finalize(uint64_t state_ptr, int64
 
     // Write the value back to the lvalue reference; a store whose check records reference elements is made again
     // after they have been bound with no lvalue lock held, and the reference is resolved again for it (qore#7391)
-    {
-        QoreValue result = state->ln;
-        state->ln = QoreValue();  // prevent double-free
-        qore_reference_store_with_bind_retry(*state->vr, xsink, result, [](LValueHelper& val, QoreValue v) -> int {
-            return val.assign(v);
-        });
-    }
-
-    state->tlist.discard(xsink);
-    state->vr->deref(xsink);
-    delete state;
-}
+    QoreValue result = state->ln;
+    state->ln = QoreValue();  // prevent double-free
+    qore_reference_store_with_bind_retry(*state->vr, xsink, result, [](LValueHelper& val, QoreValue v) -> int {
+        return val.assign(v);
+    });
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 // Clean up reference foreach state without write-back (exception/early-exit paths).
 extern "C" DLLEXPORT void qore_rt_ref_foreach_cleanup(uint64_t state_ptr, ExceptionSink* xsink) {
-    auto* state = reinterpret_cast<RefForeachState*>(state_ptr);
-    if (!state) {
-        return;
+    if (state_ptr) {
+        RefForeachStateDeleter{xsink}(reinterpret_cast<RefForeachState*>(state_ptr));
     }
-    state->ln.discard(xsink);
-    state->tlist.discard(xsink);
-    if (state->vr) {
-        state->vr->deref(xsink);
-    }
-    delete state;
 }
 
 // --- Native `context` statement helpers (paired with IR opcodes 140, 361-363) ---
@@ -29868,18 +29898,12 @@ extern "C" DLLEXPORT __attribute__((noinline)) void qore_rt_ref_foreach_cleanup_
     the dereference to the list's release after the call, when the call may have linked the object into a recursive
     graph (a value pushed to a Queue that it holds), where it is a garbage-collection decision: that made an AOT loop
     pushing such values 13% slower.
+
+    @return nullptr without arguments, and if the list could not be made, which raises MEMORY-ALLOCATION-ERROR: the
+    caller releases the owners and checks for the exception before the call
 */
 static QoreListNode* buildArgListFromNanBoxed(uint64_t* args, int nargs, ExceptionSink* xsink) {
-    if (nargs <= 0) {
-        return nullptr;
-    }
-    // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
-    for (int i = 0; i < nargs; ++i) {
-        priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
-    }
-    return arg_list;
+    return nargs > 0 ? qore_rt_new_call_arg_list(args, nargs, xsink) : nullptr;
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
@@ -30018,10 +30042,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
     }
     qc = qore_rt_resolve_new_object_class(qc, variant);
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
-        return toBits(QoreValue());
-    }
-    if (*xsink) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -30382,11 +30403,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, use_direct_params ? 0 : num_params,
+                selfid_instantiated ? selfid : nullptr, xsink);
+            result = toBits(QoreValue());
+            return true;
         }
     }
 
@@ -30622,7 +30644,7 @@ DLLLOCAL bool qore_rt_try_dispatch_method_given_by_name(QoreObject* o, const Qor
     // as the slow path of qore_rt_dot_eval_method_direct_impl() and dispatch_method_on_object() make it, but with the
     // method found taking the values of the argument list, which holds the last references of the arguments, over
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         result = toBits(QoreValue());
         return true;
     }
@@ -30771,7 +30793,7 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                 }
             }
             ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-            if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+            if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                 return toBits(QoreValue());
             }
             return dispatch_method_on_object(o, method, qc, variant, *arg_list, xsink,
@@ -30795,7 +30817,7 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                 }
             }
             ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-            if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+            if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                 return toBits(QoreValue());
             }
             return dispatch_method_on_object(o, method, qc, variant, *arg_list, xsink,
@@ -30809,7 +30831,7 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                 const AbstractQoreNode* ref = *member;
                 if (ref) {
                     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                         return toBits(QoreValue());
                     }
                     // the call takes the values over that the calling code gave (qore#9709)
@@ -30829,7 +30851,7 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
                 const AbstractQoreNode* ref = *member;
                 if (ref) {
                     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                         return toBits(QoreValue());
                     }
                     // the call takes the values over that the calling code gave (qore#9709)
@@ -30947,7 +30969,7 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
     }
 
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -31077,10 +31099,7 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
     }
 
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (*xsink) {
-        return toBits(QoreValue());
-    }
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
 
@@ -31187,10 +31206,7 @@ static uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char*
     // run code, which must not find the entry pending
     QoreMethodDispatchEntryReleaser entry_release;
     entry_release.set(entry);
-    if (*xsink) {
-        return toBits(QoreValue());
-    }
-    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -31929,7 +31945,7 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                 // the class has no method of the name: the pseudo-method that the lookups below reached for the same
                 // key is called without them (qore#8144)
                 ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                     return toBits(QoreValue());
                 }
                 return toBits(qore_class_private::get(*object->getClass())->evalStableMissingMethodPseudoMethod(
@@ -31947,7 +31963,7 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                     // be made), so that the code that releases them cannot adopt the entry; it is declared after
                     // them, so that an entry that the call did not adopt is released before them
                     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                    if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                         return toBits(QoreValue());
                     }
                     QoreMethodDispatchEntry dispatch_entry(xsink);
@@ -31971,8 +31987,7 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                 }
                 ReferenceHolder<QoreListNode> arg_list(
                     buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink)
-                        < 0) {
+                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
                     return toBits(QoreValue());
                 }
                 return toBits(qore_method_private::evalTmpArgs(
@@ -31985,8 +32000,7 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
 
     ReferenceHolder<QoreListNode> arg_list(
         buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (*xsink
-            || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
 
@@ -32168,7 +32182,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
     }
     // as in dot_eval_fallback_with_args(): the arguments first, then the class context
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-    if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
         return toBits(QoreValue());
     }
     QoreObject* o = base.get<QoreObject>();
@@ -32363,6 +32377,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_object_method_direct_aot(
         return result;
     }
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     return dispatch_method_on_object(object, target.method, target.qc, target.variant,
         *arg_list, xsink);
 }
@@ -33203,7 +33220,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
             || (!uvb->hasCachedFunction() && !uvb->getCachedIR())) {
         // Use evalTmpArgs to preserve ReferenceNode values in pre-evaluated args
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-        if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+        if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0 || *xsink) {
             return toBits(QoreValue());
         }
         return toBits(qore_method_private::evalTmpArgs(*method, xsink, rc_get_current_ref(), nullptr, *arg_list,
@@ -33258,11 +33275,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     ReferenceHolder<QoreListNode> argv(xsink);
     if (nargs > (int)num_params) {
-        argv = new QoreListNode(autoTypeInfo);
-        qore_list_private* argv_priv = qore_list_private::get(**argv);
-        argv_priv->reserve(nargs - num_params);
-        for (int i = num_params; i < nargs; ++i) {
-            argv_priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        argv = qore_rt_try_new_call_arg_list(args, num_params, nargs, xsink);
+        if (!argv) [[unlikely]] {
+            qore_rt_unwind_fast_call_argv(sig, num_params, nullptr, xsink);
+            return toBits(QoreValue());
         }
     }
 
@@ -34715,7 +34731,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_rfind_noguard(uint64_t val_b
 //! Fast no-guard pseudo-method: <string>::substr() for assigned string base and int operands.
 //! <string>::substr(), or substr() (\a function), of a string
 static uint64_t qore_rt_string_substr_fast(uint64_t val_bits, int64_t start, int64_t length, int32_t has_length,
-        bool function, ExceptionSink* xsink) {
+        bool function, ExceptionSink* xsink) try {
     return qore_rt_string_fast_path(xsink, [&](bool& failed) {
         QoreValue v = fromBits(val_bits);
         QoreStringNodeValueHelper str(v);
@@ -34733,7 +34749,7 @@ static uint64_t qore_rt_string_substr_fast(uint64_t val_bits, int64_t start, int
     }, [&]() {
         return toBits(qore_string_call_substr(fromBits(val_bits), start, length, has_length, function, xsink));
     });
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_substr_noguard(uint64_t val_bits,
         int64_t start, int64_t length, int32_t has_length, ExceptionSink* xsink) {
@@ -34748,7 +34764,7 @@ extern "C" DLLEXPORT uint64_t qore_fast_substr_string(uint64_t val_bits,
 
 //! <string>::lwr() or <string>::upr(), or tolower() or toupper() (\a function), of a string
 static uint64_t qore_rt_pseudo_string_case_noguard(uint64_t val_bits, ExceptionSink* xsink, bool upper,
-        bool function = false) {
+        bool function = false) try {
     return qore_rt_string_fast_path(xsink, [&](bool& failed) {
         QoreValue v = fromBits(val_bits);
         QoreStringValueHelper str(v);
@@ -34762,7 +34778,7 @@ static uint64_t qore_rt_pseudo_string_case_noguard(uint64_t val_bits, ExceptionS
     }, [&]() {
         return toBits(qore_string_call_case(fromBits(val_bits), upper, function, xsink));
     });
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Fast no-guard pseudo-method: <string>::lwr() for bases proven to be assigned strings.
 extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_lwr_noguard(uint64_t val_bits, ExceptionSink* xsink) {
@@ -34985,22 +35001,24 @@ QoreListNode* bgBuildArgList(uint64_t* args, int nargs, ExceptionSink* xsink);
 //! Background self-method call (JIT mode): takes SelfFunctionCallNode* for method identity
 //! and pre-evaluated args — avoids EXPR_TREE serialization in AOT
 extern "C" DLLEXPORT uint64_t qore_rt_background_self_call(
-        const SelfFunctionCallNode* sfcn, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        const SelfFunctionCallNode* sfcn, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(sfcn);
 
     // Build QoreListNode from pre-evaluated args
     // held until the call node takes it: an allocation that fails releases it (qore#7466)
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
 
     // Create SetSelfFunctionCallNode which captures current self/class context
     // do_op_background copies the expression via copy_value_and_resolve_lvar_refs;
     // the original must be freed after; releasing it releases its reference to self as well
     // (SetSelfFunctionCallNode::derefImpl())
-    SetSelfFunctionCallNode* call_node = new SetSelfFunctionCallNode(*sfcn, arg_list.release());
-    QoreValue result = doBackgroundWithLocation(sfcn->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<SetSelfFunctionCallNode> call_node(new SetSelfFunctionCallNode(*sfcn, arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(sfcn->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Background self-method call (AOT mode): takes method name string for runtime resolution
 /** @param class_ref for a qualified call (Class::method()), the class that the call was resolved on when it was
@@ -35012,7 +35030,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_self_call(
     run time from the root namespace could find another class with the same name
 */
 extern "C" DLLEXPORT uint64_t qore_rt_background_self_call_aot_v2(const char* class_ref,
-        const char* method_name, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        const char* method_name, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(class_ref);
     assert(method_name);
 
@@ -35068,12 +35086,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_self_call_aot_v2(const char* cl
 
     // Build QoreListNode from pre-evaluated args; held until the call node takes it, so that it is released if
     // making the node fails
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(xsink);
     if (nargs > 0) {
-        qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
-        for (int i = 0; i < nargs; i++) {
-            priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
+        arg_list = qore_rt_new_call_arg_list(args, nargs, xsink);
+        if (!arg_list) [[unlikely]] {
+            return toBits(QoreValue());
         }
     }
 
@@ -35091,7 +35108,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_self_call_aot_v2(const char* cl
         xsink);
     QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! The background self-method call helper of AOT code compiled before issue #5933, which took no class reference
 /** A standalone executable compiled by an older qcc and linked to this libqore dynamically is not refused by a
@@ -35108,17 +35125,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_self_call_aot(const char* metho
 
 namespace {
 // Helper — build a QoreListNode owning a ref on each boxed QoreValue in args[].
-// Returns nullptr for zero args (FunctionCallNode / crlr_list_copy semantics).
+// Returns nullptr for zero args (FunctionCallNode / crlr_list_copy semantics), and if the list could not be made, which
+// raises MEMORY-ALLOCATION-ERROR.
 QoreListNode* bgBuildArgList(uint64_t* args, int nargs, ExceptionSink* xsink) {
-    if (nargs <= 0) {
-        return nullptr;
-    }
-    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, nargs);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
-    for (int i = 0; i < nargs; ++i) {
-        priv->pushIntern(qore_ref_call_arg(fromBits(args[i]), xsink));
-    }
-    return arg_list;
+    return nargs > 0 ? qore_rt_new_call_arg_list(args, nargs, xsink) : nullptr;
 }
 
 QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValue expr, ExceptionSink* xsink) {
@@ -35132,28 +35142,32 @@ QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValu
 //! and pre-evaluated args — avoids EXPR_TREE serialization and lets the spawned
 //! thread participate in JIT/IR tiering via the FunctionCallNode's evalImpl.
 extern "C" DLLEXPORT uint64_t qore_rt_background_function_call(
-        const FunctionCallNode* fcn, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        const FunctionCallNode* fcn, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(fcn);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     // Clone with pre-evaluated args (tmp_args=true via AbstractFunctionCallNode copy ctor).
     // do_op_background will make its own copy via crlr_fcall_copy; we release the
     // original here so the local FunctionCallNode's destructor cleans up.
-    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
-    QoreValue result = doBackgroundWithLocation(fcn->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(fcn->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Background static method call (JIT mode)
 extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call(
-        const StaticMethodCallNode* smcn, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        const StaticMethodCallNode* smcn, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(smcn);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
-    QoreValue result = doBackgroundWithLocation(smcn->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(smcn->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Background dot-eval method call (JIT mode): takes the QoreDotEvalOperatorNode
 //! as template (for method identity / name) + a pre-evaluated receiver bit-value
@@ -35161,39 +35175,43 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call(
 //! MethodCallNode and hands it to do_op_background.
 extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_call(
         const QoreDotEvalOperatorNode* devn, uint64_t recv_bits,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(devn);
     MethodCallNode* source_m = devn->getMethodCall();
     assert(source_m);
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder recv(qore_ref_call_arg(fromBits(recv_bits), xsink), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*source_m, arg_list.release()), xsink);
-    QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
-    QoreValue result = doBackgroundWithLocation(devn->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(devn->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Background call-ref / closure / method-ref invocation (JIT mode):
 //! takes the CallReferenceCallNode as template (source loc) + a pre-evaluated
 //! callable bit-value + pre-evaluated args.
 extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_call(
         const CallReferenceCallNode* crcn, uint64_t callee_bits,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(crcn);
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<CallReferenceCallNode> call_node(
+        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
     // a named call keeps the names of its arguments
     call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-    QoreValue result = doBackgroundWithLocation(crcn->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    QoreValue result = doBackgroundWithLocation(crcn->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // === AOT variants for the four new background shapes ===
 //
@@ -35224,7 +35242,7 @@ static const QoreBackgroundOperatorNode* getAOTBackgroundSlotOp(QoreAOTContext* 
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_function_call_aot(
-        QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     auto* bg_op = getAOTBackgroundSlotOp(ctx, slot, "qore_rt_background_function_call_aot", xsink);
     if (!bg_op) {
         return 0;
@@ -35236,14 +35254,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_function_call_aot(
         return 0;
     }
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
-    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call_aot(
-        QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     auto* bg_op = getAOTBackgroundSlotOp(ctx, slot, "qore_rt_background_static_method_call_aot", xsink);
     if (!bg_op) {
         return 0;
@@ -35255,15 +35275,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_call_aot(
         return 0;
     }
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
-    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_call_aot(
         QoreAOTContext* ctx, int32_t slot, uint64_t recv_bits,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     auto* bg_op = getAOTBackgroundSlotOp(ctx, slot, "qore_rt_background_dot_eval_call_aot", xsink);
     if (!bg_op) {
         return 0;
@@ -35283,32 +35305,36 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_call_aot(
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder recv(qore_ref_call_arg(fromBits(recv_bits), xsink), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*source_m, arg_list.release()), xsink);
-    QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
-    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+        new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_dot_eval_name_call_aot(
         const char* method_name, uint64_t recv_bits,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(method_name);
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder recv(qore_ref_call_arg(fromBits(recv_bits), xsink), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(method_name),
         arg_list.release()), xsink);
-    QoreDotEvalOperatorNode* call_node =
-        new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
-    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+        new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_name_call_aot(
-        const char* qualified_name, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        const char* qualified_name, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     assert(qualified_name);
     NamedScope scope(qualified_name);
     if (scope.size() < 2) {
@@ -35333,28 +35359,32 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_static_method_name_call_aot(
     }
 
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
     StaticMethodCallNode source(&loc_builtin, method, nullptr);
-    StaticMethodCallNode* call_node = new StaticMethodCallNode(source, arg_list.release());
-    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(source, arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_value_aot(
-        uint64_t callee_bits, uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t callee_bits, uint64_t* args, int nargs, ExceptionSink* xsink) try {
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(&loc_builtin, callee.release(), arg_list.release());
-    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<CallReferenceCallNode> call_node(
+        new CallReferenceCallNode(&loc_builtin, callee.release(), arg_list.release()), xsink);
+    QoreValue result = doBackgroundWithLocation(&loc_builtin, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_call_aot(
         QoreAOTContext* ctx, int32_t slot, uint64_t callee_bits,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     auto* bg_op = getAOTBackgroundSlotOp(ctx, slot, "qore_rt_background_call_ref_call_aot", xsink);
     if (!bg_op) {
         return 0;
@@ -35368,14 +35398,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_call_ref_call_aot(
     // the reference is held until the call node takes it (qore#7466)
     ValueHolder callee(fromBits(callee_bits).refSelf(), xsink);
     ReferenceHolder<QoreListNode> arg_list(bgBuildArgList(args, nargs, xsink), xsink);
-    CallReferenceCallNode* call_node =
-        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
+    if (*xsink) [[unlikely]] {
+        return toBits(QoreValue());
+    }
+    ReferenceHolder<CallReferenceCallNode> call_node(
+        new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
     // a named call keeps the names of its arguments
     call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(call_node), xsink);
-    QoreValue(call_node).discard(xsink);
+    QoreValue result = doBackgroundWithLocation(bg_op->loc, QoreValue(*call_node), xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- background helpers (QoreIRBackgroundInstruction with QoreIRBackgroundKind::Helper) ---
 
@@ -35458,7 +35490,7 @@ QoreValue qore_ir_start_background_helper(const QoreIRBackgroundInstruction& ins
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_helper(const QoreIRBackgroundInstruction* inst,
-        uint64_t (*helper_fn)(ExceptionSink*), uint64_t* values, int nvalues, ExceptionSink* xsink) {
+        uint64_t (*helper_fn)(ExceptionSink*), uint64_t* values, int nvalues, ExceptionSink* xsink) try {
     assert(inst && inst->kind == QoreIRBackgroundKind::Helper && helper_fn);
     assert(static_cast<size_t>(nvalues) == inst->helper_params.size());
     QoreBackgroundHelperCode code;
@@ -35466,11 +35498,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper(const QoreIRBackgroundIn
     code.jit_fn = helper_fn;
     return qore_background_helper_start(code, inst->helper_params.data(), values, nvalues, inst->helper_uses_self,
         qore_background_helper_callee(*inst), xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_background_helper_aot(QoreAOTContext* ctx,
         uint64_t (*helper_fn)(QoreAOTContext*, ExceptionSink*), const int32_t* param_slots, uint64_t* values,
-        int nvalues, int uses_self, int callee, ExceptionSink* xsink) {
+        int nvalues, int uses_self, int callee, ExceptionSink* xsink) try {
     assert(ctx && helper_fn);
     // the helper's parameters are local variables of the starting function's context, which the helper shares
     std::vector<LocalVar*> params;
@@ -35493,7 +35525,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper_aot(QoreAOTContext* ctx,
     }
     return qore_background_helper_start(code, params.empty() ? nullptr : params.data(), values, nvalues,
         static_cast<QoreBackgroundHelperSelf>(uses_self), callee, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_background_helper_throwing(
         const QoreIRBackgroundInstruction* inst, uint64_t (*helper_fn)(ExceptionSink*), uint64_t* values,

@@ -136,7 +136,7 @@ list<hash<auto>> sub phase_categories() {
             "name": "Expression / value",
             "members": value_set((
                 "qore_rt_invoke_expr", "qore_rt_invoke_expr_aot",
-                "qore_rt_make_string", "qore_rt_make_list", "qore_rt_make_hash",
+                "qore_rt_make_string_len_v2", "qore_rt_make_list", "qore_rt_make_hash",
                 "qore_rt_make_hash_const_keys", "qore_rt_make_enum",
                 "qore_rt_new_complex_hash", "qore_rt_new_complex_list",
                 "qore_rt_new_hash_decl", "qore_rt_new_hash_decl_from_hash",

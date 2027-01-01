@@ -1,0 +1,729 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# The fixture of NativeCallAllocFailure.qtest: each shape is run with each of its allocations of a list's or a string's
+# storage failing in turn, until it succeeds; every failure must be a MEMORY-ALLOCATION-ERROR after which no argument
+# and no list is left, and the next run must give the right value
+%modern
+%allow-weak-references
+%ifdef QoreDebug
+const Limit = 300;
+
+#! an object made for a call; the number that exist shows an argument or a parameter that was not released
+class Counted {
+    public {
+        static Counter live();
+        int v;
+    }
+
+    constructor(int v) {
+        self.v = v;
+        live.inc();
+    }
+
+    destructor() {
+        live.dec();
+    }
+}
+
+int sub plain(Counted a, int b, Counted c, int d, int e) {
+    return a.v + b + c.v + d + e;
+}
+
+int sub extra(Counted a, int b, ...) {
+    return a.v + b + argv.size();
+}
+
+int sub recursive(int depth, ...) {
+    if (!depth) {
+        return argv.size();
+    }
+    return recursive(depth - 1, new Counted(depth), depth, 1);
+}
+
+int sub bound_plain(Counted a, list<auto!> l, int b) {
+    return a.v + l.size() + b;
+}
+
+int sub bound_any(Counted a, any l, int b) {
+    return a.v + l.size() + b;
+}
+
+int sub bound_extra(Counted a, list<auto!> l, ...) {
+    return a.v + l.size() + argv.size();
+}
+
+class AbstractTarget {
+    abstract int virtualMethod(Counted a, int b, Counted c, int d, int e);
+}
+
+#! the results of the threads
+our Queue finished();
+
+sub thread_done(Counted a, int b, Counted c, int d, int e) {
+    finished.push(a.v + b + c.v + d + e);
+}
+
+class Target inherits AbstractTarget {
+    int virtualMethod(Counted a, int b, Counted c, int d, int e) {
+        return a.v + b + c.v + d + e;
+    }
+
+    int extra(Counted a, int b, ...) {
+        return a.v + b + argv.size();
+    }
+
+    int bound(Counted a, list<auto!> l, int b) {
+        return a.v + l.size() + b;
+    }
+
+    static int staticExtra(Counted a, int b, ...) {
+        return a.v + b + argv.size();
+    }
+
+    int selfExtra() {
+        return extra(new Counted(1), 2, new Counted(3), 4, 5);
+    }
+
+    done(Counted a, int b, Counted c, int d, int e) {
+        finished.push(a.v + b + c.v + d + e);
+    }
+
+    static staticDone(Counted a, int b, Counted c, int d, int e) {
+        finished.push(a.v + b + c.v + d + e);
+    }
+
+    # the arguments are variables: the starting code evaluates them and makes their list
+    int inBackground(Counted a, Counted c) {
+        return background done(a, 2, c, 4, 5);
+    }
+}
+
+int sub call_plain(int n) {
+    dbg_fail_allocation(n, 0);
+    return plain(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_extra(int n) {
+    dbg_fail_allocation(n, 0);
+    return extra(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_recursive(int n) {
+    dbg_fail_allocation(n, 0);
+    return recursive(3, new Counted(1), 2);
+}
+
+int sub call_closure(int n) {
+    code c = int sub (Counted a, int b, Counted c, int d, int e) {
+        return a.v + b + c.v + d + e;
+    };
+    dbg_fail_allocation(n, 0);
+    return c(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_closure_one(int n) {
+    code c = int sub (Counted a) {
+        return a.v;
+    };
+    dbg_fail_allocation(n, 0);
+    return c(new Counted(1));
+}
+
+int sub call_closure_extra(int n) {
+    code c = int sub (Counted a, int b, ...) {
+        return a.v + b + argv.size();
+    };
+    dbg_fail_allocation(n, 0);
+    return c(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_reference(int n) {
+    code c = \extra();
+    dbg_fail_allocation(n, 0);
+    return c(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_by_name(int n) {
+    dbg_fail_allocation(n, 0);
+    return call_function("extra", new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_virtual(int n) {
+    AbstractTarget t = new Target();
+    dbg_fail_allocation(n, 0);
+    return t.virtualMethod(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_method(int n) {
+    Target t();
+    dbg_fail_allocation(n, 0);
+    return t.extra(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+int sub call_self(int n) {
+    Target t();
+    dbg_fail_allocation(n, 0);
+    return t.selfExtra();
+}
+
+int sub call_static(int n) {
+    dbg_fail_allocation(n, 0);
+    return Target::staticExtra(new Counted(1), 2, new Counted(3), 4, 5);
+}
+
+#! starts a thread with \a start and waits until it has released its arguments; only the start can fail
+int sub in_background(int n, code<int(Counted, Counted)> start) {
+    {
+        Counted a(1);
+        Counted c(3);
+        dbg_fail_allocation(n, 0);
+        start(a, c);
+        # the thread runs: the call that disarms the hook can need storage as well, and is not what is tested
+        try {
+            dbg_fail_allocation(0, 0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "MEMORY-ALLOCATION-ERROR") {
+                rethrow;
+            }
+        }
+    }
+    int rv = finished.get(30s);
+    Counted::live.waitForZero(30s);
+    return rv;
+}
+
+int sub background_self(int n) {
+    Target t();
+    return in_background(n, int sub (Counted a, Counted c) { return t.inBackground(a, c); });
+}
+
+int sub background_function(int n) {
+    return in_background(n, int sub (Counted a, Counted c) { return background thread_done(a, 2, c, 4, 5); });
+}
+
+# the thread evaluates the arguments of this call, and the starting code gives it the values that they need
+int sub background_expression(int n) {
+    return in_background(n, int sub (Counted a, Counted c) {
+        return background thread_done(new Counted(a.v), 2, c, 4, 5);
+    });
+}
+
+int sub background_static(int n) {
+    return in_background(n, int sub (Counted a, Counted c) { return background Target::staticDone(a, 2, c, 4, 5); });
+}
+
+int sub background_method(int n) {
+    Target t();
+    return in_background(n, int sub (Counted a, Counted c) { return background t.done(a, 2, c, 4, 5); });
+}
+
+int sub background_closure(int n) {
+    code f = \thread_done();
+    return in_background(n, int sub (Counted a, Counted c) { return background f(a, 2, c, 4, 5); });
+}
+
+int sub call_builtin_method(int n) {
+    Queue q();
+    dbg_fail_allocation(n, 0);
+    q.push(new Counted(4));
+    return q.get(30s).v;
+}
+
+string sub call_pseudo_method(int n, date d) {
+    dbg_fail_allocation(n, 0);
+    return d.format("YYYY-MM-DD, YYYY-MM-DD, YYYY-MM-DD");
+}
+
+int sub call_builtin_static(int n) {
+    dbg_fail_allocation(n, 0);
+    return Serializable::deserialize(Serializable::serialize((1, 2, 3))).size();
+}
+
+int sub extra_reference(reference<int> r, Counted a, ...) {
+    r += a.v;
+    return argv.size();
+}
+
+int sub call_with_reference(int n) {
+    int i = 1;
+    dbg_fail_allocation(n, 0);
+    int rv = extra_reference(\i, new Counted(1), new Counted(2), 3);
+    return rv + i;
+}
+
+# A list that is shared is copied for a list<auto!> or an untyped parameter, after the parameter before it was bound.
+int sub bind_plain(int n) {
+    list<int> l = (1, 2, 3);
+    dbg_fail_allocation(n, 0);
+    return bound_plain(new Counted(1), l, 2);
+}
+
+int sub bind_any(int n) {
+    list<int> l = (1, 2, 3);
+    dbg_fail_allocation(n, 0);
+    return bound_any(new Counted(1), l, 2);
+}
+
+int sub bind_extra(int n) {
+    list<int> l = (1, 2, 3);
+    dbg_fail_allocation(n, 0);
+    return bound_extra(new Counted(1), l, new Counted(2), 3);
+}
+
+int sub bind_weak(int n) {
+    list<int> l = (1, 2, 3);
+    hash<auto> h;
+    h.l := l;
+    dbg_fail_allocation(n, 0);
+    return bound_any(new Counted(1), h.l, 2);
+}
+
+int sub bound_soft(Counted a, softlist<auto> l, int b) {
+    return a.v + l.size() + b;
+}
+
+int sub bind_soft(int n) {
+    dbg_fail_allocation(n, 0);
+    return bound_soft(new Counted(1), 7, 2);
+}
+
+int sub bind_method(int n) {
+    Target t();
+    list<int> l = (1, 2, 3);
+    dbg_fail_allocation(n, 0);
+    return t.bound(new Counted(1), l, 2);
+}
+
+int sub bind_closure(int n) {
+    code c = int sub (Counted a, list<auto!> l, int b) {
+        return a.v + l.size() + b;
+    };
+    list<int> l = (1, 2, 3);
+    dbg_fail_allocation(n, 0);
+    return c(new Counted(1), l, 2);
+}
+
+list<int> sub map_scale(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * 3, l;
+}
+
+list<int> sub map_offset(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 + 3, l;
+}
+
+list<int> sub map_square(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * $1, l;
+}
+
+list<int> sub map_iterator(int n, list<int> l) {
+    ListIterator i(l);
+    dbg_fail_allocation(n, 0);
+    return map $1 * 3, i;
+}
+
+list<float> sub map_scale_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * 1.5, l;
+}
+
+list<float> sub map_offset_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 + 1.5, l;
+}
+
+list<float> sub map_square_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * $1, l;
+}
+
+list<int> sub map_select_scale(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * 3, l, $1 > 0;
+}
+
+list<int> sub map_select_offset(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 + 3, l, $1 > 0;
+}
+
+list<int> sub map_select_square(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * $1, l, $1 > 0;
+}
+
+list<float> sub map_select_scale_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * 1.5, l, $1 > 0.0;
+}
+
+list<float> sub map_select_offset_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 + 1.5, l, $1 > 0.0;
+}
+
+list<float> sub map_select_square_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 * $1, l, $1 > 0.0;
+}
+
+list<int> sub select_positive(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return select l, $1 > 0;
+}
+
+list<int> sub select_nonzero(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return select l, $1 != 0;
+}
+
+list<float> sub select_positive_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return select l, $1 > 0.0;
+}
+
+list<float> sub select_nonzero_float(int n, list<float> l) {
+    dbg_fail_allocation(n, 0);
+    return select l, $1 != 0.0;
+}
+
+list<auto> sub select_key(int n, list<hash<auto>> l) {
+    dbg_fail_allocation(n, 0);
+    return select l, $1.k > 0;
+}
+
+list<auto> sub map_key(int n, list<hash<auto>> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1.k, l;
+}
+
+list<auto> sub map_key_offset(int n, list<hash<auto>> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1.k + 1, l;
+}
+
+list<int> sub map_int_key(int n, list<hash<string, int>> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1.k, l;
+}
+
+list<int> sub map_int_key_scale(int n, list<hash<string, int>> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1.k * 2, l;
+}
+
+list<auto> sub map_hash(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map ("k": $1), l;
+}
+
+list<string> sub map_string(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1.toString(), l;
+}
+
+list<bool> sub map_bool(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map $1 > 2, l;
+}
+
+list<auto> sub map_call(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    return map plain(new Counted($1), 2, new Counted(3), 4, 5), l;
+}
+
+list<auto> sub literal_list(int n, int i) {
+    dbg_fail_allocation(n, 0);
+    return (i, "a text that is too long to be kept in the value", i + 1, (i, i + 2), {"k": string(i * 1000000007)});
+}
+
+string sub switch_text(int n, string v) {
+    dbg_fail_allocation(n, 0);
+    switch (v + " with an ending that needs storage") {
+        case "first with an ending that needs storage":
+            return "the result of the first case needs storage";
+        default:
+            return "the result of the other cases needs storage";
+    }
+}
+
+#! the list is that of the caller: the push is made on a copy
+list<int> sub push_shared(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    push l, 7;
+    return l;
+}
+
+*list<int> sub push_no_value(int n, list<int> l) {
+    *list<int> c;
+    dbg_fail_allocation(n, 0);
+    push c, l[0];
+    return c;
+}
+
+#! pushes on the list of a hash: an lvalue path
+hash<auto> sub push_member(int n, list<int> l) {
+    hash<auto> h = {"l": l, "other": 1};
+    dbg_fail_allocation(n, 0);
+    push h.l, l[0] + 10;
+    unshift h.l, l[1] + 10;
+    return h;
+}
+
+#! the values pushed are strings made for the push, which takes them over
+hash<auto> sub push_member_text(int n, string s) {
+    hash<auto> h = {"l": (1, "b", 3, 4, 5, 6, 7), "other": 1};
+    dbg_fail_allocation(n, 0);
+    push h.l, s + "; last";
+    unshift h.l, s + "; first";
+    return h;
+}
+
+auto sub find_several(int n, list<hash<auto>> l) {
+    hash<auto> data = {"k": (map $1.k, l)};
+    dbg_fail_allocation(n, 0);
+    return find %k in data where (%k > 2);
+}
+
+#! one hash of the list is held weakly as well
+list<auto> sub select_weak(int n, list<hash<auto>> l) {
+    hash<auto> h = {"k": 5, "t": "a text that is too long to be kept in the value"};
+    list<auto> c = (h, h);
+    hash<auto> w := c[1];
+    dbg_fail_allocation(n, 0);
+    return (select c, $1.k > 0) + w.k;
+}
+
+list<int> sub foreach_reference(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    foreach int i in (\l) {
+        i += 1;
+    }
+    return l;
+}
+
+list<int> sub foreach_reference_break(int n, list<int> l) {
+    dbg_fail_allocation(n, 0);
+    foreach int i in (\l) {
+        i += 1;
+        if (i == 4) {
+            break;
+        }
+    }
+    return l;
+}
+
+#! each value of the loop is a copy of a list that is held weakly in the source list
+list<auto> sub foreach_reference_weak(int n, list<int> l) {
+    list<auto> held = (1, 2, 3);
+    list<auto!> c = (1, 2);
+    c[0] := held;
+    c[1] := held;
+    dbg_fail_allocation(n, 0);
+    int size = 0;
+    foreach auto i in (\c) {
+        size += i.size();
+    }
+    return c + size;
+}
+
+#! returns from the loop, which writes the list back first
+list<int> sub foreach_reference_return(int n, list<int> l) {
+    leave_loop(n, \l);
+    return l;
+}
+
+sub leave_loop(int n, reference<list<int>> l) {
+    dbg_fail_allocation(n, 0);
+    foreach int i in (\l) {
+        i += 1;
+        if (i == 4) {
+            return;
+        }
+    }
+}
+
+#! the handler of the same function gets the exception of the loop, and the list is unchanged then
+list<int> sub foreach_reference_handler(int n, list<int> l) {
+    list<int> before = l;
+    dbg_fail_allocation(n, 0);
+    try {
+        foreach int i in (\l) {
+            i += 1;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 0);
+        if (l != before) {
+            throw "CHANGED-LIST", sprintf("%y", l);
+        }
+        rethrow;
+    }
+    return l;
+}
+
+string sub append_shared(int n, string s) {
+    string t = s;
+    dbg_fail_allocation(n, 0);
+    t += " and more";
+    return t;
+}
+
+string sub append_converted(int n, string s) {
+    string t = s;
+    dbg_fail_allocation(n, 0);
+    t += 1000000007;
+    return t;
+}
+
+#! a short string is kept in the value and has no storage of its own
+string sub append_short(int n, string s) {
+    string t = s;
+    t += "";
+    string e = "x";
+    dbg_fail_allocation(n, 0);
+    t += e;
+    return t;
+}
+
+string sub append_to_short(int n, string s) {
+    string t = "ab";
+    dbg_fail_allocation(n, 0);
+    t += s;
+    return t;
+}
+
+#! the appended string is converted to the encoding of the string first
+string sub append_encoded(int n, string s) {
+    string t = convert_encoding(s, "ISO-8859-1");
+    t += ":";
+    dbg_fail_allocation(n, 0);
+    t += s;
+    return t;
+}
+
+string sub append_self(int n, string s) {
+    string t = s + "; ";
+    dbg_fail_allocation(n, 0);
+    t += t;
+    return t;
+}
+
+string sub add_strings(int n, string s) {
+    dbg_fail_allocation(n, 0);
+    return s + " and a text that needs storage";
+}
+
+int sub live_lists() {
+    return call_function("dbg_live_list_count");
+}
+
+#! runs a shape with its first, second, ... allocation failing until it succeeds
+sub sweep(string name, code shape, bool count_lists = True) {
+    # compiled and with the lists that the thread keeps
+    auto value;
+    for (int i = 0; i < 3; ++i) {
+        value = shape(0);
+    }
+    string expected = sprintf("%y", value);
+    remove value;
+    int failed = 0;
+    for (int n = 1;; ++n) {
+        if (n == Limit) {
+            printf("%s: no end after %d allocations\n", name, n);
+            return;
+        }
+        int lists = live_lists();
+        *string err;
+        *string result;
+        try {
+            auto v = shape(n);
+            dbg_fail_allocation(0, 0);
+            result = sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            dbg_fail_allocation(0, 0);
+            err = ex.err;
+        }
+        if (Counted::live.getCount() || (count_lists && live_lists() != lists)) {
+            printf("%s: allocation %d: %d objects and %d lists are left\n", name, n, Counted::live.getCount(),
+                live_lists() - lists);
+            return;
+        }
+        if (exists err) {
+            if (err != "MEMORY-ALLOCATION-ERROR") {
+                printf("%s: allocation %d: %s\n", name, n, err);
+                return;
+            }
+            ++failed;
+            # nothing is left behind that changes the next run
+            string next = sprintf("%y", shape(0));
+            if (next != expected) {
+                printf("%s: after allocation %d: %s\n", name, n, next);
+                return;
+            }
+            continue;
+        }
+        if (result != expected) {
+            printf("%s: allocation %d: %s\n", name, n, result);
+            return;
+        }
+        break;
+    }
+    printf("%s: %s %s\n", name, failed ? "raised" : "no allocation", expected);
+}
+
+sub sweep_all() {
+    foreach string name in ("call_plain", "call_extra", "call_recursive", "call_closure", "call_closure_one",
+            "call_closure_extra", "call_reference", "call_by_name", "call_virtual", "call_method", "call_self",
+            "call_static", "call_builtin_method", "call_builtin_static", "call_with_reference", "bind_plain",
+            "bind_any", "bind_extra", "bind_weak", "bind_soft", "bind_method", "bind_closure") {
+        sweep(name, auto sub (int n) { return call_function(name, n); });
+    }
+
+    list<int> ints = (1, 2, 3, 4, 5, 6);
+    list<float> floats = (1.5, 2.5, 3.5, 4.5, 5.5, 6.5);
+    list<hash<string, int>> int_hashes = map ("k": $1), ints;
+    list<hash<auto>> hashes = map ("k": $1, "o": "x"), ints;
+    foreach string name in ("map_scale", "map_offset", "map_square", "map_hash", "map_string", "map_bool", "map_call",
+            "map_iterator", "map_select_scale", "map_select_offset", "map_select_square", "select_positive",
+            "select_nonzero") {
+        sweep(name, auto sub (int n) { return call_function(name, n, ints); });
+    }
+    foreach string name in ("map_scale_float", "map_offset_float", "map_square_float", "map_select_scale_float",
+            "map_select_offset_float", "map_select_square_float", "select_positive_float", "select_nonzero_float") {
+        sweep(name, auto sub (int n) { return call_function(name, n, floats); });
+    }
+    foreach string name in ("map_key", "map_key_offset", "select_key") {
+        sweep(name, auto sub (int n) { return call_function(name, n, hashes); });
+    }
+    foreach string name in ("map_int_key", "map_int_key_scale") {
+        sweep(name, auto sub (int n) { return call_function(name, n, int_hashes); });
+    }
+    foreach string name in ("push_shared", "push_no_value", "push_member", "foreach_reference",
+            "foreach_reference_break", "foreach_reference_return", "foreach_reference_handler",
+            "foreach_reference_weak") {
+        sweep(name, auto sub (int n) { return call_function(name, n, ints); });
+    }
+    foreach string name in ("find_several", "select_weak") {
+        sweep(name, auto sub (int n) { return call_function(name, n, hashes); });
+    }
+    string text = "a text that is too long to be kept in the value";
+    foreach string name in ("push_member_text", "append_shared", "append_converted", "append_encoded",
+            "append_short", "append_to_short", "append_self", "add_strings") {
+        sweep(name, auto sub (int n) { return call_function(name, n, text); });
+    }
+    sweep("literal_list", auto sub (int n) { return literal_list(n, 7); });
+    sweep("switch_text", auto sub (int n) { return switch_text(n, "first"); });
+    sweep("call_pseudo_method", auto sub (int n) { return call_pseudo_method(n, 2027-01-01); });
+
+    # last, and without the lists: the number of lists is that of all threads, and a thread releases its own when it
+    # ends, after its arguments
+    foreach string name in ("background_self", "background_function", "background_static", "background_method",
+            "background_closure", "background_expression") {
+        sweep(name, auto sub (int n) { return call_function(name, n); }, False);
+    }
+}
+
+sweep_all();
+%endif

@@ -4475,7 +4475,8 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
             cleanup_stack.pop_back();  // RefForeach
             return false;
         }
-        builder.createRefForeachRecord(state, modified, stmt->loc);
+        // a value that cannot be recorded for lack of memory raises an exception as the body does
+        builder.createRefForeachRecord(state, modified, stmt->loc)->exception_target = catch_block;
         QoreIRValue one = builder.createConstInt(1, stmt->loc)->result;
         QoreIRValue next_index = builder.createBinaryOp(QoreIROpcode::AddInt,
             index_val, one, stmt->loc)->result;
@@ -4509,7 +4510,8 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         if (!break_modified.isValid()) {
             return false;
         }
-        builder.createRefForeachRecord(state, break_modified, stmt->loc);
+        // the scope of the loop is still open, as on the latch path
+        builder.createRefForeachRecord(state, break_modified, stmt->loc)->exception_target = catch_block;
         builder.createScopeExit(try_scope_id, false);
         QoreIRValue fill_true = builder.createConstInt(1, stmt->loc)->result;
         // the write-back assigns the list to the lvalue, which can refuse it, and releases the list it replaces,
@@ -8251,7 +8253,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 std::string err;
                 QoreIRValue modified = lowerExpression(entry.var_expr, err);
                 if (modified.isValid()) {
-                    builder.createRefForeachRecord(entry.ref_foreach_state, modified, entry.loc);
+                    builder.createRefForeachRecord(entry.ref_foreach_state, modified, entry.loc)->exception_target
+                        = getCurrentExceptionTarget();
                 }
                 break;
             }
@@ -10587,7 +10590,7 @@ static const std::string& getIRExprRegistryValidationError() {
 
 QoreIRValue QoreIRLowering::createImplicitArgList(QoreIRValue first, QoreIRValue second,
         const QoreProgramLocation* loc) {
-    QoreIRValue list = builder.createEmptyList(loc)->result;
+    QoreIRValue list = withExceptionTarget(builder.createEmptyList(loc))->result;
     // ListAppend infers a result list's element type. The implicit argument list keeps its declared
     // element type (auto), so append as the AST interpreter does and discard the common-type result.
     QoreIRValue initial_state = builder.createConstInt(0, loc)->result;
@@ -27688,7 +27691,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         loop_ctx = push_ctx->result;
         loop_cleanup.setImplicitLoopContext(loop_ctx);
     }
-    QoreIRValue result_list = builder.createEmptyList(select->loc)->result;
+    QoreIRValue result_list = withExceptionTarget(builder.createEmptyList(select->loc))->result;
     QoreIRValue init_index = builder.createConstInt(0, select->loc)->result;
     ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Select, select->loc, init_index);
     {
