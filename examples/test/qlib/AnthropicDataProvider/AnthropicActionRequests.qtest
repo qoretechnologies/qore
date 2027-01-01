@@ -553,6 +553,13 @@ public class AnthropicActionRequests inherits QUnit::Test {
         assertEq(row.expected ?? row.reply, result, row.name);
         if (action.action_code == DPAT_API) {
             op.getResponseType().acceptsValue(result);
+            if (row.name == "update-skill") {
+                hash<auto> minimal = result{"id", "type", "skill_id"};
+                op.getResponseType().acceptsValue(minimal);
+                assertThrows("TYPE-VALUE-ERROR", sub () {
+                    op.getResponseType().acceptsValue(minimal + {"version": 2});
+                });
+            }
         }
         assertThrows("REQUEST-OPTION-ERROR", sub () {
             op.doRequest(row.input, {"unknown_option": True});
