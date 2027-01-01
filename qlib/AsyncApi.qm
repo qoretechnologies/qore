@@ -484,6 +484,13 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     is no option to get the values converted to Qore types. The check itself uses a copy, in which a single value for an
     \c array is a list; a \c not beside the type \c array decides about that list.
 
+    A property that the schema of an object does not declare is accepted in a message that is sent and in one that is
+    received, whatever its kind (an event, a request or a reply) and whether the application has asked for it or not,
+    unless the \c additionalProperties of the schema is \c false or a schema that refuses the property.  Each member of
+    an \c allOf decides for itself, as in JSON Schema.  This differs from the module \c OpenApi3, where the members of
+    an \c allOf are one object, and where a value that is sent and a request that a server receives are refused with
+    such a property.
+
     The formats \c date and \c date-time are not checked, neither for a message that is sent nor for a received one: a
     text is accepted and stays as it is.  Only a \c not compares a text with the format.
 

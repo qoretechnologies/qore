@@ -119,8 +119,9 @@ public class SchemaRuleTest inherits QUnit::Test {
                 hash<auto> schemas = load(api, source);
                 list<string> problems = ();
                 foreach bool send in (True, False) {
-                    # AsyncApi takes a text that is sent for a date as it is
-                    SchemaReference reference(source, api == "OpenApi3", send && api == "AsyncApi");
+                    # OpenApi3 refuses undeclared properties only in what is sent; AsyncApi takes a text that is sent
+                    # for a date as it is
+                    SchemaReference reference(source, send && api == "OpenApi3", send && api == "AsyncApi");
                     foreach string name in (keys source) {
                         foreach auto value in (SchemaDocuments::Values) {
                             # schemas that lead back to themselves have a test of their own (SchemaCircles)

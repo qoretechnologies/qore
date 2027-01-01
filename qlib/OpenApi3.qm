@@ -462,12 +462,62 @@ or a date, and a \c date-time string property of an object alternative a date
     - a document that was serialized by an older version of this module applies \c not only to objects after it is
       restored; read the document again to have it applied
 
+    @subsection openapi3_undeclared Properties that a Schema Does Not Declare
+
+    A property of an object that its schema does not declare is accepted or refused by the same rule in all places: in a
+    body, in a property, in a list, in an alternative of a \c oneOf or \c anyOf and with an \c allOf:
+
+    |!\c additionalProperties|!Sent value, received request|!Received response
+    |\c false|refused|refused
+    |a schema|checked with this schema|checked with this schema
+    |\c true|accepted|accepted
+    |not given|refused; accepted in an alternative, and if the schema or a member of its \c allOf declares no \
+        \c properties|accepted
+
+    A client that receives a response accepts what a newer version of the service adds to it, as long as the document
+    does not exclude it.  A server refuses a request with a property that the document does not declare, and a value
+    with one is not sent.
+
+    The module does not check the body of a callback or of an entry in \c webhooks.  A client receives such a body from
+    the service without having asked for it, so for this rule it is a received response: give @ref False for the
+    \c serialize and \c request arguments of SchemaObject::check() to check one.
+
+    The error names the property and says if the document excludes it.  For example, for
+    <tt>{type: object, properties: {a: {type: string}}, additionalProperties: false}</tt> as the body of a request and
+    <tt>{a: "x", z: 1}</tt>:
+    @verbatim
+SCHEMA-VALIDATION-ERROR: Property "z" is not valid for object "body", as its schema has
+    "additionalProperties: false"; valid properties: ["a"]
+    @endverbatim
+    If no alternative accepts a value, the error also gives the reason of the first alternative that excludes a
+    property.
+
+    An \c allOf and the schema that has it are one object: its properties are those that the schema and all members
+    declare, and it excludes all others if the schema or one member has \c additionalProperties with \c false.  This
+    differs from JSON Schema, where such a member also excludes the properties of the other members, so that often no
+    value is valid.  <tt>{allOf: [{properties: {a: {type: string}}, additionalProperties: false}, {properties: {b:
+    {type: string}}}]}</tt> accepts <tt>{a: "x", b: "y"}</tt> here and refuses <tt>{a: "x", c: "z"}</tt>.
+
+    The alternatives of a \c oneOf or \c anyOf are checked as in JSON Schema: one with \c additionalProperties with
+    \c false also excludes a property that is declared beside the \c oneOf or \c anyOf.
+
+    These limits apply:
+    - the names in \c patternProperties are not evaluated: if a schema with \c additionalProperties with \c false has
+      some, an alternative and a received response accept an undeclared property, and other places refuse it
+    - the data type that is made from a schema does not know if a value is sent or received: it refuses an undeclared
+      property, unless the \c additionalProperties or an \c allOf allows it, and it accepts every value for a schema
+      that has nothing but \c additionalProperties
+    - in a \c not, a schema without \c additionalProperties matches an object with any other property (see
+      @ref openapi3_not)
+    - in a document that was serialized by an older version of this module, \c false in a member of an \c allOf is still
+      ignored after it is restored; read the document again to have it applied
+
+    @since OpenApi3 1.26
+
     @subsection openapi3_one_of Alternatives of a oneOf
 
-    The check of an alternative is more generous than its schema in two cases:
-    - \c null for an optional property that is not nullable is taken as missing
-    - a property that the alternative does not know is accepted, also if its \c additionalProperties is \c false, as
-      documents often declare such a property beside the alternatives
+    The check of an alternative is more generous than its schema if it takes \c null for an optional property that is
+    not nullable as missing.
 
     Such an alternative of a \c oneOf gives way to one that accepts the value without this.  This applies only if more
     than one alternative accepts the value, and if exactly one of them does so without a generous check; otherwise more
@@ -475,7 +525,8 @@ or a date, and a \c date-time string property of an object alternative a date
     text property \c p, and \c closed for <tt>additionalProperties: false</tt>:
 
     |!Alternatives|!Value|!Result
-    |<tt>{p: text, closed}</tt>, <tt>{p: integer}</tt>|<tt>{p: "a", r: 1}</tt>|accepted, by the first alternative
+    |<tt>{p: text, closed}</tt>, <tt>{p: integer}</tt>|<tt>{p: "a", r: 1}</tt>|refused: the first one excludes \c r, and \
+        \c p is no integer
     |<tt>{p: text, closed}</tt>, <tt>{p: text}</tt>|<tt>{p: "a", r: 1}</tt>|accepted, by the second alternative
     |<tt>{q: text}</tt>, <tt>{q: null}</tt>|<tt>{q: null}</tt>|accepted, by the second alternative
     |<tt>{q: text}</tt>, <tt>{q: integer}</tt>|<tt>{q: null}</tt>|refused: both take \c q as missing
@@ -491,6 +542,8 @@ or a date, and a \c date-time string property of an object alternative a date
       schema with an \c enum without \c null or a composition that is not known to accept it
     - an \c allOf with an \c additionalProperties other than \c true in its schema or in a member, or with a property
       that more than one of them declares
+    - a schema with \c patternProperties and with \c additionalProperties with \c false, for a property that it does not
+      declare
     - a schema with a keyword that the check does not evaluate, such as \c minProperties, \c maxProperties,
       \c multipleOf, \c patternProperties, \c unevaluatedProperties, \c contains or \c if, with an \c enum that
       is not one of texts, numbers or booleans for its type, with limits for a text or integer whose format makes it
@@ -501,8 +554,9 @@ or a date, and a \c date-time string property of an object alternative a date
     An alternative that the check refuses does not count, also if its schema accepts the value.  If one of the other
     alternatives accepts the value without a generous check, and the rest only with one, the value is accepted, although
     two alternatives match it.  The check is stricter than the schema in some cases, such as:
-    - a property that an object in a property or list does not declare, if its schema has no \c additionalProperties;
-      in the data type that is made from a schema, also such a property of the object itself
+    - a property that an object in a property or list does not declare, if its schema has no \c additionalProperties,
+      but not in a received response; in the data type that is made from a schema, also such a property of the object
+      itself (see @ref openapi3_undeclared)
     - a value that is not an object, for a schema without a type that has \c properties, also if only a member of its
       \c allOf declares them
     - a number such as \c 1.0 for the type \c integer, and an integer that does not fit in 64 bits
@@ -516,9 +570,9 @@ or a date, and a \c date-time string property of an object alternative a date
     - an object that does not name a schema of its discriminator mapping
     - a schema with an \c enum that has a value with more than 128 levels of lists and objects itself
 
-    For example, <tt>{x: {p: "a", s: 1}, r: 1}</tt> is accepted for the alternatives <tt>{x: {p: text}}</tt>,
-    <tt>{x: {additionalProperties: true}}</tt> and <tt>{x: {additionalProperties: true}, closed}</tt>: the first one is
-    refused because of \c s, and the third one needs a generous check because of \c r.
+    For example, <tt>{x: {p: "a", s: 1}}</tt> is accepted in a request for the alternatives <tt>{x: {p: text}}</tt> and
+    <tt>{x: {additionalProperties: true}}</tt>, as the first one is refused because of \c s.  In a received response
+    both accept it, and it is refused.
 
     @since OpenApi3 1.26
 
@@ -699,10 +753,14 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       document
     - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
     - if more than one alternative of a \c oneOf accepts a value, and exactly one of them without \c null for a property
-      that is not nullable and without a property that its \c additionalProperties excludes, that one is taken; the
-      value was refused.  <b>Behaviour change</b>: a composition around such a \c oneOf sees that the value is
-      accepted, where it was refused before: a \c oneOf of it and another alternative that accepts the value refuses it
-      now (see @ref openapi3_one_of)
+      that is not nullable, that one is taken; the value was refused.  <b>Behaviour change</b>: a composition around
+      such a \c oneOf sees that the value is accepted, where it was refused before: a \c oneOf of it and another
+      alternative that accepts the value refuses it now (see @ref openapi3_one_of)
+    - <b>behaviour change</b>: \c additionalProperties with \c false excludes undeclared properties in all places, also
+      in an alternative of a \c oneOf or \c anyOf and in a member of an \c allOf, where it was ignored; a received
+      response is accepted with a property that the document neither declares nor excludes, where it was refused if it
+      was not in an alternative (see @ref openapi3_undeclared and
+      <a href="https://github.com/qoretechnologies/qore/issues/10467">issue 10467</a>)
 
     @section openapi3_1_25 OpenApi3 v1.25
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
@@ -8121,6 +8179,11 @@ public class OpenApi3HashDataType inherits HashDataType {
 
     #! Validates schema composition rules (oneOf, anyOf, not, readOnly, writeOnly)
     private validateSchemaComposition(hash<auto> value) {
+        # a type without fields accepts every field
+        if (value && !schema.properties && schema.isClosed()) {
+            throw "TYPE-VALUE-ERROR", sprintf("Type %y: property %y is not valid, as the schema has no properties and "
+                "has \"additionalProperties: false\"", getName(), value.firstKey());
+        }
         if (schema.discriminatorMapping && !schema.oneOf && !schema.anyOf) {
             if (value{schema.discriminator}.typeCode() != NT_STRING
                     || !schema.discriminatorMapping.hasKey(value{schema.discriminator})) {
@@ -8277,8 +8340,8 @@ public class OpenApi3HashDataType inherits HashDataType {
 
         # Check that all properties in the value are valid for this schema
         # By default in OpenAPI 3.0, additionalProperties is True
-        # Only reject unknown properties if additionalProperties is explicitly False
-        if (s.properties && s.additionalProperties === False) {
+        # Only reject unknown properties if additionalProperties is explicitly False, as in checkIntern()
+        if (s.isClosed()) {
             foreach string key in (keys value) {
                 if (!s.properties{key}) {
                     return False;
@@ -9056,6 +9119,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! If the schema has a keyword that limits a single value
         *bool has_limits;
 
+        #! If the schema or a member of its \c allOf has \c patternProperties; see isClosed()
+        *bool has_patterns;
+
         #! If the schema has an \c enum without \c null, which the enumerated values do not say
         *bool enum_without_null;
 
@@ -9417,6 +9483,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         checks_all = SchemaObject::isWhole(oh, type, type_list);
+        if (oh.patternProperties) {
+            has_patterns = True;
+        }
 
         if (keywords.maxProperties) {
             maxProperties = checked_field_value(obj_type, oh, "maxProperties", NT_INT);
@@ -9646,7 +9715,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 completeComposition();
             }
         } else if (required) {
-            addUndeclaredRequired(composed, location);
+            addUndeclaredRequired(additionalProperties === False, composed, location);
         }
     }
 
@@ -9664,6 +9733,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
         hash<auto> composition = remove pending_composition;
+        bool closed = additionalProperties === False;
         composing = True;
         on_exit remove composing;
         if (allOf) {
@@ -9702,7 +9772,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         if (required) {
-            addUndeclaredRequired(composition.composed, composition.location);
+            addUndeclaredRequired(closed, composition.composed, composition.location);
         }
 
         # a composition that is only a wrapper around one schema describes whatever that schema describes
@@ -9715,7 +9785,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     }
 
     #! Gives a property to each required name that no schema declares
-    private:internal addUndeclaredRequired(*bool composed, *string location) {
+    /** @param closed if the schema itself has an \c additionalProperties that is \c false, and not only a member of its
+        \c allOf: only the former is an error in the document
+    */
+    private:internal addUndeclaredRequired(bool closed, *bool composed, *string location) {
         # "required" asserts only that a member is present (JSON Schema Validation section 5.4.3); a name that
         # neither "properties" nor an "allOf" member declares is a property with the empty schema, which accepts
         # any value (see AbstractRestSchemaObject::undeclared_required).  Additional properties accept it anyway,
@@ -9726,11 +9799,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # as an object declaring every property, plus an "anyOf" of four branches selecting a "type" and requiring
         # the property that type needs; the required names of "allOf" members are merged into this schema above
         if (!composed && (*list<string> missing = keys (required - keys properties))) {
-            if (additionalProperties === False) {
+            if (closed) {
                 throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: the following required properties are not "
                     "defined, and \"additionalProperties\" is false, so no value can have them: %y", name, missing);
             }
-            if (!additionalProperties) {
+            if (!exists additionalProperties) {
                 foreach string k in (missing) {
                     properties{k} = SchemaObject::newSchemaObject(k, {}, openapi3, NOTHING, NOTHING,
                         AbstractRestSchemaObject::childSchemaIdentity(
@@ -9777,8 +9850,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (member.required) {
             required += member.required;
         }
-        if (member.additionalProperties && !exists additionalProperties) {
+        if (member.additionalProperties === False) {
+            # the names of all members are known together, and one closed member closes the composition
+            additionalProperties = False;
+        } else if (member.additionalProperties && !exists additionalProperties) {
             additionalProperties = member.additionalProperties;
+        }
+        if (member.has_patterns) {
+            has_patterns = True;
         }
         inheritMapValueSchema(member);
         # schemas composed of each other: the member does not have the properties of its own members yet
@@ -9953,7 +10032,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** Checks for allOf, oneOf, anyOf, not, or properties with readOnly/writeOnly attributes
     */
     bool hasSchemaCompositionFeatures() {
-        if (nullable || allOf || oneOf || anyOf || notSchema) {
+        if (nullable || allOf || oneOf || anyOf || notSchema || (!properties && isClosed())) {
             return True;
         }
         # Check for readOnly/writeOnly properties
@@ -11258,6 +11337,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int accepted_lenient = 0;
             # set if it is not known whether an alternative accepts the value
             bool unsure = False;
+            # why the first alternative with "additionalProperties: false" refuses the value
+            *string closed;
             *int lenient_before = Priv::lenient_match;
             # also if the check fails, nothing is noted without a "oneOf" around this schema
             *int lenient_after = lenient_before;
@@ -11307,6 +11388,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         }
                         unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
+                        closed = closed ?? SchemaObject::getClosedReason(ex, $#);
                     }
                 }
             } while (alternatives.tryLists(matches > 0));
@@ -11329,8 +11411,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 lenient_after = max(accepted_lenient, lenient_before);
             }
             if (!undecided && (!matches || multiple)) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
-                    method.upr(), path, name, keyword);
+                SchemaObject::refuseAlternatives(sprintf("%s %s: property %y does not satisfy %s",
+                    method.upr(), path, name, keyword), multiple ? NOTHING : closed);
             }
             if (matches && serialize) {
                 value = accepted;
@@ -11364,6 +11446,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int accepted_lenient = 0;
             # set if it is not known whether an alternative accepts the value
             bool unsure = False;
+            # why the first alternative with "additionalProperties: false" refuses the value
+            *string closed;
             *int lenient_before = Priv::lenient_match;
             # also if the check fails, nothing is noted without a "oneOf" around this schema
             *int lenient_after = lenient_before;
@@ -11413,6 +11497,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         }
                         unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
+                        closed = closed ?? SchemaObject::getClosedReason(ex, $#);
                         # schema didn't match, continue
                     }
                 }
@@ -11431,8 +11516,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             # an alternative that is not decided could accept the value without a generous check
             if (!alternatives.isUndecided(name, !matches || (matches > 1 && !possible && exact < 2))) {
                 if (!matches) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the oneOf "
-                        "schemas", method.upr(), path, name);
+                    SchemaObject::refuseAlternatives(sprintf("%s %s: value for %y does not match any of the oneOf "
+                        "schemas", method.upr(), path, name), closed);
                 }
                 if (SchemaObject::isMultiple(matches, exact, possible)) {
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y matches multiple oneOf schemas "
@@ -11456,6 +11541,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int accepted_lenient = 0;
             # set if an alternative before the one that is taken is not decided
             bool unsure = False;
+            # why the first alternative with "additionalProperties: false" refuses the value
+            *string closed;
             *int lenient_before = Priv::lenient_match;
             NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
@@ -11498,6 +11585,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         }
                         unsure = unsure || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
+                        closed = closed ?? SchemaObject::getClosedReason(ex, $#);
                         # schema didn't match, continue
                     }
                 }
@@ -11506,8 +11594,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 Priv::lenient_match = max(accepted_lenient, lenient_before);
             }
             if (!alternatives.isUndecided(name, !matched) && !matched) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
-                    "schemas", method.upr(), path, name);
+                SchemaObject::refuseAlternatives(sprintf("%s %s: value for %y does not match any of the anyOf "
+                    "schemas", method.upr(), path, name), closed);
             }
             if (matched && !serialize) {
                 came = SchemaObject::getReceived(place, came, value);
@@ -12113,6 +12201,37 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return matches > 1 && (possible || exact != 1);
     }
 
+    #! Returns @ref True if an object is refused for each property that the schema does not declare
+    /** This is so if the schema or a member of its \c allOf has an \c additionalProperties that is \c false.  With
+        \c patternProperties, which the check does not evaluate, it is not known if the document allows the property.
+
+        @since OpenApi3 1.26
+    */
+    bool isClosed() {
+        return additionalProperties === False && !has_patterns;
+    }
+
+    #! Returns why an alternative refuses an object, if this is a property that its schema does not allow
+    /** The error of a composition names it, as the caller cannot see otherwise that the document excludes the property.
+        Other errors of alternatives are not given, as they can have a part of the value
+
+        @param ex the error of the alternative
+        @param number the number of the alternative in the composition, from 0
+    */
+    private:internal static *string getClosedReason(hash<ExceptionInfo> ex, int number) {
+        return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("closed_object")
+            && ex.arg.closed_object.typeCode() == NT_STRING
+            ? sprintf("alternative %d: %s", number + 1, ex.arg.closed_object) : NOTHING;
+    }
+
+    #! Refuses a value that no alternative accepts
+    private:internal static nothing refuseAlternatives(string desc, *string closed) {
+        if (!closed) {
+            throw "SCHEMA-VALIDATION-ERROR", desc;
+        }
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("%s; %s", desc, closed), {"closed_object": closed};
+    }
+
     #! Returns if an \c additionalProperties is \c false or a schema
     private:internal static bool limitsOthers(auto additional) {
         return exists additional && additional !== True;
@@ -12380,7 +12499,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @param no_check_others skip property validation entirely; used for an \c allOf member, whose
         properties are validated once against the combined schema rather than per member
         @param allow_unknown validate the properties this schema declares but tolerate any other, which is
-        what OpenAPI's default \c "additionalProperties: true" means.  Used when checking a composition
+        what OpenAPI's default \c "additionalProperties: true" means, unless the schema is closed (see
+        isClosed()).  Used when checking a composition
         alternative: an alternative is rejected for declaring a property the value contradicts, never for
         failing to mention one, or a \c oneOf whose alternatives share a discriminating property could
         never be satisfied by a value carrying anything else
@@ -12481,7 +12601,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         */
         # Check every declared property even when arbitrary additional properties are allowed.  The latter
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
-        if (type != "any" && !no_check_others) {
+        # A schema without a type restricts an object, too, if it allows no properties.
+        if ((type != "any" || isClosed()) && !no_check_others) {
             *SchemaVisit part = SchemaVisit::enterPart();
             # without a declaration of a property there is nothing to check in the values
             *hash<auto> before;
@@ -12498,18 +12619,25 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         prop = additionalProperties;
                     }
                     if (!prop) {
-                        if (additionalProperties === True || allow_unknown) {
-                            # this schema says nothing about the property, which is not a reason to reject
-                            # the value against it; additionalProperties=true explicitly allows it, and
-                            # allow_unknown is used while selecting a composition alternative
+                        # the value is not given, as it can hold a credential (qore#9192)
+                        if (isClosed()) {
+                            string desc = sprintf("Property %y is not valid for object %y, as its schema has "
+                                "\"additionalProperties: false\"; valid properties: %y", key, name,
+                                (keys properties) ?? ());
+                            throw "SCHEMA-VALIDATION-ERROR", desc, {"closed_object": desc};
+                        }
+                        # this schema says nothing about the property, which is not a reason to reject the value
+                        # against it: additionalProperties=true explicitly allows it, allow_unknown is used while
+                        # selecting a composition alternative, and a service can send more in a response than its
+                        # document declares
+                        if (additionalProperties === True || allow_unknown || (!serialize && !request)) {
+                            # a name that matches a pattern is allowed, which is not checked
                             if (additionalProperties === False && exists Priv::lenient_match) {
-                                Priv::lenient_match = max(Priv::lenient_match,
-                                    checks_all ? Priv::LenientCertain : Priv::LenientPossible);
+                                Priv::lenient_match = max(Priv::lenient_match, Priv::LenientPossible);
                             }
                             nv{key} += value{key};
                             continue;
                         }
-                        # the value is not given, as it can hold a credential (qore#9192)
                         throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
                             "properties: %y", key, name, keys properties);
                     }
@@ -13173,8 +13301,7 @@ namespace Priv {
     thread_local *NotSchemaHandOver not_hand_over;
 
     #! If a value has been accepted only as the check is more generous than the schema, since this was set to 0
-    /** The check takes \c null for an optional property that is not nullable as missing, and an alternative accepts a
-        property that it does not know also with an \c additionalProperties that is \c false.  A \c oneOf with another
+    /** The check takes \c null for an optional property that is not nullable as missing.  A \c oneOf with another
         alternative that accepts the value without this takes that one.  Not set if no \c oneOf waits for the answer:
         then nothing is noted.
     */

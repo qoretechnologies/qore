@@ -44,6 +44,11 @@ class OpenApi3OneOf inherits QUnit::Test {
         const NullableText = {"type": ("string", "null")};
         const NeedsZ = Object + {"properties": {"z": Text}, "required": ("z",)};
 
+        #! Alternatives that take a "q" without a value as missing, which is generous
+        const NullText = Object + {"properties": {"p": Text, "q": Text}};
+        const NullList = Object + {"properties": {"p": Array, "q": Text}};
+        const NullItems = {"type": "array", "items": {"anyOf": (NullText,)}};
+
         const ClosedItems = {"type": "array", "items": {"anyOf": (ClosedText,)}};
         const OpenItems = {"type": "array", "items": AnyText};
 
@@ -73,22 +78,22 @@ class OpenApi3OneOf inherits QUnit::Test {
                 Object + {"properties": {"p": {"maxLength": 0}}},)},
         };
 
-        #! The name, the schema, the value and what the caller gets
+        #! The name, the schema, the value, what the caller gets, and if this differs, the same for a received response
         const Rows = (
             # a property that an alternative excludes
             ("list or text, or the closed one", ListOrTextClosed, PR, PR),
             ("the closed one, or list or text", {"oneOf": (ClosedText, ListOrText)}, PR, PR),
             ("closed, or any other properties", {"oneOf": (ClosedText, TextProp)}, PR, PR),
             ("closed, or any other properties: without one", {"oneOf": (ClosedText, TextProp)}, P, Refused),
-            ("only the closed one accepts it", {"oneOf": (ClosedText, IntProp)}, PR, PR),
+            ("only the closed one accepts it", {"oneOf": (ClosedText, IntProp)}, PR, Refused),
             ("two closed ones", {"oneOf": (ClosedText, ClosedTexts)}, PR, Refused),
             ("two that are not closed", {"oneOf": (TextProp, TextAndList)}, PR, Refused),
             ("two that are not closed, and a closed one", {"oneOf": (TextProp, ClosedText, TextAndList)}, PR,
                 Refused),
             ("closed beside a declared property", Object + {"properties": {"r": Integer},
-                "additionalProperties": True, "oneOf": (ClosedText, ClosedList)}, PR, PR),
+                "additionalProperties": True, "oneOf": (ClosedText, ClosedList)}, PR, Refused),
             ("closed list, or closed text that is no list", {"oneOf": (ClosedList,
-                ClosedText + {"not": ListProp + {"required": ("p",)}})}, PR, PR),
+                ClosedText + {"not": ListProp + {"required": ("p",)}})}, PR, Refused),
             ("closed in an anyOf", {"anyOf": (ClosedText, Object)}, PR, PR),
 
             # null for a property that is not nullable
@@ -135,76 +140,73 @@ class OpenApi3OneOf inherits QUnit::Test {
                 TextProp)}, PR, PR),
             ("closed first in an anyOf, the other one accepts it", {"oneOf": ({"anyOf": (ClosedText, Object)},
                 TextProp)}, PR, Refused),
-            # it is not known that the second alternative refuses the value
-            ("closed first in an anyOf", {"oneOf": ({"anyOf": (ClosedText, IntProp)}, TextProp)}, PR, Refused),
+            ("closed first in an anyOf", {"oneOf": ({"anyOf": (ClosedText, IntProp)}, TextProp)}, PR, PR),
             ("closed first in an anyOf of lists", {"oneOf": ({"anyOf": (
                 {"type": "array", "items": {"anyOf": (ClosedText,)}}, {"type": "array", "items": Integer})},
                 {"type": "array", "items": AnyText})}, (PR,), (PR,)),
             ("null for a text or an integer", {"oneOf": (Object + {"properties": {"p": Text, "q": {
                 "oneOf": (Text, Integer)}}}, TextAndNull)}, PQ, Refused),
 
-            # an alternative that is not decided could be another one, or the one that is taken
+            # an alternative that is not decided does not count if another one accepts the value
             ("two closed ones or not decided", {"oneOf": (ClosedText, ClosedTexts, TextAndList + Open)}, PR,
                 Undecided),
-            ("closed, not closed or not decided", {"oneOf": (ClosedText, TextProp, TextAndList + Open)}, PR,
-                Undecided),
+            ("closed, not closed or not decided", {"oneOf": (ClosedText, TextProp, TextAndList + Open)}, PR, PR),
             ("closed or not decided, in a oneOf", {"oneOf": ({"oneOf": (ClosedText, TextAndList + Open)},
-                TextProp)}, PR, Refused),
+                TextProp)}, PR, PR),
             ("not decided or closed, in a oneOf", {"oneOf": ({"oneOf": (TextAndList + Open, ClosedText)},
-                TextProp)}, PR, Refused),
+                TextProp)}, PR, PR),
             ("not closed or not decided, in a oneOf", {"oneOf": ({"oneOf": (TextProp, TextAndList + Open)},
-                ClosedText)}, PR, Refused),
+                ClosedText)}, PR, PR),
             ("not decided or not closed, in a oneOf", {"oneOf": ({"oneOf": (TextAndList + Open, TextProp)},
-                ClosedText)}, PR, Refused),
+                ClosedText)}, PR, PR),
             ("closed list or not decided, in a oneOf", {"oneOf": ({"oneOf": (ClosedItems, Array + Open)}, OpenItems)},
-                (PR,), Refused),
+                (PR,), (PR,)),
             ("list or not decided, in a oneOf", {"oneOf": ({"oneOf": (OpenItems, Array + Open)}, ClosedItems)}, (PR,),
-                Refused),
+                (PR,)),
 
             # the schema refuses the value, as the first two alternatives accept it; the check refuses the first one
-            # because of the property "s", which the object in "x" does not declare.  The value has to be refused when
-            # the check accepts such a property
+            # because of the property "s", which the object in "x" does not declare, but not in a received response
             ("an undeclared property in an object in a property", {"oneOf": (Object + {"properties": {"x": TextProp}},
                 Object + {"properties": {"x": AnyObject}}, Closed + {"properties": {"x": AnyObject}})},
-                {"x": P + {"s": 1}, "r": 1}, {"x": P + {"s": 1}, "r": 1}),
+                {"x": P + {"s": 1}, "r": 1}, {"x": P + {"s": 1}, "r": 1}, Refused),
 
-            # it is not known if the schema itself accepts what the check accepts
+            # the closed alternative does not count; see also NullRows
             ("closed, but with a pattern for other properties", {"oneOf": (ClosedText + {"patternProperties": {
                 "^r$": {}}}, TextProp)}, PR, Refused),
             ("closed by a keyword that the check does not know", {"oneOf": (TextProp + {
-                "unevaluatedProperties": False}, ClosedText)}, PR, Refused),
+                "unevaluatedProperties": False}, ClosedText)}, PR, PR),
             ("a property without a type, or null", {"oneOf": (Object + {"properties": {"q": {"properties": {
                 "z": Text}}}}, Object + {"properties": {"q": Null}})}, Q, Refused),
             ("closed member of an allOf, or closed", {"oneOf": ({"allOf": (ClosedText,)}, ClosedTexts)}, PR, Refused),
             ("property declared twice, or closed", {"oneOf": (Object + {"properties": {"p": Text}, "allOf": (
-                Object + {"properties": {"p": {"maxLength": 0}}},)}, ClosedText)}, PR, Refused),
+                Object + {"properties": {"p": {"maxLength": 0}}},)}, ClosedText)}, PR, PR),
 
             ("an object with too few properties, or closed", {"oneOf": (TextProp + {"minProperties": 3}, ClosedText)},
-                PR, Refused),
-            ("a list that is too short, or closed elements", {"oneOf": ({"minItems": 3}, ClosedItems)}, (PR,), Refused),
+                PR, PR),
+            ("a list that is too short, or closed elements", {"oneOf": ({"minItems": 3}, ClosedItems)}, (PR,), (PR,)),
             ("no other properties, without a type, or closed", {"oneOf": ({"additionalProperties": False}, ClosedText)},
                 PR, Refused),
             ("only integers, without a type, or closed", {"oneOf": ({"additionalProperties": Integer}, ClosedText)}, PR,
-                Refused),
+                PR),
             ("only integers in a member of an allOf, or closed", {"oneOf": ({"allOf": (Object + {
-                "additionalProperties": Integer},)}, ClosedText)}, PR, Refused),
+                "additionalProperties": Integer},)}, ClosedText)}, PR, PR),
             ("limit beside a reference in a property, or closed", {"oneOf": (Object + {"properties": {"p": {
-                "$ref": "#/components/schemas/text", "minLength": 3}}}, ClosedText)}, PR, Refused),
+                "$ref": "#/components/schemas/text", "minLength": 3}}}, ClosedText)}, PR, PR),
             ("limit beside a reference, or closed", {"oneOf": ({"$ref": "#/components/schemas/open",
-                "minProperties": 3}, ClosedText)}, PR, Refused),
+                "minProperties": 3}, ClosedText)}, PR, PR),
             ("a component with a limit beside its reference, or closed", {"oneOf": ({
-                "$ref": "#/components/schemas/limited"}, ClosedText)}, PR, Refused),
+                "$ref": "#/components/schemas/limited"}, ClosedText)}, PR, PR),
             ("a property with such a component, or closed", {"oneOf": (Object + {"properties": {"p": {
-                "$ref": "#/components/schemas/short"}}}, ClosedText)}, PR, Refused),
+                "$ref": "#/components/schemas/short"}}}, ClosedText)}, PR, PR),
             ("a component that only refers to another one, or closed", {"oneOf": ({
                 "$ref": "#/components/schemas/same"}, ClosedText)}, PR, PR),
             # a sensitive value has a copy of the schema
             ("property declared twice in a copy, or closed", {"oneOf": ({"$ref": "#/components/schemas/twice",
-                "x-qore-sensitive": True}, ClosedText)}, PR, Refused),
+                "x-qore-sensitive": True}, ClosedText)}, PR, PR),
             ("text that is equal to the text of a number in an enum", {"oneOf": (Object + {"properties": {
-                "p": Text + {"enum": (1,)}}}, ClosedText)}, {"p": "1", "r": 1}, Refused),
+                "p": Text + {"enum": (1,)}}}, ClosedText)}, {"p": "1", "r": 1}, {"p": "1", "r": 1}),
             ("an empty list that the enum does not have", {"oneOf": (Object + {"properties": {"p": Array + {
-                "enum": (("a",),)}}}, ClosedList)}, {"p": (), "r": 1}, Refused),
+                "enum": (("a",),)}}}, ClosedList)}, {"p": (), "r": 1}, {"p": (), "r": 1}),
 
             # a nullable schema whose other keywords can refuse null
             ("nullable text with an enum without null, or text", {"oneOf": (Object + {"properties": {
@@ -219,15 +221,12 @@ class OpenApi3OneOf inherits QUnit::Test {
                 "oneOf": (NullableText, Null)}}}, Object + {"properties": {"q": Text}})}, Q, Refused),
             ("SQL null for a nullable text with an enum without null, or closed", {"oneOf": (Object + {"properties": {
                 "q": NullableText + {"enum": ("a",)}}}, Closed + {"properties": {"q": NullableText}})},
-                {"q": NULL, "r": 1}, Refused),
+                {"q": NULL, "r": 1}, {"q": NULL, "r": 1}),
 
             # the expression of a pattern can match a text with a line feed that the pattern does not match
             ("text with a pattern, or closed", {"oneOf": (OnlyAbc, ClosedText)}, Abc, Abc),
-            ("text with a line feed and a pattern, or closed", {"oneOf": (OnlyAbc, ClosedText)},
-                {"p": "abc\n", "r": 1}, Refused),
-            # the length of a date is not checked
-            ("date for a text with a limit, or closed", {"oneOf": (Object + {"properties": {"p": Text + {
-                "maxLength": 3}}}, ClosedText)}, {"p": 2026-01-02Z, "r": 1}, Refused),
+            ("text with a line feed and a pattern, or closed", {"oneOf": (OnlyAbc, ClosedText)}, {"p": "abc\n", "r": 1},
+                {"p": "abc\n", "r": 1}),
 
             # these say nothing about the value
             ("described reference, or closed", {"oneOf": ({"$ref": "#/components/schemas/open",
@@ -236,6 +235,65 @@ class OpenApi3OneOf inherits QUnit::Test {
 
             ("two that are not closed, or not decided", {"oneOf": (TextProp, TextAndNull, TextAndList + Open)}, PR,
                 Refused),
+        );
+
+        #! The same with an alternative that takes null for a property as missing, which is generous, too
+        /** It is not known here if the other alternative accepts the value without a generous check, so that each match
+            counts
+        */
+        const NullRows = (
+            ("null first in an anyOf", {"oneOf": ({"anyOf": (NullText, IntProp)}, TextProp)}, PQ, Refused),
+            ("null, no null or not decided", {"oneOf": (NullText, TextProp, TextAndList + Open)}, PQ, Undecided),
+            ("null or not decided, in a oneOf", {"oneOf": ({"oneOf": (NullText, TextAndList + Open)},
+                TextProp)}, PQ, Refused),
+            ("not decided or null, in a oneOf", {"oneOf": ({"oneOf": (TextAndList + Open, NullText)},
+                TextProp)}, PQ, Refused),
+            ("no null or not decided, in a oneOf", {"oneOf": ({"oneOf": (TextProp, TextAndList + Open)},
+                NullText)}, PQ, Refused),
+            ("not decided or no null, in a oneOf", {"oneOf": ({"oneOf": (TextAndList + Open, TextProp)},
+                NullText)}, PQ, Refused),
+            ("null list or not decided, in a oneOf", {"oneOf": ({"oneOf": (NullItems, Array + Open)}, OpenItems)},
+                (PQ,), Refused),
+            ("list or not decided, in a oneOf", {"oneOf": ({"oneOf": (OpenItems, Array + Open)}, NullItems)}, (PQ,),
+                Refused),
+            ("a keyword that the check does not know, or null", {"oneOf": (TextProp + {
+                "unevaluatedProperties": False}, NullText)}, PQ, Refused),
+            ("property declared twice, or null", {"oneOf": (Object + {"properties": {"p": Text}, "allOf": (
+                Object + {"properties": {"p": {"maxLength": 0}}},)}, NullText)}, PQ, Refused),
+            ("an object with too few properties, or null", {"oneOf": (TextProp + {"minProperties": 4}, NullText)}, PQ,
+                Refused),
+            ("a list that is too short, or null elements", {"oneOf": ({"minItems": 3}, NullItems)}, (PQ,), Refused),
+            ("no other properties, without a type, or null", {"oneOf": ({"additionalProperties": False}, NullText)}, PQ,
+                P),
+            ("only integers, without a type, or null", {"oneOf": ({"additionalProperties": Integer}, NullText)}, PQ,
+                Refused),
+            ("only integers in a member of an allOf, or null", {"oneOf": ({"allOf": (Object + {
+                "additionalProperties": Integer},)}, NullText)}, PQ, Refused),
+            ("limit beside a reference in a property, or null", {"oneOf": (Object + {"properties": {"p": {
+                "$ref": "#/components/schemas/text", "minLength": 3}}}, NullText)}, PQ, Refused),
+            ("limit beside a reference, or null", {"oneOf": ({"$ref": "#/components/schemas/open",
+                "minProperties": 4}, NullText)}, PQ, Refused),
+            ("a component with a limit beside its reference, or null", {"oneOf": ({
+                "$ref": "#/components/schemas/limited"}, NullText)}, PQ, Refused),
+            ("a property with such a component, or null", {"oneOf": (Object + {"properties": {"p": {
+                "$ref": "#/components/schemas/short"}}}, NullText)}, PQ, Refused),
+            ("property declared twice in a copy, or null", {"oneOf": ({"$ref": "#/components/schemas/twice",
+                "x-qore-sensitive": True}, NullText)}, PQ, Refused),
+            ("text that is equal to the text of a number in an enum", {"oneOf": (Object + {"properties": {
+                "p": Text + {"enum": (1,)}}}, NullText)}, {"p": "1", "q": NOTHING}, Refused),
+            ("an empty list that the enum does not have", {"oneOf": (Object + {"properties": {"p": Array + {
+                "enum": (("a",),)}}}, NullList)}, {"p": (), "q": NOTHING}, Refused),
+            ("text with a line feed and a pattern, or null", {"oneOf": (OnlyAbc, NullText)},
+                {"p": "abc\n", "q": NOTHING}, Refused),
+            ("date for a text with a limit, or null", {"oneOf": (Object + {"properties": {"p": Text + {
+                "maxLength": 3}}}, NullText)}, {"p": 2026-01-02Z, "q": NOTHING}, Refused),
+        );
+
+        #! A date is refused as a value to send
+        const ReceivedRows = (
+            # the length of a date is not checked
+            ("date for a text with a limit, or closed", {"oneOf": (Object + {"properties": {"p": Text + {
+                "maxLength": 3}}}, ClosedText)}, {"p": 2026-01-02Z, "r": 1}, {"p": 2026-01-02Z, "r": 1}),
         );
 
         #! The "not" gets the value of the alternative that is taken, which sends the text as it is
@@ -296,20 +354,20 @@ class OpenApi3OneOf inherits QUnit::Test {
     }
 
     sentTest() {
-        assertEq((), getWrong(Rows + SentRows, True));
+        assertEq((), getWrong(Rows + NullRows + SentRows, True));
     }
 
     receivedTest() {
-        assertEq((), getWrong(Rows, False));
+        assertEq((), getWrong(Rows + NullRows + ReceivedRows, False));
     }
 
     #! The check of "uniqueItems" ends without a result for a deep value, so that each match counts
     deepTest() {
-        hash<auto> schema = {"oneOf": (ListProp, ClosedList)};
+        hash<auto> schema = {"oneOf": (ListProp, NullList)};
         hash<auto> unique = {"oneOf": (Object + {"properties": {"p": Array + {"uniqueItems": True}}}, ListProp,
-            ClosedList)};
-        hash<auto> value = parse_json("{\"p\": " + strmul("[", 60) + strmul("]", 60) + ", \"r\": 1}");
-        hash<auto> deep = parse_json("{\"p\": " + strmul("[", 140) + strmul("]", 140) + ", \"r\": 1}");
+            NullList)};
+        hash<auto> value = parse_json("{\"p\": " + strmul("[", 60) + strmul("]", 60) + ", \"q\": null}");
+        hash<auto> deep = parse_json("{\"p\": " + strmul("[", 140) + strmul("]", 140) + ", \"q\": null}");
         list<auto> rows = (
             ("60 levels", schema, value, value),
             ("140 levels", schema, deep, Refused),
@@ -355,7 +413,7 @@ class OpenApi3OneOf inherits QUnit::Test {
             OpenApi3Schema doc = load(row[1]);
             foreach bool request in (True, False) {
                 string result = sprintf("%y", getResult(doc, send, request, row[2]));
-                if (result != sprintf("%y", row[3])) {
+                if (result != sprintf("%y", send || request ? row[3] : row[4] ?? row[3])) {
                     push wrong, sprintf("%s (%s): %s", row[0], request ? "request" : "response", result);
                 }
             }

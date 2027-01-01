@@ -2337,6 +2337,12 @@
       as <tt>"x"</tt>
     - <tt>{"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}</tt> accepts <tt>"x"</tt>
 
+    @par Undeclared Properties in OpenAPI Documents
+    @ref openapi3intro "OpenApi3" refuses a property that a schema excludes with <tt>additionalProperties: false</tt> in
+    all places. Unlike in JSON Schema, a member of an \c allOf with it does not exclude the properties of the other
+    members. A received response can have properties that the document neither declares nor excludes; see
+    @ref openapi3_undeclared "Properties that a Schema Does Not Declare".
+
     @par OpenAPI 3.1 Lists of Types
     @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
     \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.

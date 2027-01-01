@@ -9,7 +9,8 @@ class SchemaReference {
         #! the schemas of the document
         hash<auto> schemas;
 
-        #! an object with declared properties has no others, unless its schema allows them, as in the OpenApi3 module
+        #! an object with declared properties has no others, unless its schema allows them, as in the OpenApi3 module for
+        #! a value that is sent
         bool closed;
 
         #! a text is taken for a date as it is, as the modules do for a value to be sent
