@@ -62,6 +62,8 @@ module RedditDataProvider {
     @section redditdataproviderintro RedditDataProvider Module Introduction
 
     Use \c "%requires RedditDataProvider" to register the Reddit application and the \c redditrest scheme.
+    Eleven actions list, search, read and submit posts, read comments and reply to them, read and search subreddits,
+    list inbox items and post flair templates, and approve contributions.
     Register a web application with Reddit and configure the OAuth2 client ID, secret and matching callback URL.
     The connection uses the authorization code grant with permanent duration and HTTP Basic client authentication
     at the token endpoint. Set \c user_agent to identify your application. See
@@ -76,5 +78,5 @@ module RedditDataProvider {
 
     @section redditdataproviderreleasenotes Release Notes
     @subsection redditdataprovider_1_0 RedditDataProvider 1.0
-    - Initial release with eleven actions and the Reddit OAuth2 connection.
+    - initial release
 */

@@ -155,7 +155,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Validates an identifier that is placed in a URL path segment
     /** Refuses empty strings, \c ".", \c "..", whitespace, and path/query/fragment delimiters
-        (\c "/", \c "\\", \c "?", \c "#", \c "%") before sending a request.
+        (\c "/", <tt>\\</tt>, \c "?", \c "#", \c "%") before sending a request.
 
         @param id the identifier value
         @param name the option or field name for error reporting
