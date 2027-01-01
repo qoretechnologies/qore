@@ -196,6 +196,12 @@ class HostStarter {
         background none();
     }
 
+    #! as one(), and the thread tells that it runs
+    one(Queue q) {
+        threads.inc();
+        background note(q);
+    }
+
     #! a thread that calls as many methods of the host as it is asked to when it is told to go on
     waiting(code<nothing()> stop, Queue go, Queue q) {
         stop();
@@ -729,6 +735,21 @@ class HostOperation inherits AbstractPollOperation<auto> {
     }
 }
 
+#! Its destructor calls the given code
+class HostEnd {
+    private {
+        code end;
+    }
+
+    constructor(code end) {
+        self.end = end;
+    }
+
+    destructor() {
+        end();
+    }
+}
+
 #! Its destructor uses up the time that the cleanups of the host have after a limit of the calling sandbox
 class HostCleanupTime {
     destructor() {
@@ -903,6 +924,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 (m.value,));
             addPartCase(2, m.key + ": another limit beside a budget for the cleanup", \cleanupBudgetOtherLimitTest(),
                 (m.value,));
+            addPartCase(2, m.key + ": destructors after the ends of two limits", \severalBudgetsTest(), (m.value,));
             addPartCase(2, m.key + ": the threads of an interrupted sandbox", \interruptedThreadsTest(), (m.value,));
             addPartCase(2, m.key + ": a caught interrupt", \caughtInterruptTest(), (m.value,));
             addPartCase(2, m.key + ": an interrupt and a memory limit", \interruptAndMemoryTest(), (m.value,));
@@ -1675,6 +1697,11 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         }
     }
 
+    #! True if this test runs under valgrind
+    private static bool underValgrind() {
+        return is_file("/proc/self/maps") && ReadOnlyFile::readTextFile("/proc/self/maps") =~ /valgrind|vgpreload/;
+    }
+
     #! code that runs within the second budget exceeds another limit for a moment, which gives the host no new calls
     cleanupBudgetOtherLimitTest(ExecMode mode) {
         foreach string other in ("time", "memory") {
@@ -1694,8 +1721,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             if (other == "memory") {
                 sm.setMemoryLimit(4 * 1024 * 1024);
             }
-            # the second budget has to last for all rounds
-            sm.setWallTimeLimit(2500);
+            # the second budget has to last for all rounds; valgrind needs more than two seconds for one round
+            sm.setWallTimeLimit(underValgrind() ? 15000 : 2500);
             HostLock h();
             string func = other;
             code<nothing()> c = sub () { p.callFunction(func); };
@@ -1713,6 +1740,144 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertGe(150, calls, other);
             assertLe(11 * 150 + 1000, calls, other + ": one rest of calls after the first second");
             assertEq("SANDBOX-TIMEOUT", err, other);
+        }
+    }
+
+    #! each existing object is destroyed when two limits of its sandboxes have ended, and the end is certain
+    severalBudgetsTest(ExecMode mode) {
+        # the deletion of a Program and a destructor of the host in it have limits of one sandbox
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(mode);
+            p.setSandboxManager(sm);
+            p.importClass("HostEnd");
+            p.parse("our list<auto> ends; class E { private { Counter c; } constructor(Counter c) { self.c = c; }"
+                " destructor() { c.inc(); } }"
+                " sub init(code first, code second) { ends = (new HostEnd(first), new HostEnd(second)); }"
+                " list<auto> sub make(Counter c, int n) { return map new E(c), xrange(n); }", "tenant");
+            Counter destroyed();
+            list<auto> objects = p.callFunction("make", destroyed, 5000);
+            *object one = p.callFunction("make", destroyed, 1)[0];
+            Queue order();
+            code<nothing()> short1 = LimitWait::get(WallMs);
+            code<nothing()> short2 = LimitWait::get(WallMs);
+            code<nothing()> long1 = LimitWait::get(10 * WallMs);
+            code first = sub () {
+                order.push("first");
+                sm.setWallTimeLimit(WallMs);
+            };
+            code second = sub () {
+                order.push("second");
+                # the limit of this destructor ends, then the time for its cleanup, then the limit of the deletion
+                short1();
+                delete one;
+                short2();
+                long1();
+                objects = ();
+                order.push("released");
+            };
+            p.callFunction("init", first, second);
+            sm.setWallTimeLimit(10 * WallMs);
+            try {
+                delete p;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-TIMEOUT", ex.err);
+            }
+            sm.setWallTimeLimit(0);
+            assertEq(("first", "second", "released"), (map order.get(Guard), xrange(3)));
+            assertEq(5001, destroyed.getCount(), "one sandbox");
+        }
+
+        # the deletion of a Program has only a memory limit, and the host sets a time limit while it runs
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(mode);
+            p.setSandboxManager(sm);
+            p.importClass("HostEnd");
+            p.parse("our list<auto> ends; class E { private { Counter c; } constructor(Counter c) { self.c = c; }"
+                " destructor() { c.inc(); } }"
+                " class W { private { Counter c; code wait; } constructor(Counter c, code wait) { self.c = c;"
+                " self.wait = wait; } destructor() { c.inc(); wait(); } }"
+                " object sub waiter(Counter c, code wait) { return new W(c, wait); }"
+                " sub init(code first, code second, code third) {"
+                " ends = (new HostEnd(first), new HostEnd(second), new HostEnd(third)); }"
+                " list<auto> sub make(Counter c, int n) { return map new E(c), xrange(n); }", "tenant");
+            Counter destroyed();
+            list<auto> objects = p.callFunction("make", destroyed, 5000);
+            list<auto> others = p.callFunction("make", destroyed, 5000);
+            list<auto> last = p.callFunction("make", destroyed, 5000);
+            Queue order();
+            code<nothing()> short1 = LimitWait::get(4 * WallMs);
+            code<nothing()> short2 = LimitWait::get(4 * WallMs);
+            *object one = p.callFunction("waiter", destroyed, short1);
+            p.callFunction("init", sub () {
+                order.push("first");
+                sm.setWallTimeLimit(4 * WallMs);
+            }, sub () {
+                order.push("second");
+                # the limit of this destructor ends in that of a sandboxed object, and so the deletion is over as well
+                try {
+                    delete one;
+                } catch () {
+                }
+                # starts the time for the cleanup, which ends then
+                objects = ();
+                short2();
+                # both have ended: each destructor runs, without being counted
+                others = ();
+                order.push("released");
+            }, sub () {
+                last = ();
+                order.push("third");
+            });
+            sm.setMemoryLimit(64 * 1024 * 1024);
+            try {
+                delete p;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-TIMEOUT", ex.err);
+            }
+            sm.setWallTimeLimit(0);
+            sm.setMemoryLimit(0);
+            assertEq(("first", "second", "released", "third"), (map order.get(Guard), xrange(4)));
+            assertEq(15001, destroyed.getCount(), "a time limit that is set while the deletion runs");
+        }
+
+        # the code of a Program that sandboxed code created is governed by both sandboxes
+        {
+            SandboxManager outer();
+            outer.setUncontrolledApiPolicy(True);
+            SandboxManager inner();
+            inner.setUncontrolledApiPolicy(True);
+            Program p = tenant(mode, "our *Program child; sub init(ExecMode mode, SandboxManager sm, string src) {"
+                " child = new Program(PO_NEW_STYLE); child.setExecMode(mode); child.setSandboxManager(sm);"
+                " child.parse(src, 'child'); child.run(); }"
+                " sub make(Counter c) { child.callFunction('make', c); }"
+                " sub t(Counter c) { child.callFunction('t', c); }"
+                " int sub made() { return child.callFunction('get'); }", outer);
+            p.callFunction("init", mode, inner, "our int made = 0; class E { private { Counter c; }"
+                " constructor(Counter c) { self.c = c; ++made; } destructor() { c.inc(); } }"
+                " int sub get() { return made; }"
+                " our list<auto> l; sub make(Counter c) { l = map new E(c), xrange(5000); }"
+                " sub t(Counter c) { try { while (True) { } } catch () { } try { E e(c); } catch () { } l = ();"
+                " try { E e(c); } catch () { } }");
+            Counter destroyed();
+            p.callFunction("make", destroyed);
+            outer.setWallTimeLimit(5 * WallMs);
+            inner.setWallTimeLimit(5 * WallMs);
+            try {
+                p.callFunction("t", destroyed);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-TIMEOUT", ex.err);
+            }
+            outer.setWallTimeLimit(0);
+            inner.setWallTimeLimit(0);
+            int made = p.callFunction("made");
+            assertGe(5000, made);
+            assertEq(made, destroyed.getCount(), "two sandboxes");
         }
     }
 
@@ -1798,6 +1963,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             + SpendSrc + " sub spent(object h, string m, code stop, Queue q) {"
             " call_object_method(h, m, stop, q, sub () { spend(3000); }, sub () { q.push('sandboxed'); }); }"
             " sub f() { } object sub derived() { return new Derived(); }"
+            # after the memory limit, whose memory stays in use while code of the host runs
+            " sub memory(object h, code stop, Queue q) { list<auto> l = (); int i = 0;"
+            " try { while (True) { l += ('x' + ++i); } } catch () { } h.host(stop, q); }"
+            " sub manyMemory(object h, Queue q) { list<auto> l = (); int i = 0;"
+            " try { while (True) { l += ('x' + ++i); } } catch () { } "
+            + strmul("try { h.one(q); } catch () { } ", 3000) + "}"
             " sub many(object h, code stop) { stop(); " + strmul("try { h.one(); } catch () { } ", 3000) + "}"
             " sub chain(object h, code stop, Queue q, string kind) { h.chain(stop, q, kind); }"
             " sub waiting(object h, code stop, Queue go, Queue q) { h.waiting(stop, go, q); }"
@@ -1860,6 +2031,20 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertEq((i.value,), l, "time: " + i.key);
             assertEq(0, q.size(), "time: " + i.key);
         }
+        # code of the host starts a thread after a memory limit
+        {
+            SandboxManager sm();
+            Program p = starterTenant(mode, sm);
+            sm.setMemoryLimit(16 * 1024 * 1024);
+            Queue q();
+            assertEq(("ran",), started(p, "memory", (new HostStarter(), nothing sub () { }, q), q), "memory");
+            assertEq(0, q.size(), "memory");
+            HostStarter h();
+            # at least one of the threads runs
+            assertEq(("ran",), started(p, "manyMemory", (h, q), q), "memory: threads started one after the other");
+            sm.setMemoryLimit(0);
+            assertLe(2000, h.getCount(), "memory: threads started one after the other");
+        }
     }
 
     hostThreadCodeTest(ExecMode mode) {
@@ -1917,6 +2102,19 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             assertEq(("PROGRAM-INTERRUPTED",), started(p, "chain", (h, stop, q, kind), q), kind);
             sm.clearInterrupt();
             assertGe(90, h.getCount(), kind);
+        }
+        # the same after a time limit
+        foreach string kind in ("call", "start in a critical section", "all in a critical section") {
+            SandboxManager tsm();
+            Program tp = starterTenant(mode, tsm);
+            code<nothing()> ended = LimitWait::get(WallMs);
+            tsm.setWallTimeLimit(WallMs);
+            HostStarter h();
+            Queue q();
+            assertEq(("SANDBOX-TIMEOUT",), started(tp, "chain", (h, ended, q, kind), q), "time: " + kind);
+            tsm.setWallTimeLimit(0);
+            # the thread that the host's code started and at least one that this thread started or tried to start
+            assertGe(2, h.getCount(), "time: " + kind);
         }
         # what a thread shares belongs to one interrupt: after a later one it is a thread that ran before, and takes
         # nothing from the threads that are started then

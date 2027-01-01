@@ -140,7 +140,9 @@ cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellatio
   existing per-thread wake paths (`wakeCondWaiter()`, `signalWaitingFd()`);
 - it is stopped by `qore_cleanup()`, and in a child created with `fork()` it is started again on demand, like the
   condition waker. The Qore `fork()` function restarts it at once in the child if calls are pending, so that a call in
-  progress in the forking thread stays bounded;
+  progress in the forking thread stays bounded. The forking thread looks for the requests that
+  another thread of the parent had made but not told it yet (`qore_cancel_after_fork()`): a scope, a call budget, an
+  interrupt, and a memory limit;
 - lock order: the watchdog lock is a leaf (nothing is acquired while it is held). Expiry releases it before taking
   `thread_list.lck`. Fork handler (`watchdog`): `QFLM_ACQUIRE` at `QFLR_LEAF`.
 
@@ -327,7 +329,9 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
     and the exit blocks of this code, also after a thread entry handler. What the thread does not use is given back when
     it ends, or if it cannot be created, but for one call of a thread that ran. A start counts also in a critical
     section and in the destructor of a trusted class, where other calls do not, or a function that starts its successor
-    there would never end; the time of the host's code then starts there.
+    there would never end; the time of the host's code then starts there. In the destructor of a trusted class the
+    start also notes an interrupt as found, which other calls there do not (`noteLimitPending()`): the cleanups after
+    the destructor have less time then, never more.
   - If nothing is left, the starting code gets the exception, and no thread is started: nobody waits for code that
     never ran.
   - A thread that calls a closure or a call reference that runs sandboxed code, or that such code made, as it chose
@@ -335,7 +339,8 @@ pending, see "Destructors" in [cooperative-cancellation.md](cooperative-cancella
     exception, and after another limit it takes the first call from what is left to the sandboxed code
     (`QoreLimitCallState::paid_calls`), or raises it, also in a cleanup of
     trusted code that goes on after the limit, as the thread is not part of it. The same goes for a thread that
-    sandboxed code starts.
+    sandboxed code starts. The paid call goes to the first call of the thread: a thread entry handler that is set gets
+    it, and the code of the thread then has what is left to the sandboxed code.
   - Sandboxed code that is known only in the new thread (a method of a derived class) is refused there
     (`qore_check_background_direct_entry()`): code of the host must not wait without an end for something that only a
     method does that sandboxed code can replace, as this method can leave it out at any time. Sandboxed code that the
@@ -776,16 +781,22 @@ asks every expired budget of the thread for its time (`QoreSandboxCallBudget::cl
   object of the sandbox goes without its destructor when its time is over (qore#9788); its code can create no new object
   of its classes with a destructor once the second budget is used up, so their number is bounded from then on, and
   until then by the time of that budget. This holds whichever sandbox's limit around the call ended first, so such a
-  call can last longer by the second budget of each of them. The call of a destructor is counted like all others where
-  this end is not certain: in a trusted build, where a destructor in the current Program gets no second budget, and
-  with a second budget that has only a CPU time limit for each period, which starts again with each period
-  (`QoreSandboxBudgetStack::hasEndingCleanupForAll()`, which asks for each of the two sandboxes of the Program whose
-  time has ended); for an object that code of another sandbox created, if the Program of its class is the current one
-  already, as only the budget of that other sandbox is attached then; and where the limits of the call could not be
-  recorded. If a memory limit is exceeded or an interrupt is requested as well, the calls of destructors are counted
-  like all others, and so are those of all other code (the host's, or another sandbox's whose own time has not ended),
-  once the time that cleanups have after a limit is used up. The second for the calls of sandboxed code is normally
-  over then as well, so they are refused; the code of the host has its calls after the report (see above).
+  call can last longer by the second budget of each of them. A sandbox can have several expired budgets around a
+  destructor (that of the deletion of a Program, and that of a destructor of the host in it): the destructor has the
+  second budget of each of them (`QoreSandboxBudgetStack::attachCleanupOrCheckRefuse()`). The deletion of a Program that
+  began without a time limit has no second budget; if the host sets a time limit while it runs and that ends in a
+  destructor, the deletion is used up as well and shares the second budget of that destructor
+  (`QoreSandboxCallBudget::setUsedUpBy()`). The call of a destructor is counted like all others where this end is not
+  certain: in a trusted build, where a destructor in the current Program gets no second budget, and with a second budget
+  that has only a CPU time limit for each period, which starts again with each period
+  (`QoreSandboxBudgetStack::hasEndingCleanupForAll()`, which asks for each expired budget of the two sandboxes of the
+  Program, also those of the members of a combined sandbox); for an object that code of another sandbox created, if the
+  Program of its class is the current one already, as only the budget of that other sandbox is attached then; and where
+  the limits of the call could not be recorded. If a memory limit is exceeded or an interrupt is requested as well, the
+  calls of destructors are counted like all others, and so are those of all other code (the host's, or another sandbox's
+  whose own time has not ended), once the time that cleanups have after a limit is used up. The second for the calls of
+  sandboxed code is normally over then as well, so they are refused; the code of the host has its calls after the report
+  (see above).
 - With several expired budgets, the first time that ends counts.  A budget that could not be recorded has no time, and
   if the event cannot be scheduled there is none either.
 - The longest way: under an open sandbox, whose call gets a second budget (qore#9788), the host's cleanups have the time
