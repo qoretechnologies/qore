@@ -96,6 +96,10 @@ IR_RUNS = {
         "body_ir": 2,
         # the expression of a background operator: it has no statements, and its calls are made by the runtime
         "code.ir": 1,
+        # the compiled entry of a function with a reference in a generic parameter runs the function's own IR in place of
+        # its compiled body, with the options that the entry runs with: a standard entry with those of the function, a
+        # fast entry only from code with the same options
+        "ir_func": 2,
     },
     "lib/QoreIRInterpreter.cpp": {
         # inline runs: a function, a method and a static method with the options of the callee
