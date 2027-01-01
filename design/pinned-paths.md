@@ -58,6 +58,12 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   are added.  A link met by an
   operation (`ELOOP`, `EMLINK` on FreeBSD) is a denial: "the path changed while it was checked" for the file of the
   path if it was not a link at the pin.  A FIFO or a device is not refused; the access check does not open the file.
+- A rename moves everything below a directory to other paths, and the rules of a policy are compared with paths.  The
+  checks of a rename therefore carry the internal flag `QSEC_PIN_TREE`: a path above a denied one is refused like an
+  access that is not allowed (`QoreFilesystemRules::checkRules()`), for the source and the target, by each policy in
+  force.  `symlink()` checks the path of the link in the same way.  The first check of `rename()` resolves a link at
+  the end of a path, so it leaves the flag out for a link; the check of the pinned entry has it.  For the file of the
+  path of a pin of the module API (name `nullptr`), the answer is taken at the pin (`move_denied`).
 - A rename to a name that no file had at the check uses the call that does not replace a file
   (`q_renameat_no_replace()` from `lib/ql_file.qpp`); if a file got the name since, its deletion is checked before it
   is replaced; without such a call the rename replaces it.

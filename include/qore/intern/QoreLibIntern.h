@@ -5490,6 +5490,18 @@ DLLLOCAL int q_procfs_fd(int fd);
 */
 DLLLOCAL int q_procfs_at(int dirfd, const char* leaf);
 
+#ifndef _Q_WINDOWS
+//! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
+/** It reads the entries of the directory; returns false if there is none or the directory cannot be read
+*/
+DLLLOCAL bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name);
+#endif
+
+#ifdef __APPLE__
+//! reads the name of a directory entry as it is stored, without following a link; returns false if it cannot be read
+DLLLOCAL bool q_get_stored_entry_name(int dirfd, const char* leaf, std::string& name);
+#endif
+
 //! returns whether a canonical path is on a procfs file system, as q_procfs_fd() does (qore#9106)
 /** For a path that does not exist, its deepest existing ancestor answers.  The answer is for the moment only: code that
     opens the path or pins it asks the object with q_procfs_fd() or q_procfs_at()
@@ -5569,6 +5581,9 @@ struct QoreSandboxPinnedPath {
 */
 //! a flag for the mode of q_sandbox_pin_path(): the operation only queries the object, whatever access is checked
 #define QSEC_PIN_QUERY (1 << 30)
+//! a flag for the mode of a check of the file-system policy: the access is made to everything below the path as well (a
+//! rename, for example), so a path above a denied one is not permitted
+#define QSEC_PIN_TREE (1 << 29)
 
 DLLLOCAL int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false);

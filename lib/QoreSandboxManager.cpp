@@ -79,6 +79,11 @@
 #include "qore/intern/ql_debug.h"
 #endif
 
+#ifdef __APPLE__
+#include <cstddef>
+#include <sys/attr.h>
+#include <unistd.h>
+#endif
 #include <cassert>
 #include <cctype>
 #include <cerrno>
@@ -153,6 +158,59 @@ int q_procfs_fd(int fd) {
     return 0;
 #endif
 }
+
+#ifdef __APPLE__
+bool q_get_stored_entry_name(int dirfd, const char* leaf, std::string& name) {
+    struct attrlist al;
+    memset(&al, 0, sizeof al);
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    al.commonattr = ATTR_CMN_NAME;
+    // the length of the returned attributes, the reference to the name, and the name (at most NAME_MAX bytes and a
+    // NUL character in UTF-8 on the file systems of macOS)
+    struct NameBuf {
+        uint32_t len;
+        attrreference_t ref;
+        char buf[NAME_MAX * 3 + 1];
+    } __attribute__((aligned(4), packed));
+    NameBuf nb;
+    if (!getattrlistat(dirfd, leaf, &al, &nb, sizeof nb, FSOPT_NOFOLLOW)) {
+        // the name must be within the returned data and end with a NUL character; the offset is relative to the
+        // reference
+        size_t avail = std::min(static_cast<size_t>(nb.len), sizeof nb);
+        size_t ref_pos = offsetof(NameBuf, ref);
+        int32_t off = nb.ref.attr_dataoffset;
+        size_t len = nb.ref.attr_length;
+        if (off >= static_cast<int32_t>(sizeof nb.ref) && len && ref_pos + static_cast<size_t>(off) + len <= avail) {
+            const char* start = reinterpret_cast<const char*>(&nb) + ref_pos + off;
+            if (!start[len - 1]) {
+                name.assign(start, len - 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! returns the name that the policy is asked for, for an entry of a pinned directory (macOS)
+/** The file systems of macOS do not distinguish the case of names by default, and the rules of a policy are compared
+    with names as they are stored.  The name is read through the descriptor of the pinned directory, so it is the name
+    of the entry that the operation reaches.  For a file with more than one name, the system can give the name of
+    another one of its links, so its name is looked up in the directory, as is a name that the system does not give.
+    Without an entry, or if the directory cannot be read then, it is the name given
+*/
+static std::string q_policy_entry_name(int dirfd, const std::string& leaf) {
+    struct stat sbuf;
+    std::string name;
+    if (leaf == "." || fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+        return leaf;
+    }
+    if ((S_ISDIR(sbuf.st_mode) || sbuf.st_nlink == 1) && q_get_stored_entry_name(dirfd, leaf.c_str(), name)
+            && !name.empty() && name.find('/') == std::string::npos) {
+        return name;
+    }
+    return q_find_stored_entry_name(dirfd, leaf, name) ? name : leaf;
+}
+#endif
 
 int q_procfs_at(int dirfd, const char* leaf) {
     int rv = q_procfs_fd(dirfd);
@@ -476,6 +534,17 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
+    //! true if a path in the denied list is below the given path
+    bool isAboveDenied(const std::string& canon_path) const {
+        readCheck();
+        for (const auto& denied : denied_paths) {
+            if (denied.size() > canon_path.size() && pathStartsWith(denied, canon_path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Check if path is in allowed list with required mode; a path on procfs is allowed only by a rule for procfs
     bool isAllowed(const std::string& canon_path, int mode, bool procfs) const {
         readCheck();
@@ -546,6 +615,8 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
     //! applies the rules of the policy to a canonical path
     /** @param procfs true if the canonical path is on a procfs file system (see
         q_procfs_path()), or if that is not known; it is found before the read
+        @param mode the access; with QSEC_PIN_TREE, it is made to everything below the path as well, so that a path
+        above a denied one is not permitted
         @param root set to the sandbox root for @ref OUTSIDE_ROOT
 
         The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
@@ -559,6 +630,14 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         if (!isInSandboxRoot(canon)) {
             root = sandbox_root;
             return OUTSIDE_ROOT;
+        }
+        if (mode & QSEC_PIN_TREE) {
+            // an allowed path allows the same access to all that is below it, except for the denied paths; the rules
+            // are compared with paths, and what is below a directory has another path after a rename of the directory
+            if (isAboveDenied(canon)) {
+                return NOT_PERMITTED;
+            }
+            mode &= ~QSEC_PIN_TREE;
         }
         if (isAllowed(canon, mode, procfs)) {
             return ALLOWED;
@@ -13800,6 +13879,13 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     // the policy is checked for the canonical path pinned, without resolving it again: the directory was opened along
     // it without following a link, so the decision applies to the directory pinned; the error names the path as given
     pin.procfs = q_procfs_at(pin.dirfd, pin.leaf.c_str());
+#ifdef __APPLE__
+    if (entry) {
+        // the last component was not resolved: the policy is asked for its name as it is stored
+        std::string stored = q_policy_entry_name(pin.dirfd, pin.leaf);
+        pin.canon = canon_parent == "/" ? "/" + stored : canon_parent + "/" + stored;
+    }
+#endif
     if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
             xsink)) {
         return -1;
@@ -14233,6 +14319,8 @@ struct QorePinnedPath {
     uint64_t work_gen = 0;
     //! true if the file of the path was a link when it was pinned (without QORE_PIN_RESOLVE_LEAF_LINK)
     bool leaf_link = false;
+    //! true if the policy does not allow a rename from or to the path, as it denies a path below it
+    bool move_denied = false;
     //! true if the path is not pinned and the operations use it by its name: always on Windows; on POSIX, without a
     //! policy, a path that reaches a descriptor whose file has no path (a pipe or a socket, as /dev/stdout can), which
     //! a pinned directory cannot represent
@@ -14283,6 +14371,17 @@ struct QorePinnedPath {
             : "it is a symbolic link, which a pinned path does not follow", xsink);
     }
 
+    //! checks a rename of a file of the directory (from or to \a name) as check() does, and that the policy denies no
+    //! path below it
+    DLLLOCAL int checkMove(const char* name, int need, ExceptionSink* xsink) const {
+        if (check(name, need, need | QSEC_PIN_TREE, xsink)) {
+            return -1;
+        }
+        return !name && move_denied
+            ? deny(name, EACCES, "the security policy does not permit renaming it", xsink)
+            : 0;
+    }
+
     //! checks an operation on a file of the directory: for the file of the path, the access that the path was
     //! pinned for (\a need); for another file, its name and the policy for \a policy_need; returns 0 for OK, -1 for
     //! an error (an exception is raised, or errno is set)
@@ -14320,7 +14419,12 @@ struct QorePinnedPath {
             std::string path = displayName(name);
             ok = sm->checkFilesystemAccess(path.c_str(), policy_need, xsink ? xsink : &local_xsink);
         } else {
-            std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
+#ifdef __APPLE__
+            std::string stored = q_policy_entry_name(pin.dirfd, name);
+#else
+            const char* stored = name;
+#endif
+            std::string canon = canon_dir == "/" ? std::string("/") + stored : canon_dir + "/" + stored;
             ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
                 displayName(name).c_str(), policy_need, q_procfs_at(pin.dirfd, name), xsink ? xsink : &local_xsink);
         }
@@ -14435,6 +14539,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                     pin.canon.swap(opin.canon);
                     pin.alias = opin.alias;
                     pin.dir_required = opin.dir_required;
+                    pin.procfs = opin.procfs;
                 }
             } else {
                 // a link at the path is not followed, whatever it reaches (also a descriptor without a path, which
@@ -14481,6 +14586,25 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     // test hook: a concurrent change of the file system after the path was pinned
     q_dbg_fs_swap_point(path);
 #endif
+    if (rv->sm && (mode & (QSEC_DELETE | QSEC_CREATE))) {
+        ExceptionSink xsink2;
+#ifdef _Q_WINDOWS
+        rv->move_denied = !rv->sm->checkFilesystemAccess(path, mode | QSEC_PIN_TREE, &xsink2);
+#else
+        rv->move_denied = !QoreSandboxComposition::checkCanonicalFilesystemAccess(*rv->sm, pin.canon.c_str(), path,
+            mode | QSEC_PIN_TREE, pin.procfs, &xsink2);
+#endif
+        if (rv->move_denied) {
+            // only a denial is an answer; any other error, such as a cancellation, is raised
+            QoreValue err = xsink2.getExceptionErr();
+            QoreStringDataHelper err_str(err);
+            if (!err_str || strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+                xsink->assimilate(xsink2);
+                return nullptr;
+            }
+        }
+        xsink2.clear();
+    }
     return rv.release();
 }
 
@@ -14643,7 +14767,7 @@ int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* name, Excepti
 int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const char* to, ExceptionSink* xsink) {
     assert(pin);
     // the file renamed leaves its name
-    if (pin->check(from, QSEC_DELETE, QSEC_DELETE, xsink)) {
+    if (pin->checkMove(from, QSEC_DELETE, xsink)) {
         return -1;
     }
     if (to && q_pinned_name_check(to)) {
@@ -14660,7 +14784,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     exists = !_stat(q_pinned_by_name(pin, to).c_str(), &sbuf);
 #endif
     int need = QSEC_WRITE | QSEC_CREATE | (exists ? QSEC_DELETE : 0);
-    if (pin->check(to, need, need, xsink)) {
+    if (pin->checkMove(to, need, xsink)) {
         return -1;
     }
     // test hook: a file that gets the new name after the check
@@ -14676,7 +14800,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
         if (err == EEXIST) {
             // a file got the name: its replacement needs the deletion too
             need |= QSEC_DELETE;
-            if (pin->check(to, need, need, xsink)) {
+            if (pin->checkMove(to, need, xsink)) {
                 return -1;
             }
         } else if (!q_rename_no_replace_call_unsupported(fat.dirfd, fat.path.c_str(), err)) {
@@ -14695,7 +14819,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     DWORD err = GetLastError();
     if (!exists && (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)) {
         need |= QSEC_DELETE;
-        if (pin->check(to, need, need, xsink)) {
+        if (pin->checkMove(to, need, xsink)) {
             return -1;
         }
         if (MoveFileExA(f.c_str(), t.c_str(), MOVEFILE_REPLACE_EXISTING)) {

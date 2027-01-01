@@ -141,6 +141,7 @@ hash<auto> sub pool_check(string path) {
         addTestCase("the other files are checked with the policy", \siblingPolicyTest());
         addTestCase("a policy that allows a single file", \exactFileTest());
         addTestCase("a rename and a removal need delete access", \renameTest());
+        addTestCase("a rename of a directory above a denied path", \renameTreeTest());
         addTestCase("the other files are checked on the thread that pinned the path", \threadTest());
         addTestCase("the other files are checked in the work that pinned the path", \poolThreadTest());
         addTestCase("a path is pinned without a sandbox", \noSandboxTest());
@@ -502,6 +503,55 @@ hash<auto> sub pool_check(string path) {
         assertEq(("moved.csv",), getEntries(allowed));
         assertEq(0, op(sandbox, did, "unlink", {"name": "moved.csv"}).rc);
         assertEq((), getEntries(allowed));
+    }
+
+    renameTreeTest() {
+        # the policy denies a path below one directory, and a path below a name that does not exist
+        string base = allowed + DirSep + "tree";
+        mkdir(base);
+        on_exit remove_tree(base);
+        foreach string name in ("top", "other") {
+            mkdir(base + DirSep + name);
+            writeFile(base + DirSep + name + DirSep + "secret", name);
+        }
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(base, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        manager.addFilesystemDeniedPath(base + DirSep + "top" + DirSep + "secret");
+        manager.addFilesystemDeniedPath(base + DirSep + "new" + DirSep + "secret");
+        Program p = makeSandbox(manager);
+        # other files of the directory pinned, as the source and as the target
+        int id = pinOk(p, base + DirSep + "file", ("write", "create", "delete"));
+        on_exit freePin(p, id);
+        foreach hash<auto> args in (({"name": "top", "to": "moved"}, {"name": "top"}, {"name": "other", "to": "top"},
+                {"name": "other", "to": "new"})) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (p, id, "rename", args), sprintf("%y", args));
+        }
+        # the directory pinned itself, as the source and as the target
+        int id2 = pinOk(p, base + DirSep + "top", ("write", "create", "delete"));
+        on_exit freePin(p, id2);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
+            {"to": "moved"}));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
+            {"name": "other"}));
+        # without an exception sink
+        assertEq({"rc": -1, "errno": EACCES}, op(p, id, "rename", {"name": "top", "to": "moved", "sink": False}));
+        assertEq({"rc": -1, "errno": EACCES}, op(p, id2, "rename", {"to": "moved", "sink": False}));
+        # the directory pinned through a link
+        symlink(base + DirSep + "top", base + DirSep + "link");
+        int id3 = pinOk(p, base + DirSep + "link", ("write", "create", "delete"), True);
+        on_exit freePin(p, id3);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id3, "rename",
+            {"to": "moved"}));
+        unlink(base + DirSep + "link");
+        # a name in another case, where the file system finds it
+        if (is_dir(base + DirSep + "TOP")) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (p, id, "rename", {"name": "TOP", "to": "moved"}));
+        }
+        assertEq(("other", "top"), sort(getEntries(base)), "nothing is renamed");
+        # a directory without a denied path
+        assertEq(0, op(p, id, "rename", {"name": "other", "to": "moved"}).rc);
+        assertEq("other", ReadOnlyFile::readTextFile(base + DirSep + "moved" + DirSep + "secret"));
     }
 
     threadTest() {

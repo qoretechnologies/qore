@@ -63,9 +63,6 @@
 #include <dirent.h>
 #include <strings.h>
 #endif
-#ifdef __APPLE__
-#include <sys/attr.h>
-#endif
 #else
 #include <direct.h>
 #endif
@@ -2577,7 +2574,7 @@ static constexpr unsigned QORE_TZ_MAX_SYMLINKS = 40;
 /** The directory reaches the same entry with the case of the letters of \a comp swapped: a directory with case
     folding (ext4, f2fs and tmpfs casefold), a file system that does not distinguish case (vfat, exFAT, NTFS, SMB
     shares); a name without letters has no other spelling.  On a file system that distinguishes case, both names
-    reach the same entry only if they are links to the same file, which find_stored_entry_name() then resolves to
+    reach the same entry only if they are links to the same file, which q_find_stored_entry_name() then resolves to
     \a comp
 */
 static bool dir_folds_case(int dirfd, const std::string& comp) {
@@ -2603,14 +2600,16 @@ static bool dir_folds_case(int dirfd, const std::string& comp) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-//! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
+#endif
+
+#ifndef _Q_WINDOWS
 /** The entries of the directory are read: \a comp itself if it is an entry, otherwise the entry whose name differs
     from it only in the case of ASCII letters (region names are ASCII; see QoreTimeZoneManager::isRegionName()),
     otherwise the entry that reaches the same file as \a comp (another name of the file: the long name of a vfat
     short name such as \c LOS_AN~1).  Returns false if there is none (the name is then taken as given) or the
     directory cannot be read
 */
-static bool find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
+bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
     int fd;
     do {
         fd = qore_move_internal_descriptor(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -2676,35 +2675,11 @@ static bool find_stored_entry_name(int dirfd, const std::string& comp, std::stri
 */
 static void get_entry_name(int dirfd, const std::string& comp, std::string& name) {
 #ifdef __APPLE__
-    struct attrlist al;
-    memset(&al, 0, sizeof al);
-    al.bitmapcount = ATTR_BIT_MAP_COUNT;
-    al.commonattr = ATTR_CMN_NAME;
-    // the length of the returned attributes, the reference to the name, and the name (at most NAME_MAX bytes and a
-    // NUL character in UTF-8 on the file systems of macOS)
-    struct NameBuf {
-        uint32_t len;
-        attrreference_t ref;
-        char buf[NAME_MAX * 3 + 1];
-    } __attribute__((aligned(4), packed));
-    NameBuf nb;
-    if (!getattrlistat(dirfd, comp.c_str(), &al, &nb, sizeof nb, FSOPT_NOFOLLOW)) {
-        // the name must be within the returned data and end with a NUL character; the offset is relative to the
-        // reference
-        size_t avail = std::min(static_cast<size_t>(nb.len), sizeof nb);
-        size_t ref_pos = offsetof(NameBuf, ref);
-        int32_t off = nb.ref.attr_dataoffset;
-        size_t len = nb.ref.attr_length;
-        if (off >= static_cast<int32_t>(sizeof nb.ref) && len && ref_pos + static_cast<size_t>(off) + len <= avail) {
-            const char* start = reinterpret_cast<const char*>(&nb) + ref_pos + off;
-            if (!start[len - 1]) {
-                name.assign(start, len - 1);
-                return;
-            }
-        }
+    if (q_get_stored_entry_name(dirfd, comp.c_str(), name)) {
+        return;
     }
 #else
-    if (dir_folds_case(dirfd, comp) && find_stored_entry_name(dirfd, comp, name)) {
+    if (dir_folds_case(dirfd, comp) && q_find_stored_entry_name(dirfd, comp, name)) {
         return;
     }
 #endif
