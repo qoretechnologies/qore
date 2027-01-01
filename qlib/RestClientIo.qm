@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.45";
+    version = "1.46";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -188,6 +188,12 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     remaining lifetime if that is shorter, so a token that lives only a few minutes is not renewed before every
     request (see @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()").
 
+    A response with a status such as 200 whose body matches the \c rest_body_auth_error_check option refuses the login
+    as a 401 response does: the client renews the login and sends the request again once.  If it cannot (the renewal
+    fails, the login cannot be renewed, or the request was redirected to a target that is not sent again), the request
+    raises \c REST-RESPONSE-ERROR with the response as its argument, unless the \c error_passthru option is set, which
+    returns the response.
+
     @par OAuth2 Example
     @code{.py}
 %requires RestClientIo
@@ -288,6 +294,12 @@ resp = rc.restGet("/api/data");
     it is in the I/O threads for the messages of every asynchronous request.
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_46 Version 1.46
+    - a response with a status such as 200 whose body reports an authorization error (\c rest_body_auth_error_check)
+      raises \c REST-RESPONSE-ERROR if the request is not sent again with a new login, as a 401 response does; before,
+      it was returned as a success when the renewal of the login failed or was not possible
+      (<a href="https://github.com/qoretechnologies/qore/issues/10319">issue 10319</a>)
 
     @subsection restclientio_v1_45 Version 1.45
     - @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()" supports an
@@ -5855,9 +5867,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                             rethrow;
                         }
                         repeat = False;
-                        if (!refused) {
-                            return resp;
-                        }
                     }
                     if (repeat) {
                         hdr -= getAuthHeaderName();
@@ -5873,8 +5882,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                             prepared.serialized_body, prepared.request_context);
                     }
                 }
-                if (refused && !refused.repeat && !prepared.error_passthru) {
-                    add_note = True;
+                # the response refuses the authentication, and the request was not sent again with a new login: an
+                # error, as a 401 response is (qore#10319)
+                if (!prepared.error_passthru) {
+                    add_note = exists refused;
                     throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
                 }
             }
@@ -8855,9 +8866,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                             rethrow;
                         }
                         repeat = False;
-                        if (!refused) {
-                            return resp;
-                        }
                     }
                     if (repeat) {
                         hdr -= getAuthHeaderName();
@@ -8870,8 +8878,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                             prepared.serialized_body, request_context);
                     }
                 }
-                if (refused && !refused.repeat && !prepared.error_passthru) {
-                    add_note = True;
+                # the response refuses the authentication, and the request was not sent again with a new login: an
+                # error, as a 401 response is (qore#10319)
+                if (!prepared.error_passthru) {
+                    add_note = exists refused;
                     throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
                 }
             }
