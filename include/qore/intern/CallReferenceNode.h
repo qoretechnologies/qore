@@ -343,6 +343,14 @@ public:
 
     DLLLOCAL virtual ~UnresolvedProgramCallReferenceNode();
 
+    //! releases one reference; the node is deleted with the last one
+    using AbstractQoreNode::deref;
+    DLLLOCAL void deref() {
+        if (ROdereference()) {
+            delete this;
+        }
+    }
+
     DLLLOCAL virtual int parseInit(QoreValue& val, QoreParseContext& parse_context);
 };
 

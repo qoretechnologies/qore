@@ -215,8 +215,9 @@ enum q_setpub_t : unsigned char {
 //! Raises an exception and returns true if user code would run while the value of an enum member is evaluated
 /** The value of an enum member is a constant expression that cannot use user code (qore#9207).  The calls that the
     parser resolves are refused when the value is resolved (QoreParseContext::user_code); the calls that are resolved
-    when the value is evaluated (a call of a function, a static method or an object method by name, and the memberGate()
-    and methodGate() methods of a user class) are refused by this check, which is made where they would enter user code
+    when the value is evaluated (a call of a function, a static method or an object method by name, the memberGate()
+    and methodGate() methods of a user class, and the initializers of the members of a hashdecl) are refused by this
+    check, which is made where they would enter user code
 
     @param xsink receives the exception
     @param what describes the call

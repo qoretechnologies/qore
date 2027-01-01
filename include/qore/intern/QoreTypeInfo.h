@@ -1965,7 +1965,9 @@ public:
 #ifdef DEBUG
     //! Returns true if no answer that depends on the members of a hashdecl has been stored in the type
     DLLLOCAL bool hasNoConversionCache() const {
-        return !store_entries_cache.load(std::memory_order_relaxed)
+        // whether the type accepts nothing does not depend on members
+        return !(store_entries_cache.load(std::memory_order_relaxed) & ~StoreEntriesOrNothing)
+            && store_check_cache.load(std::memory_order_relaxed) == -1
             && convert_runs_code_cache.load(std::memory_order_relaxed) == -1;
     }
 #endif
@@ -6625,6 +6627,9 @@ public:
 private:
     bool old;
 };
+
+//! Raises the parse error for a type that is beyond a limit of types; returns -1
+DLLLOCAL int qore_parse_raise_type_limit_error(const QoreProgramLocation* loc, const char* name);
 
 //! Raises the exception for a type that is beyond a limit of types; returns -1
 DLLLOCAL int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name,

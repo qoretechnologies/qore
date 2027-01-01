@@ -454,3 +454,28 @@ method-level generics, explicit generic call type arguments, generic hashdecls,
 generic hashdecl inheritance, wildcard type arguments, iterators, poll
 operations, raw compatibility attributes, specialized generic execution paths,
 and expected parse or runtime failures.
+
+## Concrete Hashdecls Made While the Generic Hashdecl Is Initialized
+
+`typed_hash_decl_private::parseInit()` resolves the parent, then the members in their order. A member's type or default
+value can name a concrete form of the same generic hashdecl (`Gen<int>` in `hashdecl Gen<T>`), so a form can be made
+while later members, or the parent, are not resolved (`init_phase`).
+
+- `instantiateMembers()` takes over what is resolved. Every other member gets its name and, if known, its type, but no
+  default value; a form made in the phase `Parent` gets no parent. The form is then `unfinished` and is noted in
+  `unfinished_forms` of the generic hashdecl, with a reference, when it is published in the cache.
+- At the end of `parseInit()`, `finishParameterizedHashDecls()` completes each form in place: parent, check for a cycle,
+  types, default values (none if the generic hashdecl has an error), kept names, limits of types. A failure there is a
+  parse error; forms that are left unfinished, also by an exception, are refused (`HashDeclInitHelper`).
+- A hashdecl that inherits a form without its parent is noted in `unfinished_children`, and its member names are
+  compared with the inherited ones again when the parent is set.
+- No hash of an unfinished form can be made (`checkInitCall()`, `HASHDECL-INIT-ERROR`). A member with a default value
+  counts as code until it is finished.
+- While a thread initializes any hashdecl (`initInProgress()`), no answer that is derived from members is stored: not in
+  the types (`store_check_cache`, `store_entries_cache`, `convert_runs_code_cache`) nor in the hashdecls (`code_init`,
+  `parent_code_init`, `hier_code_init`). Types made of the form in that time could not be reset later. The list of
+  `getCodeInitMembers()` is stored, as it belongs to one hashdecl: it is reset when a form is completed.
+- `equalHead()` also compares the type arguments while one of the two declarations is unfinished.
+
+The forms that the loader of an AOT binary makes before the members are loaded are `incomplete` instead, and are
+completed by `completeParameterizedHashDecls()`.
