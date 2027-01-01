@@ -9724,6 +9724,9 @@ public:
     */
     DLLLOCAL void noteSandboxApplied();
 
+    //! Returns true if the context has switched the Program and is the innermost one of the thread, \a td
+    DLLLOCAL bool isCurrentSwitch(const ThreadData* td) const;
+
 private:
     //! decided when set() switches the Program, as what was pending for the calling code can be out of sight later: a
     //! limit can be found first in a Program that this code calls, where another interrupt is known already

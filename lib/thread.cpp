@@ -11887,7 +11887,22 @@ int QoreCallReferenceCreatorEntry::enterHandlers(ExceptionSink* n_xsink) {
             EntryProgramSetter context_pgm{td, pgm};
             td->entry_pgm = result.pgm;
             try {
-                if (!frame.enter(td, pgm, &entry_xsink)) {
+                // who pays for the handlers is decided once, here, also with only an exit handler: the check of a
+                // call takes the call from the rest of the sandboxed code if a limit or an interrupt is pending for the
+                // calling code.  A refused entry runs no handler and no target.  Once granted, the switch of each
+                // handler has calls of the code of the host of its own, also where the check took nothing (a paid
+                // first call, a cleanup or a critical section), so the exit handler does not pay again after its entry
+                // handler ran.  Without a switch, the handlers make the calls of the code around them.  Each call of
+                // the reference pays one call at most, and gives at most two rests of the code of the host
+                // (QoreLimitCallState::HostRest), one for each handler
+                const bool switched = context.isCurrentSwitch(td);
+                if ((switched && context.getHostRestState() == ProgramThreadCountContextHelper::HostRestState::Own)
+                        || !check_user_call_limits(td, &entry_xsink)) {
+                    if (switched) {
+                        context.setHostRestState(ProgramThreadCountContextHelper::HostRestState::Own);
+                    }
+                }
+                if (!entry_xsink && !frame.enter(td, pgm, &entry_xsink)) {
                     if (frame.hasExitHandlerOnly()
                         && check_stack_reserve(&entry_xsink, QORE_CREATOR_EXIT_STACK_RESERVE)) {
                         frame.abandon(td, &entry_xsink);
@@ -11927,6 +11942,11 @@ void QoreCallReferenceCreatorEntry::exitHandlers() noexcept {
         context.setHeld(&exit_xsink, pgm);
         if (!context.enterFailed()) {
             EntryProgramSetter context_pgm{td, pgm};
+            // the entry was granted and paid for the call (see enterHandlers()): the exit handler has calls of the code
+            // of the host of its own
+            if (context.isCurrentSwitch(td)) {
+                context.setHostRestState(ProgramThreadCountContextHelper::HostRestState::Own);
+            }
             frame.exit(td, &exit_xsink);
             result.pgm = td->entry_pgm;
         }
@@ -24176,6 +24196,10 @@ QoreSandboxTrustedPolicyHelper::~QoreSandboxTrustedPolicyHelper() {
     td->trusted_policy_boundary = old_boundary;
     td->trusted_policy_depth = old_depth;
     td->trusted_policy_context = old_context;
+}
+
+bool ProgramThreadCountContextHelper::isCurrentSwitch(const ThreadData* td) const {
+    return restore && td->current_pgm_ctx == this;
 }
 
 void ProgramThreadCountContextHelper::noteSandboxApplied() {
