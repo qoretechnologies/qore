@@ -61,6 +61,20 @@ public class SegmentUpdateTrackingPlanRequestDataType inherits HashDataType {
     }
 }
 
+#! Segment acknowledges the update without returning the plan
+public class SegmentUpdateTrackingPlanResponseDataType inherits HashDataType {
+    constructor() {
+        addQoreFields({
+            "status": {
+                "type": StringType,
+                "display_name": "Tracking plan update status",
+                "short_desc": "Tracking plan update status",
+                "desc": "Tracking plan update status",
+            },
+        });
+    }
+}
+
 #! Data provider for updating a tracking plan
 public class SegmentUpdateTrackingPlanDataProvider inherits SegmentDataProviderBase {
     public {
@@ -81,7 +95,7 @@ public class SegmentUpdateTrackingPlanDataProvider inherits SegmentDataProviderB
         static SegmentUpdateTrackingPlanRequestDataType RequestType();
 
         #! Response type
-        static SegmentTrackingPlanDataType ResponseType();
+        static SegmentUpdateTrackingPlanResponseDataType ResponseType();
     }
 
     #! Creates the object with a REST client
@@ -112,7 +126,10 @@ public class SegmentUpdateTrackingPlanDataProvider inherits SegmentDataProviderB
             body.description = req.description;
         }
         auto response = doPatch(sprintf("tracking-plans/%s", req.trackingPlanId), body);
-        return response.data.trackingPlan ?? response;
+        if (response.data.status != "SUCCESS") {
+            throw "SEGMENT-API-ERROR", "Segment did not confirm the tracking plan update";
+        }
+        return response.data;
     }
 
     #! Returns the request type
