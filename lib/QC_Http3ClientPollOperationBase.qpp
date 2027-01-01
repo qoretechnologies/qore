@@ -49,6 +49,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 // Forward declarations for QPP type references
 extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
@@ -3508,7 +3509,7 @@ nothing Http3ClientPollOperationBase::abort() {
 /** @return any output data from the inner operation
 */
 auto Http3ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed

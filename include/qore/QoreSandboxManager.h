@@ -2977,6 +2977,21 @@ DLLEXPORT void* q_sb_realloc(void* ptr, size_t size, ExceptionSink* xsink);
 */
 DLLEXPORT void q_sb_free(void* ptr);
 
+//! Checks a request for memory against the memory limit of the sandbox the calling code runs in, before it is allocated
+/** For a size that a caller gives, or that follows from one, when the memory is not allocated with q_sb_malloc():
+    \c SANDBOX-MEMORY-LIMIT is raised if the request does not fit.  Nothing is charged.  Outside a sandbox call with a
+    memory limit every request fits.
+
+    @param size the number of bytes; a product that does not fit in a size_t must be given as \c SIZE_MAX
+    @param xsink the exception is raised here; must not be null
+    @param operation what needs the memory, for the text of the exception
+
+    @return 0 if the request fits, -1 if not (an exception was raised)
+
+    @since Qore 3.0
+*/
+DLLEXPORT int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation);
+
 //! defined if qore_pin_path() and the qore_pinned_path_*() functions are available (qore#8548)
 #define _QORE_HAS_PINNED_PATH 1
 

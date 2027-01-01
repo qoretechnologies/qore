@@ -35,6 +35,7 @@
 #include <qore/QoreEnumDecl.h>
 
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/qore_number_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreFormatBounds.h"
 
@@ -718,6 +719,11 @@ void QoreStringValueHelper::setup(ExceptionSink* xsink, const QoreValue n, const
             del = false;
             str = const_cast<QoreStringNode*>(n.get<const QoreStringNode>());
         } else {
+            // a number that is too large for the sandbox memory limit raises an exception here; the string is then the
+            // number in scientific notation
+            if (xsink && t == NT_NUMBER) {
+                qore_number_private::get(*n.get<const QoreNumberNode>())->checkStringSize(10, xsink);
+            }
             str = n.get<const AbstractQoreNode>()->getStringRepresentation(del);
         }
         if (xsink && enc && qore_string_private::get(*str)->needsEncodingConversion(enc)) {
@@ -838,6 +844,10 @@ void QoreStringNodeValueHelper::setup(ExceptionSink* xsink, const QoreValue n, c
             del = false;
             str = const_cast<QoreStringNode*>(n.get<const QoreStringNode>());
         } else {
+            // see QoreStringValueHelper::setup()
+            if (xsink && t == NT_NUMBER) {
+                qore_number_private::get(*n.get<const QoreNumberNode>())->checkStringSize(10, xsink);
+            }
             del = true;
             str = new QoreStringNode;
             n.get<const AbstractQoreNode>()->getStringRepresentation(*str);

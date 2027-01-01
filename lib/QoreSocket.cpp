@@ -92,6 +92,7 @@
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 
@@ -3622,6 +3623,9 @@ private:
                 new QoreSocketControllerPollable(accepted_socket.get()));
         }
         info->setKeyValue("socket", accepted_pollable_obj->objectRefSelf(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
         return info.release();
     }
 
@@ -4231,7 +4235,7 @@ static QoreValue qore_socket_exec_poll(QoreSocket* s, SocketPollOperationBase* p
         qore_socket_raise_canceled(owner_name, xsink);
         return QoreValue();
     }
-    return poller->getOutput();
+    return qore_sb_adopted(poller->getOutput());
 }
 
 static QoreStringNode* qore_socket_exec_tls_state_string(QoreSocket* s,
@@ -4642,6 +4646,7 @@ static int qore_socket_exec_recv_output_stream_poll(QoreSocket* s, OutputStream*
             reassign_xsink.clear();
         }
     }
+    qore_sb_adopt_stream(os);
     return *xsink ? -1 : 0;
 }
 

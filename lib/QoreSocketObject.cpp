@@ -58,6 +58,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/SqlMutationContext.h"
 
 #include <atomic>
@@ -3253,6 +3254,14 @@ static int64 qore_socket_object_exec_http2_enqueue_int(QoreSocketObject* s,
     return rv->isNothing() ? -1 : rv->getAsBigInt();
 }
 
+//! Charges data that the I/O thread received to the call that takes it (qore#10368); \a b can be nullptr
+static BinaryNode* qore_socket_object_adopted(BinaryNode* b) {
+    if (b) {
+        qore_sb_adopted(QoreValue(b));
+    }
+    return b;
+}
+
 static BinaryNode* qore_socket_object_exec_http2_stream_data(QoreSocketObject* s,
         QoreSocketObjectHttp2StreamDataPollOperation* stream_data_poller, int32_t stream_id,
         ExceptionSink* xsink) {
@@ -3270,7 +3279,7 @@ static BinaryNode* qore_socket_object_exec_http2_stream_data(QoreSocketObject* s
     if (*xsink) {
         return nullptr;
     }
-    return stream_data_poller->takeOutput();
+    return qore_socket_object_adopted(stream_data_poller->takeOutput());
 }
 
 static bool qore_socket_object_exec_http2_stream_state(QoreSocketObject* s,
@@ -3391,7 +3400,7 @@ static BinaryNode* qore_socket_object_exec_quic_stream_data(QoreSocketObject* s,
         return nullptr;
     }
 
-    return stream_data_poller->takeOutput(xsink);
+    return qore_socket_object_adopted(stream_data_poller->takeOutput(xsink));
 }
 
 static QoreValue qore_socket_object_exec_quic_datagram(QoreSocketObject* s,
@@ -3423,7 +3432,7 @@ static QoreValue qore_socket_object_exec_quic_datagram(QoreSocketObject* s,
         return QoreValue();
     }
 
-    return datagram_poller->takeOutput();
+    return qore_sb_adopted(datagram_poller->takeOutput());
 }
 
 static QoreValue qore_socket_object_exec_quic_connect_stream_data(QoreSocketObject* s,
@@ -3445,7 +3454,7 @@ static QoreValue qore_socket_object_exec_quic_connect_stream_data(QoreSocketObje
     if (*xsink) {
         return QoreValue();
     }
-    return connect_data_poller->takeOutput();
+    return qore_sb_adopted(connect_data_poller->takeOutput());
 }
 
 static QoreValue qore_socket_object_exec_quic_query(QoreSocketObject* s,
@@ -4167,6 +4176,7 @@ static int qore_socket_object_exec_recv_output_stream_poll(QoreSocketObject* s, 
                 reassign_xsink.clear();
             }
         }
+        qore_sb_adopt_stream(os);
     }
     return *xsink ? -1 : 0;
 }
@@ -4223,6 +4233,7 @@ static int qore_socket_object_exec_write_output_stream_poll(QoreSocketObject* s,
                 reassign_xsink.clear();
             }
         }
+        qore_sb_adopt_stream(os);
     }
     return *xsink ? -1 : 0;
 }
@@ -4273,7 +4284,7 @@ static QoreValue qore_socket_object_exec_recv_poll(QoreSocketObject* s, SocketRe
     if (*xsink || qore_socket_object_exec_check_canceled(*result, recv_poller, owner_name, xsink)) {
         return QoreValue();
     }
-    return recv_poller->getOutput();
+    return qore_sb_adopted(recv_poller->getOutput());
 }
 
 static QoreValue qore_socket_object_exec_recv_value(QoreSocketObject* s, int64 size, int timeout_ms,

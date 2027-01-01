@@ -32,6 +32,8 @@ class SandboxMemoryApiTest inherits QUnit::Test {
     constructor() : QUnit::Test("SandboxMemoryApiTest", "1.0", \ARGV) {
         sm = new SandboxManager();
         sm.setMemoryLimit(Limit);
+        # for the connection to a listener of the test
+        sm.setNetworkDefaultPolicy(True);
         p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(sm);
         # the module functions are called by trusted code that the sandboxed code calls, which runs in its call
@@ -40,6 +42,8 @@ class SandboxMemoryApiTest inherits QUnit::Test {
         addTestCase("memory allocated in a sandbox call is charged until it is freed", \testCharged());
         addTestCase("an allocation beyond the limit is refused", \testRefused());
         addTestCase("memory allocated outside a sandbox call is not charged", \testUnsandboxed());
+        addTestCase("a size is checked without an allocation", \testCheck());
+        addTestCase("data received with QoreSocketObject and QoreSocket is charged", \testReceived());
         addTestCase("BinaryNode::writeTo() extends the value and its charge", \testBinaryWriteTo());
         set_return_value(main());
     }
@@ -82,6 +86,66 @@ class SandboxMemoryApiTest inherits QUnit::Test {
         assertEq(0, sm.getMemoryUsage(), "not charged");
         sb_mem_resize(h, Limit * 3);
         sb_mem_free(h);
+        assertEq(0, sm.getMemoryUsage());
+    }
+
+    testCheck() {
+        p.callFunction("call", sub () { sb_mem_check(Limit / 2); });
+        assertThrows("SANDBOX-MEMORY-LIMIT", "sb_mem_check\\(\\).*would exceed the sandbox memory limit",
+            \p.callFunction(), ("call", sub () { sb_mem_check(Limit * 2); }));
+        # the largest size, for a product that does not fit
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () { sb_mem_check(-1); }));
+        assertEq(0, sm.getMemoryUsage(), "nothing is charged");
+        # the sum with the memory in use does not fit in 64 bits
+        int h = p.callFunction("call", int sub () { return sb_mem_alloc(1000); });
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () { sb_mem_check(MAXINT); }));
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("call", sub () { sb_mem_check(MAXINT - 999); }));
+        sb_mem_free(h);
+        assertEq(0, sm.getMemoryUsage());
+        # no limit applies outside a call
+        sb_mem_check(Limit * 2);
+        sb_mem_check(-1);
+    }
+
+    testReceived() {
+        const int Size = 300000;
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        code serve = sub () {
+            background sub () {
+                try {
+                    Socket peer = listener.accept(5m);
+                    peer.send(strmul("z", Size));
+                    peer.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the test has failed: the socket is closed
+                }
+            }();
+        };
+
+        serve();
+        Socket s();
+        s.connect("127.0.0.1:" + port, 5m);
+        binary b = p.callFunction("call", binary sub () { return sb_socket_object_recv(s, Size); });
+        s.close();
+        assertEq(Size, b.size());
+        assertGe(Size, sm.getMemoryUsage(), "QoreSocketObject");
+        remove b;
+        assertEq(0, sm.getMemoryUsage());
+
+        serve();
+        b = p.callFunction("call", binary sub () { return sb_socket_recv(port, Size); });
+        assertEq(Size, b.size());
+        assertGe(Size, sm.getMemoryUsage(), "QoreSocket");
+        remove b;
+        assertEq(0, sm.getMemoryUsage());
+
+        # outside a call
+        serve();
+        b = sb_socket_recv(port, Size);
+        assertEq(Size, b.size());
         assertEq(0, sm.getMemoryUsage());
     }
 

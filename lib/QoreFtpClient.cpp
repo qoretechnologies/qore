@@ -71,6 +71,7 @@
 
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
 
@@ -541,6 +542,7 @@ public:
         }
         active = false;
         stream->reassignThread(xsink);
+        qore_sb_adopt_stream(stream);
         return *xsink ? -1 : 0;
     }
 
@@ -551,6 +553,7 @@ public:
             if (reassign_xsink) {
                 reassign_xsink.clear();
             }
+            qore_sb_adopt_stream(stream);
         }
     }
 
@@ -1852,7 +1855,7 @@ struct qore_ftp_private {
         // 9. Get received data; the caller gets it only if the final reply is a success
         SimpleRefHolder<BinaryNode> received;
         if (recv_output) {
-            ValueHolder result(data_op->getOutput(), xsink);
+            ValueHolder result(qore_sb_adopted(data_op->getOutput()), xsink);
             if (result->getType() == NT_BINARY) {
                 received = result.release().get<BinaryNode>();
             } else {
@@ -1939,7 +1942,7 @@ struct qore_ftp_private {
         }
 
         // 6. Get received data
-        ValueHolder result(data_op->getOutput(), xsink);
+        ValueHolder result(qore_sb_adopted(data_op->getOutput()), xsink);
 
         // 7. Read 226 completion response
         resp = recvResponseAsyncBlocking(code, xsink);

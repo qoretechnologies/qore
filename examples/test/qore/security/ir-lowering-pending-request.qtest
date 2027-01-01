@@ -63,7 +63,7 @@ int sub run_and_call(string src, ExecMode mode) {
 
     private {
         #! the data that the host allocates in the memory case, charged to the sandbox while it lives
-        list<string> held = ();
+        hash<auto> held;
     }
 
     constructor() : QUnit::Test("IR lowering with a pending request", "1.0") {
@@ -151,13 +151,14 @@ int sub run_and_call(string src, ExecMode mode) {
         SandboxManager sm();
         sm.setMemoryLimit(MemoryLimit);
         Program p = sandboxed(sm);
-        # data that host code allocates during the call is charged to the sandbox: the list grows (an allocation that
-        # is charged when it is made, with no check before it) until it exceeds the limit, and the next cancellation
+        # data that host code allocates during the call is charged to the sandbox: the hash gets a key at a time
+        # (a small allocation that is charged when it is made, with no check before it; the storage of a list is checked
+        # before it grows) until the data exceeds the limit, and the next cancellation
         # point, the loop, raises the limit; every cancellation check of the call raises it again while the data lives
         code trigger = sub () {
             try {
-                while (True) {
-                    held += "x";
+                for (int i = 0; True; ++i) {
+                    held{"key-" + i} = i;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "SANDBOX-MEMORY-LIMIT") {
@@ -169,7 +170,7 @@ int sub run_and_call(string src, ExecMode mode) {
         };
         string rv;
         {
-            on_exit held = ();
+            on_exit held = {};
             rv = p.callFunction("run", trigger, childSource(), mode);
         }
         assertEq(expected(mode, "SANDBOX-MEMORY-LIMIT"), rv, name);

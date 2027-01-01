@@ -41,6 +41,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <atomic>
 #include <limits>
@@ -686,7 +687,7 @@ auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
         QoreReceiverCallerCreationScope creation_scope(self);
         return creator->getOutput();
     }
-    return poll->getOutput();
+    return qore_sb_adopted(poll->getOutput());
 }
 
 //! Called when the operation completes

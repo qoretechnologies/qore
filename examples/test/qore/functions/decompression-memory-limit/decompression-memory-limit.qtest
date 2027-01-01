@@ -35,7 +35,6 @@ class GzipHandler inherits HttpServer::AbstractHttpRequestHandler {
     }
 }
 
-#! Gives its data one byte at a time, and calls code before a given byte
 #! Returns each part of the data with a call of its own
 class PartStream inherits InputStream {
     private {
@@ -55,6 +54,7 @@ class PartStream inherits InputStream {
     }
 }
 
+#! Gives its data one byte at a time, and calls code before a given byte
 class SingleByteStream inherits InputStream {
     private {
         binary data;
