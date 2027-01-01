@@ -667,7 +667,7 @@ int sub ping_voyager(int num) {
         return -1;
     }
 }
-Logger l("voyager");
+Logger l("voyager", LoggerLevel::LevelDebug);
 # ...
 l.debug("Voyager 1: ping is %y secs", new LoggerEventParameter(\ping_voyager(), 1));
 @endcode
@@ -7522,7 +7522,7 @@ public string sub log_mask_values(string text, *softlist<string> values) {
 #! this function can be used to mask data in log messages
 /** @par Example:
     @code
-    string msg = log_mask_data(msg);
+    string masked = log_mask_data(msg);
     @endcode
 
     @param msg a log message with potentially sensitive data; expected to be a string of serialized data
