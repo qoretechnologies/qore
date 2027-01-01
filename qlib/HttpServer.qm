@@ -591,7 +591,7 @@ const MyHttpPort = 19001;
 MyHandler myHandler();
 
 # create the http server object
-HttpServer hs(\log(), \log());
+HttpServer hs();
 
 # add our handler to the server
 hs.setHandler("my-handler", "/", MimeTypeHtml, myHandler);
