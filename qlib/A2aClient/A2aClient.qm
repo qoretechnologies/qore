@@ -134,8 +134,10 @@ module A2aClient {
 
     @subsection A2aClient_1_12 A2aClient v1.12
     - @ref A2aClient::a2aVerifyAgentCard() "a2aVerifyAgentCard()" has the option \c algorithms with the signature
-      algorithms that are accepted
+      algorithms that are accepted, refuses an unknown option, and returns an error for a card with a key ID or an
+      algorithm that is not a string
     - a key or a certificate in PEM format never signs or verifies an agent card with an \c HS* algorithm
+      and a key that is not an RSA key never does with an \c RS* algorithm
       (<a href="https://github.com/qoretechnologies/qore/issues/10489">issue 10489</a>)
 
     @subsection A2aClient_1_11 A2aClient v1.11

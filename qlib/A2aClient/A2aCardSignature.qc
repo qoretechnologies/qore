@@ -55,6 +55,12 @@ public const A2aCardSignatureAlgorithms = {
 */
 public const A2aCardDefaultAlgorithm = "RS256";
 
+#! The options of a2aVerifyAgentCard()
+const A2aCardVerificationOptions = {
+    "require_kid": True,
+    "algorithms": True,
+};
+
 #! A JWS signature over an agent card
 /** @since A2aClient 1.0
 */
@@ -200,11 +206,18 @@ if (!rv.verified) {
 }
     @endcode
 
+    @throw A2A-SIGNATURE-ERROR if \a opts has an unknown option (since %A2aClient 1.12)
     @throw RUNTIME-TYPE-ERROR if the \c algorithms option is neither a string nor a list of strings
 
     @since A2aClient 1.0
 */
 public hash<A2aCardVerification> sub a2aVerifyAgentCard(hash<auto> card, auto key_info, *hash<auto> opts) {
+    # an unknown option is no restriction that nobody applies, such as "algorithm" instead of "algorithms"
+    if (*list<string> unknown = (map $1, keys opts, !A2aCardVerificationOptions{$1})) {
+        throw "A2A-SIGNATURE-ERROR", sprintf("unknown option%s for the verification of an agent card: %s; known "
+            "options: %s", unknown.size() == 1 ? "" : "s", (map sprintf("%y", $1), unknown).join(", "),
+            (map sprintf("%y", $1), keys A2aCardVerificationOptions).join(", "));
+    }
     *softlist<string> algorithms = opts.algorithms;
     softlist<auto> sigs = card{A2aCardSignaturesKey} ?? ();
     hash<A2aCardVerification> rv = <A2aCardVerification>{
@@ -240,6 +253,10 @@ public hash<A2aCardVerification> sub a2aVerifyAgentCard(hash<auto> card, auto ke
             header = parse_json(parse_base64_url_string_to_string(sig.protected), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             errors += sprintf("the protected header could not be decoded: %s", ex.desc);
+            continue;
+        }
+        if (*list<string> wrong = (map $1, ("alg", "kid"), exists header{$1} && header{$1}.typeCode() != NT_STRING)) {
+            errors += sprintf("the protected header has a value that is no string: %s", wrong.join(", "));
             continue;
         }
         *string alg = header.alg;

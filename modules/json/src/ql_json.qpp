@@ -141,7 +141,12 @@ static bool jwt_accepts_algorithm(const QoreListNode& algorithms, const QoreStri
             return true;
         }
     }
-    xsink->raiseException("JWT-ERROR", "the algorithm \"%s\" of the token is not accepted", alg_name.c_str());
+    // the whole name is shown, also after a NUL byte
+    std::string name(alg);
+    for (size_t pos = 0; (pos = name.find('\0', pos)) != std::string::npos; pos += 4) {
+        name.replace(pos, 1, "\\x00");
+    }
+    xsink->raiseException("JWT-ERROR", "the algorithm \"%s\" of the token is not accepted", name.c_str());
     return false;
 }
 
@@ -159,6 +164,19 @@ static BinaryNode* jwt_sign_hmac(const EVP_MD* md, const QoreString& key, const 
     return bin.release();
 }
 
+/* Raises an exception and frees the key if it is not an RSA key: OpenSSL reads each type of key and signs with the
+   algorithm of the key, so the signature of another key would have the name of an algorithm that did not make it.
+   An RSA-PSS key is another type too, as it signs with the PSS padding and not with that of the RS* algorithms. */
+static int jwt_check_rsa_key(EVP_PKEY* pkey, ExceptionSink* xsink) {
+    assert(pkey);
+    if (EVP_PKEY_base_id(pkey) == EVP_PKEY_RSA) {
+        return 0;
+    }
+    EVP_PKEY_free(pkey);
+    xsink->raiseException("JWT-ERROR", "an RS* algorithm needs an RSA key; the key given has another type");
+    return -1;
+}
+
 static BinaryNode* jwt_sign_rsa(const EVP_MD* md, const QoreString& key, const QoreString& input,
         ExceptionSink* xsink) {
     BIO* bio = BIO_new_mem_buf(key.getBuffer(), key.size());
@@ -170,6 +188,9 @@ static BinaryNode* jwt_sign_rsa(const EVP_MD* md, const QoreString& key, const Q
     BIO_free(bio);
     if (!pkey) {
         xsink->raiseException("JWT-ERROR", "failed to read RSA private key");
+        return nullptr;
+    }
+    if (jwt_check_rsa_key(pkey, xsink)) {
         return nullptr;
     }
 
@@ -247,6 +268,9 @@ static bool jwt_verify_rsa(const EVP_MD* md, const QoreString& key, const QoreSt
     }
     if (!pkey) {
         xsink->raiseException("JWT-ERROR", "failed to read RSA public/private key");
+        return false;
+    }
+    if (jwt_check_rsa_key(pkey, xsink)) {
         return false;
     }
 
@@ -1593,7 +1617,7 @@ namespace Qore::Json;
 
     @throw JWT-ERROR if encoding fails, the algorithm is unsupported (also one whose name contains a NUL byte), or the
     algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in PEM format
-    (since json 3.0)
+    (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key (since json 3.0)
 
     @since json 1.11
 */
@@ -1709,7 +1733,7 @@ string jwt_encode(hash<auto> claims, string key, *string algorithm, *hash<auto> 
     key/unsupported algorithm (also one whose name contains a NUL byte)
     @throw JWT-ERROR if the algorithm of the token is not in \a algorithms, or if the signature is verified, the token
     has an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in PEM format (since
-    json 3.0)
+    json 3.0), or the token has an \c RS* algorithm and the key is not an RSA key (since json 3.0)
     @throw BASE64-PARSE-ERROR if any token segment is not valid base64url
     @throw JSON-ERROR if decoded header or payload is not valid JSON
     @throw INVALID-ENCODING if the decoded header or payload is not valid UTF-8 (since json 3.0)
@@ -1825,7 +1849,7 @@ hash<auto> jwt_decode(string token, *string key, bool verify_signature = True, *
     ReferenceHolder<QoreHashNode> result(new QoreHashNode(hashdeclJwtDecodeResult, xsink), xsink);
     result->setKeyValue("header", header.release(), xsink);
     result->setKeyValue("claims", claims.release(), xsink);
-    result->setKeyValue("alg", new QoreStringNode(alg_str.c_str()), xsink);
+    result->setKeyValue("alg", new QoreStringNode(alg_str.c_str(), alg_str.size(), QCS_UTF8), xsink);
     result->setKeyValue("signing_input", new QoreStringNode(signing_input.c_str()), xsink);
     result->setKeyValue("signature", signature.release(), xsink);
     result->setKeyValue("signature_valid", signature_valid, xsink);
@@ -1861,7 +1885,8 @@ string signature = make_base64_url_string(sig);
 
     @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte), the key cannot be
     read, signing fails, or the algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a
-    certificate in PEM format (since json 3.0)
+    certificate in PEM format (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key
+    (since json 3.0)
 
     @note \c ES* (ECDSA) algorithms are not supported; JWS requires the raw <tt>R||S</tt> signature encoding for
     those, which differs from the DER encoding OpenSSL produces
@@ -1916,7 +1941,11 @@ bool ok = jws_verify(protected_b64 + "." + payload_b64, parse_base64_url_string(
 
     @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte), the key cannot be
     read, or the algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in
-    PEM format (since json 3.0)
+    PEM format (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key (since json 3.0)
+
+    @note A secret in an encoding that is not compatible with ASCII, such as UTF-16, is converted to look for the start
+    of a PEM key, so one with bytes that are not valid in its encoding raises \c ENCODING-CONVERSION-ERROR; this applies
+    to each function that takes a key for an \c HS* algorithm
 
     @note If \a algorithm comes from the signed document, compare it with the algorithms that the signer uses first
 
