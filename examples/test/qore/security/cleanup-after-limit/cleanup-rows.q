@@ -751,11 +751,18 @@ add("the inner one of two sandboxes has the limit", string sub (Row r) {
 });
 
 add("the next call has its whole limit", string sub (Row r) {
-    r.setLimit("wall");
-    string err = r.call(sub () { on_exit r.cleanup(); r.exceed("wall"); }, Held);
-    err += " " + r.call(sub () { spin(100); r.note("next"); });
+    code next_call = sub () { spin(100); r.note("next"); };
+    # the code is compiled before the limit is set: the other rows compile at the same time, so a call that compiles
+    # can wait for longer than the limit before it runs
+    r.call(next_call);
+    r.left();
+    # with room for a loaded machine
+    int limit = 1000;
+    r.getManager().setWallTimeLimit(limit);
+    string err = r.call(sub () { on_exit r.cleanup(); r.exceed("wall"); }, limit + 500);
+    err += " " + r.call(next_call);
     err += " " + r.call(sub () { r.exceed("wall"); });
-    return sprintf("%s; %s; %s", err, r.left(), r.took(Limit, 2000));
+    return sprintf("%s; %s; %s", err, r.left(), r.took(limit, 2000));
 });
 
 add("the time of the inner sandbox's limit ends, that of the outer one's does not", string sub (Row r) {
