@@ -87,6 +87,10 @@ class MailConnectionRuntimeOptionsTest inherits QUnit::Test {
             assertEq((1000, 4000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
         }
 
+        # an option without a value leaves the connection's own
+        Pop3Client client = pop3.get(False, {"connect_timeout": NOTHING, "io_timeout": NOTHING});
+        assertEq((1000, 2000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
+
         # each size reaches the client, which refuses a negative number; the connection's own is valid
         foreach hash<auto> h in ((
             {"scheme": "imap", "opt": "max_response_size", "err": "IMAP-CONFIG-ERROR"},
@@ -120,6 +124,8 @@ class MailConnectionRuntimeOptionsTest inherits QUnit::Test {
             conn.get(False, {"logger": getLogger(runtime)});
             assertRegex("user: \"user\"", runtime.take(), scheme);
             assertEq("", own.take(), scheme + ": only the runtime logger is used");
+            conn.get(False, {"logger": NOTHING});
+            assertRegex("user: \"user\"", own.take(), scheme + ": no runtime logger");
         }
     }
 

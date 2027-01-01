@@ -286,13 +286,16 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         @param rtopts runtime options for the connection
 
         These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout and
-        \c max_response_size; other runtime options, such as credentials, are ignored
+        \c max_response_size; other runtime options, such as credentials, are ignored, as is an
+        option without a value.  Restricted code that was lent the connection may give only \c logger and
+        \c connect_timeout of them (see @ref ConnectionProvider::AbstractConnection::get() "get()")
 
         @return an @ref ImapClient::ImapClient "ImapClient" object
     */
     private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
         # the target and the credentials are always the connection's own
-        ImapClient client(url, opts + {"logger": logger} + rtopts{RuntimeOptions});
+        ImapClient client(url, opts + {"logger": logger}
+            + (map {$1.key: $1.value}, rtopts{RuntimeOptions}.pairIterator(), exists $1.value));
         if (connect) {
             client.connect();
         }

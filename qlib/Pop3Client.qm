@@ -3100,9 +3100,9 @@ public class Pop3FetchPollOperation {
 }
 
 #! class for POP3 connections; returns an object of class @ref Pop3Client for receiving or polling for emails
-/** supports the following runtime options in getImpl() for connection logging:
-    - \c "log": a closure accepting a single string for logging
-    - \c "dbglog": a closure taking a single string for detailed technical connection logging
+/** These runtime options given to @ref ConnectionProvider::AbstractConnection::get() "get()" replace the connection's
+    own: \c logger, \c connect_timeout, \c io_timeout, \c max_mail_size and \c max_response_size; other runtime
+    options are ignored
 
     The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
     @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
@@ -3345,13 +3345,16 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         @param rtopts runtime options for the connection
 
         These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout,
-        \c max_mail_size and \c max_response_size; other runtime options, such as credentials, are ignored
+        \c max_mail_size and \c max_response_size; other runtime options, such as credentials, are ignored, as is an
+        option without a value.  Restricted code that was lent the connection may give only \c logger and
+        \c connect_timeout of them (see @ref ConnectionProvider::AbstractConnection::get() "get()")
 
         @return a @ref Pop3Client object
     */
     private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
         # the target and the credentials are always the connection's own
-        Pop3Client sc(url, opts + {"logger": logger} + rtopts{RuntimeOptions});
+        Pop3Client sc(url, opts + {"logger": logger}
+            + (map {$1.key: $1.value}, rtopts{RuntimeOptions}.pairIterator(), exists $1.value));
         if (connect) {
             sc.connect();
         }
