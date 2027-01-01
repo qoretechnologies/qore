@@ -42188,6 +42188,31 @@ static QoreValue f_dbg_program_metadata(const QoreListNode* params, RuntimeConfi
     return h.release();
 }
 
+//! Debug-only: returns the sizes of the sets that find the strings and locations of the Program's parsed code
+/** \c max is the most entries that each may have after an expression has been parsed (qore#10015).  DEBUG builds only.
+*/
+static QoreValue f_dbg_program_metadata_index(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    qore_program_private* pp = qore_program_private::get(**pgm);
+    size_t strings, locations;
+    {
+        std::lock_guard<std::recursive_mutex> lock(pp->runtime_metadata_lock);
+        std::lock_guard<std::mutex> rl(pp->threadContainerLock());
+        strings = pp->str_set.size();
+        locations = pp->loc_set.size();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    h->setKeyValue("strings", static_cast<int64>(strings), xsink);
+    h->setKeyValue("locations", static_cast<int64>(locations), xsink);
+    h->setKeyValue("max", static_cast<int64>(qore_program_private::MaxExpressionIndexEntries), xsink);
+    return h.release();
+}
+
 //! Debug-only: interns a location in the Program as code deserialized from AOT data does (issue #6354)
 /** @return the file name of the location, read back from the Program's copy.  DEBUG builds only.
 */
@@ -73340,6 +73365,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "path");
     qns.addBuiltinVariant("dbg_program_metadata", f_dbg_program_metadata, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_program_metadata_index", f_dbg_program_metadata_index, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_program_intern_runtime_location", f_dbg_program_intern_runtime_location, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo,
