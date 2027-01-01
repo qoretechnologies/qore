@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.56
+%requires(reexport) HttpClientIo >= 1.57
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.46";
+    version = "1.47";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,7 +295,64 @@ resp = rc.restGet("/api/data");
     @note The renewal logs its messages in the thread that makes it, so the logger of the client is called there too, as
     it is in the I/O threads for the messages of every asynchronous request.
 
+    @section restclientio_send_once Requests That Are Sent at Most Once
+
+    A client can send a request again by itself: when it answers an authentication challenge, after it has renewed a
+    refused login, when it follows a redirect, or after a connection error.  The \c send_once option of
+    @ref RestClientIo::RestClientIo::restDoRequestWithOptions() "restDoRequestWithOptions()" turns this off for one
+    call, for a request that must not be repeated without a decision, such as an order or a payment.
+
+    @code{.py}
+try {
+    rest.restDoRequestWithOptions("POST", "/orders", order, NOTHING, {"send_once": True});
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err == "REST-SEND-OUTCOME-UNKNOWN") {
+        # look for the order at the partner before it is sent again
+        reportForReview(order, ex.arg.cause);
+    }
+    rethrow;
+}
+    @endcode
+
+    A token that is about to expire is renewed before the request is sent.  Once the request may have reached the
+    server, it is not sent again, whatever its method is and whatever the server answers, and the call has one of these
+    results:
+    - the response, if its status is less than 300
+    - \c REST-RESPONSE-ERROR or \c REST-REMOTE-ERROR, if a complete response has another status, also for a redirect and
+      for a refused login; the error codes of the server are not raised, as with the \c isolate_remote_errors option
+    - \c REST-SEND-OUTCOME-UNKNOWN in all other cases: no complete response, a response that cannot be read, or a server
+      that says that it did not process the request (an HTTP/2 \c REFUSED_STREAM or an HTTP/3 \c H3_REQUEST_REJECTED).
+      The argument has the code of the error in \c cause
+
+    Any other error means that nothing of the request was sent, such as a refused connection or a failed renewal of the
+    token.  Only \c REST-SEND-OUTCOME-UNKNOWN says that the request may have been sent: a \c request_sent key in the
+    argument of any other error can be about the token request.
+
+    The option cannot be used with \c error_passthru and \c redirect_passthru, and these options of the client have no
+    effect on the call.  Other methods that take options for a call refuse it, as do clients of a subclass, before
+    anything is sent, unless the class says that it supports the option; see
+    @ref RestClientIo::RestClientIo::getSendOnceClass() "getSendOnceClass()".
+
+    A login that the server refuses is not renewed by the call that it refuses, which ends with the response of the
+    server.  If the client can get a login itself (with a refresh token, with a grant that needs no person, or with the
+    \c custom_token_* options), the next call with the option renews it before it sends its request.  It does not do
+    so within a minute of the last login (@ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh").  If
+    this renewal fails, nothing is sent, and the calls with the option end with its error code for a minute, without
+    another token request; the argument of these errors has only the \c status_code of the token server, if it answered.
+    The calls that were waiting for this renewal when it failed get its full error, as the call that made it does.
+    A response whose \c WWW-Authenticate header names another error than \c invalid_token, such as
+    \c insufficient_scope, does not lead to a renewal.
+
+    @note In all other cases, such as a fixed token or the \c authorization_code grant without a refresh token, each
+    call ends with the response of the server until the client gets another login; see
+    @ref RestClientIo::RestClientIo::setToken() "setToken()".
+
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_47 Version 1.47
+    - added the \c send_once option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "restDoRequestWithOptions()", with which a request is sent at most once; see @ref restclientio_send_once
+      (requires HttpClientIo 1.57; <a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
 
     @subsection restclientio_v1_46 Version 1.46
     - a synchronous or asynchronous request refused with an authorization error within
@@ -1921,6 +1978,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             transient int renewal_wait_seq = 0;
             #! The answer of the token server that ended the last renewal, if it was an error (keys: err, desc, arg)
             transient *hash<auto> login_renewal_error;
+            #! The login that the server refused in a call with \c send_once; protected by \c config_lock
+            /** Keys: \c token and \c change: the refused token and its number in \c token_changes; \c error and
+                \c next: the error of the last renewal made for it, and the time from which another one is made.  It
+                counts only while the client has this token: nothing has to remove it, and it cannot affect a newer
+                login.
+            */
+            transient *hash<auto> refused_login;
             #! The refused asynchronous requests that wait for a new login (qore#10156)
             transient RestClientIoRenewalWaits async_renewal_waits();
             #! The refused asynchronous requests within MinimumTokenRefresh that wait only for an in-flight renewal
@@ -2276,6 +2340,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "isolate_remote_errors",
                 "raw_response",
                 "redirect_passthru",
+                "send_once",
             );
 
             #! The options that @ref startPollRequestWithOptions() takes
@@ -4888,6 +4953,8 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
               without passing the server's exception code or arguments to the caller
             - \c redirect_passthru (\c *bool)
             - \c send_encoding (\c *string): a \c Content-Encoding header has precedence as with \c content_encoding
+            - \c send_once (\c *bool): if @ref True "True", the request is sent to the server at most once; see
+              @ref restclientio_send_once
             - \c sensitive_headers (\c *softlist<string>)
             - \c timeout (\c *timeout)
 
@@ -4898,8 +4965,11 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
 
             @throw RESTCLIENTIO-OPTION-ERROR if \c timeout <= 0 or \c max_response_body_size < 0, or if the value of a
             boolean option is not a \c bool, an \c int or a boolean string (see
-            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), or if \c send_once is used with
+            \c error_passthru or \c redirect_passthru
             @throw HTTPCLIENT-OPTION-ERROR if \c max_redirects < 0
+            @throw REST-SEND-OUTCOME-UNKNOWN with \c send_once only: the request may have reached the server, and there
+            is no complete response
 
             @since RestClientIo 1.15
         */
@@ -4908,9 +4978,31 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
             if (!call_opts) {
                 return restDoRequest(method, path, body, hdr);
             }
-            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            hash<auto> checked = getCheckedCallOptions(call_opts);
+            if (checked.send_once && getSendOnceClass() !== self.fullType(True)) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("the \"send_once\" option is not supported by the type %y", self.fullType(True));
+            }
+            pushActiveCallOptions(checked);
             on_exit popActiveCallOptions();
-            return restDoRequest(method, path, body, hdr);
+            hash<RestClient::RestResponseInfo> resp = restDoRequest(method, path, body, hdr);
+            if (checked.send_once) {
+                # a subclass that sends its requests in another way has not used the option
+                cast<RestClientIoSendOnceGate>(checked.send_once_gate).check();
+            }
+            return resp;
+        }
+
+        #! Returns the full type name of the class that supports the \c send_once option
+        /** The option is refused before anything is sent, unless this is the type of the client itself: a subclass
+            does not inherit the support, as its methods can send requests in another way.  A subclass whose requests
+            are all sent by the methods of this class overrides this method to return its own full type name, for
+            example \c "object<::MyModule::MyClient>"; see <value>::fullType() and @ref restclientio_send_once
+
+            @since RestClientIo 1.47
+        */
+        private *string getSendOnceClass() {
+            return "object<::RestClientIo::RestClientIo>";
         }
 
         #! Executes \a call with per-call options scoped to the single next request on this client instance
@@ -4940,6 +5032,7 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
                 return call();
             }
             hash<auto> checked = getCheckedCallOptions(call_opts);
+            RestClientIo::checkNotSendOnce(checked);
             *hash<auto> pending = getPendingCallOptions();
             pushActiveCallOptions(pending ? (pending + checked) : checked);
             on_exit popActiveCallOptions();
@@ -4967,7 +5060,9 @@ rest.restSseStream("GET", "/events", bool sub (hash<SseMessageInfo> evt) {
             if (!call_opts) {
                 return restDoRawRequest(method, path, body, hdr);
             }
-            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            hash<auto> checked = getCheckedCallOptions(call_opts);
+            RestClientIo::checkNotSendOnce(checked);
+            pushActiveCallOptions(checked);
             on_exit popActiveCallOptions();
             return restDoRawRequest(method, path, body, hdr);
         }
@@ -5134,7 +5229,29 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
             opts += call_opts;
             opts += map {$1: HttpClientIo::http_client_bool_option($1, call_opts{$1},
                 "RESTCLIENTIO-OPTION-ERROR")}, CallBoolOptions, exists call_opts{$1};
+            if (opts.send_once) {
+                # an option that returns a failure as a response would hide that the request was not accepted; those of
+                # the client are not used for the call either (qore#10488)
+                if (*string name = (select ("error_passthru", "redirect_passthru"), opts{$1})[0]) {
+                    throw "RESTCLIENTIO-OPTION-ERROR",
+                        sprintf("options \"send_once\" and \"%s\" cannot be used together", name);
+                }
+                opts += {
+                    "error_passthru": False,
+                    "redirect_passthru": False,
+                    "isolate_remote_errors": True,
+                    "send_once_gate": new RestClientIoSendOnceGate(),
+                };
+            }
             return opts;
+        }
+
+        #! Refuses the \c send_once option for a request that can be sent again, or that another thread sends
+        private:internal static checkNotSendOnce(*hash<auto> call_opts) {
+            if (call_opts.send_once) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    "the \"send_once\" option is supported only by restDoRequestWithOptions()";
+            }
         }
 
         #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
@@ -5732,7 +5849,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow $1.err, RestClientIo::addNoteText(desc, wait_note), $1.arg;
                 }
             }
-            ensureTokenFor(hdr);
+            # the login that a refusal of a request that is sent once is about
+            *int login_change;
+            if (call_opts.send_once) {
+                login_change = ensureLoginOnce(hdr);
+            } else {
+                ensureTokenFor(hdr);
+            }
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
             hash<auto> prepared = prepareRequestAttempt(method, \path, body, \hdr, raw, request_context, keep_stream);
@@ -5787,6 +5910,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (stop_redirect) {
                 allow_resume = call_opts.redirect_passthru ?? mgr.getRedirectPassthru();
                 req_opts.redirect_passthru = True;
+            }
+            if (call_opts.send_once) {
+                if (raw || keep_stream) {
+                    RestClientIo::checkNotSendOnce(call_opts);
+                }
+                return sendRequestOnce(method, path, hdr, prepared, req_to, req_opts, call_opts.send_once_gate,
+                    own_auth ? NOTHING : login_change);
             }
             hash<auto> raw_resp = keep_stream
                 ? startStreamedRequest(method, path, hdr, prepared.serialized_body, req_to, req_opts)
@@ -5941,6 +6071,156 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             return resp;
+        }
+
+        #! Sends a prepared request at most once; see @ref restclientio_send_once
+        /** After the request was sent, there are only three results: a successful response, \c REST-RESPONSE-ERROR or
+            \c REST-REMOTE-ERROR for a complete response that refuses the request, and \c REST-SEND-OUTCOME-UNKNOWN
+
+            If the server refuses the login, \a login_change tells which one it was; it is not set for a login of the
+            caller's own.  The next such call renews it: see @ref ensureLoginOnce()
+        */
+        private:internal hash<RestClient::RestResponseInfo> sendRequestOnce(string method, string path,
+                *hash<auto> hdr, hash<auto> prepared, *timeout timeout_ms,
+                hash<HttpClientIo::HttpClientRequestOptions> req_opts, RestClientIoSendOnceGate gate,
+                *int login_change) {
+            gate.enter();
+            req_opts.send_once = True;
+            bool answered = False;
+            try {
+                hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, timeout_ms, False,
+                    req_opts);
+                answered = True;
+                noteServiceClock(raw);
+                if (isTokenErrorResponse(raw)) {
+                    noteRefusedLogin(login_change, hdr, raw.headers);
+                }
+                processFinalNegotiateResponse(raw.headers, prepared.negotiate_context);
+                hash<RestClient::RestResponseInfo> resp = buildResponse(raw, False, prepared.allow_any_response,
+                    method, path, hdr, prepared.serialized_body, prepared.request_context);
+                if (isBodyAuthError(resp)) {
+                    noteRefusedLogin(login_change, hdr, raw.headers);
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
+                }
+                return resp;
+            } catch (hash<ExceptionInfo> ex) {
+                if (answered
+                        ? (ex.err == "REST-RESPONSE-ERROR" || ex.err == "REST-REMOTE-ERROR")
+                        : HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex)) {
+                    rethrow;
+                }
+                throw "REST-SEND-OUTCOME-UNKNOWN", sprintf("the %s request may have reached the server, but there "
+                    "is no usable response; it was not sent again: %s: %s", method, ex.err, ex.desc),
+                    {"cause": ex.err, "request_sent": True};
+            }
+        }
+
+        #! Ensures a valid token before a request that is sent once, also after the server refused the last one
+        /** Such a call does not renew a refused login and send its request again, so the next one renews it first:
+            once, not within @ref RestClient::RestClient::MinimumTokenRefresh of the login, and after a renewal that
+            failed not for the same time, in which each call ends with the error of that renewal.
+
+            @return the number of the client's login in \c token_changes, read before the headers are prepared: if it
+            is unchanged when the server refuses the request, the request had this login
+        */
+        private:internal int ensureLoginOnce(*hash<auto> hdr) {
+            if (!hasOwnAuthentication(hdr) && hasRefusedLogin() && renewLogin("marked")) {
+                # this thread has renewed the login, and does not renew it again in this call because of its expiry;
+                # if another thread has renewed it, the other branch checks the expiry too, before anything is sent
+                checkLogin();
+            } else {
+                ensureTokenFor(hdr);
+            }
+            AutoReadLock al(config_lock);
+            return token_changes;
+        }
+
+        #! Notes that the server refused the client's login, if the client can get another one itself
+        /** @param change the number of the login in \c token_changes that the client had before the headers were
+            prepared, if the request had no login of the caller's own
+            @param hdr the prepared headers of the request, with lowercase names
+            @param headers the headers of the response
+        */
+        private:internal noteRefusedLogin(*int change, *hash<auto> hdr, *hash<auto> headers) {
+            if (!exists change || !isRenewalConfigured() || !hasClientLogin(hdr)
+                    || !RestClientIo::isLoginRefusal(headers."www-authenticate")) {
+                return;
+            }
+            AutoWriteLock al(config_lock);
+            # another login since then: the refusal is not about it
+            if (token_changes != change || !token_val.val()) {
+                return;
+            }
+            # these logins need a person, unless there is a refresh token: see getNewTokenIntern()
+            if (!refresh_token.val() && !custom_token_auth.val()
+                    && (oauth2_grant_type == "authorization_code" || oauth2_grant_type == "implicit")) {
+                return;
+            }
+            # a further refusal of the same login leaves the error of a failed renewal and its time
+            if (!hasRefusedLoginIntern()) {
+                refused_login = {"token": token_val, "change": change};
+            }
+        }
+
+        #! Returns @ref True if the challenges of a response do not say that another login cannot help
+        /** For example, a login without the rights for the request is refused with the error \c insufficient_scope
+        */
+        private:internal static bool isLoginRefusal(*softlist<auto> challenges) {
+            *list<*string> errors = challenges
+                ? (challenges.join(", ") =~ x/(?:^|[\s,])error\s*=\s*"?([^",\s]+)/gi)
+                : NOTHING;
+            return !errors || inlist("invalid_token", (map $1.lwr(), errors));
+        }
+
+        #! Returns @ref True if the server refused the login that the client has, in a call with \c send_once
+        private:internal bool hasRefusedLogin() {
+            AutoReadLock al(config_lock);
+            return hasRefusedLoginIntern();
+        }
+
+        #! hasRefusedLogin() with \c config_lock held
+        private:internal bool hasRefusedLoginIntern() {
+            return exists refused_login && refused_login.change == token_changes && refused_login.token === token_val;
+        }
+
+        #! Returns @ref True if a refused login is to be renewed now; called by the thread that renews the login
+        /** @throw any the code of the last renewal's error, if it is too early for another one; see
+            keepRefusedLoginError()
+        */
+        private:internal bool refusedLoginNeedsRenewal() {
+            {
+                AutoReadLock al(config_lock);
+                if (!hasRefusedLoginIntern()) {
+                    return False;
+                }
+                if (refused_login.error && now_us() < refused_login.next) {
+                    throw refused_login.error.err, refused_login.error.desc, refused_login.error.arg;
+                }
+            }
+            return canRetryAuth();
+        }
+
+        #! Keeps the error of a renewal made for a refused login, unless the client has another login
+        /** The error is raised again in other calls: only its code and the HTTP status are kept, as its description and
+            its argument can have parts of the answer of the token server
+        */
+        private:internal keepRefusedLoginError(hash<ExceptionInfo> ex) {
+            *int status = ex.arg.typeCode() == NT_HASH && ex.arg.status_code.typeCode() == NT_INT
+                ? ex.arg.status_code
+                : NOTHING;
+            hash<auto> error = {
+                "err": ex.err,
+                "desc": sprintf("the login that the server refused could not be renewed: %s%s; the next attempt is "
+                    "made in less than a minute", ex.err, status ? sprintf(", HTTP status %d", status) : ""),
+                "arg": status ? {"status_code": status} : NOTHING,
+            };
+            AutoWriteLock al(config_lock);
+            if (hasRefusedLoginIntern()) {
+                refused_login += {
+                    "error": error,
+                    "next": now_us() + RestClient::RestClient::MinimumTokenRefresh,
+                };
+            }
         }
 
         #! Masks the secret URL path segments and the sensitive headers of a request in an exception
@@ -6555,8 +6835,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             stopped, for example) is not an answer for the others: the next one renews (qore#9980).
 
             @param why \c "login": the client has no token; \c "window": its token is about to expire; \c "refused": a
-            request was refused; \c "new": the caller asked for a new token (see @ref getNewToken()), which is always
-            requested
+            request was refused; \c "marked": the login was refused in an earlier call with \c send_once (see
+            @ref ensureLoginOnce()); \c "new": the caller asked for a new token (see @ref getNewToken()), which is
+            always requested
             @param hdr the prepared headers of the refused request, with lowercase names
 
             @return the response to the token request, if one was made for a login that is to be replaced
@@ -6632,6 +6913,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     case "login": return !getToken().val();
                     case "window": return requiresRefresh();
                     case "refused": return !(isLoginReplaced(hdr) || (waited && !canRetryAuth()));
+                    case "marked": return refusedLoginNeedsRenewal();
                 }
                 return True;
             };
@@ -6667,6 +6949,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         # the answer to the request of a client that shares the login
                         || (ex.err == "REST-LOGIN-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code))) {
                     error = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+                }
+                # every failure, before the next thread can renew; a stop of this thread is none
+                if (why == "marked" && !RestClient::RestClient::LoginStopErrors{ex.err}) {
+                    keepRefusedLoginError(ex);
                 }
                 rethrow;
             }
@@ -7401,6 +7687,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
             *hash<auto> active_opts = getActiveCallOptions(request_context);
+            RestClientIo::checkNotSendOnce(active_opts);
             if (active_opts) {
                 request_context = request_context ?? resolveRequestTarget(
                     <RestClient::RestRequestTarget>{"path": path}, method);
@@ -7840,6 +8127,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             *hash<auto> call_opts = getPendingCallOptions();
+            RestClientIo::checkNotSendOnce(call_opts);
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
             if (call_opts) {
@@ -13209,6 +13497,37 @@ class RestClientIoCookieAccess {
     static parsePingResponse(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator,
             string method, string path, int status_code, auto resp_body, *hash<auto> resp_headers) {
         client.parsePingResponseFor(token, validator, method, path, status_code, resp_body, resp_headers);
+    }
+}
+
+#! Lets a call with the \c send_once option send one request (qore#10488)
+class RestClientIoSendOnceGate {
+    private:internal {
+        Mutex m();
+        bool used = False;
+    }
+
+    #! Called right before the request is sent
+    /** @throw REST-SEND-OUTCOME-UNKNOWN a subclass sends the request of the call again
+    */
+    enter() {
+        AutoLock al(m);
+        if (used) {
+            throw "REST-SEND-OUTCOME-UNKNOWN", "the request was sent already, and is not sent again",
+                {"cause": "RESTCLIENTIO-REPEATED-REQUEST", "request_sent": True};
+        }
+        used = True;
+    }
+
+    #! Called with the response of the call
+    /** @throw REST-SEND-OUTCOME-UNKNOWN a subclass has sent the request without the option
+    */
+    check() {
+        AutoLock al(m);
+        if (!used) {
+            throw "REST-SEND-OUTCOME-UNKNOWN", "the class of the client has sent the request without the \"send_once\" "
+                "option", {"cause": "RESTCLIENTIO-OPTION-ERROR", "request_sent": True};
+        }
     }
 }
 

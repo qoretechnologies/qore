@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.56";
+    version = "1.57";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,15 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_57 Version 1.57
+    - added the \c send_once option of a request (see
+      @ref HttpClientIo::HttpClientRequestOptions "HttpClientRequestOptions"), with which the request is sent at most
+      once (<a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
+    - an HTTP/2 or HTTP/3 request whose thread is stopped while it gives the request to the connection counts as sent,
+      as the connection can have it already: with or without \c send_once, the \c send_state of this attempt is
+      \c "unknown" and no longer \c "nothing_sent" (see
+      @ref HttpClientIo::HttpClientAttemptInfo "HttpClientAttemptInfo")
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -1249,6 +1258,31 @@ public namespace HttpClientIo {
         }
     }
 
+    #! Returns @ref True if the error of a submit to an HTTP/2 or HTTP/3 session says that the session did not take the
+    #! request; module-private
+    /** The submitting thread hands the request to the I/O thread and waits for the result.  If the wait ends without a
+        result (the thread is cancelled, its %Program is interrupted or reaches a limit, the controller stops), the I/O
+        thread can have given the request to the session: such an error does not show that nothing was sent.  The close
+        of the socket is another case: \c SOCKET-CLOSED is raised only if the I/O thread has dropped the submit before
+        its only step, in which the session takes the request.
+
+        The submits set their \a sent argument before the hand-over and take it back only if this function returns
+        @ref True, so that a request counts as sent also if this call is refused (by a limit of a sandbox, for example).
+        An error that is raised after the session took the request must therefore not have a code with one of the
+        prefixes below.
+
+        @param ex the error of the submit
+        @param recorded the error that the poll operation has recorded, if any: a submit on a closed connection raises
+        it, whatever its code is
+
+        @return @ref True for an error of the session, or for the recorded error of the connection
+    */
+    bool sub http_client_is_submit_refused(hash<ExceptionInfo> ex, *hash<auto> recorded) {
+        return ex.err =~ /^(HTTP2|HTTP3|QUIC)-/
+            || ex.err == "HTTP-HEADER-ERROR" || ex.err == "SOCKET-CLOSED"
+            || (recorded && recorded.err === ex.err && recorded.desc === ex.desc);
+    }
+
     #! Determines send_state for a failed physical attempt; for modules of this repository (qore#9838)
     public string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
         if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
@@ -1340,6 +1374,27 @@ public namespace HttpClientIo {
             @since HttpClientIo 1.53
         */
         *bool hide_target;
+
+        #! If @ref True, the request is sent to the server at most once, whatever its method is
+        /** For a request that must not be repeated without the decision of the caller, such as an order:
+            - a redirect is not followed, and an authentication challenge of the server or of a proxy for the request is
+              not answered: the response is returned as it was received
+            - a request that may have reached the server is not sent again after an error, also if the server says that
+              it did not process it (an HTTP/2 \c REFUSED_STREAM or an HTTP/3 \c H3_REQUEST_REJECTED)
+
+            Until the request is sent, everything is done as without the option: a connection that fails is replaced,
+            and a proxy's challenge to a \c CONNECT request is answered.
+
+            The argument of every exception of the request has the key \c request_sent: @ref False if it is certain that
+            nothing of the request was sent, and otherwise @ref True; the server may then have processed it.
+
+            Only @ref HttpClientConnectionManager::request() takes the option;
+            @ref HttpClientConnectionManager::requestAsync() and @ref HttpClientConnectionManager::newRequestState()
+            raise \c HTTPCLIENT-OPTION-ERROR for it.
+
+            @since %HttpClientIo 1.57
+        */
+        *bool send_once;
 
         #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
         /** For asynchronous requests (@ref HttpClientConnectionManager::requestAsync() and poll operations), this
