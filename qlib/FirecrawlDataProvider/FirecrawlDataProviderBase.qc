@@ -304,7 +304,8 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
         @throw FIRECRAWL-API-ERROR if the response indicates an error
     */
     private checkResponse(*hash<auto> response) {
-        if (response.success == False) {
+        # Status and cancellation replies omit success. Job failures are handled by waitForJob().
+        if (response.success === False) {
             string err_msg = formatFirecrawlBody(response) ?? "Unknown API error";
             throw "FIRECRAWL-API-ERROR", err_msg, response;
         }
