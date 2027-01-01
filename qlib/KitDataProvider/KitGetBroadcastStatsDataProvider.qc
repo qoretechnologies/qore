@@ -83,7 +83,7 @@ public class KitGetBroadcastStatsDataProvider inherits KitDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.broadcast_id;
         hash<auto> response = doGet("broadcasts/" + encode_url(id, True) + "/stats");
-        return response.broadcast_stats ?? {};
+        return response.broadcast.stats + {"id": response.broadcast.id};
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

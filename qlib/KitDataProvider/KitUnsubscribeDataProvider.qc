@@ -77,13 +77,12 @@ public class KitUnsubscribeDataProvider inherits KitDataProviderBase {
     }
 
     private *AbstractDataProviderType getResponseTypeImpl() {
-        return new KitSubscriberDataType();
+        return AbstractDataProviderType::get(NothingType);
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.subscriber_id;
-        hash<auto> response = doPost("subscribers/" + encode_url(id, True) + "/unsubscribe");
-        return response.subscriber;
+        doPost("subscribers/" + encode_url(id, True) + "/unsubscribe");
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

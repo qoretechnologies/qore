@@ -37,10 +37,23 @@ class KitActionRequests inherits QUnit::Test {
         hash<auto> draft = {"subject": "News", "content": "<p>Hello</p>", "public": False};
         hash<auto> broadcast = draft + {"id": 5};
         hash<auto> bulk = {"subscribers": (subscriber,), "failures": ()};
+        hash<auto> product = {"name": "Paper", "pid": "p-04", "lid": 6, "quantity": 1,
+            "unit_price": 9.5, "sku": "P-7"};
+        hash<auto> purchase = email + {"transaction_id": "order7", "currency": "USD", "total": 9.5,
+            "status": "paid", "subtotal": 9.5, "tax": 0.5, "shipping": 0, "discount": 0.5,
+            "transaction_time": date("2026-01-02T03:04:05+01:00"), "products": (product,)};
+        hash<auto> order = purchase + {"products": (product + {"lid": "6"},),
+            "transaction_time": "2026-01-02T02:04:05Z"};
+        hash<auto> receipt = {"id": 7, "transaction_id": "order7", "currency": "USD", "total": 9.5,
+            "products": order.products};
+        hash<auto> stats = {"recipients": 17, "total_clicks": 2, "emails_opened": 4,
+            "unsubscribe_rate": 0.06, "unsubscribes": 1, "open_tracking_disabled": False,
+            "click_tracking_disabled": False};
         # Action, route, input, JSON body, status, response and expected action result.
         list<list<auto>> rows = (
             ("subscribers/create", "POST /v4/subscribers", email, email, 201, wrapped, subscriber),
             ("subscribers/update", "PUT /v4/subscribers/8", sid + email, email, 200, wrapped, subscriber),
+            ("subscribers/unsubscribe", "POST /v4/subscribers/8/unsubscribe", sid, NOTHING, 204, NOTHING, NOTHING),
             ("subscribers/bulk-create", "POST /v4/bulk/subscribers", {"subscribers": (email,)},
                 {"subscribers": (email,)}, 200, bulk, bulk),
             ("forms/add-subscriber", "POST /v4/forms/2/subscribers", email + {"form_id": "2"},
@@ -58,7 +71,11 @@ class KitActionRequests inherits QUnit::Test {
             ("custom-fields/delete", "DELETE /v4/custom_fields/9", fid, NOTHING, 204, NOTHING, {}),
             ("broadcasts/create", "POST /v4/broadcasts", draft, draft, 201, {"broadcast": broadcast}, broadcast),
             ("broadcasts/update", "PUT /v4/broadcasts/5", bid + draft, draft, 200, {"broadcast": broadcast}, broadcast),
-            ("broadcasts/delete", "DELETE /v4/broadcasts/5", bid, NOTHING, 204, NOTHING, {})
+            ("broadcasts/delete", "DELETE /v4/broadcasts/5", bid, NOTHING, 204, NOTHING, {}),
+            ("broadcasts/stats", "GET /v4/broadcasts/5/stats", bid, NOTHING, 200,
+                {"broadcast": {"id": 5, "stats": stats}}, stats + {"id": 5}),
+            ("purchases/create", "POST /v4/purchases", purchase, {"purchase": order}, 201,
+                {"purchase": receipt}, receipt)
         );
         foreach list<auto> row in (rows) {
             addTestCase(row[0], \exercise(), row);
@@ -67,7 +84,7 @@ class KitActionRequests inherits QUnit::Test {
     }
 
     private exercise(string name, string route, hash<auto> input, *hash<auto> body, int status,
-            *hash<auto> reply, hash<auto> expected) {
+            *hash<auto> reply, *hash<auto> expected) {
         AbstractDataProvider dp = provider.getChildProviderPath(name);
         list<string> parts = split(" ", route);
         server.handler.setAnswer(route, reply, status);
@@ -75,6 +92,11 @@ class KitActionRequests inherits QUnit::Test {
         checkWire(parts[0], parts[1], body);
         assertEq(expected, answer);
         assertEq(expected, dp.getResponseType().acceptsValue(answer));
+        if (name == "subscribers/unsubscribe") {
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsEx("Kit");
+            hash<DataProviderActionInfo> action = (select actions, $1.action == "unsubscribe-subscriber")[0];
+            assertEq(NT_NOTHING, action.output_type.getBaseTypeCode());
+        }
 
         assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unknown_option": 1}));
         assertEq((), server.handler.takeRequests());
