@@ -1648,7 +1648,18 @@ The value is searched only if a weak reference to a list or a hash was made in t
 with the scan counts, as nothing behind an opaque reference can be such a target before the flag is set. An operation
 on an lvalue looks at no more than 1000 entries (`LValueHelper::BehindOpaqueEntries`) and sets the flag if there are
 more, so that filling a large registry of objects entry by entry takes no quadratic time; the flag is then set without
-need, which costs time in the walks but is always safe.
+need, which costs time in the walks but is always safe. This makes a push to a list behind an opaque reference about
+3 % slower, and up to 10 % if the process has a weak reference to a list or a hash; no shorter search was found that
+sees every stored value.
+
+A variable does not hold an opaque reference to its value: `QoreLValue` stores the target as an ordinary value, also
+when `@=` assigns the variable, so the stores to an element of a local variable in the IR interpreter and in native
+code need no note. Only a local that the IR interpreter keeps in its own storage can hold a value that it read through
+an opaque reference as it was held; a push is then the one operation that changes it there
+(`qore_rt_list_push_impl()`), and it notes the value.
+
+Once the flag is set, the walks also enter parts of a value that they left out before, so a value that holds a target
+and a part nested so deeply that the stack limit is reached raises the exception for the stack limit.
 
 The flag is not set by the first opaque reference to a list or a hash. `HttpServerAsyncIo` holds the information on
 each connection (`connections{uh} @= ...`) in a hash behind an opaque reference, so every process with an HTTP server

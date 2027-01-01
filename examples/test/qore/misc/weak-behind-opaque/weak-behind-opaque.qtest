@@ -37,6 +37,17 @@ class WeakBehindOpaqueTest inherits QUnit::Test {
             "weak-step": "{a: [1, {l: L}]}",
         };
 
+        #! the same for the ways through a local variable, whose list literal a builtin function gets as well
+        /** Whether the library notes a target depends on how the mode holds the variable, so it is not checked
+        */
+        const LocalWays = {
+            "local-key": ("{n: 1, e: {l: L}}", False),
+            "local-dynamic-key": ("{n: 1, e: {l: L}}", False),
+            "local-index": ("{a: [1, {l: L}]}", True),
+            "parameter": ("{n: 1, e: {l: L}}", False),
+            "push-moved": ("{a: [1, {l: L}]}", True),
+        };
+
         #! the text of the table that holds no target of a weak reference
         const Plain = "{a: {l: [1, 2], n: 1, h: {l: [3, 4]}}, b: [1, 2, 3]}";
     }
@@ -94,6 +105,15 @@ class WeakBehindOpaqueTest inherits QUnit::Test {
             string expected = sprintf("%stable: %s\nchanged: %s\nvalue: %s\ncopy: %s\nentry: %s\nlist: [%s, 1]\n%s",
                 i.key == "copied" ? "other: [1]\n" : "", before, replace(i.value, "L", "[99, 2]"), before, other,
                 entry, before, noted(True));
+            assertEq(expected, run(i.key), label + ": " + i.key);
+        }
+
+        foreach hash<auto> i in (LocalWays.pairIterator()) {
+            string before = replace(i.value[0], "L", "[1, 2]");
+            string entry = i.value[1] ? before.substr(4, -1) : before;
+            string expected = sprintf("table: %s\nchanged: %s\nvalue: %s\ncopy: %s, other: 1}\nentry: %s\n"
+                + "list: [%s, 1]\nlocal: [%s, 1]\n", before, replace(i.value[0], "L", "[99, 2]"), before,
+                before.substr(0, -1), i.value[1] ? entry : "null", before, entry);
             assertEq(expected, run(i.key), label + ": " + i.key);
         }
 

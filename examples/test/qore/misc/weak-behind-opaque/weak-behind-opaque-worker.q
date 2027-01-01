@@ -48,6 +48,13 @@ sub change_through_references() {
     printf("references: %y %y %y %y\n", i, f < 0.0, l, w);
 }
 
+#! stores a value that holds the target in a parameter; returns what the parameter holds
+hash<auto> sub store_in_parameter(hash<auto> h) {
+    h.e = entry_with_target();
+    save_thread_data("local", (h, 1));
+    return h;
+}
+
 #! sets the table and the weak reference; returns True if the way is known
 bool sub set_table(string way) {
     switch (way) {
@@ -128,6 +135,49 @@ bool sub set_table(string way) {
             table = h;
             return True;
         }
+        # an element of a local variable that is assigned with an opaque reference: the variable itself holds its
+        # value as an ordinary one
+        case "local-key": {
+            hash<auto> h @= any_hash({"n": 1});
+            h.e = entry_with_target();
+            save_thread_data("local", (h, 1));
+            table = h;
+            return True;
+        }
+        case "local-dynamic-key": {
+            string key = "e";
+            hash<auto> h @= any_hash({"n": 1});
+            h{key} = entry_with_target();
+            save_thread_data("local", (h, 1));
+            table = h;
+            return True;
+        }
+        case "local-index": {
+            list<auto> l @= any_list((1, 2));
+            l[1] = entry_with_target();
+            save_thread_data("local", (l, 1));
+            table.a = l;
+            return True;
+        }
+        # the same for a parameter that gets the value of an opaque reference
+        case "parameter": {
+            hash<auto> h;
+            h.a @= any_hash({"n": 1});
+            table = store_in_parameter(remove h.a);
+            return True;
+        }
+        # a local variable that gets the list of an opaque reference and is then its only holder: the IR interpreter
+        # keeps the list as an opaque reference held it, and a push stores in it
+        case "push-moved": {
+            hash<auto> h;
+            h.a @= any_list((1,));
+            list<auto> l = h.a;
+            remove h.a;
+            push l, entry_with_target();
+            save_thread_data("local", (l, 1));
+            table.a = l;
+            return True;
+        }
         # the table is reached through a weak reference itself
         case "weak-step": {
             table.a @= any_list((1,));
@@ -180,6 +230,10 @@ sub main() {
     printf("changed: %y\n", table);
     foreach string key in ("value", "copy", "entry", "list") {
         printf("%s: %y\n", key, get_thread_data(key));
+    }
+    if (exists get_thread_data("local")) {
+        printf("local: %y\n", get_thread_data("local"));
+        return;
     }
     print_noted();
 }

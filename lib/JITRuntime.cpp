@@ -9372,7 +9372,8 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         // does not need: its reference is taken directly (#5578)
         if (list_val.isOpaque()) {
             // the list has the value now, and no other thread sees it before this one stores the result; the copy made
-            // above is searched when its opaque reference is made
+            // above is searched when its opaque reference is made.  This is the push to a local that the IR interpreter
+            // keeps in its own storage and that read the list through an opaque reference that is gone since
             qore_weak_note_behind_opaque(list_val, LValueHelper::BehindOpaqueEntries);
             return toBits(list_val.refSelf());
         }

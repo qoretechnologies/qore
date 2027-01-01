@@ -1127,7 +1127,8 @@ public:
 
     //! Records that the variable is assigned with the weak (:=) or the opaque (@=) assignment operator
     /** Such a variable can hold a weak or an opaque reference, which a read gives as its target, but which an operator
-        that changes the variable (+=, ++, ...) sees as it is held, as the AST interpreter's lvalue does.  IR lowering
+        that changes the variable (+=, ++, ...) sees as it is held, as the AST interpreter's lvalue does.  (The storage
+        of the variable, QoreLValue, holds the target of an opaque reference as an ordinary value.)  IR lowering
         therefore changes such a variable through its lvalue; the parse of an assignment anywhere in the code records
         it, so lowering knows it before it lowers the code that changes the variable.
     */
