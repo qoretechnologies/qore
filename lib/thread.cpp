@@ -11892,7 +11892,9 @@ int QoreCallReferenceCreatorEntry::enterHandlers(ExceptionSink* n_xsink) {
                 // calling code.  A refused entry runs no handler and no target.  Once granted, the switch of each
                 // handler has calls of the code of the host of its own, also where the check took nothing (a paid
                 // first call, a cleanup or a critical section), so the exit handler does not pay again after its entry
-                // handler ran.  Without a switch, the handlers make the calls of the code around them.  Each call of
+                // handler ran; they are the calls of the segment of the host's code that the switch begins
+                // (ThreadData::findHostSegment()), which the handler's calls into other Programs of the host share.
+                // Without a switch, the handlers make the calls of the code around them.  Each call of
                 // the reference pays one call at most, and gives at most two rests of the code of the host
                 // (QoreLimitCallState::HostRest), one for each handler
                 const bool switched = context.isCurrentSwitch(td);

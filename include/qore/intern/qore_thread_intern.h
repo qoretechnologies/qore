@@ -909,7 +909,13 @@ DLLLOCAL int qore_sandbox_check_post_expiry_for_deleted_program(const QoreProgra
 DLLLOCAL bool qore_sandbox_check_post_expiry_thread(ExceptionSink* xsink);
 
 //! Returns true if the closure or call reference runs the code of a sandboxed Program, or if such code made it
-/** @return false for any other value
+/** A call reference to a function or a method, also a builtin one, counts by the Program that created it if that
+    Program is sandboxed (a call enters it), and a bound callback or a capability also by the code that it holds.  A
+    closure counts only by the Program of its code: no creator is asked for it, as it is not a
+    ResolvedCallReferenceNodeIntern.  qore_call_reference_runs_sandboxed_code() answers a related question, and can
+    answer it differently.
+
+    @return false for any other value
 */
 DLLLOCAL bool qore_callable_is_sandboxed(const QoreValue v);
 

@@ -509,7 +509,8 @@ bool qore_callable_is_sandboxed(const QoreValue v) {
     const ResolvedCallReferenceNode* rcr = v.get<const ResolvedCallReferenceNode>();
     // the code that made it, which chose the call; the code of a module makes its own calls, also when it runs for
     // sandboxed code.  The Program of the reference is that of its creator, but for a reference to a method, which
-    // keeps the creator's Program apart (captureCreatorView())
+    // keeps the creator's Program apart (captureCreatorView()).  A closure is not a ResolvedCallReferenceNodeIntern:
+    // it counts only by the Program of its code, below
     if (const ResolvedCallReferenceNodeIntern* intern = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(rcr)) {
         if (intern->getNonModuleCreatorParseOptions()) {
             const QoreProgram* creator = intern->getCreatorParseOptions()->creator_pgm;
