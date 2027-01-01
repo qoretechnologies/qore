@@ -398,7 +398,16 @@ public class PineconeSchema {
             string path = PineconeSchema::getSchemaPath(file_name);
             on_error rethrow $1.err, sprintf("%s (while loading the vendored Pinecone API description "
                 "%y)", $1.desc, path);
-            schemas{file_name} = OpenApi3::OpenApi3Loader::fromFile(path);
+            if (file_name == DataSchemaFileName) {
+                # Keep the required _id and its constraints. The text field name depends on the
+                # index's field_map, and every other field is metadata.
+                string source = ReadOnlyFile::readTextFile(path);
+                hash<auto> spec = OpenApi3::OpenApi3Loader::parseSchemaSource(source, "yaml");
+                spec.components.schemas.UpsertRecord.additionalProperties = True;
+                schemas{file_name} = new OpenApi3::OpenApi3Schema(source, spec);
+            } else {
+                schemas{file_name} = OpenApi3::OpenApi3Loader::fromFile(path);
+            }
         }
         return schemas{file_name};
     }
