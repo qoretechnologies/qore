@@ -2967,9 +2967,12 @@ end";
             string engine = "innodb";
             string collation;
             string table_encoding;
+            #! cached flag for NOW(6) / statement_time support (MySQL 5.6.4+, MariaDB 10+); guarded by l
+            transient *bool has_statement_time;
         }
 
         constructor(AbstractDatasource nds, string nname, *hash opts) : AbstractTable(nds, nname, opts) {
+            has_statement_time = initial_server_version.toInt() >= 50604;
             # see if there is a schema in the name
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
@@ -3084,10 +3087,49 @@ end";
             return "'" + replace(fmt, "'", "''") + "'";
         }
 
+        #! Clears cached server capabilities when setDatasource() changes the connection (called under l)
+        private setDatasourceImpl(AbstractDatasource nds) {
+            remove has_statement_time;
+        }
+
+        #! Returns True if the server supports fractional-second NOW(6) (MySQL 5.6.4+, MariaDB 10+)
+        private bool hasStatementTime() {
+            *bool cached = has_statement_time;
+            if (exists cached) {
+                return cached;
+            }
+            bool lck = !l.lockOwner();
+            AbstractDatasource cur_ds;
+            {
+                if (lck) {
+                    l.lock();
+                }
+                on_exit if (lck) {
+                    l.unlock();
+                }
+                if (exists has_statement_time) {
+                    return has_statement_time;
+                }
+                cur_ds = ds;
+            }
+            # read outside the lock (if not already held by the caller); if the server fails to answer, nothing is stored
+            bool v = cur_ds.getServerVersion().toInt() >= 50604;
+            if (lck) {
+                l.lock();
+            }
+            on_exit if (lck) {
+                l.unlock();
+            }
+            if (ds == cur_ds && !exists has_statement_time) {
+                has_statement_time = v;
+            }
+            return v;
+        }
+
         #! Returns the expression map for MySQL
         hash<auto> getExpressionMap() {
             # NOW(6) needs fractional seconds (MySQL 5.6.4 or newer, including MariaDB 10+).
-            if (ds.getServerVersion().toInt() < 50604) {
+            if (!hasStatementTime()) {
                 return MysqlExpressionMap + {DP_FUNC_STATEMENT_TIME: DefaultExpressionMap{DP_FUNC_STATEMENT_TIME}};
             }
             return MysqlExpressionMap;

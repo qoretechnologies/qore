@@ -48,6 +48,8 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         transient Mutex l();
         #! the keys of the driver-specific options of the connection, once read (see getDriverOptionKeys())
         transient *list<string> driver_option_keys;
+        #! the server version returned when the connection was opened, cleared on setDatasource()
+        transient auto initial_server_version;
     }
 
     private:internal {
@@ -128,8 +130,8 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         opts = nopts;
         ds = nds;
 
-        # ensure datasource is open
-        ds.getServerVersion();
+        # ensure datasource is open and keep the initial server version for driver subclasses
+        initial_server_version = ds.getServerVersion();
         dsdesc = AbstractSqlUtilBase::makeDatasourceDesc(ds);
     }
 
