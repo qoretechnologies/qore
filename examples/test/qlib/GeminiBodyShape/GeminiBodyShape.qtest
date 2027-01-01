@@ -1,0 +1,332 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GeminiBodyShape
+
+%exec-class GeminiBodyShapeTest
+
+class TestGeminiModelProvider inherits GeminiBodyShape::AbstractGeminiModelProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : AbstractGeminiModelProvider(config) {
+    }
+
+    string getMode() {
+        return "gemini";
+    }
+
+    string getDefaultModel() {
+        return "gemini-2.5-flash";
+    }
+
+    private RestClientIo::RestClientIo createRestClient() {
+        throw "OFFLINE-TEST", "network client must not be created in unit tests";
+    }
+
+    string getRequestPath(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return "/v1beta/" + GeminiBodyShape::modelResource(getModelName(opts)) + ":generateContent";
+    }
+}
+
+public class GeminiBodyShapeTest inherits QUnit::Test {
+    constructor() : Test("GeminiBodyShapeTest", "1.0") {
+        addTestCase("modelResource and bareModelName", \testModelNames());
+        addTestCase("applyCachedContent", \testApplyCachedContent());
+        addTestCase("mapFinishReason and finishReasonToOpenAi", \testFinishReasons());
+        addTestCase("openAiToolChoiceToGeminiConfig", \testOpenAiToolChoice());
+        addTestCase("parseToolResponse", \testParseToolResponse());
+        addTestCase("shapeContentParts", \testShapeContentParts());
+        addTestCase("extractText", \testExtractText());
+        addTestCase("providerDiagnostics", \testProviderDiagnostics());
+        addTestCase("AbstractGeminiModelProvider offline methods", \testAbstractProviderMethods());
+        addTestCase("appendContent and GeminiSchemaShaper via public API", \testContentAndSchemaShaping());
+
+        set_return_value(main());
+    }
+
+    testModelNames() {
+        # modelResource: bare names prefixed with "models/", qualified unchanged
+        assertEq("models/gemini-2.0-flash", GeminiBodyShape::modelResource("gemini-2.0-flash"));
+        assertEq("models/gemini-2.0-flash", GeminiBodyShape::modelResource("models/gemini-2.0-flash"));
+        assertEq("models/", GeminiBodyShape::modelResource(""));
+        assertEq("models/", GeminiBodyShape::modelResource("models/"));
+        assertEq("models/models/nested", GeminiBodyShape::modelResource("models/models/nested"));
+        assertEq("models/gemini-日本語", GeminiBodyShape::modelResource("gemini-日本語"));
+        assertEq("models/gemini-日本語", GeminiBodyShape::modelResource("models/gemini-日本語"));
+
+        # bareModelName: strips only leading "models/"
+        assertEq("gemini-2.0-flash", GeminiBodyShape::bareModelName("models/gemini-2.0-flash"));
+        assertEq("gemini-2.0-flash", GeminiBodyShape::bareModelName("gemini-2.0-flash"));
+        assertEq("models/nested", GeminiBodyShape::bareModelName("models/models/nested"));
+        assertEq("", GeminiBodyShape::bareModelName(""));
+        assertEq("", GeminiBodyShape::bareModelName("models/"));
+        assertEq("gemini-日本語", GeminiBodyShape::bareModelName("models/gemini-日本語"));
+    }
+
+    testApplyCachedContent() {
+        hash<auto> original = {
+            "contents": ({"role": "user", "parts": ({"text": "hi"},)},),
+            "systemInstruction": {"parts": ({"text": "sys"},)},
+            "tools": ({"functionDeclarations": ()},),
+            "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+            "generationConfig": {"temperature": 0.2},
+        };
+        hash<auto> result = GeminiBodyShape::applyCachedContent(original, "cachedContents/cache-1");
+
+        assertEq("cachedContents/cache-1", result.cachedContent);
+        assertFalse(result.hasKey("systemInstruction"), "systemInstruction removed");
+        assertFalse(result.hasKey("tools"), "tools removed");
+        assertFalse(result.hasKey("toolConfig"), "toolConfig removed");
+        assertEq(original.contents, result.contents, "contents preserved");
+        assertEq(original.generationConfig, result.generationConfig, "generationConfig preserved");
+
+        # Original hash is not mutated
+        assertTrue(original.hasKey("systemInstruction"), "original systemInstruction kept");
+        assertTrue(original.hasKey("tools"), "original tools kept");
+        assertTrue(original.hasKey("toolConfig"), "original toolConfig kept");
+        assertFalse(original.hasKey("cachedContent"), "original has no cachedContent");
+
+        # Empty body and overwrite of existing cachedContent
+        assertEq({"cachedContent": "cachedContents/empty"}, GeminiBodyShape::applyCachedContent({}, "cachedContents/empty"));
+        hash<auto> replaced = GeminiBodyShape::applyCachedContent({"cachedContent": "cachedContents/old"}, "cachedContents/new");
+        assertEq({"cachedContent": "cachedContents/new"}, replaced);
+    }
+
+    testFinishReasons() {
+        # mapFinishReason
+        assertEq("end_turn", GeminiBodyShape::mapFinishReason("STOP"));
+        assertEq("max_tokens", GeminiBodyShape::mapFinishReason("MAX_TOKENS"));
+        list<string> filter_reasons = ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY");
+        foreach string r in (filter_reasons) {
+            assertEq("content_filter", GeminiBodyShape::mapFinishReason(r), "mapFinishReason " + r);
+        }
+        assertEq("MALFORMED_FUNCTION_CALL", GeminiBodyShape::mapFinishReason("MALFORMED_FUNCTION_CALL"));
+        assertEq("", GeminiBodyShape::mapFinishReason(""));
+        assertEq("end_turn", GeminiBodyShape::mapFinishReason(NOTHING));
+
+        # finishReasonToOpenAi
+        assertEq("stop", GeminiBodyShape::finishReasonToOpenAi("STOP"));
+        assertEq("length", GeminiBodyShape::finishReasonToOpenAi("MAX_TOKENS"));
+        foreach string r in (filter_reasons) {
+            assertEq("content_filter", GeminiBodyShape::finishReasonToOpenAi(r), "finishReasonToOpenAi " + r);
+        }
+        assertEq("MALFORMED_FUNCTION_CALL", GeminiBodyShape::finishReasonToOpenAi("MALFORMED_FUNCTION_CALL"));
+        assertEq(NOTHING, GeminiBodyShape::finishReasonToOpenAi(NOTHING));
+        assertEq(NOTHING, GeminiBodyShape::finishReasonToOpenAi(""));
+    }
+
+    testOpenAiToolChoice() {
+        assertEq({"functionCallingConfig": {"mode": "NONE"}},
+            GeminiBodyShape::openAiToolChoiceToGeminiConfig("none"));
+        assertEq({"functionCallingConfig": {"mode": "ANY"}},
+            GeminiBodyShape::openAiToolChoiceToGeminiConfig("required"));
+        assertEq({"functionCallingConfig": {"mode": "AUTO"}},
+            GeminiBodyShape::openAiToolChoiceToGeminiConfig("auto"));
+        assertEq({
+            "functionCallingConfig": {
+                "mode": "ANY",
+                "allowedFunctionNames": ("get_weather",),
+            },
+        }, GeminiBodyShape::openAiToolChoiceToGeminiConfig({
+            "type": "function",
+            "function": {"name": "get_weather"},
+        }));
+
+        # NOTHING and unrecognized / malformed inputs return NOTHING
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig(NOTHING));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig(""));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig("unknown_mode"));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig({}));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig({"type": "function", "function": {}}));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig({"type": "function", "function": {"name": ""}}));
+        assertEq(NOTHING, GeminiBodyShape::openAiToolChoiceToGeminiConfig(42));
+    }
+
+    testParseToolResponse() {
+        # Empty / NOTHING
+        assertEq({}, GeminiBodyShape::parseToolResponse(NOTHING));
+        assertEq({}, GeminiBodyShape::parseToolResponse(""));
+
+        # JSON object (with Unicode)
+        hash<auto> obj = GeminiBodyShape::parseToolResponse('{"temp": 22, "city": "Praha 🇨🇿"}');
+        assertEq({"temp": 22, "city": "Praha 🇨🇿"}, obj);
+
+        # Non-object valid JSON values are wrapped under "result"
+        assertEq({"result": (1, 2, 3)}, GeminiBodyShape::parseToolResponse("[1, 2, 3]"));
+        assertEq({"result": 42}, GeminiBodyShape::parseToolResponse("42"));
+        assertEq({"result": True}, GeminiBodyShape::parseToolResponse("true"));
+        assertEq({"result": "hello"}, GeminiBodyShape::parseToolResponse('"hello"'));
+
+        # Malformed / plain-text tool outputs are wrapped under "result"
+        assertEq({"result": "plain text result"}, GeminiBodyShape::parseToolResponse("plain text result"));
+        assertEq({"result": "{not json"}, GeminiBodyShape::parseToolResponse("{not json"));
+    }
+
+    testShapeContentParts() {
+        # Text-only message (including Unicode)
+        list<hash<auto>> text_parts = GeminiBodyShape::shapeContentParts(<QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "Hello 🌍",
+        });
+        assertEq(({"text": "Hello 🌍"},), text_parts);
+
+        # Empty message produces empty list
+        assertEq((), GeminiBodyShape::shapeContentParts(<QoreLlmUtils::ChatMessage>{"role": "user"}));
+        assertEq((), GeminiBodyShape::shapeContentParts(<QoreLlmUtils::ChatMessage>{"role": "user", "content": ""}));
+
+        # Multimodal content_parts (overrides content, handles defaults and skipped empty parts)
+        binary img_bytes = <89504e47>;
+        binary pdf_bytes = <25504446>;
+        list<hash<auto>> multi = GeminiBodyShape::shapeContentParts(<QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "ignored because content_parts is set",
+            "content_parts": (
+                <QoreLlmUtils::ContentPart>{"type": "image", "data": img_bytes, "mime_type": "image/jpeg"},
+                <QoreLlmUtils::ContentPart>{"type": "image", "data": img_bytes},
+                <QoreLlmUtils::ContentPart>{"type": "image"},
+                <QoreLlmUtils::ContentPart>{"type": "file", "data": pdf_bytes, "mime_type": "application/pdf"},
+                <QoreLlmUtils::ContentPart>{"type": "file", "data": pdf_bytes},
+                <QoreLlmUtils::ContentPart>{"type": "file"},
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": "caption"},
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": ""},
+                <QoreLlmUtils::ContentPart>{"type": "unsupported", "text": "skip"},
+            ),
+        });
+        assertEq(5, multi.size());
+        assertEq({"inlineData": {"mimeType": "image/jpeg", "data": make_base64_string(img_bytes)}}, multi[0]);
+        assertEq({"inlineData": {"mimeType": "image/png", "data": make_base64_string(img_bytes)}}, multi[1]);
+        assertEq({"inlineData": {"mimeType": "application/pdf", "data": make_base64_string(pdf_bytes)}}, multi[2]);
+        assertEq({"inlineData": {"mimeType": "application/octet-stream", "data": make_base64_string(pdf_bytes)}}, multi[3]);
+        assertEq({"text": "caption"}, multi[4]);
+    }
+
+    testExtractText() {
+        # Joins multiple text parts and skips non-text/empty parts
+        hash<auto> resp = {
+            "candidates": ({
+                "content": {
+                    "parts": (
+                        {"text": "Hello "},
+                        {"functionCall": {"name": "noop", "args": {}}},
+                        {"text": ""},
+                        {"text": "世界"},
+                    ),
+                },
+            },),
+        };
+        assertEq("Hello 世界", GeminiBodyShape::extractText(resp));
+
+        # Empty / missing structures return empty string
+        assertEq("", GeminiBodyShape::extractText({}));
+        assertEq("", GeminiBodyShape::extractText({"candidates": ()}));
+        assertEq("", GeminiBodyShape::extractText({"candidates": ({"content": {"parts": ()}},)}));
+    }
+
+    testProviderDiagnostics() {
+        hash<auto> cand = {
+            "content": {
+                "parts": (
+                    {"text": "secret generated text"},
+                    {"functionCall": {"name": "secret_fn", "args": {"k": "v"}}},
+                    {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
+                    "non-hash-part",
+                ),
+            },
+            "finishReason": "STOP",
+            "finishMessage": "completed cleanly",
+            "safetyRatings": ({"category": "HARM_CATEGORY_HATE_SPEECH", "probability": "NEGLIGIBLE"},),
+        };
+        hash<auto> body = {
+            "responseId": "resp-42",
+            "candidates": (cand, {"content": {"parts": ()}}),
+            "promptFeedback": {"blockReason": "NONE"},
+            "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
+        };
+        *hash<auto> diag = GeminiBodyShape::providerDiagnostics(body, cand);
+        assertEq("gemini_generate_content", diag.wire_protocol);
+        assertEq(2, diag.wire_candidate_count);
+        assertEq(4, diag.wire_part_count);
+        assertEq(1, diag.wire_text_part_count);
+        assertEq(1, diag.wire_function_call_count);
+        assertEq(2, diag.wire_other_part_count);
+        assertTrue(diag.wire_text_observed);
+        assertTrue(diag.wire_function_call_observed);
+        assertEq("resp-42", diag.response_id);
+        assertEq({"blockReason": "NONE"}, diag.prompt_feedback);
+        assertEq({"promptTokenCount": 10, "candidatesTokenCount": 5}, diag.usage_metadata);
+        assertEq("STOP", diag.finish_reason);
+        assertEq("completed cleanly", diag.finish_message);
+        assertEq(1, diag.safety_ratings.size());
+
+        # Must not leak generated text or function names
+        string serialized = sprintf("%y", diag);
+        assertFalse(serialized.find("secret generated text") >= 0, "no generated text leaked");
+        assertFalse(serialized.find("secret_fn") >= 0, "no function name leaked");
+
+        # Minimal empty envelope
+        *hash<auto> empty_diag = GeminiBodyShape::providerDiagnostics({}, {});
+        assertEq(0, empty_diag.wire_candidate_count);
+        assertEq(0, empty_diag.wire_part_count);
+        assertFalse(empty_diag.wire_text_observed);
+        assertFalse(empty_diag.wire_function_call_observed);
+        assertFalse(empty_diag.hasKey("response_id"));
+        assertFalse(empty_diag.hasKey("finish_reason"));
+    }
+
+    testAbstractProviderMethods() {
+        TestGeminiModelProvider prov(<QoreLlmUtils::LlmBackendConfig>{
+            "mode": "gemini",
+            "model": "gemini-2.5-pro",
+        });
+        assertEq("gemini", prov.getProviderLabel());
+        assertFalse(prov.supportsResponseSchemaReferences());
+        assertEq("gemini-2.5-pro", prov.getModelName());
+        assertEq("gemini-2.5-flash", prov.getModelName(<QoreLlmUtils::LlmRequestOptions>{"model": "gemini-2.5-flash"}));
+        assertEq("/v1beta/models/gemini-2.5-pro:generateContent", prov.getRequestPath(NOTHING));
+
+        # Falls back to getDefaultModel() when config.model is not set
+        TestGeminiModelProvider fallback(<QoreLlmUtils::LlmBackendConfig>{"mode": "gemini"});
+        assertEq("gemini-2.5-flash", fallback.getModelName());
+    }
+
+    testContentAndSchemaShaping() {
+        # Exercises appendContent(): adjacent user tool-result + user text places non-functionResponse first
+        hash<auto> body = GeminiBodyShape::shapeChatBody((
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "start"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "tool_calls": ({"id": "call_1", "name": "lookup", "arguments": {"q": "x"}},),
+            },
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "name": "lookup",
+                "content": '{"ok": true}',
+            },
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "follow-up"},
+        ), NOTHING, NOTHING, {});
+        assertEq(3, body.contents.size(), "tool + user merged into single user turn");
+        assertEq("user", body.contents[2].role);
+        assertEq(2, body.contents[2].parts.size());
+        assertTrue(exists body.contents[2].parts[0].text, "non-functionResponse part ordered first");
+        assertTrue(exists body.contents[2].parts[1].functionResponse, "functionResponse part ordered after text");
+
+        # Exercises GeminiSchemaShaper::shapeRoot() and getStringified() via shapeToolParameters()
+        hash<GeminiBodyShape::GeminiToolParameterSchema> shaped = GeminiBodyShape::shapeToolParameters({
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "payload": {"type": "object"},
+                "count": {"type": "integer"},
+            },
+            "required": ("payload",),
+        });
+        assertFalse(shaped.parameters.hasKey("additionalProperties"), "additionalProperties stripped by shapeRoot");
+        assertEq("string", shaped.parameters.properties.payload.type, "free-form object stringified");
+        assertEq((("payload",),), shaped.stringified, "stringified path recorded by getStringified");
+    }
+}
