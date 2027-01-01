@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
 %requires(reexport) RestClient >= 2.57
-%requires(reexport) RestClientIo >= 1.43
+%requires(reexport) RestClientIo >= 1.47
 %requires FileLocationHandler
 %requires RestSchemaValidator >= 2.14
 %requires Swagger >= 2.9
@@ -50,7 +50,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -317,6 +317,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_17 RestClientDataProvider v2.17
+    - the \c call action has the \c send_once option, with which its request is sent at most once; see
+      @ref restclientio_send_once (<a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
 
     @subsection restclientdataprovider_v2_16 RestClientDataProvider v2.16
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

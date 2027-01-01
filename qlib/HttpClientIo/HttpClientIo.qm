@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.56";
+    version = "1.57";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_57 Version 1.57
+    - added the \c send_once option of a request (see
+      @ref HttpClientIo::HttpClientRequestOptions "HttpClientRequestOptions"), with which the request is sent at most
+      once (<a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -1338,6 +1343,27 @@ public namespace HttpClientIo {
             @since HttpClientIo 1.53
         */
         *bool hide_target;
+
+        #! If @ref True, the request is sent to the server at most once, whatever its method is
+        /** For a request that must not be repeated without the decision of the caller, such as an order:
+            - a redirect is not followed, and an authentication challenge of the server or of a proxy for the request is
+              not answered: the response is returned as it was received
+            - a request that may have reached the server is not sent again after an error, also if the server says that
+              it did not process it (an HTTP/2 \c REFUSED_STREAM or an HTTP/3 \c H3_REQUEST_REJECTED)
+
+            Until the request is sent, everything is done as without the option: a connection that fails is replaced,
+            and a proxy's challenge to a \c CONNECT request is answered.
+
+            The argument of every exception of the request has the key \c request_sent: @ref False if it is certain that
+            nothing of the request was sent, and otherwise @ref True; the server may then have processed it.
+
+            Only @ref HttpClientConnectionManager::request() takes the option;
+            @ref HttpClientConnectionManager::requestAsync() and @ref HttpClientConnectionManager::newRequestState()
+            raise \c HTTPCLIENT-OPTION-ERROR for it.
+
+            @since %HttpClientIo 1.57
+        */
+        *bool send_once;
 
         #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
         /** For asynchronous requests (@ref HttpClientConnectionManager::requestAsync() and poll operations), this
