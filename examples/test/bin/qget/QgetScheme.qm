@@ -1,0 +1,20 @@
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%requires FileLocationHandler
+
+module QgetScheme {
+    version = "1.0";
+    desc = "Checks the modules loaded by qget while registering a scheme";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        hash<auto> modules = get_module_hash();
+        if (exists modules.HttpClientIo || exists modules.FtpClientIo) {
+            throw "QGET-TEST", "transfer module already loaded";
+        }
+        FileLocationHandler::FileLocationHandler::registerHandler("qgettest",
+            FileLocationHandler::FileLocationHandler::getHandler("file"));
+    };
+}
