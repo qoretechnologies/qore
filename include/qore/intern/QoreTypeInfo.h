@@ -566,6 +566,20 @@ public:
         return ti && ti->return_vec[0].spec.getType() == NT_REFERENCE;
     }
 
+    //! Returns true if a local variable or parameter of type @a ti may hold a reference at run time
+    /** Covers:
+        - untyped / wildcard types where hasType(ti) is false (nullptr, @c auto, @c *auto, @c any, @c *any, @c auto!,
+          @c *auto! — all have first accept spec NT_ALL so hasType() returns false);
+        - statically declared reference types (isReference(ti): @c reference, @c *reference, @c reference<T>,
+          @c *reference<T>);
+        - type parameters (ti->isTypeParameter(): @c T, @c *T), which may instantiate to a reference type;
+        - union types (getUnionType(ti)) where ANY member satisfies mayBeReference() (a null/retired member counts as
+          true).
+        Soft types (e.g. @c softint, @c softstring, @c softlist) convert or wrap values and never hold a reference, so
+        mayBeReference() returns false for them.
+    */
+    DLLLOCAL static bool mayBeReference(const QoreTypeInfo* ti);
+
     // static version of method, checking for null pointer
     DLLLOCAL static const QoreTypeInfo* getReferenceTarget(const QoreTypeInfo* ti) {
         if (isReference(ti)) {

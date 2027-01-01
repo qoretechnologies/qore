@@ -3856,7 +3856,7 @@ static __attribute__((noinline, cold)) void qore_ir_release_failed_unwind_values
 //! Returns true if a local variable of the given type can hold a reference (reference r = \x;), whose value is that
 //! of the referenced lvalue
 static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
-    return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::isReference(ti);
+    return QoreTypeInfo::mayBeReference(ti);
 }
 
 //! Forgets the local that ensureLocalInstantiated() recorded as instantiated by the frame when its instantiation failed
@@ -5952,6 +5952,23 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
             }
         }
         func.interpreter_seed_param_slots = std::move(seed_params);
+    }
+    // Collect all parameters in reference_slot_locals unconditionally into their own list (A8):
+    // take_over_param_moves can be emptied for deoptimizable functions, and seed_param_slots only covers read params
+    // and can be disabled via QORE_DISABLE_IR_SEED_PARAM_SLOTS.
+    {
+        std::vector<IRTakeOverParam> ref_param_seeds;
+        for (size_t i = 0, e = std::min(param_local_vars.size(), param_slot_ids.size()); i < e; ++i) {
+            const LocalVar* lv = param_local_vars[i];
+            uint32_t sid = param_slot_ids[i];
+            if (!lv || sid >= local_slot_count || lv->closureUse()) {
+                continue;
+            }
+            if (func.reference_slot_locals.count(reinterpret_cast<const void*>(lv))) {
+                ref_param_seeds.push_back({sid, lv});
+            }
+        }
+        func.interpreter_reference_param_seeds = std::move(ref_param_seeds);
     }
     func.interpreter_param_slot_ids = std::move(param_slot_ids);
     func.interpreter_param_local_vars = std::move(param_local_vars);
@@ -14960,6 +14977,26 @@ static __attribute__((noinline)) void takeOverRuntimeStackParams(const QoreIRFun
     }
 }
 
+//! Seeds every parameter in reference_slot_locals from its runtime stack variable without dereferencing NT_REFERENCE
+//! (runs unconditionally after takeOverRuntimeStackParams() so write-only and deoptimizable functions always see
+//! an incoming reference in their slot)
+static __attribute__((noinline)) void seedReferenceSlotParams(const QoreIRFunction& func,
+        IRLocalSlotCache& locals_slot_cache, std::vector<bool>& locals_instantiated) {
+    for (const IRTakeOverParam& p : func.interpreter_reference_param_seeds) {
+        assert(p.slot_id < locals_slot_cache.size() && p.slot_id < locals_instantiated.size());
+        if (locals_instantiated[p.slot_id]) {
+            continue;
+        }
+        LocalVarValue* lvv = thread_try_find_lvar(p.var);
+        if (!lvv) {
+            continue;
+        }
+        // raw slot: keep NT_REFERENCE as-is (with a reference of its own) so StoreLocal writes through it
+        locals_slot_cache.set(p.slot_id, lvv->val.getReferencedValue());
+        locals_instantiated[p.slot_id] = true;
+    }
+}
+
 //! Returns true if QORE_DISABLE_IR_SEED_PARAM_SLOTS is set: the frames bound from the runtime stack leave the slots of
 //! their parameters to their first loads (qore#8274), for comparisons
 static bool qore_ir_seed_param_slots_disabled() {
@@ -15564,6 +15601,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // slots (issue #5958); the frame of a handler shares its parent's slots, whose parameters are the parent's
         if (!func.interpreter_take_over_param_moves.empty() && !parent_slot_cache) [[unlikely]] {
             takeOverRuntimeStackParams(func, locals_slot_cache, locals_instantiated);
+        }
+        if (!func.interpreter_reference_param_seeds.empty() && !parent_slot_cache) [[unlikely]] {
+            seedReferenceSlotParams(func, locals_slot_cache, locals_instantiated);
         }
         // the parameters that a load reads from their slots get their values in their slots now, as their first loads
         // would put them there (qore#8274); only with the function's own pre-instantiated locals, which hold its
@@ -16228,7 +16268,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             return;
         }
         bool is_ref = !path_inst->path.empty() && path_inst->path[0].type_info
-            && QoreTypeInfo::isReference(path_inst->path[0].type_info);
+            && QoreTypeInfo::hasType(path_inst->path[0].type_info)
+            && QoreTypeInfo::mayBeReference(path_inst->path[0].type_info);
         if (is_ref) {
             for (size_t j = 0; j < locals_slot_cache.size(); ++j) {
                 if (preserveParentSlotForWriteback(j)) {
@@ -26198,7 +26239,8 @@ load_local_done:
                 if (path_inst->hasLocalTarget()) {
                     markParentLValuePathDirty(path_inst);
                     bool is_ref = !path_inst->path.empty() && path_inst->path[0].type_info
-                        && QoreTypeInfo::isReference(path_inst->path[0].type_info);
+                        && QoreTypeInfo::hasType(path_inst->path[0].type_info)
+                        && QoreTypeInfo::mayBeReference(path_inst->path[0].type_info);
                     if (is_ref) {
                         for (size_t j = 0; j < locals_slot_cache.size(); ++j) {
                             if (preserveParentSlotForWriteback(j)) {
