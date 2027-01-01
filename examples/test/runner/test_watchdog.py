@@ -224,6 +224,28 @@ def build_commit():
     return match.group(1) if match else STAND_IN_COMMIT
 
 
+class SessionProcessesTest(unittest.TestCase):
+    """session_processes() of the harness, which reads the state of every process of the machine"""
+
+    @unittest.skipUnless(os.path.exists("/proc/self/comm"), "a process sets its name through /proc on Linux only")
+    def test_process_name_cut_within_a_character(self):
+        """the kernel cuts the name of a process after 15 bytes: it is not always valid UTF-8"""
+        code = ("import sys\n"
+                "with open('/proc/self/comm', 'wb', buffering=0) as f:\n"
+                "    f.write(b'name-of-a-caf\\xc3')\n"
+                "print('ready', flush=True)\n"
+                "sys.stdin.read()\n")
+        process = start_in_session([sys.executable, "-I", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"ready\n", process.stdout.readline())
+            self.assertIn(b"\xc3)", Path(f"/proc/{process.pid}/stat").read_bytes())
+            self.assertEqual([process.pid], session_processes(process.pid))
+        finally:
+            # not end_session(), which uses the function that is tested
+            process.kill()
+            process.communicate()
+
+
 class RunnerTree:
     """A tree that run_tests.sh runs in, with Python scripts as its tests, or qore scripts with the qore of the build"""
 
