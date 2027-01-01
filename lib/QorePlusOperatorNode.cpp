@@ -460,10 +460,12 @@ int QorePlusOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     else if (QoreTypeInfo::hasType(leftTypeInfo) && QoreTypeInfo::hasType(rightTypeInfo)
         && !QoreTypeInfo::parseReturns(leftTypeInfo, NT_LIST)
         && !QoreTypeInfo::parseReturns(rightTypeInfo, NT_LIST)) {
-        // a char is added as a one-character string
+        // a char is added as a one-character string; NOTHING converts to "" on either side
         if (QoreTypeInfo::isType(leftTypeInfo, NT_STRING) || QoreTypeInfo::isType(rightTypeInfo, NT_STRING)
             || QoreTypeInfo::isType(leftTypeInfo, NT_CHAR) || QoreTypeInfo::isType(rightTypeInfo, NT_CHAR)) {
-            if (!QoreTypeInfo::canConvertToScalar(leftTypeInfo) || !QoreTypeInfo::canConvertToScalar(rightTypeInfo)) {
+            if ((!QoreTypeInfo::canConvertToScalar(leftTypeInfo) && !QoreTypeInfo::isType(leftTypeInfo, NT_NOTHING))
+                || (!QoreTypeInfo::canConvertToScalar(rightTypeInfo)
+                    && !QoreTypeInfo::isType(rightTypeInfo, NT_NOTHING))) {
                 QoreStringMaker desc("cannot mix %s and %s types with the + operator",
                     QoreTypeInfo::getName(leftTypeInfo), QoreTypeInfo::getName(rightTypeInfo));
                 qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_INVALID_OPERATION,
