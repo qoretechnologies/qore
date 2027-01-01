@@ -72,6 +72,7 @@ public class ConditionExpressionOperatorsTest inherits QUnit::Test {
         addTestCase("conditions that are refused", \refusedTest());
         addTestCase("values of a record that cannot be compared", \recordValueTest());
         addTestCase("the same with two arguments and with an option that is not set", \noOptionTest());
+        addTestCase("direct text, range, and in fast paths", \directFastPathsTest());
         set_return_value(main());
     }
 
@@ -278,6 +279,77 @@ public class ConditionExpressionOperatorsTest inherits QUnit::Test {
             assertTrue(exists ConditionExpressionOperatorsTest::getResult(op, "a", ({"a": 1},)).err, op);
         }
         assertGt(0, errors, "errors are compared too");
+    }
+
+    #! Direct evaluation of 3-arg text predicates, contains-any, padded-text ranges, and in lists
+    directFastPathsTest() {
+        # 3-arg text predicates with bool ignore_case and regex flags
+        foreach hash<auto> row in ((
+            {"op": DP_OP_CONTAINS, "v": "Hello World", "args": ("world", True), "exp": True},
+            {"op": DP_OP_CONTAINS, "v": "Hello World", "args": ("world", False), "exp": False},
+            {"op": DP_OP_STARTS_WITH, "v": "Hello World", "args": ("hello", True), "exp": True},
+            {"op": DP_OP_ENDS_WITH, "v": "Hello World", "args": ("WORLD", True), "exp": True},
+            {"op": DP_OP_LIKE, "v": "Hello World", "args": ("hello%", True), "exp": True},
+            {"op": DP_OP_LIKE, "v": "Hello World", "args": ("hello%", False), "exp": False},
+            {"op": DP_OP_REGEX_MATCH, "v": "Hello World", "args": ("^hello", ("i",)), "exp": True},
+            {"op": DP_OP_REGEX_NMATCH, "v": "Hello World", "args": ("^hello", ("i",)), "exp": False},
+            {"op": DP_OP_CONTAINS_ANY, "v": "Hello World", "args": (("foo", "world"), True), "exp": True},
+            {"op": DP_OP_CONTAINS_ANY, "v": "Hello World", "args": ("foo", "world", True), "exp": True},
+            {"op": DP_OP_CONTAINS_ANY, "v": "Hello World", "args": ("foo", "bar", False), "exp": False},
+        )) {
+            assertEq(row.exp, AbstractDataProviderRecordIterator::matchGeneric({"v": row.v},
+                ConditionExpressionOperatorsTest::exp(row.op, "v", row.args)),
+                sprintf("%s %y %y", row.op, row.v, row.args));
+        }
+
+        # inRange / between on long whitespace-padded numeric text and non-numeric text
+        string padded5 = strmul(" ", 20) + "5";
+        string padded10 = strmul(" ", 20) + "10";
+        hash<DataProviderExpression> in_range_exp = <DataProviderExpression>{
+            "exp": DP_OP_RANGE,
+            "args": (<DataProviderFieldReference>{"field": "v"}, 1, 10),
+        };
+        hash<DataProviderExpression> between_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN,
+            "args": (<DataProviderFieldReference>{"field": "v"}, 1, 10),
+        };
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"v": padded5}, in_range_exp));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"v": padded10}, in_range_exp));
+        assertTrue(AbstractDataProviderRecordIterator::matchGeneric({"v": padded10}, between_exp));
+        assertNothing(AbstractDataProvider::evalConditionPart({"v": NOTHING}, in_range_exp));
+        # NaN lower bound with out-of-range numeric text must return False (not fall through to upper bound)
+        hash<DataProviderExpression> nan_lower_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN,
+            "args": (<DataProviderFieldReference>{"field": "v"}, @nan@, 10),
+        };
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"v": "1e-9999999999"}, nan_lower_exp));
+        assertFalse(AbstractDataProviderRecordIterator::matchGeneric({"v": "1e9999999999"}, nan_lower_exp));
+
+        # in / notIn with missing values and cached non-numeric text lists
+        list<auto> texts_with_missing = ("alpha", "beta", NOTHING);
+        hash<DataProviderExpression> in_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "v"}, texts_with_missing),
+        };
+        assertTrue(AbstractDataProvider::evalConditionPart({"v": "beta"}, in_exp));
+        assertNothing(AbstractDataProvider::evalConditionPart({"v": "gamma"}, in_exp));
+        DefaultRecordIterator it(new ListHashIterator(({"v": 5}, {"v": "beta"}, {"v": "gamma"})), in_exp);
+        list<hash<auto>> matched = map $1, it;
+        assertEq(({"v": "beta"},), matched);
+
+        # Non-numeric record values must not match numeric-text entries via numeric coercion under prepared context
+        hash<DataProviderExpression> in_num_text_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "v"}, ("0.0",)),
+        };
+        DefaultRecordIterator non_num_it(new ListHashIterator((
+            {"v": 1970-01-01Z},
+            {"v": False},
+            {"v": 0},
+            {"v": "0.0"},
+        )), in_num_text_exp);
+        list<hash<auto>> non_num_matched = map $1, non_num_it;
+        assertEq(({"v": 0}, {"v": "0.0"}), non_num_matched);
     }
 
     #! Returns the result of a condition on one record, or the code and the text of its error
