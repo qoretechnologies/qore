@@ -42,7 +42,7 @@
 module GoHighLevelDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "User module providing a data provider API for GoHighLevel CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -670,8 +670,7 @@ module GoHighLevelDataProvider {
                 "contactId": <ActionOptionInfo>{
                     "display_name": "Contact ID",
                     "short_desc": "The contact",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
+                    "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "desc": "The ID of the contact for this opportunity",
                     "ref_data": "contacts",
@@ -901,7 +900,8 @@ module GoHighLevelDataProvider {
                 "completed": <ActionOptionInfo>{
                     "display_name": "Completed",
                     "short_desc": "Completion status",
-                    "type": AbstractDataProviderTypeMap."*softbool",
+                    "type": AbstractDataProviderTypeMap."softbool",
+                    "required": True,
                     "desc": "Whether the task is completed (`True` or `False`)",
                 },
             },
@@ -1079,6 +1079,9 @@ module GoHighLevelDataProvider {
       the data provider factory for GoHighLevel
 
     @section gohighleveldataproviderrelnotes Release Notes
+
+    @subsection gohighleveldataproviderv1_11 GoHighLevelDataProvider v1.11
+    - Creating a task requires a completion status. An opportunity can be created without a contact.
 
     @subsection gohighleveldataproviderv1_10 GoHighLevelDataProvider v1.10
     - a running event source takes over a changed connection with

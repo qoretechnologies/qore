@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires GoHighLevelRestClient
+%requires GoHighLevelDataProvider
+%exec-class GoHighLevelRequests
+
+class GoHighLevelRequestRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        int status = 200;
+        auto reply;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {"method": hdr.method, "path": cx.raw_path,
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reply)};
+    }
+}
+
+class GoHighLevelRequests inherits QUnit::Test {
+    private {
+        GoHighLevelRequestRecorder recorder();
+        AbstractDataProvider root;
+        AbstractDataProvider scoped;
+    }
+
+    constructor() : Test("GoHighLevelRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("ghl", recorder);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hash<auto> opts = {"url": "http://127.0.0.1:" + port, "token": "fixture"};
+        root = new GoHighLevelDataProvider::GoHighLevelDataProvider({"gohighlevelrestclient_options": opts});
+        scoped = new GoHighLevelDataProvider::GoHighLevelDataProvider({
+            "gohighlevelrestclient_options": opts + {"location_id": "loc1"},
+        });
+
+        hash<auto> task = {"id": "t1", "title": "Call back", "completed": False};
+        hash<auto> opp = {"id": "o1", "name": "Renewal", "monetaryValue": 0.25};
+        hash<auto> note = {"note": {"id": "n1", "contactId": "c1", "body": "Call back"}};
+        # https://marketplace.gohighlevel.com/docs/ghl/contacts/ (notes, campaigns and tasks)
+        # https://marketplace.gohighlevel.com/docs/ghl/opportunities/
+        list<hash<auto>> cases = ({
+            "name": "add-note", "provider": "contacts/add-note", "method": "POST",
+            "input": {"contact_id": "c1", "body": "Call back"}, "path": "/contacts/c1/notes",
+            "body": {"body": "Call back"}, "status": 201, "reply": note, "expected": note,
+        }, {
+            "name": "add-contact-to-campaign", "provider": "contacts/add-to-campaign", "method": "POST",
+            "input": {"contact_id": "c1", "campaign_id": "p1"}, "path": "/contacts/c1/campaigns/p1",
+            "status": 201, "reply": {"succeeded": True}, "expected": {},
+        }, {
+            "name": "remove-contact-from-campaign", "provider": "contacts/remove-from-campaign", "method": "DELETE",
+            "input": {"contact_id": "c1", "campaign_id": "p1"}, "path": "/contacts/c1/campaigns/p1",
+            "reply": {"succeeded": True}, "expected": {},
+        }, {
+            "name": "create-task", "provider": "tasks/create", "method": "POST",
+            "input": {"contact_id": "c1", "title": "Call back", "dueDate": "2027-01-02T12:00:00Z",
+                "completed": False},
+            "path": "/contacts/c1/tasks", "status": 201,
+            "body": {"title": "Call back", "dueDate": "2027-01-02T12:00:00Z", "completed": False},
+            "reply": {"task": task}, "expected": task,
+        }, {
+            "name": "update-task", "provider": "tasks/update", "method": "PUT",
+            "input": {"contact_id": "c1", "task_id": "t1", "title": "Call back", "completed": False},
+            "path": "/contacts/c1/tasks/t1", "body": {"title": "Call back", "completed": False},
+            "reply": {"task": task}, "expected": task,
+        }, {
+            "name": "delete-task", "provider": "tasks/delete", "method": "DELETE",
+            "input": {"contact_id": "c1", "task_id": "t1"}, "path": "/contacts/c1/tasks/t1",
+            "reply": {"succeeded": True}, "expected": {},
+        }, {
+            "name": "get-task", "provider": "tasks", "method": "GET",
+            "input": {"contact_id": "c1", "task_id": "t1"}, "path": "/contacts/c1/tasks/t1",
+            "reply": {"task": task}, "expected": (task,),
+        }, {
+            "name": "list-tasks", "provider": "tasks", "method": "GET",
+            "input": {"contact_id": "c1"}, "path": "/contacts/c1/tasks",
+            "reply": {"tasks": (task,)}, "empty": {"tasks": ()}, "expected": (task,),
+        }, {
+            "name": "create-opportunity", "provider": "opportunities/create", "method": "POST",
+            "input": {"pipelineId": "p1", "name": "Renewal", "status": "open"},
+            "path": "/opportunities/", "status": 201,
+            "body": {"pipelineId": "p1", "name": "Renewal", "status": "open"},
+            "reply": {"opportunity": opp}, "expected": opp,
+        }, {
+            "name": "update-opportunity", "provider": "opportunities/update", "method": "PUT",
+            "input": {"opportunity_id": "o1", "monetaryValue": 0.25}, "path": "/opportunities/o1",
+            "body": {"monetaryValue": 0.25}, "reply": {"opportunity": opp}, "expected": opp,
+        }, {
+            "name": "delete-opportunity", "provider": "opportunities/delete", "method": "DELETE",
+            "input": {"opportunity_id": "o1"}, "path": "/opportunities/o1",
+            "reply": {"success": True}, "expected": {},
+        }, {
+            "name": "get-opportunity", "provider": "opportunities", "method": "GET",
+            "input": {"opportunity_id": "o1"}, "path": "/opportunities/o1",
+            "reply": {"opportunity": opp}, "expected": (opp,),
+        }, {
+            "name": "search-opportunities", "provider": "opportunities", "method": "GET", "scoped": True,
+            "input": {"limit": 1}, "path": "/opportunities/search", "query": "location_id=loc1&page=1&limit=1",
+            "reply": {"opportunities": (opp,), "meta": {"total": 1}},
+            "empty": {"opportunities": (), "meta": {"total": 0}}, "expected": (opp,),
+        });
+        foreach hash<auto> row in (cases) {
+            addTestCase(row.name, \exercise(), row);
+        }
+        set_return_value(main());
+    }
+
+    private auto invoke(AbstractDataProvider dp, hash<auto> row) {
+        if (row.method == "GET") {
+            return map $1, dp.searchRecords(NOTHING, row.input);
+        }
+        return dp.doRequest(row.input);
+    }
+
+    private checkRequest(hash<auto> row) {
+        assertEq(1, recorder.requests.size());
+        hash<auto> sent = recorder.requests[0];
+        assertEq(row.method, sent.method);
+        (string path, *string query) = sent.path.split("?");
+        assertEq(row.path, path);
+        assertEq(sort(row.query ? row.query.split("&") : ()), sort(query ? query.split("&") : ()));
+        assertEq(row.body, sent.body);
+        recorder.requests = ();
+    }
+
+    private exercise(hash<auto> row) {
+        recorder.requests = ();
+        AbstractDataProvider dp = (row.scoped ? scoped : root).getChildProviderPath(row.provider);
+        if (row.name == "create-task" || row.name == "create-opportunity") {
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx("GoHighLevel", row.name);
+            if (row.name == "create-task") {
+                assertTrue(info.options.completed.required);
+                assertThrows("INVALID-REQUEST", \dp.doRequest(), row.input - "completed");
+            } else {
+                assertTrue(exists info.options.contactId);
+                assertFalse(info.options.contactId.required ?? False);
+                assertThrows("INVALID-REQUEST", \dp.doRequest(), row.input - "pipelineId");
+            }
+            assertEq((), recorder.requests);
+        }
+        recorder.status = row.status ?? 200;
+        recorder.reply = row.reply;
+        auto result = invoke(dp, row);
+        checkRequest(row);
+        assertEq(row.expected, result);
+        if (row.method == "GET") {
+            # The search providers implement getRecordTypeImpl without advertising has_record.
+            AbstractDataProviderType record = row.provider == "tasks"
+                ? new GoHighLevelDataProvider::GoHighLevelTaskDataType()
+                : new GoHighLevelDataProvider::GoHighLevelOpportunityDataType();
+            assertEq(result[0], record.acceptsValue(result[0]));
+            if (exists row.empty) {
+                recorder.reply = row.empty;
+                assertEq((), invoke(dp, row));
+                checkRequest(row);
+            }
+            assertEq((), map $1, dp.searchRecords(NOTHING, row.input + {"limit": 0}));
+            assertThrows("SEARCH-OPTION-ERROR", \dp.searchRecords(), (NOTHING, row.input + {"unknown_option": 1}));
+        } else {
+            assertEq(result, dp.getResponseType().acceptsValue(result));
+            assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": 1}));
+        }
+        assertEq((), recorder.requests, "invalid options must fail locally");
+        recorder.status = 400;
+        recorder.reply = {"message": "invalid fixture"};
+        assertThrows("REST-RESPONSE-ERROR", \invoke(), (dp, row));
+        checkRequest(row);
+    }
+}
