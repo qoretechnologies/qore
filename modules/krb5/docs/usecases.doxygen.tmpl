@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 Qore Technologies, s.r.o. */
 
-/** @page krb5usecases Use Cases in the %Qore and Qorus Ecosystem
+/** @page krb5usecases Use Cases
 
     @tableofcontents
 
@@ -64,15 +64,15 @@
     @ref Qore::Krb5::GssClientContext bound to the target service principal,
     and drive the step loop exchanging hex-encoded tokens with the peer.
     The default target-name type is a Kerberos principal such as
-    \c "HTTP/qorus.example.com@EXAMPLE.COM"; set
+    \c "HTTP/web.example.com@EXAMPLE.COM"; set
     @ref Qore::Krb5::GssClientContextOptions::name_type to
     \c "hostbased-service" when a peer API expects the portable GSSAPI
-    host-based form such as \c "HTTP@qorus.example.com".
+    host-based form such as \c "HTTP@web.example.com".
 
     @section krb5uc_identity Passwordless Service Identity
 
     @ref Qore::Krb5::Krb5Context::acquireCredentialsWithKeytab() combined with
-    @ref Qore::Krb5::GssCredential::fromKeytab() gives a %Qore or Qorus
+    @ref Qore::Krb5::GssCredential::fromKeytab() gives a %Qore
     service a durable passwordless identity. Every outbound Kerberized
     connector — LDAP, database, HTTP, Kafka, MQ — can share the same
     credential instead of each subsystem carrying its own stored password.
@@ -103,9 +103,9 @@
     where audit trails must be cryptographically sealed, or where replay
     protection is required at the application boundary.
 
-    @section krb5uc_connections Qorus Connection Abstraction
+    @section krb5uc_connections One Connection Class for Every Kerberos Login
 
-    The module is a natural fit for a Qorus \c Connection subclass that
+    The module is a natural fit for a connection class of your own that
     lazily acquires a ticket from a configured keytab and hands the
     resulting @ref Qore::Krb5::GssCredential to any dependent connection
     (LDAP, database, HTTP, Kafka, and so on). This collapses "Kerberos for
@@ -116,7 +116,7 @@
 
     @ref Qore::Krb5::Krb5Principal parsing — including the enterprise
     (<a href="https://learn.microsoft.com/en-us/windows/win32/ad/naming-properties">UPN</a>)
-    form used by Active Directory logins — gives Qorus a canonical,
+    form used by Active Directory logins — gives a program a canonical,
     transport-independent way to record \e who performed an action. The
     same principal representation works whether the operation arrived over
     HTTP SPNEGO, LDAP, a database connection, or a message bus, so audit
@@ -140,8 +140,8 @@
     credential can then be used to initiate Kerberized connections to
     further backends on behalf of the original caller.
 
-    This is a building block for multi-hop authentication scenarios: a Qorus
-    workflow step can accept a user's Kerberos identity, extract the
+    This is a building block for multi-hop authentication scenarios: a
+    service can accept a user's Kerberos identity, extract the
     delegated credential, and use it to connect to an LDAP directory or
     database as that user rather than as the service account. Because
     delegation passes real Kerberos credentials, audit trails on the
@@ -196,7 +196,7 @@
 
     - <b>Constrained delegation
       (<a href="https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-sfu/3bff5864-8135-400e-bdd9-33b552051d94">S4U2Self
-      / S4U2Proxy</a>)</b> — Qorus can use GSS-level S4U2Self helpers to act
+      / S4U2Proxy</a>)</b> — a service can use GSS-level S4U2Self helpers to act
       as an identity-forwarding service that authenticates to downstream
       Kerberized resources on behalf of the end user. The low-level
       Kerberos S4U2Proxy binding is available when the caller already has a
