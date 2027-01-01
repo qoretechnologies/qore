@@ -633,9 +633,9 @@
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
       assertion of a debug build (<a href="https://github.com/qoretechnologies/qore/issues/7622">issue 7622</a>)
-    - an access to a member or an element of a reference held in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads
-      the referenced value, as does a typed assignment of it (<tt>int i = l[0]</tt>); they gave no value or raised a
-      \c RUNTIME-TYPE-ERROR exception (see @ref reference_elements,
+    - a member or element access through a reference in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads the
+      referenced value, as does <tt>int i = l[0]</tt> when \c l has type <tt>list<reference<int>></tt>, while the
+      assignment from an untyped list still raises \c RUNTIME-TYPE-ERROR (see @ref reference_elements,
       <a href="https://github.com/qoretechnologies/qore/issues/6662">issue 6662</a>)
     - an operation on a container that raises an exception after changing it, such as a hash merge that stores a
       key before it refuses another one, keeps the object counts of the containers above it and is seen by the
