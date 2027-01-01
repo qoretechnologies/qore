@@ -508,6 +508,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
         @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
         registration), or @ref False if submission fails before the request is sent (qore#9379)
+
+        @throw HTTP3-STATE-ERROR the connection is not ready or the request did not open a stream
     */
     int submitRequestWithChannel(string method, string path, *hash<auto> headers, *data body,
             Channel channel, int max_streams, bool streaming = False,
@@ -591,6 +593,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         registration), or @ref False if submission fails before the request is sent (qore#9379)
 
         @return the stream ID
+
+        @throw HTTP3-STATE-ERROR the connection is not ready or the request did not open a stream
     */
     int submitRequestWithQueue(string method, string path, *hash<auto> headers, *data body,
             Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent) {

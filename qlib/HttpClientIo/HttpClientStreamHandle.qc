@@ -1901,6 +1901,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
     #! Submits an async request and returns a Future for the response
     /** @return hash with "stream_id" (int) and "future" (Future)
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -1985,6 +1987,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         @return hash with "stream_id" (int) and "future" (Future)
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no

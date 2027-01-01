@@ -263,6 +263,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @see HttpClientStreamHandle::submitAsyncWithDatagram() for the public
         wrapper with state management
+
+        @throw HTTPCLIENT-STATE-ERROR the QUIC session has not been established
     */
     private hash<auto> submitAsyncWithDatagramImpl(string method, string path, *hash<auto> headers,
             *data body, binary datagram) {
@@ -312,6 +314,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @return the stream ID
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-NOT-READY the connection is not ready for the streaming request
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-TIMEOUT if connection establishment timed out
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
@@ -431,6 +435,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
     #! Starts an SSE streaming request with I/O-thread event parsing
     /** @see HttpClientStreamHandle::startSseStreaming() for full documentation
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the

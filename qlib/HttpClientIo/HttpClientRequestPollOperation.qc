@@ -660,6 +660,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 HttpCancellableFuture f = new HttpClientRequestPollOperation(mgr, "https://example.com/data.json").startAsync();
 hash<HttpClientResponseInfo> resp = f.get(30s);
         @endcode
+
+        @throw HTTPCLIENT-STATE-ERROR the operation has already started
     */
     HttpCancellableFuture startAsync() {
         Future f;
