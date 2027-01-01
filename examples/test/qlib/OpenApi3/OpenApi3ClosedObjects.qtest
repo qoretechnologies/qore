@@ -24,6 +24,8 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
         #! The value of most rows: the schemas declare "a", and no one declares "z"
         const Value = {"a": "x", "z": 1};
 
+        const Both = {"a": "x", "b": "y"};
+
         #! Which values with an undeclared property are accepted
         const Nowhere = {};
         const Received = {"received response": True};
@@ -70,6 +72,27 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
                 {"a": "x", "b": "y"}),
         );
 
+        #! The name, two declarations of the property "o", and where these values are accepted
+        /** The values are an object with the declared names, and one with "z", which no schema declares
+        */
+        const NestedRows = (
+            ("first closed", A + Closed, B, Both, Nowhere),
+            ("last closed", A, B + Closed, Both, Nowhere),
+            ("both closed", A + Closed, B + Closed, Both, Nowhere),
+            ("none closed", A, B, Both, Received),
+            ("first closed without properties", Object + Closed, A, {"a": "x"}, Nowhere),
+            ("last closed without properties", A, Object + Closed, {"a": "x"}, Nowhere),
+            ("closed without a type", A, Closed, {"a": "x"}, Nowhere),
+            ("reference to a closed schema", B, {"$ref": "#/components/schemas/c"}, Both, Nowhere),
+            ("reference to an object, and a closed one", {"$ref": "#/components/schemas/b"}, A + Closed, Both, Nowhere),
+            ("first has a schema for others", A + {"additionalProperties": Text}, B, Both, Nowhere),
+            ("last has a schema for others", A, B + {"additionalProperties": Text}, Both, Nowhere),
+            ("only a schema for others", A, Object + {"additionalProperties": Text}, {"a": "x"}, Nowhere),
+            ("one allows others", A, B + {"additionalProperties": True}, Both, Everywhere),
+            ("only a name that is required", A + Closed, B + {"required": ("z",)}, NOTHING, Nowhere),
+            ("only a name that is required, last closed", B + {"required": ("z",)}, A + Closed, NOTHING, Nowhere),
+        );
+
         #! The schema, the value and the error of a value to send
         const Errors = (
             (A + Closed, Value, "Property \"z\" is not valid for object \"v\", as its schema has "
@@ -104,6 +127,7 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
         addTestCase("undeclared properties", \rowsTest());
         addTestCase("errors", \errorsTest());
         addTestCase("values of a map", \mapTest());
+        addTestCase("object declared twice", \nestedTest());
         addTestCase("other keywords", \keywordsTest());
         set_return_value(main());
     }
@@ -137,6 +161,48 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
             *string error = getError(load(row[0]), True, True, row[1]);
             assertEq(row[2], (error ?? "").substr(0, row[2].size()), row[2]);
         }
+    }
+
+    #! Two members of an "allOf" declare the same object: the names of both are known together
+    nestedTest() {
+        foreach list<auto> row in (NestedRows) {
+            hash<auto> first = Object + {"properties": {"o": row[1]}};
+            hash<auto> last = Object + {"properties": {"o": row[2]}};
+            OpenApi3Schema schema = load({"allOf": (first, last)});
+            OpenApi3Schema deep = load({"allOf": (
+                Object + {"properties": {"q": Object + {"properties": {"p": first}}}},
+                Object + {"properties": {"q": Object + {"properties": {"p": last}}}},
+            )});
+            hash<auto> bad = (row[3] ?? {}) + {"z": 1};
+            foreach bool send in (True, False) {
+                foreach bool request in (True, False) {
+                    string direction = (send ? "sent " : "received ") + (request ? "request" : "response");
+                    bool accepted = row[4]{direction} ?? False;
+                    assertEq(accepted, !getError(schema, send, request, {"o": bad}), row[0]);
+                    assertEq(accepted, !getError(deep, send, request, {"q": {"p": {"o": bad}}}), row[0] + ", deep");
+                    if (row[3]) {
+                        assertEq(NOTHING, getError(schema, send, request, {"o": row[3]}), row[0]);
+                        assertEq(NOTHING, getError(deep, send, request, {"q": {"p": {"o": row[3]}}}),
+                            row[0] + ", deep");
+                    }
+                }
+            }
+            # the schemas that are referred to stay as they are
+            hash<auto> value = {"b": "y", "z": 1};
+            schema.components.schemas.b.check(False, False, "/a", "POST", "v", \value);
+            value = Both;
+            try {
+                schema.components.schemas.c.check(True, True, "/a", "POST", "v", \value);
+                fail(row[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err, row[0]);
+            }
+        }
+
+        AbstractDataProviderType type = load({"allOf": (Object + {"properties": {"o": A}}, Object + {"properties": {
+            "o": B + Closed}})}).components.schemas.a.getDataType(True);
+        assertEq({"o": Both}, type.acceptsValue({"o": Both}));
+        assertThrows("TYPE-VALUE-ERROR", \type.acceptsValue(), {"o": Both + {"z": 1}});
     }
 
     mapTest() {
@@ -221,7 +287,7 @@ public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
             "openapi": "3.1.0",
             "info": {"title": "test", "version": "1"},
             "paths": {},
-            "components": {"schemas": {"a": schema, "n": Number}},
+            "components": {"schemas": {"a": schema, "n": Number, "b": B, "c": A + Closed}},
         }), True);
     }
 }

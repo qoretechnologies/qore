@@ -496,7 +496,9 @@ SCHEMA-VALIDATION-ERROR: Property "z" is not valid for object "body", as its sch
     declare, and it excludes all others if the schema or one member has \c additionalProperties with \c false.  This
     differs from JSON Schema, where such a member also excludes the properties of the other members, so that often no
     value is valid.  <tt>{allOf: [{properties: {a: {type: string}}, additionalProperties: false}, {properties: {b:
-    {type: string}}}]}</tt> accepts <tt>{a: "x", b: "y"}</tt> here and refuses <tt>{a: "x", c: "z"}</tt>.
+    {type: string}}}]}</tt> accepts <tt>{a: "x", b: "y"}</tt> here and refuses <tt>{a: "x", c: "z"}</tt>.  An object in
+    a property that more than one of them declares follows the same rule, at every depth; if more than one of its
+    declarations has a schema in \c additionalProperties, only the first one is used.
 
     The alternatives of a \c oneOf or \c anyOf are checked as in JSON Schema: one with \c additionalProperties with
     \c false also excludes a property that is declared beside the \c oneOf or \c anyOf.
@@ -10944,14 +10946,27 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # the properties are copied, so they must be complete (qore#9810)
         outer.completeComposition();
         inner.completeComposition();
-        if (!outer.properties || !inner.properties) {
+        if (!SchemaObject::areComposed(outer, inner)) {
             return outer.withSensitiveDeclaration(inner);
         }
         # the outer schema may be a "$ref" target shared with every other use of it, so the composition is
         # made on a copy; mutating it in place would change a schema this composition does not own
         SchemaObject rv = outer.withSensitiveDeclaration(inner).copy();
         made{pair} = rv;
+        rv.composeOthers(inner);
         foreach hash<auto> i in (inner.properties.pairIterator()) {
+            # a name that only a "required" list gives is declared only if other properties are not restricted
+            if (inner.undeclared_required{i.key}) {
+                if (!exists rv.properties{i.key} && !rv.restrictsOthers()) {
+                    rv.properties{i.key} = i.value;
+                    rv.undeclared_required{i.key} = True;
+                }
+                continue;
+            }
+            if (rv.undeclared_required{i.key}) {
+                remove rv.undeclared_required{i.key};
+                remove rv.properties{i.key};
+            }
             rv.properties{i.key} = exists rv.properties{i.key}
                 ? SchemaObject::mergeAllOfProperty(cast<SchemaObject>(rv.properties{i.key}),
                     cast<SchemaObject>(i.value), \made)
@@ -10963,6 +10978,42 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # own, with a type of its own
         rv.described_reference = False;
         return rv;
+    }
+
+    #! Returns if two declarations of a property are composed to one object
+    /** This is so if both declare properties, or if one of them restricts the other properties of the object
+    */
+    private:internal static bool areComposed(SchemaObject outer, SchemaObject inner) {
+        if (outer.properties && inner.properties) {
+            return True;
+        }
+        return (outer.restrictsOthers() || outer.has_patterns || inner.restrictsOthers() || inner.has_patterns)
+            && inlist(outer.type, ("object", "any")) && inlist(inner.type, ("object", "any"));
+    }
+
+    #! Returns if the schema excludes the properties that it does not declare, or has a schema for them
+    private:internal bool restrictsOthers() {
+        return additionalProperties === False || additionalProperties instanceof SchemaObject;
+    }
+
+    #! Takes over what another declaration of the same object says about the properties that none of them declares
+    private:internal composeOthers(SchemaObject inner) {
+        if (inner.additionalProperties === False) {
+            additionalProperties = False;
+        } else if (!restrictsOthers() && (inner.restrictsOthers() || (properties && inner.properties
+                && !exists additionalProperties))) {
+            additionalProperties = inner.additionalProperties;
+        }
+        if (inner.has_patterns) {
+            has_patterns = True;
+        }
+        if (restrictsOthers()) {
+            # these names are declared by no schema
+            foreach string key in (keys undeclared_required) {
+                remove properties{key};
+            }
+            remove undeclared_required;
+        }
     }
 
     #! Returns if this schema is the given one or has it in its \c allOf, or in that of a member
