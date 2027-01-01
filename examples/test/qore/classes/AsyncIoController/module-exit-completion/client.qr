@@ -10,4 +10,5 @@
 printf("held: %y\n", Holder::held);
 printf("nested held: %y\n", Holder::nested_held);
 printf("failing held: %y\n", Holder::failing_held);
+printf("refused held: %y\n", Holder::refused_held);
 printf("timer held: %y\n", Holder::timer_held);
