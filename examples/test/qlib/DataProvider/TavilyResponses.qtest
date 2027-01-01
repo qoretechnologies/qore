@@ -61,20 +61,21 @@ class TavilyResponses inherits QUnit::Test {
                 "images": ({"url": url + "image", "description": "Cover"},),
                 "results": (page + {"title": "Guide", "content": "Here", "score": 0.75,
                     "published_date": "2026-01-01", "images": (), "id": "a1"},)},
+            "short": {"query": "guide", "answer": "Here", "images": (), "results": (), "response_time": 0.1},
             "error": "Invalid topic",
         }, {
             "name": "extract", "input": {"urls": (url, url + "missing")},
-            "reply": used + {"results": (page + {"images": ()},),
+            "reply": used + {"results": (page + {"images": (), "published_date": "2026-01-01"},),
                 "failed_results": ({"url": url + "missing", "error": "Not found"},)},
-            "error": "Invalid URLs",
+            "short": {"results": (), "failed_results": ()}, "error": "Invalid URLs",
         }, {
             "name": "crawl", "input": {"url": url, "max_depth": 1},
             "reply": used + {"base_url": url, "results": (page,)},
-            "error": "[400] No starting url provided",
+            "short": {"base_url": url, "results": ()}, "error": "[400] No starting url provided",
         }, {
             "name": "map", "input": {"url": url, "limit": 1},
             "reply": used + {"base_url": url, "results": (url,)},
-            "error": "[400] No starting url provided",
+            "short": {"base_url": url, "results": ()}, "error": "[400] No starting url provided",
         }, {
             "name": "research", "input": {"input": "guide"}, "status": 201,
             # All six response fields are required.
@@ -82,7 +83,7 @@ class TavilyResponses inherits QUnit::Test {
             "error": "Invalid model. Must be one of: mini, pro, auto",
         }, {
             "name": "get-research", "input": {"request_id": "r1"},
-            "reply": meta + {"status": "completed", "content": "Guide", "created_at": stamp,
+            "reply": used + {"status": "completed", "content": "Guide", "created_at": stamp,
                 "sources": ({"url": url, "title": "Guide", "favicon": url + "icon"},)},
             "short": meta + {"status": "in_progress"}, "short_status": 202,
             "code": 404, "error": "Research task not found",

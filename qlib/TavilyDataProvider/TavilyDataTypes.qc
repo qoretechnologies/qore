@@ -141,7 +141,7 @@ public class TavilyUsageDataType inherits HashDataType {
         };
     }
 
-    constructor() {
+    constructor() : HashDataType(AutoHashOrNothingType) {
         addQoreFields(Fields);
     }
 }
@@ -538,6 +538,9 @@ public class TavilyExtractResultDataType inherits HashDataType {
             "images": {"display_name": "Images",
                 "desc": "Images found on the page, when `include_images` was set.",
                 "type": AbstractDataProviderTypeMap."*list"},
+            "published_date": {"display_name": "Published date",
+                "desc": "When the page was published, if requested and available.",
+                "type": AbstractDataProviderTypeMap."*string"},
             "favicon": {"display_name": "Favicon",
                 "desc": "The site's favicon URL, when `include_favicon` was set.",
                 "type": AbstractDataProviderTypeMap."*string"},
@@ -1113,6 +1116,9 @@ public class TavilyResearchReportDataType inherits HashDataType {
             "created_at": {"display_name": "Created",
                 "desc": "When the task was created.",
                 "type": AbstractDataProviderTypeMap."*string"},
+            "usage": {"display_name": "Credit usage",
+                "desc": "Credits the research task consumed, when reported.",
+                "type": new TavilyUsageDataType()},
             "response_time": {"display_name": "Response time",
                 "desc": "How long the task has taken so far, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
