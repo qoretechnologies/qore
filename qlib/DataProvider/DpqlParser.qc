@@ -5193,9 +5193,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             if (arg instanceof hash<DataProviderFieldReference>) {
                 *hash<DpqlTokenInfo> tok = ftoks[idx++];
                 string fname = cast<hash<DataProviderFieldReference>>(arg).field;
-                list<string> fp = AbstractDataProvider::getFieldPath(fname);
-                bool ok = allowed_names{fname} || (fp.size() == 1 && allowed_names{fp[0]});
-                if (!ok) {
+                if (!DataProviderQueryPlanner::isHavingName(fname, allowed_names)) {
                     push diags, makeQueryDiagnostic(
                         sprintf("'having' references '%s', which is not a grouped key or aggregate output name.",
                             fname),

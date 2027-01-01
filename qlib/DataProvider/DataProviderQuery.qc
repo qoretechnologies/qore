@@ -1698,7 +1698,7 @@ public class DataProviderQueryPlanner {
             } else {
                 list<string> refs = collectFieldRefs(query.having);
                 foreach string r in (refs) {
-                    if (!having_allowed_names{r}) {
+                    if (!isHavingName(r, having_allowed_names)) {
                         push problems, <DataProviderQueryProblem>{
                             "code": "INVALID-QUERY",
                             "desc": sprintf("having references %y which is not a group key or aggregate output name", r),
@@ -2077,6 +2077,12 @@ public class DataProviderQueryPlanner {
             }
         }
         return False;
+    }
+
+    #! A grouped record has flat output names, even when a name contains an escaped dot.
+    static bool isHavingName(string field, hash<string, bool> names) {
+        list<string> path = AbstractDataProvider::getFieldPath(field);
+        return path.size() == 1 && names.hasKey(path[0]);
     }
 
     private static list<string> collectFieldRefs(hash<DataProviderExpression> exp) {

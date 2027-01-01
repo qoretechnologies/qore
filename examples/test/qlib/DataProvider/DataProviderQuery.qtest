@@ -163,6 +163,7 @@ class CountingRecordIterator inherits AbstractDataProviderRecordIterator {
 public class DataProviderQueryTest inherits QUnit::Test {
     constructor() : Test("DataProviderQueryTest", "1.0") {
         addTestCase("default provider unchanged and refused before read", \testDefaultProviderUnchanged());
+        addTestCase("query text uses the typed plan with bounded local groups", \testQueryText());
         addTestCase("delivery report end-to-end (where, group, having, order, limit, offset)", \testDeliveryReport());
         addTestCase("SQL three-valued logic (null, missing, exists, in, between, types)", \testThreeValuedLogic());
         addTestCase("exact decimal sum, 20-sig-digit half-up avg, float promotion, empty source", \testExactDecimalsAndEmpty());
@@ -211,6 +212,41 @@ public class DataProviderQueryTest inherits QUnit::Test {
         list<hash<auto>> legacy = collect(prov.searchRecords({"id": 2}));
         assertEq(1, prov.read_calls);
         assertEq(({"id": 2, "name": "b"},), legacy);
+    }
+
+    testQueryText() {
+        InMemoryQueryProvider prov(({"g": "a", "n": 9}, {"g": "b", "n": 2}, {"g": "b", "n": 3},
+            {"n": 4}, {"g": NULL, "n": 1}));
+        string text = "where @n > 0 output @g, count() as n group by @g having @n > 1 "
+            "order by n desc, g limit 2 offset 0";
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True,
+            "max_scan_records": 5};
+        assertFalse(prov.planDpqlQuery(text).executable);
+        hash<DataProviderQueryPlan> plan = prov.planDpqlQuery(text, opts);
+        assertTrue(plan.executable);
+        assertEq(10000, plan.execution_spec.query_opts.max_groups);
+        assertEq(67108864, plan.execution_spec.query_opts.max_bytes);
+        assertNothing(opts.max_groups);
+        assertNothing(prov.planQuery(plan.execution_spec.query, opts).execution_spec.query_opts.max_bytes);
+        assertNothing(prov.planDpqlQuery("output *", opts).execution_spec.query_opts.max_bytes);
+        assertEq(10000, prov.planDpqlQuery("output count() as n", opts).execution_spec.query_opts.max_groups);
+        assertEq(0, prov.read_calls);
+        list<hash<auto>> rows = collect(prov.searchDpqlQuery(text, opts));
+        assertEq(2, rows.size());
+        assertEq({"g": "b", "n": 2}, rows[0]);
+        assertEq(2, rows[1].n);
+        assertEq(collect(prov.searchQuery(plan.execution_spec.query, opts)), rows);
+        assertEq(({"a.b": 2},), collect(prov.searchDpqlQuery(
+            'output count() as "a.b" group by @g having @"a\.b" > 1 limit 1', opts)));
+        opts.max_groups = 0;
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchDpqlQuery(text, opts));
+        });
+        opts.max_groups = 3;
+        opts.max_bytes = 1;
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchDpqlQuery(text, opts));
+        });
     }
 
     testDeliveryReport() {

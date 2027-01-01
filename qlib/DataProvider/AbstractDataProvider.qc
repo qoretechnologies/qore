@@ -3571,6 +3571,44 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         return getQueryCapabilitiesImpl(query, query_opts);
     }
 
+    #! Plans a single-provider DPQL query without reading records
+    /** Accepts the same options as @ref planQuery(). For a grouped or aggregate query, omitted
+        @c max_groups and @c max_bytes default to 10000 and 67108864 respectively. Local execution
+        still requires explicit permission and a scan limit.
+
+        @throw DPQL-PARSE-ERROR the text is not a query
+    */
+    hash<DataProviderQueryPlan> planDpqlQuery(string text, *hash<DataProviderQueryOptions> query_opts,
+            *hash<auto> search_options) {
+        hash<DataProviderQuery> query = parseQueryText(text, search_options);
+        return planQuery(query, textQueryOptions(query, query_opts), search_options);
+    }
+
+    #! Executes a single-provider DPQL query with the defaults of @ref planDpqlQuery()
+    /** See @ref searchQuery() for execution limits and exceptions. */
+    AbstractDataProviderRecordIterator searchDpqlQuery(string text, *hash<DataProviderQueryOptions> query_opts,
+            *hash<auto> search_options) {
+        hash<DataProviderQuery> query = parseQueryText(text, search_options);
+        return searchQuery(query, textQueryOptions(query, query_opts), search_options);
+    }
+
+    private hash<DataProviderQuery> parseQueryText(string text, *hash<auto> search_options) {
+        checkRead();
+        return DataProvider::parseDpqlQuery(text, DataProviderGenericExpressions
+            + getExpressionsWithOptions(search_options));
+    }
+
+    private static *hash<DataProviderQueryOptions> textQueryOptions(hash<DataProviderQuery> query,
+            *hash<DataProviderQueryOptions> opts) {
+        if (!query.group_by && !(select query.output, exists $1.aggregate)) {
+            return opts;
+        }
+        hash<DataProviderQueryOptions> bounded = opts ?? <DataProviderQueryOptions>{};
+        bounded.max_groups = bounded.max_groups ?? 10000;
+        bounded.max_bytes = bounded.max_bytes ?? 67108864;
+        return bounded;
+    }
+
     #! Plans a @ref DataProviderQuery without reading any records from the source
     /** Validates query structure, expression depth/size limits, and conflicting search options, then partitions
         clauses between source pushdown and local execution according to @ref getQueryCapabilities().

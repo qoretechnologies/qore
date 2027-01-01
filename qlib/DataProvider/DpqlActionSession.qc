@@ -288,7 +288,16 @@ public class DpqlActionSession {
         The logger of the session is given to the new provider when the context is accepted.
     */
     hash<auto> handleAction(string action, *hash<auto> args) {
+        if (exists args.kind && args.kind !== "condition" && args.kind !== "query") {
+            throw "INVALID-PARAMETER", "Parameter 'kind' must be condition or query";
+        }
         switch (action) {
+            case "dpql-plan":
+                if (exists args.kind && args.kind != "query") {
+                    throw "INVALID-PARAMETER", "Planning requires a query";
+                }
+                return handlePlan(args);
+
             case "dpql-set-context":
                 return handleSetContext(args);
 
@@ -308,6 +317,9 @@ public class DpqlActionSession {
                 return handleValidate(args);
 
             case "dpql-eval":
+                if (args.kind == "query") {
+                    throw "INVALID-PARAMETER", "Evaluation requires an expression";
+                }
                 return handleEval(args);
 
             case "dpql-serialize":
@@ -448,9 +460,26 @@ public class DpqlActionSession {
         return rv;
     }
 
+    private hash<auto> handlePlan(*hash<auto> args) {
+        string text = getRequiredStringArg(args, "text");
+        if (!provider) {
+            throw "NO-CONTEXT", "A provider must be set before planning";
+        }
+        *hash<DataProviderQueryOptions> opts;
+        if (exists args.query_options) {
+            opts = cast<hash<DataProviderQueryOptions>>(args.query_options);
+        }
+        hash<DataProviderQueryPlan> plan = provider.planDpqlQuery(text, opts, args.options);
+        # Never return the execution descriptor, which can include raw values and provider options.
+        return {"executable": plan.executable, "steps": plan.steps, "problems": plan.problems,
+            "warnings": plan.warnings};
+    }
+
     private hash<auto> handleTokenize(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
-        list<hash<DpqlTokenInfo>> tokens = DataProvider::getDpqlTokens(text, expressions);
+        list<hash<DpqlTokenInfo>> tokens = args.kind == "query"
+            ? DataProvider::getDpqlQueryTokens(text, expressions)
+            : DataProvider::getDpqlTokens(text, expressions);
         return {
             "tokens": formatTokens(tokens),
         };
@@ -459,6 +488,19 @@ public class DpqlActionSession {
     private hash<auto> handleParse(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
         *hash<string, AbstractDataField> use_fields = getFieldsOverride(args) ?? fields;
+        if (args.kind == "query") {
+            DpqlParser parser(expressions ?? DataProviderGenericExpressions, use_fields);
+            hash<DpqlQueryParseResult> parsed = parser.parseQueryWithInfo(text);
+            if (parsed.success && exists parsed.query && use_fields) {
+                parsed.diagnostics += parser.validateQuery(parsed.query, use_fields,
+                    search_context ? provider_expressions : NOTHING);
+                if (select parsed.diagnostics, $1.severity == "error") {
+                    parsed.success = False;
+                }
+            }
+            return {"success": parsed.success, "diagnostics": parsed.diagnostics,
+                "tokens": formatTokens(parsed.tokens), "query": parsed.query};
+        }
         hash<DpqlParseResult> result = DataProvider::parseDpqlExpressionWithInfo(
             text, expressions, use_fields);
         if (use_fields && result.success) {
@@ -507,6 +549,10 @@ public class DpqlActionSession {
     private hash<auto> handleValidate(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
         *hash<string, AbstractDataField> use_fields = getFieldsOverride(args) ?? fields;
+        if (args.kind == "query") {
+            return {"diagnostics": DataProvider::validateDpqlQuery(text, use_fields, expressions,
+                search_context ? provider_expressions : NOTHING)};
+        }
         if (!use_fields) {
             throw "NO-CONTEXT", "Context must be set before validation";
         }
@@ -661,9 +707,10 @@ public class DpqlActionSession {
             throw "INVALID-PARAMETER", sprintf("Parameter 'template_context' must be a hash, got %s",
                 args.template_context.type());
         }
-        list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletionsWithSearchContext(
-            text, position, use_fields, expressions, args.template_context,
-            search_context ? provider_expressions : NOTHING);
+        list<hash<DpqlCompletionItem>> items = args.kind == "query"
+            ? DataProvider::getDpqlQueryCompletions(text, position, use_fields, expressions, args.template_context)
+            : DataProvider::getDpqlCompletionsWithSearchContext(text, position, use_fields, expressions,
+                args.template_context, search_context ? provider_expressions : NOTHING);
         return {
             "completions": items,
         };
@@ -671,6 +718,11 @@ public class DpqlActionSession {
 
     private hash<auto> handleFormat(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
+        if (args.kind == "query") {
+            hash<DpqlQueryParseResult> parsed = DataProvider::parseDpqlQueryWithInfo(text, expressions);
+            return {"success": parsed.success, "formatted": parsed.success
+                ? DataProvider::serializeDpqlQuery(parsed.query, expressions) : text};
+        }
         hash<DpqlParseResult> result = DataProvider::parseDpqlExpressionWithInfo(text, expressions);
         string formatted;
         if (result.success && result.expression) {
@@ -685,6 +737,40 @@ public class DpqlActionSession {
     }
 
     private hash<auto> handleSerialize(*hash<auto> args) {
+        if (args.kind == "query") {
+            if (!exists args.query) {
+                throw "MISSING-PARAMETER", "Missing 'query' parameter";
+            }
+            hash<DataProviderQuery> query;
+            try {
+                hash<auto> raw = args.query;
+                foreach string key in (("where_cond", "having")) {
+                    if (raw{key}.typeCode() == NT_HASH) {
+                        raw{key} = DataProvider::deserializeExpressionFromJson(raw{key});
+                    }
+                }
+                # The output expression is declared auto, so a cast alone loses field references.
+                if (raw.output) {
+                    for (int i = 0; i < raw.output.size(); ++i) {
+                        if (exists raw.output[i].aggregate) {
+                            raw.output[i].aggregate = cast<enum<DataProviderAggregate>>(raw.output[i].aggregate);
+                        }
+                        if (exists raw.output[i].expression) {
+                            raw.output[i].expression =
+                                DataProvider::deserializeExpressionArgFromJson(raw.output[i].expression);
+                        } else if (raw.output[i].hasKey("expression")
+                                && raw.output[i].aggregate != DataProviderAggregate::Count) {
+                            # JSON null is decoded as NOTHING. Only count() omits its operand.
+                            raw.output[i].expression = NULL;
+                        }
+                    }
+                }
+                query = cast<hash<DataProviderQuery>>(raw);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "INVALID-PARAMETER", sprintf("Invalid 'query' value: %s", ex.desc);
+            }
+            return {"dpql": DataProvider::serializeDpqlQuery(query, expressions)};
+        }
         if (!args || !args.expression) {
             throw "MISSING-PARAMETER", "Missing 'expression' parameter";
         }
@@ -703,8 +789,9 @@ public class DpqlActionSession {
     private hash<auto> handleSignatureHelp(*hash<auto> args) {
         string text = getRequiredStringArg(args, "text");
         int position = getRequiredIntArg(args, "position");
-        *hash<DpqlSignatureHelp> help = DataProvider::getDpqlSignatureHelp(text, position,
-            expressions);
+        *hash<DpqlSignatureHelp> help = args.kind == "query"
+            ? DataProvider::getDpqlQuerySignatureHelp(text, position, expressions)
+            : DataProvider::getDpqlSignatureHelp(text, position, expressions);
         if (!help) {
             return {
                 "signature": NOTHING,
