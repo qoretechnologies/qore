@@ -170,16 +170,15 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
             const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
             for (const TypedHashDecl* decl = hd; decl;
                     decl = typed_hash_decl_private::get(*decl)->getParentHashDecl()) {
-                // the initializers of a builtin hashdecl are not user code
-                if (decl->isSystem()) {
-                    continue;
-                }
+                // the initializers of a builtin hashdecl are not user code; the types of the members of a form of a
+                // builtin generic hashdecl can name user hashdecls
+                const bool builtin = decl->isSystem();
                 for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
                     if (!i.second) {
                         continue;
                     }
                     // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
-                    if (i.second->exp.hasNode() && !i.second->exp.isValue()) {
+                    if (!builtin && i.second->exp.hasNode() && !i.second->exp.isValue()) {
                         reason = ", whose member '";
                         reason.append(i.first);
                         reason.append("' has an initialization expression");
