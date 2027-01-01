@@ -26,6 +26,9 @@ class LazyReferredTypesTest inherits QUnit::Test {
         addTestCase("Rule 3: sandboxed first reader builds with schema rights", \sandboxFirstReaderTest());
         addTestCase("Rule 4: every HashDataType method goes through the lazy hook", \everyHashDataTypeMethodTest());
         addTestCase("Rule 5: deep and self-referring schemas keep shallow stack", \deepAndSelfRefTest());
+        addTestCase("M2: required reference circle, required chain, and replaceTypeForReference default",
+            \requiredRefsTest());
+        addTestCase("M3: serialized HashDataType omits transient optional_members", \serializeMembersUnchangedTest());
         addTestCase("Rule 6: shipped large schemas walk getInfoGraph cleanly", \shippedSchemasInfoGraphTest());
         addTestCase("Schema GC: document, schema object, and types freed after drop", \schemaWeakRefGcTest());
         set_return_value(main());
@@ -94,6 +97,7 @@ class LazyReferredTypesTest inherits QUnit::Test {
     private concurrentMutualRefTest() {
         for (int iter = 0; iter < 15; ++iter) {
             OpenApi3Schema schema("", makeMutualRefDoc());
+            schema.setLazyReferredFields(True);
             AbstractDataProviderType tA = schema.getTypeForReference("NodeA");
             AbstractDataProviderType tB = schema.getTypeForReference("NodeB");
             assertTrue(cast<HashDataType>(tA).hasLazyFields());
@@ -174,6 +178,7 @@ class LazyReferredTypesTest inherits QUnit::Test {
     # Rule 3: sandboxed first reader triggers build with schema's own rights; result is shared and readable by all
     private sandboxFirstReaderTest() {
         OpenApi3Schema schema("", makeMutualRefDoc());
+        schema.setLazyReferredFields(True);
         SandboxManager::shareObject(schema);
         AbstractDataProviderType tA = schema.getTypeForReference("NodeA");
         tA.freezeForCaller();
@@ -306,7 +311,7 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         assertEq({"id": 1}, restored.acceptsValue({"id": 1}));
     }
 
-    # Rule 5: deep chain (300 levels) and self-referring schema build with O(1) stack depth
+    # Rule 5: deep chain (80 levels) and self-referring schema build with O(1) stack depth
     private deepAndSelfRefTest() {
         hash<string, auto> schemas = {};
         int depth = 80;
@@ -331,11 +336,12 @@ list<string> sub read_nested(AbstractDataProviderType t) {
             "components": {"schemas": schemas},
         };
         OpenApi3Schema schema("", doc);
+        schema.setLazyReferredFields(True);
 
-        # Getting N0 and its top-level fields does not recurse into N1..N299
+        # Getting N0 and its top-level fields does not recurse into N1..N79
         AbstractDataProviderType cur = schema.getTypeForReference("N0");
         assertEq(("next", "val"), sort(keys cur.getFields()));
-        # Walk all 300 levels iteratively
+        # Walk all 80 levels iteratively
         for (int i = 0; i < depth - 1; ++i) {
             cur = cur.getField("next").getType();
         }
@@ -345,6 +351,169 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         AbstractDataProviderType sn = schema.getTypeForReference("SelfNode");
         assertEq(("id", "parent"), sort(keys sn.getFields()));
         assertEq(("id", "parent"), sort(keys sn.getField("parent").getType().getFields()));
+    }
+
+    # M2: required reference circle, required chain (next-but-one stays unbuilt), and replaced type with default value
+    private requiredRefsTest() {
+        # 1. Mutual circle where BOTH references are required
+        hash<auto> circle_doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "ReqCircle", "version": "1.0.0"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "ReqA": {
+                        "type": "object",
+                        "required": ("id", "b"),
+                        "properties": {
+                            "id": {"type": "string"},
+                            "b": {"$ref": "#/components/schemas/ReqB"},
+                        },
+                    },
+                    "ReqB": {
+                        "type": "object",
+                        "required": ("code", "a"),
+                        "properties": {
+                            "code": {"type": "integer"},
+                            "a": {"$ref": "#/components/schemas/ReqA"},
+                        },
+                    },
+                },
+            },
+        };
+        OpenApi3Schema circle_schema("", circle_doc);
+        circle_schema.setLazyReferredFields(True);
+        HashDataType tA = cast<HashDataType>(circle_schema.getTypeForReference("ReqA"));
+        assertTrue(tA.hasLazyFields());
+        *hash<string, AbstractDataField> fa = tA.getFields();
+        assertEq(("b", "id"), sort(keys fa));
+        assertFalse(fa.b.getType().isOrNothingType());
+        HashDataType tB = cast<HashDataType>(fa.b.getType());
+        assertTrue(tB.hasLazyFields());
+        *hash<string, AbstractDataField> fb = tB.getFields();
+        assertEq(("a", "code"), sort(keys fb));
+        assertFalse(fb.a.getType().isOrNothingType());
+
+        # 2. Chain where EVERY "next" is required: reading N0 builds N0 only; N1 and N2 stay unbuilt
+        hash<string, auto> chain_schemas = {};
+        int depth = 30;
+        for (int i = 0; i < depth; ++i) {
+            hash<auto> props = {"val": {"type": "integer"}};
+            list<string> req = ("val",);
+            if (i + 1 < depth) {
+                props.next = {"$ref": sprintf("#/components/schemas/R%d", i + 1)};
+                req += "next";
+            }
+            chain_schemas{sprintf("R%d", i)} = {
+                "type": "object",
+                "required": req,
+                "properties": props,
+            };
+        }
+        OpenApi3Schema chain_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReqChain", "version": "1.0.0"},
+            "paths": {},
+            "components": {"schemas": chain_schemas},
+        });
+        chain_schema.setLazyReferredFields(True);
+        HashDataType r0 = cast<HashDataType>(chain_schema.getTypeForReference("R0"));
+        assertTrue(r0.hasLazyFields());
+        assertEq(("next", "val"), sort(keys r0.getFields()));
+        HashDataType r1 = cast<HashDataType>(r0.getField("next").getType());
+        assertTrue(r1.hasLazyFields());
+        # Reading R1 materializes R1, leaving R2 unbuilt
+        assertEq(("next", "val"), sort(keys r1.getFields()));
+        HashDataType r2 = cast<HashDataType>(r1.getField("next").getType());
+        assertTrue(r2.hasLazyFields());
+        assertNothing(r2.getDefaultValue());
+        # Still unbuilt after getDefaultValue()
+        assertTrue(r2.hasLazyFields());
+        # Walk to end
+        AbstractDataProviderType cur = r2;
+        for (int i = 2; i < depth - 1; ++i) {
+            cur = cur.getField("next").getType();
+        }
+        assertEq(("val",), keys cur.getFields());
+
+        # 3. replaceTypeForReference() with a default value preserves the default value
+        OpenApi3Schema rep_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReplacedDefault", "version": "1.0.0"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "Outer": {
+                        "type": "object",
+                        "required": ("inner",),
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Inner"},
+                        },
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "tag": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        });
+        rep_schema.setLazyReferredFields(True);
+        # Populate Inner's cache first (replaceTypeForReference replaces a cached reference type)
+        rep_schema.getTypeForReference("Inner");
+        HashDataType custom_inner("CustomInner");
+        custom_inner.addField(new QoreDataField("tag", "Tag", StringType, "default-tag"));
+        assertEq({"tag": "default-tag"}, custom_inner.getDefaultValue());
+        rep_schema.replaceTypeForReference("Inner", custom_inner);
+        assertEq({"tag": "default-tag"}, rep_schema.getTypeForReference("Inner").getDefaultValue());
+        HashDataType outer = cast<HashDataType>(rep_schema.getTypeForReference("Outer"));
+        assertEq(("inner",), keys outer.getFields());
+        assertEq({"tag": "default-tag"}, outer.getField("inner").getType().getDefaultValue());
+        assertEq({"inner": {"tag": "default-tag"}}, outer.getDefaultValue());
+    }
+
+    # M3: serialize() of a plain HashDataType and a restored hashdecl type has the exact base members (no optional_members)
+    private serializeMembersUnchangedTest() {
+        list<string> expected_keys = (
+            "default_other_field_type",
+            "default_value_needs_check",
+            "fields",
+            "has_default_other_field_type",
+            "manual_default_other_field_type",
+            "optional_by_defaults",
+            "required_fields",
+            "required_groups",
+        );
+
+        HashDataType plain("PlainSer");
+        plain.addField(new QoreDataField("a", "A", IntType));
+        plain.addField(new QoreDataField("b", "B", StringOrNothingType));
+        hash<auto> plain_data = Serializable::serializeToData(plain);
+        bool saw_plain = False;
+        foreach auto entry in (plain_data._index.iterator()) {
+            if (entry instanceof hash<ObjectSerializationInfo> && entry._class == "DataProvider::HashDataType"
+                    && entry._class_data."DataProvider::HashDataType") {
+                saw_plain = True;
+                assertEq(expected_keys, sort(keys entry._class_data."DataProvider::HashDataType"));
+            }
+        }
+        assertTrue(saw_plain);
+        AbstractDataProviderType plain_rt = Serializable::deserialize(plain.serialize());
+        assertEq(("a", "b"), sort(keys plain_rt.getFields()));
+
+        # Restored hashdecl type (a HashDataType reconstructed from HashDeclDataType::getInfo() with optional_members)
+        HashDeclDataType hd(TypedHash::forName("DataProvider::DataTypeInfo"));
+        AbstractDataProviderType restored_hd = AbstractDataProviderType::get(hd.getInfo());
+        hash<auto> hd_data = Serializable::serializeToData(restored_hd);
+        bool saw_hd = False;
+        foreach auto entry in (hd_data._index.iterator()) {
+            if (entry instanceof hash<ObjectSerializationInfo> && entry._class_data."DataProvider::HashDataType") {
+                saw_hd = True;
+                assertEq(expected_keys, sort(keys entry._class_data."DataProvider::HashDataType"));
+            }
+        }
+        assertTrue(saw_hd);
     }
 
     # Rule 6: walk getInfoGraph() on shipped large schemas so no deferred schema error hides
@@ -392,7 +561,9 @@ list<string> sub read_nested(AbstractDataProviderType t) {
             *object wtype;
             {
                 OpenApi3Schema doc = OpenApi3Loader::fromString(yaml);
+                doc.setLazyReferredFields(True);
                 wdoc := doc;
+                assertTrue(isObjectAlive(wdoc), sprintf("%s: document alive before drop", label));
                 if (step) {
                     hash<auto> r = step(doc);
                     if (r.obj) {
@@ -401,6 +572,8 @@ list<string> sub read_nested(AbstractDataProviderType t) {
                     if (r.type) {
                         wtype := r.type;
                     }
+                    assertTrue(isObjectAlive(wobj), sprintf("%s: schema object alive before drop", label));
+                    assertTrue(isObjectAlive(wtype), sprintf("%s: type alive before drop", label));
                 }
             }
             assertFalse(isObjectAlive(wdoc), sprintf("%s: document freed", label));

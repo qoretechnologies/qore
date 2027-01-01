@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.25";
+    version = "1.26";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -577,6 +577,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_26 OpenApi3 v1.26
+    - propagated deferred field population from request object types to response object types in
+      @ref OpenApi3::OpenApi3HashDataType::forResponse() "OpenApi3HashDataType::forResponse()"; when enabled by the
+      schema owner, an error in a referred schema is raised on first read of that type's fields
+      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @section openapi3_1_25 OpenApi3 v1.25
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed

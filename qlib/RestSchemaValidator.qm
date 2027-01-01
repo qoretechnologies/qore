@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.28";
+    version = "2.29";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
+    - added opt-in deferred field population for referred object schema types
+      (@ref RestSchemaValidator::AbstractRestSchemaValidator::setLazyReferredFields() "setLazyReferredFields()");
+      when enabled by the schema owner, an error in a referred object schema is raised when that type's fields are
+      first read rather than when the parent type is created
+      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
     - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
@@ -5044,7 +5051,7 @@ public namespace RestSchemaValidator {
 
             setCachedDataType(required, t);
             *AbstractRestSchemaValidator build_schema = getTypeBuildSchema();
-            if (build_schema && !def_body && !buildsTenantTypesOfSchema()
+            if (build_schema && build_schema.getLazyReferredFields() && !def_body && !buildsTenantTypesOfSchema()
                     && (properties || hasSchemaCompositionFeatures())) {
                 # Defer populating object schema fields until first read via LazySharedValue (qore#10474).
                 # Lock order invariant: build_schema.runTypeBuild() is ALWAYS acquired BEFORE LazySharedValue::get(),
@@ -5079,7 +5086,7 @@ public namespace RestSchemaValidator {
                         tmp.setDefaultOtherFieldType();
                     }
                     built = True;
-                    if (is_shared) {
+                    if (is_shared || SandboxManager::isSharedObject(self)) {
                         tmp.freezeForCaller();
                     }
                     return tmp;
@@ -6252,6 +6259,8 @@ public namespace RestSchemaValidator {
 
             #! Whether schema objects may hold the types they cache through opaque references; see holdTypeCacheOpaquely()
             transient bool opaque_type_caches;
+            #! When True, object schema types built from this schema populate their fields on first read (qore#10474)
+            transient bool lazy_referred_fields = False;
 
             #! The schema objects holding types they cache through opaque references: unique hash -> weak reference
             transient hash<auto> opaque_type_cache_holders = {};
@@ -6342,6 +6351,7 @@ public namespace RestSchemaValidator {
             type_build_undo = ();
             type_build_undoing = False;
             opaque_type_caches = False;
+            lazy_referred_fields = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -6363,6 +6373,7 @@ public namespace RestSchemaValidator {
             type_build_undo = ();
             type_build_undoing = False;
             opaque_type_caches = False;
+            lazy_referred_fields = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -6376,9 +6387,9 @@ public namespace RestSchemaValidator {
             caller_types_owner = new CallerTypesOwner();
             # the transient members, and the inherited one for the logger, are never taken from the data
             self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
-                "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id", "type_build_cached",
-                "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_private",
-                "type_build_stage_hit", "type_publications", "caller_types_owner", "logger");
+                "lazy_referred_fields", "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id",
+                "type_build_cached", "type_build_committing", "type_build_commit_id", "in_type_build",
+                "type_build_private", "type_build_stage_hit", "type_publications", "caller_types_owner", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);
@@ -7427,6 +7438,55 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             return True;
         }
 
+        #! Enables or disables deferred (on-first-read) field population for object schema types built from this schema
+        /** Switched on by an owner that keeps this schema alive as long as the types built from it are used (such as
+            @ref RestSchemaActions::RestSchemaActionSet).  Standalone schemas default to @ref False so types built from
+            them continue to work after the schema document is destroyed.
+
+            @param val @ref True to populate object schema fields on first read, @ref False to populate them eagerly
+
+            @since RestSchemaValidator 2.29
+        */
+        setLazyReferredFields(bool val = True) {
+            AbstractRestSchemaValidator::checkNotPublished(self, "change lazy referred fields");
+            if (SandboxManager::isSharedObject(self)) {
+                update_shared_cache(self, sub () { lazy_referred_fields = val; });
+            } else {
+                lazy_referred_fields = val;
+            }
+        }
+
+        #! Returns @ref True if object schema types built from this schema populate their fields on first read
+        /** @return @ref True if deferred field population is enabled for this schema
+
+            @since RestSchemaValidator 2.29
+        */
+        bool getLazyReferredFields() {
+            return lazy_referred_fields;
+        }
+
+        #! Returns a static (non-object) runner closure holding a weak reference to @p schema (qore#10474)
+        /** Capturing @p schema weakly in a static closure keeps the schema document out of the type's strong
+            reference graph (preventing cycles through opaque type caches) while preserving the
+            @c type_build_lock -> @c LazySharedValue lock order whenever the schema is alive.
+
+            @param schema the schema validator whose type build lock guards lazy field materialization
+
+            @return a closure taking a @c LazySharedValue and returning its materialized @c HashDataType
+
+            @since RestSchemaValidator 2.29
+        */
+        static code makeLazyFieldsRunner(AbstractRestSchemaValidator schema) {
+            *AbstractRestSchemaValidator wschema;
+            wschema := schema;
+            return auto sub (LazySharedValue v) {
+                if (*AbstractRestSchemaValidator s = wschema) {
+                    return s.runTypeBuild(auto sub () { return v.get(); });
+                }
+                return v.get();
+            };
+        }
+
         #! Makes the schema objects of this schema hold the types and fields they cache through ordinary references from now on
         /** Called when the schema is given a value that it did not build, such as a type by
             replaceTypeForReference().  The schema cannot know what such a value refers to, and a schema object
@@ -7450,23 +7510,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.5
         */
-        #! Returns a static (non-object) runner closure holding a weak reference to @p schema (qore#10474)
-        /** Capturing @p schema weakly in a static closure keeps both the schema document and the schema object out
-            of the type's strong reference graph (preventing cycles through opaque type caches and avoiding walking
-            the schema object tree during publication) while preserving the type_build_lock -> LazySharedValue lock
-            order whenever the schema is alive.
-        */
-        static code makeLazyFieldsRunner(AbstractRestSchemaValidator schema) {
-            *AbstractRestSchemaValidator wschema;
-            wschema := schema;
-            return auto sub (LazySharedValue v) {
-                if (*AbstractRestSchemaValidator s = wschema) {
-                    return s.runTypeBuild(auto sub () { return v.get(); });
-                }
-                return v.get();
-            };
-        }
-
         stopOpaqueTypeCaches() {
             if (type_build_lock.lockOwner()) {
                 if (opaque_type_caches) {

@@ -261,7 +261,6 @@ public class HashDataType inherits QoreDataType {
             "default_other_field_type": src.default_other_field_type,
             "has_default_other_field_type": boolean(src.has_default_other_field_type),
             "manual_default_other_field_type": boolean(src.manual_default_other_field_type),
-            "optional_members": src.optional_members,
             "optional_by_defaults": boolean(src.optional_by_defaults),
             "default_value_needs_check": boolean(src.default_value_needs_check),
             "required_fields": boolean(src.required_fields),
@@ -558,6 +557,9 @@ auto v = t.getDefaultValue();
     */
     *hash<auto> getDefaultValue() {
         if (lazy_fields) {
+            if (!lazy_fields.isBuilt()) {
+                return;
+            }
             return getFieldSource().getDefaultValue();
         }
         if (default_value && default_value_needs_check) {
