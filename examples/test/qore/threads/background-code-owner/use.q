@@ -12,10 +12,10 @@
 const Limit = 60000;
 
 # the variable and the constant are used, so that they are initialized
-printf("threads: %y\n", BgInit::Statics::tid > 0 && BgInit::ConstTid > 0);
-list<int> started = map BgInit::Started.get(Limit), xrange(0, 2);
+printf("threads: %y\n", BgInit::Statics::tid > 0 && BgInit::ConstTid > 0 && BgInit::CallTid > 0);
+list<int> started = map BgInit::Started.get(Limit), xrange(0, 3);
 printf("started: %y\n", sort(started));
-map BgInit::Hold.push(1), xrange(0, 2);
-list<string> results = map BgInit::Results.get(Limit), xrange(0, 2);
+map BgInit::Hold.push(1), xrange(0, 3);
+list<string> results = map BgInit::Results.get(Limit), xrange(0, 3);
 map printf("%s\n", $1), sort(results);
 printf("DONE\n");

@@ -721,9 +721,6 @@ struct QoreAOTContext {
         return native_body_locals ? native_body_locals->declarations : runtime_body_locals;
     }
 
-    //! Destructor: deref all held expression values, then free arrays.
-    //! Implemented in QoreAOT.cpp because it needs QoreValue.
-
     //! Returns true when source-stripped debug IR can be materialized lazily.
     bool hasLazyDebugIR() const {
         return debug_metadata && debug_ir_size;
@@ -776,7 +773,7 @@ struct QoreAOTContext {
 private:
     std::atomic<unsigned> refs{1};
 
-    //! private: a context is deleted only by release()
+    //! Dereferences the held expression values, then frees the arrays; private: only release() deletes a context
     ~QoreAOTContext();
 };
 

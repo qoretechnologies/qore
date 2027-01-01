@@ -117,7 +117,7 @@ sub run_case(ExecMode mode, hash<auto> c) {
     on_exit delete p;
     run_expression(p, c.code);
     int threads = c.threads ?? 1;
-    # other code takes the memory of the code that has been deleted
+    # other code is created and run while the threads wait
     for (int i = 0; i < 50; ++i) {
         Expression e(p, sprintf("call(sub () { int i = %d; i += %d; })", i, i), "expression");
         e.eval();

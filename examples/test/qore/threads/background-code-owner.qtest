@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the allocator decides what the memory of deleted code holds while a thread still runs
+# test-platform: macos - threads that end after the code that started them has been released
 
 /*  Copyright 2026 Qore Technologies, s.r.o.
 
@@ -66,9 +66,10 @@ DONE
 
         #! the output of use.q
         const ExpectedInit = "threads: True
-started: [10, 20]
+started: [10, 20, 30]
 11 constant [1, \"c\"]
 21 static {s: 2}
+31 call \"w\"
 DONE
 ";
     }

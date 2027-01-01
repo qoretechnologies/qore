@@ -5549,6 +5549,12 @@ private:
     DLLLOCAL ~BGThreadParams() {
     }
 
+    //! the runtime location of the starting code
+    DLLLOCAL static const QoreProgramLocation& getStartLocation() {
+        const ThreadData* td = thread_data.get();
+        return td->runtime_loc ? *td->runtime_loc : loc_builtin;
+    }
+
 public:
     QoreObject* obj = nullptr;
     //! true if the thread checks that \a obj has not been deleted when it starts (see QoreBackgroundHelperSelf)
@@ -5584,7 +5590,10 @@ public:
     //! see QoreLimitCallState::paid_calls
     int paid_calls = 0;
     int tid;
-    const QoreProgramLocation* loc;
+    //! the location of the code that starts the thread
+    /** A copy: the location in the code of a compiled file belongs to that code, which the thread can outlive
+    */
+    QoreProgramLocation loc;
     //! the identity of the thread for its Program's lifecycle events
     ProgramThreadIdentity identity;
     //! the type arguments of the generic code that starts the thread, which its expression runs with (qore#5732)
@@ -5613,13 +5622,12 @@ public:
     */
     DLLLOCAL BGThreadParams(ValueHolder& f, int t, BackgroundClosureCaptureHelper& closure_capture,
             std::unique_ptr<QoreInheritedSandbox>& n_sandbox, ExceptionSink* xsink)
-        : pgm(getProgram()), tid(t) {
+        : pgm(getProgram()), tid(t), loc(getStartLocation()) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
             call_obj = td->current_obj;
             class_ctx = td->current_class;
-            loc = td->runtime_loc ? td->runtime_loc : &loc_builtin;
             setIdentity(*td);
         }
         setTypeParamInstantiation();
@@ -5700,13 +5708,12 @@ public:
     DLLLOCAL BGThreadParams(std::unique_ptr<BGThreadHelper>& n_helper, QoreBackgroundHelperSelf self_mode, int t,
             BackgroundClosureCaptureHelper& closure_capture, std::unique_ptr<QoreInheritedSandbox>& n_sandbox,
             ExceptionSink* xsink)
-        : pgm(getProgram()), tid(t) {
+        : pgm(getProgram()), tid(t), loc(getStartLocation()) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
             call_obj = td->current_obj;
             class_ctx = td->current_class;
-            loc = td->runtime_loc ? td->runtime_loc : &loc_builtin;
             setIdentity(*td);
         }
         setTypeParamInstantiation();
@@ -29988,9 +29995,9 @@ namespace {
                 {
                     CodeContextHelper cch(&xsink, CT_NEWTHREAD, "background operator",
                         btp->getContextObject(), btp->class_ctx, btp->check_obj);
-                    QoreInternalCallStackLocationHelper stack_loc(*btp->loc, "<background operator>", CT_NEWTHREAD);
+                    QoreInternalCallStackLocationHelper stack_loc(btp->loc, "<background operator>", CT_NEWTHREAD);
                     // save runtime location of thread creation call
-                    td->runtime_loc = btp->loc;
+                    td->runtime_loc = &btp->loc;
 
                     // dereference call object if present
                     btp->derefCallObj();
@@ -30090,7 +30097,10 @@ namespace {
                 report_exceptions();
 
                 // the code that the thread ran is released now, after everything that can use it and while the
-                // thread is in its Program, where the destructors of what the code holds run
+                // thread is in its Program, where the destructors of what the code holds run; the thread's location and
+                // statement can be part of that code
+                td->runtime_loc = &loc_builtin;
+                td->runtime_statement = nullptr;
                 btp->releaseCode();
 
                 // the thread's work has ended: the code that it still runs waits for no other thread to be joined

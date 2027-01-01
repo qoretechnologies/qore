@@ -38,6 +38,11 @@ public nothing sub report(int a, string b, auto c) {
     Results.push(sprintf("%d %s %y", a, b, c));
 }
 
+#! waits in a thread whose arguments were evaluated before its start, and reports
+public nothing sub wait_and_report(int v, string b) {
+    report(gate(v), b, "w");
+}
+
 #! calls the code
 public int sub start(code c) {
     return c();
@@ -45,6 +50,9 @@ public int sub start(code c) {
 
 #! a constant whose initializer calls a closure that starts a thread
 public const ConstTid = start(int sub () { return background report(gate(10), "constant", (1, "c")); });
+
+#! a constant whose initializer calls a closure that starts a thread with the call of a function
+public const CallTid = start(int sub () { return background wait_and_report(30, "call"); });
 
 #! a class with a static variable whose initializer starts a thread
 public class Statics {

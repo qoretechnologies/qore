@@ -131,7 +131,10 @@ debug build), also if the owner is known to be none.
 
 The thread releases the code in `op_background_thread()` after the expression, its result, the thread's resources and the
 Program's exit handler, and before it leaves the Program: no lock is held, and the Program is still there for
-destructors that the release runs.  If the thread cannot be started, the starting thread releases the references, whose
+destructors that the release runs; the thread's runtime location and statement, which can be part of the code, are
+reset first.  The location of the starting code is copied for every background expression, also for one without a helper,
+which holds no code (`BGThreadParams::loc`): a location in the code of a compiled file is owned by its IR function
+(`QoreIRFunction::owned_locations`).  If the thread cannot be started, the starting thread releases the references, whose
 code still runs.  The references are not part of a cycle: a variant holds no value of a running closure, so nothing that
 the thread waits for depends on them.
 
