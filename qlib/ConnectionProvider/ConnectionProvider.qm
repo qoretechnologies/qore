@@ -133,11 +133,17 @@ module ConnectionProvider {
     This module uses the \c "QORE_CONNECTION_PROVIDERS" environment variable to load connection provider
     modules.  Each connection provider module must provide two public functions with the following signatures:
     @code{.py}
+%requires ConnectionProvider
+
 # returns a ConnectionProvider::AbstractConnection object for the given identifier or throws an exception
-public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {}
+ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
+    throw "CONNECTION-ERROR", sprintf("unknown connection %y", str);
+}
 # returns a hash keyed by connection identifiers with values as ConnectionProvider::AbstractConnection objects for all
 # connections known to the connection provider
-public *hash sub get_mod_connections() {}
+*hash<auto> sub get_mod_connections() {
+    return;
+}
     @endcode
 
     @subsubsection connectionprovider_caller_scoped Connection Provider Modules and Restricted Callers
