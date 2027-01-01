@@ -39,7 +39,7 @@
 %modern
 
 module McpClient {
-    version = "1.13";
+    version = "1.14";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,6 +196,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_14 McpClient v1.14
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection McpClient_1_13 McpClient v1.13
     - the notifications of the server belong to the code that created the client: if sandboxed code that the client is

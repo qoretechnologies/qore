@@ -37,7 +37,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.10";
+    version = "1.11";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_11 OneRecordClient v1.11
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection onerecordclientv1_10 OneRecordClient v1.10
     - a token response with a blank \c access_token raises \c ONE-RECORD-AUTH-ERROR, as one with an empty token does

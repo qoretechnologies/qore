@@ -33,7 +33,7 @@
 %modern
 
 module JsonRpcClientIo {
-    version = "1.6";
+    version = "1.7";
     desc = "Pure-Qore JSON-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,10 @@ client.close();
     @endcode
 
     @section jsonrpcclientio_relnotes Release History
+
+    @subsection jsonrpcclientio_v1_7 JsonRpcClientIo v1.7
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection jsonrpcclientio_v1_6 JsonRpcClientIo v1.6
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the

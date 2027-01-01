@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.11";
+    version = "1.12";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,10 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_12 DiscordWebSocketClient v1.12
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection discordwebsocketclientv1_11 DiscordWebSocketClient v1.11
     - the discovery of the gateway URL uses the \c proxy option and the TLS trust options (\c ssl_ca_file,
