@@ -34502,7 +34502,7 @@ void qore_cancel_after_fork() {
 class QoreInterruptedSandboxes {
 public:
     //! @param all true to find also those after whose interrupt the running exit block goes on
-    explicit QoreInterruptedSandboxes(ThreadData* td, bool all = false) : governing(QoreSandboxManagerHelper::All) {
+    explicit QoreInterruptedSandboxes(ThreadData* td, bool all = false) {
         if (!governing) {
             return;
         }
@@ -34610,7 +34610,7 @@ public:
     }
 
 private:
-    QoreSandboxManagerHelper governing;
+    QoreSandboxManagerHelper governing{QoreSandboxManagerHelper::All};
     //! those that enclose the governing one; a composition is recorded with all of its members
     QoreEnclosingSandboxes enclosing;
     //! true if the interrupt of the governing one is requested
