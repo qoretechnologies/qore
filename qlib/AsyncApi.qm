@@ -94,6 +94,7 @@ module AsyncApi {
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
 
+    - message header object schemas check the entire map, including required fields when the map is empty
     - getChannelNames() and getOperationIds() return empty lists when a document has no channels or operations
 
     @section asyncapi_1_13 AsyncApi v1.13
@@ -1325,8 +1326,23 @@ public class MessageObject inherits ObjectBase {
     }
 
     #! Validates message headers against this schema
+    /** An object schema or a schema without a type checks the whole header map. For compatibility,
+        an explicitly scalar schema checks and serializes each header value separately.
+    */
     validateHeaders(string channel, string operation, reference<hash<auto>> hdrs) {
         if (headers) {
+            if (headers.type == "object" || headers.type == "any") {
+                SchemaObject schema = headers;
+                if (schema.type == "any") {
+                    # Apply object constraints without changing a shared component used by a payload.
+                    schema = headers.copy();
+                    schema.type = "object";
+                }
+                auto value = hdrs;
+                schema.check(True, True, channel, operation, "headers", \value);
+                hdrs = value;
+                return;
+            }
             # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
             # hash<string, date> for {"sent": now()}), and serializing a header to another type would throw
             hash<auto!> h = hdrs;
@@ -1596,10 +1612,12 @@ hash<auto> headers = {};
                     }
                     payloadEx = ex;
                 }
-                if (candidateHeaders) {
-                    hash<auto> check_headers = candidateHeaders;
+                if (msgSchema.headers) {
+                    hash<auto> check_headers = candidateHeaders ?? {};
                     msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers);
-                    candidateHeaders = check_headers;
+                    if (exists candidateHeaders) {
+                        candidateHeaders = check_headers;
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # a check that was ended or that failed says nothing about the message
