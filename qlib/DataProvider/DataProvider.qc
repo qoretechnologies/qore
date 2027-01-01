@@ -527,6 +527,7 @@ public class DataProvider {
             "powerpointread": "PowerPointDataProvider",
             "powerpointwrite": "PowerPointDataProvider",
             "qdrant": "QdrantDataProvider",
+            "reddit": "RedditDataProvider",
             "redis": "RedisDataProvider",
             "restclient": "RestClientDataProvider",
             "restschema": "RestSchemaDataProvider",

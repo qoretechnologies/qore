@@ -330,6 +330,7 @@ public class ConnectionSchemeCache {
             "pop3": "Pop3Client",
             "pop3s": "Pop3Client",
 
+            "redditrest": "RedditDataProvider",
             "redis": "RedisDataProvider",
             "rediss": "RedisDataProvider",
 
