@@ -55,7 +55,7 @@ public:
 
 protected:
    DLLLOCAL virtual ~QoreGate() {}
-   DLLLOCAL const char *getName() const { return "Gate"; }
+   DLLLOCAL const char* getName() const override { return "Gate"; }
 };
 
 #endif // _QORE_CLASS_GATE_H
