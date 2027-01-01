@@ -292,7 +292,7 @@ public namespace %s {
     #! returns the source of a module as chainModule() does that uses another module if it is available
     private string optionalModule(string name, string used) {
         return replace(replace(chainModule(name), "%modern\n", "%modern\n%try-module " + used
-            + "\n%define NO_USED_MODULE\n%endtry\n"), "return \"" + name + "\";", "%ifdef NO_USED_MODULE
+            + "\n%define NO_USED_MODULE\n%endtry\n"), "        return \"" + name + "\";", "%ifdef NO_USED_MODULE
         return \"" + name + "\";
 %else
         return \"" + name + " with \" + " + used.lwr() + "_name();
