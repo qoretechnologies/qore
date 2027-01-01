@@ -14776,6 +14776,11 @@ static void preInitStaticVarsInNamespace(qore_ns_private* ns, ExceptionSink* xsi
             if (!vi.second || !vi.second->isParseInitDone() || vi.second->eval_init) {
                 continue;
             }
+            if (vi.second->hasAotInitError()) {
+                // its initializer failed: it is not a variable without an initializer, and a later load runs the
+                // initializer again
+                continue;
+            }
             if (vi.second->exp) {
                 // Source-program static var initializers may still be parse-time
                 // ASTs while an AOT dependency is being loaded.  They must be
@@ -15623,6 +15628,28 @@ static int executeInitFunctions(
         return nullptr;
     };
 
+    //! finds the variable of a STATIC_VAR initializer in the target and in the shadow Program: a non-public class only
+    //! lives in the module's Program
+    auto find_static_vars = [&](const AOTInitFuncDescriptor& desc) -> std::pair<QoreVarInfo*, QoreVarInfo*> {
+        auto find = [&](qore_program_private* class_pp) -> QoreVarInfo* {
+            QoreClass* qc = find_class(class_pp, desc.ns_path);
+            return qc ? qore_class_private::get(*qc)->vars.find(desc.item_name.c_str()) : nullptr;
+        };
+        return {find(pp), find(shadow_pp)};
+    };
+    // a static variable whose initialization failed has no value: a read raises the error (see
+    // QoreVarInfo::setAotInitError()).  The module's own variable is only changed by the pass that initializes it
+    auto set_static_var_error = [&](const AOTInitFuncDescriptor& desc, const std::string& err,
+            const std::string& text) {
+        auto [target_vi, shadow_vi] = find_static_vars(desc);
+        if (target_vi && !target_vi->eval_init) {
+            target_vi->setAotInitError(err, text);
+        }
+        if (write_shadow && shadow_vi && shadow_vi != target_vi && !shadow_vi->eval_init) {
+            shadow_vi->setAotInitError(err, text);
+        }
+    };
+
     // A thread can have td->current_pgm without td->tlpd (a binary module's initialization, before any entry; a
     // switch of the current Program to one where the thread has no data yet, which does not create it: qore#6537).
     // Init functions that construct objects need td->tlpd for
@@ -16026,6 +16053,9 @@ static int executeInitFunctions(
                     pass0_aborted = true;
                     break;
                 }
+                if (desc.target_type == AOTCompiledInitFunc::STATIC_VAR) {
+                    set_static_var_error(desc, last_error[di], last_desc[di]);
+                }
                 // Leave pass-0 init descriptors retryable until the fixpoint
                 // settles.  A lazy static-var read can turn a not-yet-ready
                 // dependency into a normal type/overload error by yielding
@@ -16091,30 +16121,10 @@ static int executeInitFunctions(
             }
 
             case AOTCompiledInitFunc::STATIC_VAR: {
-                // ns_path is the class path. Look up in both target and shadow: a
-                // non-public class only lives in the module program.
-                QoreVarInfo* target_vi = nullptr;
-                {
-                    const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
-                        *pp->RootNS, desc.ns_path.c_str(), found_ns);
-                    if (qc) {
-                        qore_class_private* qcp = qore_class_private::get(
-                            *const_cast<QoreClass*>(qc));
-                        target_vi = qcp->vars.find(desc.item_name.c_str());
-                    }
-                }
-                QoreVarInfo* shadow_vi = nullptr;
-                if (shadow_pp) {
-                    const qore_ns_private* found_ns = nullptr;
-                    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
-                        *shadow_pp->RootNS, desc.ns_path.c_str(), found_ns);
-                    if (qc) {
-                        qore_class_private* qcp = qore_class_private::get(
-                            *const_cast<QoreClass*>(qc));
-                        shadow_vi = qcp->vars.find(desc.item_name.c_str());
-                    }
-                }
+                // plain variables: a lambda below captures them
+                std::pair<QoreVarInfo*, QoreVarInfo*> static_vars = find_static_vars(desc);
+                QoreVarInfo* target_vi = static_vars.first;
+                QoreVarInfo* shadow_vi = static_vars.second;
                 if (!target_vi && !shadow_vi) {
                     printd(0, "AOT init: static var '%s::%s' not found in target or shadow\n",
                         desc.ns_path.c_str(), desc.item_name.c_str());
@@ -16166,17 +16176,14 @@ static int executeInitFunctions(
                 }
                 result.discard(&xsink);
                 if (store_rc) {
-                    // a value the declared type rejects fails initialization like an init function exception; the
-                    // error is recorded like the call path above, so that the sink does not report it again when
-                    // it is destroyed
-                    if (xsink.isException()) {
-                        record_store_error();
-                        if (failure_sink && !*failure_sink && run_module_init) {
-                            failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
-                        }
-                        xsink.clear();
-                    }
-                    ++failed;
+                    // not stored: it stays pending like a constant whose value is refused, as an initializer that
+                    // is not ready yet can have given NOTHING; if no round stores it, the load fails with the error
+                    assert(xsink);
+                    record_store_error();
+                    xsink.clear();
+                    set_static_var_error(desc, last_error[di], last_desc[di]);
+                    desc_done[di] = false;
+                    --this_round_executed;
                     break;
                 }
                 ++executed;
@@ -16354,14 +16361,26 @@ static int executeInitFunctions(
             if (test_deferred) {
                 // deferred on purpose by the test hook, not a failure
                 continue;
-            } else if (!last_error[di].empty()) {
+            }
+            if (descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR) {
+                // also when a cancellation ended the initializer, or the pass before it was run
+                if (last_error[di].empty()) {
+                    set_static_var_error(descriptors[di], "AOT-INIT-ERROR", "the initializer of static variable '"
+                        + descriptors[di].ns_path + "::" + descriptors[di].item_name + "' has not been run");
+                } else {
+                    set_static_var_error(descriptors[di], last_error[di], last_desc[di]);
+                }
+            }
+            if (!last_error[di].empty()) {
                 printd(0, "AOT init: '%s' remained unresolved after %d rounds; last exception: %s: %s%s\n",
                     descriptors[di].name.c_str(), 32, last_error[di].c_str(), last_desc[di].c_str(),
                     last_error_pending[di] ? " (pending)" : "");
                 // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
-                // fail the script at startup even if it never reads the constant (qore#10189).
+                // fail the script at startup even if it never reads the constant (qore#10189).  The interpreter fails
+                // a script whose static variable cannot be initialized, and so does this load.
                 if (script_load && failure_sink && !*failure_sink && !last_error_pending[di]
-                        && last_error[di] == "CONSTANT-INITIALIZER-ERROR") {
+                        && (last_error[di] == "CONSTANT-INITIALIZER-ERROR"
+                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)) {
                     failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                 }
                 if (first_any_err_di == descriptors.size()) {

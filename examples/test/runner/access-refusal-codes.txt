@@ -40,6 +40,7 @@ lib/QC_Socket.qpp | ex_name | the code comes from its callers or a local table; 
 lib/QoreAOTRuntime.cpp | code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
 lib/QoreAOTRuntime.cpp | last_error[di].c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
 lib/QoreAOTRuntime.cpp | last_error[report_di].c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreClass.cpp | aot_error->err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
 lib/QoreColumnarResult.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 lib/QoreColumnarResult.cpp | error | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 lib/QoreDir.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
