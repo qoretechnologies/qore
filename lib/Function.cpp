@@ -14409,8 +14409,9 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
             // have stale expression slots when called outside tiered mode.
             if (statements && !has_aot
                     && (mode == QEM_TIERED || mode == QEM_JIT || mode == QEM_IR)) {
-                QoreParseOptions po = getParseOptions(qore_program_private::getParseOptions(*pgm));
-                if (qore_parse_options_support_ir(po)) {
+                // the body is here, so these are the options that getParseOptions() gives; its other cases would
+                // enlarge the frame of this function, which is on the per-call path (tools/stack-usage-budgets*.txt)
+                if (qore_parse_options_support_ir(statements->pwo.parse_options)) {
                     return evalTiered(name, argv, self, xsink, true, completion);
                 }
             }
