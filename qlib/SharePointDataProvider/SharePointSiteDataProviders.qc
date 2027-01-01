@@ -98,12 +98,7 @@ public class SharePointSitesDataProvider inherits SharePointDataProviderBase {
         @return the matching sites
     */
     private list<hash<auto>> getSites(*string search, *hash<auto> where_cond, *hash<auto> search_options) {
-        *int target;
-        if (exists search_options.limit && search_options.limit > 0) {
-            int offset = (search_options.offset.typeCode() == NT_INT && search_options.offset > 0)
-                ? search_options.offset : 0;
-            target = search_options.limit + offset;
-        }
+        *int target = SharePointDataProviderBase::getMatchTarget(search_options);
         if (search.val()) {
             # the term has to be URL-encoded: an unencoded space makes Graph answer with an HTML
             # error page, which then fails to deserialize rather than reporting anything useful
@@ -228,8 +223,10 @@ public class SharePointDrivesDataProvider inherits SharePointDataProviderBase {
         }
         string path = getSiteBasePath(search_options) + "/drives?$select=id,name,description,driveType,"
             "webUrl,createdDateTime,lastModifiedDateTime&$top=" + MaxPageSize;
+        *int target = SharePointDataProviderBase::getMatchTarget(search_options);
         return new DefaultRecordIterator<hash<auto>>(
-            new ListIterator<hash<auto>>(getAllPages(path)), where_cond, search_options);
+            new ListIterator<hash<auto>>(getAllPages(path, NOTHING, NOTHING, where_cond, target)),
+            where_cond, search_options);
     }
 }
 }
