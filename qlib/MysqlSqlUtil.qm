@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.16";
+    version = "1.16.1";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -3517,9 +3517,7 @@ end";
 
         private Constraints getConstraintsImpl() {
             # mysql does not support check constraints
-            hash rv;
-
-            Constraints c = new Constraints(rv);
+            Constraints c = new Constraints();
 
             # get unique constraints
             *hash<auto> qh = ds.select("select t.constraint_name, column_name from "
@@ -3528,7 +3526,7 @@ end";
                 "t.table_name = k.table_name and t.table_schema = k.table_schema and t.constraint_name = "
                 "k.constraint_name) where constraint_type = 'UNIQUE' and t.table_name = %v and t.table_schema = %v "
                 "order by ordinal_position", name, schema);
-            delete rv;
+            hash rv;
             foreach hash<auto> row in (qh.contextIterator()) {
                 reference<MysqlUniqueConstraint> ch = \rv.(row.constraint_name);
                 if (!ch)
