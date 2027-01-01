@@ -18678,6 +18678,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     } else {
                         add_note = prev_add_note;
                         wait_only = NOTHING;
+                        if (wait_note.val()) {
+                            retry = False;
+                        }
                     }
                     if (exists wait_only) {
                         retry = False;

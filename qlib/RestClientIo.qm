@@ -4057,14 +4057,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Appends a diagnostic note to a string error description if not already present
-        static auto addNoteText(auto desc, *string note) {
-            if (!note.val() || (exists desc && desc.typeCode() != NT_STRING)) {
-                return desc;
-            }
-            if (desc.val() && desc.find(note) >= 0) {
-                return desc;
-            }
-            return desc.val() ? sprintf("%s (%s)", desc, note) : note;
+        private:internal static auto addNoteText(auto desc, *string note) {
+            return RestClientIoRenewalAccess::addNoteText(desc, note);
         }
 
         #! Sets the default connection timeout used for NEW connections
@@ -5756,6 +5750,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!exists req_to && exists call_opts.timeout) {
                 req_to = call_opts.timeout;
             }
+            bool has_request_timeout = exists req_to && req_to > 0;
+            *int wait_limit_ms = has_request_timeout ? int(req_to) : NOTHING;
             if (!exists req_to) {
                 AutoReadLock al(config_lock);
                 if (request_timeout_override > 0) {
@@ -5865,7 +5861,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         remove raw_resp.body_stream;
                         add_note = exists refused;
                     }
-                    do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note);
+                    do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note, wait_limit_ms, has_request_timeout);
+                    if (wait_note.val()) {
+                        auth_retried = True;
+                    }
                 }
                 if (do_retry && (!refused || refused.repeat)) {
                     auth_retried = True;
@@ -5918,7 +5917,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         }
                     } else if (repeat) {
                         on_error add_note = exists refused;
-                        do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note);
+                        do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note, wait_limit_ms,
+                            has_request_timeout);
                     }
                     if (do_retry && repeat) {
                         hdr -= getAuthHeaderName();
@@ -6196,19 +6196,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         final bool canRenewTokenFor(object access, hash<auto> resp, *hash<auto> hdr, *string login) {
             RestClientIoRenewalAccess::check(access);
-            if (!canRenewInPool()) {
+            if (!canClientRunInPool()) {
                 return False;
             }
             enterRequestLogin(login);
             on_exit leaveRequestLogin();
-            return canRenewToken(resp, hdr);
+            return canRenewToken(resp, hdr) && canRenewInPool();
         }
 
         #! Returns in-flight renewal info (\c seq and \c timeout_ms, or \c replaced: @ref True if a renewal just
         #! replaced the login) for a refused asynchronous request within MinimumTokenRefresh, otherwise @ref nothing
         final *hash<auto> getInFlightRenewalInfoFor(object access, hash<auto> resp, *hash<auto> hdr, *string login) {
             RestClientIoRenewalAccess::check(access);
-            if (!canRenewInPool()) {
+            if (!canClientRunInPool()) {
                 return NOTHING;
             }
             enterRequestLogin(login);
@@ -6248,11 +6248,30 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return isLoginReplacedIntern(hdr);
         }
 
+        #! Returns False if this client's class belongs to a sandboxed Program that may not control threads
+        private:internal bool canClientRunInPool() {
+            if (!SandboxManager::isFromRestrictedProgram(self)) {
+                return True;
+            }
+            try {
+                check_thread_callable(self, "RestClientIo");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+                return False;
+            }
+            return True;
+        }
+
         #! Returns False if a renewal would run code of a sandboxed Program that may not control threads
         /** Such code does not run in another thread than its own: the class of the client, and the code that makes up,
             signs or reports the token request.  The renewal of a shared login is reported to the callback of its owner.
         */
         private:internal bool canRenewInPool() {
+            if (!canClientRunInPool()) {
+                return False;
+            }
             *code provider;
             *code callback = getReportCallback();
             bool has_alt_token_url;
@@ -6263,9 +6282,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             *code signer = has_alt_token_url ? getTokenSigner().alt_token_signer : NOTHING;
             try {
-                if (SandboxManager::isFromRestrictedProgram(self)) {
-                    check_thread_callable(self, "RestClientIo");
-                }
                 foreach *code c in ((provider, callback, signer)) {
                     if (c && SandboxManager::isCodeFromRestrictedProgram(c)) {
                         check_thread_callable(c, "RestClientIo");
@@ -6372,7 +6388,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     enterRequestLogin(wait.login, wait.renewals);
                     on_exit leaveRequestLogin();
                     *string wait_note;
-                    waitForLoginReplacement(wait.hdr, wait.deadline_us, \wait_note, wait.timeout_ms);
+                    waitForLoginReplacement(wait.hdr, wait.deadline_us, \wait_note, wait.timeout_ms,
+                        wait.request_limit);
                     if (wait_note.val()) {
                         wait.setWaitNote(wait_note);
                     }
@@ -6485,7 +6502,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             request ends with its own refused response) or thread cancellation.
         */
         private:internal bool waitForLoginReplacement(*hash<auto> hdr, *int deadline_us,
-                *reference<*string> wait_note, *int limit_ms) {
+                *reference<*string> wait_note, *int limit_ms, bool request_limit = False) {
             if (!isRenewalConfigured()) {
                 return False;
             }
@@ -6526,8 +6543,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 return True;
             }
             if (timed_out) {
-                wait_note = sprintf("another thread's login renewal did not end within the client's time limit (%d ms)",
-                    timeout_ms);
+                wait_note = sprintf("another thread's login renewal did not end within the %s time limit (%d ms)",
+                    request_limit ? "request's" : "client's", timeout_ms);
             }
             return False;
         }
@@ -9054,6 +9071,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 } else if ((!refused || refused.repeat) && isTokenErrorResponse(raw)) {
                     on_error add_note = exists refused;
                     do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note);
+                    if (wait_note.val()) {
+                        auth_retried = True;
+                    }
                 }
                 if (do_retry && (!refused || refused.repeat)) {
                     auth_retried = True;
@@ -13219,8 +13239,11 @@ class RestClientIoRenewalWait {
         #! Monotonic deadline in microseconds for a \c wait_only wait (0 for no time limit)
         *int deadline_us;
 
-        #! Client timeout in milliseconds captured when a \c wait_only wait started
+        #! Timeout in milliseconds captured when a \c wait_only wait started
         *int timeout_ms;
+
+        #! True if \c timeout_ms is the request's own time limit rather than the client's
+        bool request_limit = False;
     }
 
     private:internal {
@@ -13232,7 +13255,7 @@ class RestClientIoRenewalWait {
     }
 
     constructor(*hash<auto> hdr, *string login, *int renewals, *HttpClientIo::HttpClientOwnerIdentity starter,
-            bool wait_only = False, *int wait_seq, *int deadline_us, *int timeout_ms) {
+            bool wait_only = False, *int wait_seq, *int deadline_us, *int timeout_ms, bool request_limit = False) {
         self.hdr = hdr;
         self.login = login ?? "";
         self.renewals = renewals;
@@ -13241,6 +13264,7 @@ class RestClientIoRenewalWait {
         self.wait_seq = wait_seq;
         self.deadline_us = deadline_us;
         self.timeout_ms = timeout_ms;
+        self.request_limit = request_limit;
     }
 
     #! Records a wait-timeout note for this wait
@@ -13353,6 +13377,17 @@ class RestClientIoRenewalAccess {
     #! Returns the token
     static object get() {
         return token;
+    }
+
+    #! Appends a diagnostic note to a string error description if not already present
+    static auto addNoteText(auto desc, *string note) {
+        if (!note.val() || (exists desc && desc.typeCode() != NT_STRING)) {
+            return desc;
+        }
+        if (desc.val() && desc.find(note) >= 0) {
+            return desc;
+        }
+        return desc.val() ? sprintf("%s (%s)", desc, note) : note;
     }
 
     #! Raises an exception if the given object is not the token
@@ -14605,15 +14640,16 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         } else if (result.ex) {
             if (result.ex.err == "SOCKET-TIMEOUT" && state == SPS_RENEWING_LOGIN && renewal_wait
                     && renewal_wait.wait_only && exists refused_response) {
-                int limit_ms = renewal_wait_timeout_ms ?? renewal_wait.timeout_ms ?? 0;
+                int limit_ms = request_timeout_ms ?? renewal_wait_timeout_ms ?? renewal_wait.timeout_ms ?? 0;
+                string whose = exists request_timeout_ms ? "request's" : "client's";
                 {
                     AutoLock al(m);
                     remove renewal_wait;
                 }
                 renewal_wait_note = limit_ms > 0
-                    ? sprintf("another thread's login renewal did not end within the client's time limit (%d ms)",
-                        limit_ms)
-                    : "another thread's login renewal did not end within the client's time limit";
+                    ? sprintf("another thread's login renewal did not end within the %s time limit (%d ms)",
+                        whose, limit_ms)
+                    : sprintf("another thread's login renewal did not end within the %s time limit", whose);
                 finish(remove refused_response);
                 return;
             }
@@ -14922,22 +14958,23 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         }
         bool wait_only = !can_renew;
         *int wait_seq;
+        bool req_limit = exists request_timeout_ms;
         if (wait_only) {
             wait_seq = wait_info.seq;
             if (!exists renewal_wait_deadline_us) {
-                renewal_wait_timeout_ms = wait_info.timeout_ms;
-                renewal_wait_deadline_us = wait_info.timeout_ms > 0
-                    ? clock_get_monotonic_us() + wait_info.timeout_ms * 1000
+                renewal_wait_timeout_ms = request_timeout_ms ?? wait_info.timeout_ms;
+                renewal_wait_deadline_us = renewal_wait_timeout_ms > 0
+                    ? clock_get_monotonic_us() + renewal_wait_timeout_ms * 1000
                     : 0;
             }
             if (renewal_wait_deadline_us > 0 && clock_get_monotonic_us() >= renewal_wait_deadline_us) {
-                renewal_wait_note = sprintf("another thread's login renewal did not end within the client's time "
-                    "limit (%d ms)", renewal_wait_timeout_ms);
+                renewal_wait_note = sprintf("another thread's login renewal did not end within the %s time "
+                    "limit (%d ms)", req_limit ? "request's" : "client's", renewal_wait_timeout_ms);
                 return False;
             }
         }
         RestClientIoRenewalWait wait(hdr, request_login, request_renewals, starter, wait_only, wait_seq,
-            renewal_wait_deadline_us, renewal_wait_timeout_ms);
+            renewal_wait_deadline_us, renewal_wait_timeout_ms, req_limit);
         {
             AutoLock al(m);
             if (promise_done) {
@@ -14977,7 +15014,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         if (answered && (!exists desc || (desc.typeCode() == NT_STRING && desc.find(answered.note) < 0))) {
             desc = RestClient::RedirectedRequest::addNote(desc, answered);
         }
-        return RestClientIo::addNoteText(desc, renewal_wait_note);
+        return RestClientIoRenewalAccess::addNoteText(desc, renewal_wait_note);
     }
 
     #! Starts the single replay attempt after the login was replaced

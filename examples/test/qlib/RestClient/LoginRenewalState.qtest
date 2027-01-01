@@ -252,7 +252,6 @@ class NoSessionClient inherits TableauRestClient::TableauRestClient {
     }
 }
 
-#! Calls code when the refused session has been removed
 #! Calls a hook inside isTokenErrorResponse() to exercise the F2 boundary between canRenewTokenFor() and getInFlightRenewalInfoFor()
 class HookedAsyncClientIo inherits RestClientIo::RestClientIo {
     public {
@@ -272,8 +271,13 @@ class HookedAsyncClientIo inherits RestClientIo::RestClientIo {
         }
         return RestClientIo::isTokenErrorResponse(resp);
     }
+
+    RestFuture restGetAsyncWithTimeout(string path, int timeout_ms) {
+        return restDoRequestAsyncWithTimeout("GET", path, NOTHING, NOTHING, timeout_ms);
+    }
 }
 
+#! Calls code when the refused session has been removed
 class HookedTableauClient inherits TableauRestClient::TableauRestClient {
     public {
         *code<nothing()> on_invalidated;
@@ -344,6 +348,8 @@ class LoginRenewalStateTest inherits QUnit::Test {
         }
         addTestCase("RestClientIo: async request refused within MinimumTokenRefresh waits for an in-flight renewal",
             \refusedDuringRenewalAsyncIoTest());
+        addTestCase("RestClientIo: async 200 and 401 with oauth2_alt_token_url and a lost signer",
+            \refusedLostAltSignerAsyncIoTest());
         addTestCase("RestClientIo: async sandboxed subclass without thread control gets its own 401 immediately",
             \refusedDuringRenewalAsyncSandboxIoTest());
         addTestCase("Tableau: a refused request and a new one", \tableauTest());
@@ -1237,6 +1243,37 @@ class LoginRenewalStateTest inherits QUnit::Test {
             assertEq(2, server.token_requests, "no extra token request after repeated 401 + body refusal");
             assertEq(("token-1", "token-2"), (map $1.token, server.requests), "at most one retry across HTTP + body");
         }
+
+        # Subcase 3: error_passthru + rest_body_auth_error_check matching the 401 body must wait only once when the
+        # wait hits the time limit (not a second time in the body auth check)
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    api_refused.dec();
+                }
+            };
+            hash<auto> passthru_body_opts = {
+                "error_passthru": True,
+                "rest_body_auth_error_check": {"error": "invalid_token"},
+            };
+            runDuringInFlightRenewalOpts(cls, server, "token-2", False, passthru_body_opts,
+                sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                    client.setTimeout(1000);
+                    int t0 = clock_get_monotonic_us();
+                    hash<auto> res = get(client);
+                    int elapsed_ms = (clock_get_monotonic_us() - t0) / 1000;
+                    assertEq({"body": {"error": "invalid_token"}}, res,
+                        "error_passthru returns the 401 body after one timed-out wait");
+                    assertLt(1800, elapsed_ms, "error_passthru + body check waits once, not twice");
+                    assertEq(1, release_token2.getCount(), "renewal still held after timed-out wait");
+                    release_token2.dec();
+                    assertEq("token-2", token2_res.get(30s));
+                });
+            assertEq(2, server.token_requests, "error_passthru + body check: no extra token request");
+            assertEq(("token-1",), (map $1.token, server.requests), "sent once, never retried after timed-out wait");
+        }
     }
 
     #! Async RestClientIo request refused within MinimumTokenRefresh waits for an in-flight renewal without extra token requests
@@ -1331,7 +1368,7 @@ class LoginRenewalStateTest inherits QUnit::Test {
             runDuringInFlightRenewal("RestClientIo", server, "token-2", False,
                 sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
                     RestClientIo rcio = cast<RestClientIo>(client);
-                    rcio.setTimeout(500);
+                    rcio.setTimeout(2000);
                     list<RestFuture> futs = map rcio.restGetAsync("api"), xrange(0, 4);
                     assertEq(0, api_refused.waitForZero(30s));
                     int t0 = clock_get_monotonic_us();
@@ -1348,7 +1385,7 @@ class LoginRenewalStateTest inherits QUnit::Test {
                             res.desc);
                     }
                     int elapsed_ms = (clock_get_monotonic_us() - t0) / 1000;
-                    assertLt(1600, elapsed_ms, "4 waiting requests did not wait 4x the 500ms timeout");
+                    assertLt(4000, elapsed_ms, "4 waiting requests did not wait 4x the 2000ms timeout");
                     assertEq(1, release_token2.getCount(), "renewal still held when all timed out");
                     release_token2.dec();
                     assertEq("token-2", token2_res.get(30s));
@@ -1357,6 +1394,101 @@ class LoginRenewalStateTest inherits QUnit::Test {
                 });
             assertEq(2, server.token_requests, "async group timeout: no extra token request");
             assertEq(("token-1", "token-1", "token-1", "token-1", "token-2"), (map $1.token, server.requests));
+        }
+
+        # onComplete() SOCKET-TIMEOUT branch + per-request time limit in note (async and sync)
+        {
+            RecordingServer server();
+            Counter api_refused(1);
+            int t_submit = 0;
+            server.on_api = sub (string path) {
+                if (api_refused.getCount()) {
+                    # delay the 401 until ~1000ms after submit so the controller's overall 2000ms operation timeout
+                    # fires in onComplete(SOCKET-TIMEOUT) (~1000ms after the 401) well before
+                    # renewal_wait_deadline_us (2000ms after the 401), without pushing past the 2000ms deadline on a
+                    # slow host
+                    int rem_us = 1000000 - (clock_get_monotonic_us() - t_submit);
+                    if (rem_us > 0) {
+                        usleep(rem_us);
+                    }
+                    api_refused.dec();
+                }
+            };
+            run(server, sub (string url) {
+                HookedAsyncClientIo client(getOptions(url) + {"skip_login": True});
+                Counter token1_arrived(1);
+                Counter token2_arrived(1);
+                Counter release_token2(1);
+                Queue token1_res();
+                Queue token2_res();
+                Queue renew2_tid_q();
+                server.on_token = bool sub (int n) {
+                    if (n == 1) {
+                        token1_arrived.dec();
+                        if (!waitForThreadState(renew2_tid_q.get(30s), "Condition::wait")) {
+                            throw "TEST-ERROR", "second renewal did not wait for the first";
+                        }
+                        return False;
+                    }
+                    if (n == 2) {
+                        server.setValid("token-2");
+                        token2_arrived.dec();
+                        if (release_token2.waitForZero(30s)) {
+                            throw "TEST-TIMEOUT", "token-2 release timed out";
+                        }
+                        return False;
+                    }
+                    return False;
+                };
+                background sub () { token1_res.push(getNewTokenAny(client)); }();
+                assertEq(0, token1_arrived.waitForZero(30s));
+                int tid2 = background sub () { token2_res.push(getNewTokenAny(client)); }();
+                renew2_tid_q.push(tid2);
+                assertEq("token-1", token1_res.get(30s));
+                assertEq(0, token2_arrived.waitForZero(30s));
+                on_exit if (release_token2.getCount()) {
+                    release_token2.dec();
+                }
+                client.setTimeout(30000);
+                t_submit = clock_get_monotonic_us();
+                RestFuture f = client.restGetAsyncWithTimeout("api", 2000);
+                assertEq(0, api_refused.waitForZero(30s));
+                int t_401 = clock_get_monotonic_us();
+                waitForAnyThreadFrames(("waitForLoginReplacement", "Condition::wait"));
+                hash<auto> res;
+                try {
+                    res = {"body": f.get(30s).body};
+                } catch (hash<ExceptionInfo> ex) {
+                    res = {"err": ex.err, "desc": ex.desc};
+                }
+                int wait_after_401_ms = (clock_get_monotonic_us() - t_401) / 1000;
+                assertEq("REST-RESPONSE-ERROR", res.err, "onComplete SOCKET-TIMEOUT ends with own 401");
+                assertRegex("401", res.desc);
+                assertRegex("another thread's login renewal did not end within the request's time limit \\(2000 ms\\)",
+                    res.desc, "note names the request's own 2000 ms limit, not the client's 30000 ms");
+                assertLt(1800, wait_after_401_ms,
+                    "ended on controller SOCKET-TIMEOUT before renewal_wait_deadline_us (2000ms after 401)");
+
+                # Synchronous per-request timeout via restDoRequestWithOptions also names the request's own limit
+                hash<auto> sync_res;
+                try {
+                    sync_res = {"body": client.restDoRequestWithOptions("GET", "api", NOTHING, NOTHING,
+                        {"timeout": 800}).body};
+                } catch (hash<ExceptionInfo> ex) {
+                    sync_res = {"err": ex.err, "desc": ex.desc};
+                }
+                assertEq("REST-RESPONSE-ERROR", sync_res.err, "sync per-request timeout ends with own 401");
+                assertRegex("401", sync_res.desc);
+                assertRegex("another thread's login renewal did not end within the request's time limit \\(800 ms\\)",
+                    sync_res.desc, "sync note names the request's own 800 ms limit");
+
+                assertEq(1, release_token2.getCount(), "renewal still held when both timed out");
+                release_token2.dec();
+                assertEq("token-2", token2_res.get(30s));
+                assertEq({"ok": True}, client.restGet("api").body);
+            });
+            assertEq(2, server.token_requests, "onComplete SOCKET-TIMEOUT: no extra token request");
+            assertEq(("token-1", "token-1", "token-2"), (map $1.token, server.requests));
         }
 
         # cancel() of an async request during the wait -> ends immediately with HTTPCLIENT-CANCELLED
@@ -1440,13 +1572,50 @@ class LoginRenewalStateTest inherits QUnit::Test {
                         }
                     }
                 };
-                RestFuture f = client.restGetAsync("api");
-                assertEq({"ok": True}, f.get(30s).body, "replays immediately when renewal ended between checks");
+                # Drive via caller-driven startPollRequest() so on_token_error_check runs on the test thread and never
+                # blocks the AsyncIoController I/O thread (safe even with a single I/O thread)
+                AbstractPollOperation op = client.startPollRequest("GET", "api");
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                assertEq({"ok": True}, op.getOutput().body,
+                    "replays immediately when renewal ended between checks");
                 assertFalse(exists client.on_token_error_check, "F2 boundary hook fired");
             });
             assertEq(2, server.token_requests, "F2 boundary: no extra token request");
             assertEq(("token-1", "token-2"), (map $1.token, server.requests));
         }
+    }
+
+    #! Async 200 and 401 with oauth2_alt_token_url and a lost signer: 200 returns its response cleanly; 401 fails
+    #! with OAUTH2-SIGNER-SETTINGS-ERROR as on the parent
+    refusedLostAltSignerAsyncIoTest() {
+        RecordingServer server();
+        run(server, sub (string url) {
+            RestClientIo client(getOptions(url, {
+                "oauth2_alt_token_url": url + "/token",
+                "skip_login": True,
+            }));
+            client.setAltTokenSigner(string sub (hash<auto> req) { return "sig"; }, "X-Sig");
+            # Move oauth2_alt_token_url to another origin and attempt a token request so alt_token_signer_lost is set
+            client.setOAuth2Options({"oauth2_alt_token_url": "http://127.0.0.1:1/token"});
+            assertThrows("OAUTH2-SIGNER-SETTINGS-ERROR", \client.getNewToken());
+
+            # Async 200 (GET and POST) must return its response cleanly without touching getTokenSigner()
+            server.setValid("given");
+            assertEq({"ok": True}, client.restGetAsync("api").get(30s).body,
+                "async 200 GET succeeds with lost alt token signer");
+            assertEq({"ok": True}, client.restPostAsync("api", {"a": 1}).get(30s).body,
+                "async 200 POST succeeds with lost alt token signer");
+
+            # Async 401 outside MinimumTokenRefresh raises OAUTH2-SIGNER-SETTINGS-ERROR as on the parent
+            server.setValid("other");
+            assertThrows("OAUTH2-SIGNER-SETTINGS-ERROR", sub () {
+                client.restGetAsync("api").get(30s);
+            }, NOTHING, "async 401 with lost alt token signer raises OAUTH2-SIGNER-SETTINGS-ERROR");
+        });
+        assertEq(0, server.token_requests, "no token request sent after signer was lost");
+        assertEq(("given", "given", "given"), (map $1.token, server.requests));
     }
 
     #! Point A / F1: a sandboxed RestClientIo subclass without thread control does not run in a pool thread and
@@ -1688,6 +1857,13 @@ bool sub ran_in_other_thread() {
             string code = sprintf("class C inherits RestClient::RestClient { constructor() : RestClient({}, True) {} "
                 "auto %s(%s) { return access; } }", i.key, i.value);
             assertThrows("PARSE-EXCEPTION", "final", \p.parse(), (code, "c"), i.key);
+        }
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.loadModule("RestClientIo");
+            assertThrows("PARSE-EXCEPTION", "addNoteText", \p.parse(),
+                ("auto sub f() { return RestClientIo::RestClientIo::addNoteText('a', 'b'); }", "c"),
+                "RestClientIo::addNoteText is private:internal");
         }
     }
 
