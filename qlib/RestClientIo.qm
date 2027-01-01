@@ -190,9 +190,11 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
 
     A response with a status such as 200 whose body matches the \c rest_body_auth_error_check option refuses the login
     as a 401 response does: the client renews the login and sends the request again once.  If it cannot (the renewal
-    fails, the login cannot be renewed, or the request was redirected to a target that is not sent again), the request
-    raises \c REST-RESPONSE-ERROR with the response as its argument, unless the \c error_passthru option is set, which
-    returns the response.
+    fails, the login cannot be renewed, or the request was redirected to a target that is not sent again), or if the
+    second response also matches \c rest_body_auth_error_check, the request raises \c REST-RESPONSE-ERROR with the
+    response as its argument, unless the \c error_passthru option is set, which returns the response.  This check
+    applies to blocking requests (@ref RestClientIo::RestClientIo::restDoRequest() "restDoRequest()",
+    @ref RestClientIo::RestClientIo::doSignedRequest() "doSignedRequest()", and their wrappers) only.
 
     @par OAuth2 Example
     @code{.py}
@@ -297,10 +299,13 @@ resp = rc.restGet("/api/data");
 
     @subsection restclientio_v1_46 Version 1.46
     - a response with a status such as 200 whose body reports an authorization error (\c rest_body_auth_error_check)
-      raises \c REST-RESPONSE-ERROR if the request is not sent again with a new login, as a 401 response does; before,
-      it was returned as a success when the renewal of the login failed or was not possible
+      raises \c REST-RESPONSE-ERROR if the request is not sent again with a new login or if the repeated response still
+      reports an authorization error, as a 401 response does; before, it was returned as a success when the renewal of
+      the login failed, was not possible, or the second response still refused the login.  This is stricter than
+      @ref RestClient::RestClient "RestClient", which still returns the 200 answer when the caller supplies an
+      \c Authorization header, when there is no login to renew, or when the repeated response still refuses the login
       (<a href="https://github.com/qoretechnologies/qore/issues/10319">issue 10319</a>)
-    - connection manager methods called during request preparation and OAuth2 token requests (\c getRequestTimeout(),
+    - connection manager methods called in \c getTimeout() and the blocking token request (\c getRequestTimeout(),
       \c hasRemoteProxy()) and the destructors of state replaced in \c takeStateIntern() run without holding
       \c config_lock (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
 
@@ -5891,13 +5896,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         });
                         raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
                             False, replay_opts, NOTHING, NOTHING, keep_stream, allow_resume);
-                        return buildResponse(raw_resp, prepared.error_passthru,
+                        resp = buildResponse(raw_resp, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
                             prepared.serialized_body, prepared.request_context);
+                        if (!isBodyAuthError(resp)) {
+                            return resp;
+                        }
                     }
                 }
-                # the response refuses the authentication, and the request was not sent again with a new login: an
-                # error, as a 401 response is (qore#10319)
+                # the response refuses the authentication, and the request was not sent again with a new login, or was
+                # refused again: an error, as a 401 response is (qore#10319)
                 if (!prepared.error_passthru) {
                     add_note = exists refused;
                     throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
@@ -7835,28 +7843,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
         }
 
-        #! Returns the URL of the token endpoint of a non-blocking token request; the caller holds config_lock
-        /** @throw OAUTH2-ERROR no token endpoint URL is configured
-        */
-        private:internal string getPollTokenUrl() {
-            # a token endpoint URL is mandatory; without it there is nothing to POST
-            # to.  Guard the nullable-to-string assignment so a mis-routed refresh
-            # (e.g. a non-OAuth connection that reached here) raises a clear OAuth2
-            # configuration error instead of an opaque RUNTIME-TYPE-ERROR.
-            *string token_url = oauth2_alt_token_url ?? oauth2_token_url;
-            # sealed credentials have a token endpoint of their own (qoretechnologies/qore#7248)
-            if (sealed_creds) {
-                token_url = sealed_creds.getTokenUrl();
-            }
-            if (!token_url.val()) {
-                throw "OAUTH2-ERROR", "cannot perform an OAuth2 token refresh: no token "
-                    "endpoint URL is configured (\"oauth2_token_url\" or "
-                    "\"oauth2_alt_token_url\"); this connection is not configured for "
-                    "OAuth2 authentication";
-            }
-            return token_url;
-        }
-
         #! Starts an async OAuth2 token refresh poll operation
         /** Returns an AbstractPollOperation that drives an HTTP POST to the token endpoint
             using socket-level polling (no background threads, no blocking I/O on the I/O thread).
@@ -8909,13 +8895,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
                             req_opts, shdr, signer, False, allow_resume);
                         request_context = prepared.request_context;
-                        return buildResponse(raw, prepared.error_passthru,
+                        resp = buildResponse(raw, prepared.error_passthru,
                             prepared.allow_any_response, method, path, hdr,
                             prepared.serialized_body, request_context);
+                        if (!isBodyAuthError(resp)) {
+                            return resp;
+                        }
                     }
                 }
-                # the response refuses the authentication, and the request was not sent again with a new login: an
-                # error, as a 401 response is (qore#10319)
+                # the response refuses the authentication, and the request was not sent again with a new login, or was
+                # refused again: an error, as a 401 response is (qore#10319)
                 if (!prepared.error_passthru) {
                     add_note = exists refused;
                     throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
@@ -11320,8 +11309,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Refuses a token request of this client that would be sent without encryption
-        /** The caller holds \c config_lock.  Sealed credentials accept only an https token endpoint.  With an alternate
-            token URL, the server of the token URL is checked as well: the alternate server sends the request on to it
+        /** May be called with or without \c config_lock held; callers that hold \c config_lock pass
+            \a mgr_remote_proxy read before taking the lock.  Sealed credentials accept only an https token endpoint.
+            With an alternate token URL, the server of the token URL is checked as well: the alternate server sends the
+            request on to it
 
             @param login the arguments of the request as they are sent
 

@@ -51,6 +51,8 @@ class BodyAuthPeer inherits AbstractHttpRequestHandler {
         bool refuse = False;
         #! True: the API reports a refused token in the body of a 200 response, else with a 401 response
         bool in_body = True;
+        #! True: the API refuses every token, including the renewed one
+        bool refuse_all = False;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -63,16 +65,17 @@ class BodyAuthPeer inherits AbstractHttpRequestHandler {
                 : makeResponse(ct, 200, make_json({"access_token": "new-token", "token_type": "Bearer"}));
         }
         ++requests;
-        if (hdr.authorization == "Bearer new-token") {
+        if (!refuse_all && hdr.authorization == "Bearer new-token") {
             return makeResponse(ct, 200, make_json({"result": "ok"}));
         }
         return makeResponse(ct, in_body ? 200 : 401, make_json({"error": "invalid_token"}));
     }
 
-    reset(bool refuse, bool in_body = True) {
+    reset(bool refuse, bool in_body = True, bool refuse_all = False) {
         AutoLock al(m);
         self.refuse = refuse;
         self.in_body = in_body;
+        self.refuse_all = refuse_all;
         tokens = requests = 0;
     }
 }
@@ -112,6 +115,7 @@ class RestClientIoBodyAuthErrorRenewalTest inherits QUnit::Test {
         addTestCase("a 401 response is the same error", \statusTest());
         addTestCase("unchanged: a successful renewal and another 200 response", \unchangedTest());
         addTestCase("unchanged: a client that raises the error of the renewal", \renewalErrorTest());
+        addTestCase("repeated request still refused in body", \secondRefusalTest());
         set_return_value(main());
     }
 
@@ -237,6 +241,31 @@ class RestClientIoBodyAuthErrorRenewalTest inherits QUnit::Test {
             }
             assertEq(1, peer.tokens, way);
             assertEq(1, peer.requests, way);
+        }
+    }
+
+    #! a server that refuses every token in the body of a 200 response: one renewal, two requests, then error (or
+    #! response with error_passthru)
+    secondRefusalTest() {
+        foreach string way in (("restGet", "doSignedRequest")) {
+            peer.reset(False, True, True);
+            try {
+                request(new RestClientIo(getOpts()), way);
+                fail(way);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, way);
+                assertEq(200, ex.arg.status_code, way);
+                assertEq({"error": "invalid_token"}, ex.arg.body, way);
+            }
+            assertEq(1, peer.tokens, way);
+            assertEq(2, peer.requests, way);
+
+            peer.reset(False, True, True);
+            hash<auto> h = request(new RestClientIo(getOpts({"error_passthru": True})), way);
+            assertEq(200, h.status_code, way);
+            assertEq({"error": "invalid_token"}, h.body, way);
+            assertEq(1, peer.tokens, way);
+            assertEq(2, peer.requests, way);
         }
     }
 }

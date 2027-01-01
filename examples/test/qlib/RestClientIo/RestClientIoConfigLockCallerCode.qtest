@@ -145,6 +145,47 @@ class ConfigChangingLogger inherits Logger::Logger {
     }
 }
 
+#! An object captured by an oauth2_client_assertion_provider closure whose destructor changes a client when replaced in
+#! takeStateIntern(); the target client is held in a static member (cleared in on_exit) so there is no reference cycle
+class StateDestructorHolder {
+    public {
+        string tag = "holder";
+        static *RestClientIo::RestClientIo target;
+        static int destroyed = 0;
+        static *string error;
+    }
+
+    destructor() {
+        ++destroyed;
+        if (target) {
+            try {
+                target.addDefaultHeaders({"X-State": "take-state"});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err;
+            }
+        }
+    }
+}
+
+#! A RestClientIo subclass that sets oauth2_client_assertion_provider (in ChangeableState) on the copy during
+#! construction when armed, so takeStateIntern() replaces and releases it
+class ProviderOnInitClient inherits RestClientIo::RestClientIo {
+    public {
+        static bool arm_provider = False;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+        if (arm_provider) {
+            arm_provider = False;
+            StateDestructorHolder::target = self;
+            StateDestructorHolder h();
+            oauth2_client_assertion_provider = string sub () {
+                return h.tag;
+            };
+        }
+    }
+}
+
 class RestClientIoConfigLockCallerCodeTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -168,6 +209,8 @@ class RestClientIoConfigLockCallerCodeTest inherits QUnit::Test {
         addTestCase("the proxy check of a connection manager of the caller changes the configuration",
             \managerProxyTest());
         addTestCase("the destructor of a replaced logger changes the configuration", \loggerDestructorTest());
+        addTestCase("the destructor of state replaced in takeStateIntern() changes the configuration",
+            \takeStateDestructorTest());
         set_return_value(main());
     }
 
@@ -287,6 +330,28 @@ class RestClientIoConfigLockCallerCodeTest inherits QUnit::Test {
         }
         rest.setLogger(new Logger("next", LoggerLevel::getLevelInfo()));
         assertEq({"path": "x", "state": "destructor"}, rest.restGet("x").body);
+    }
+
+    #! state replaced in takeStateIntern() during copyWithValidator() is released after config_lock
+    takeStateDestructorTest() {
+        StateDestructorHolder::destroyed = 0;
+        remove StateDestructorHolder::error;
+        remove StateDestructorHolder::target;
+        ProviderOnInitClient::arm_provider = False;
+        on_exit {
+            ProviderOnInitClient::arm_provider = False;
+            remove StateDestructorHolder::target;
+        }
+        ProviderOnInitClient orig({"url": url, "data": "json"});
+        # arm only for the copy constructed inside copyWithValidator() so orig has no provider and takeStateIntern()
+        # clears the copy's provider (and releases the captured StateDestructorHolder after config_lock)
+        ProviderOnInitClient::arm_provider = True;
+        RestClientIo copy = cast<RestClientIo>(
+            orig.copyWithValidator(new RestSchemaValidator::NullRestSchemaValidator()));
+        assertEq(1, StateDestructorHolder::destroyed,
+            "copy's initial oauth2_client_assertion_provider was released by takeStateIntern()");
+        assertNothing(StateDestructorHolder::error, "destructor ran without config_lock held");
+        assertEq({"path": "x", "state": "take-state"}, copy.restGet("x").body);
     }
 
     private hash<auto> request(RestClientIo rest, string way) {
