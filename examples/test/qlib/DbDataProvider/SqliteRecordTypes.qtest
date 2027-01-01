@@ -41,6 +41,7 @@ class SqliteRecordTypes inherits QUnit::Test {
         addTestCase("invalid boolean", \badBool());
         addTestCase("independent alternatives", \alternatives());
         addTestCase("comparison with literal null", \literalNull());
+        addTestCase("missing date plus a duration", \missingDateAndDuration());
         addTestCase("invalid dates", \invalid());
 %endif
         set_return_value(main());
@@ -130,7 +131,8 @@ class SqliteRecordTypes inherits QUnit::Test {
         }
         string negated = "!(" + cmp + ")";
         list<auto> ids = map $1.id, provider.searchRecords(negated, Options);
-        assertEq((1, 2, 3), ids);
+        # it is not known if a date that cannot be read, or that is null, is later
+        assertEq((2,), ids);
         assertEq(ids, provider.searchRecordsBulk(3, negated, Options).getValue().id);
         string either = cmp + " || @id == 1";
         assertEq("invalid", provider.searchSingleRecord(either, Options).ordered);
@@ -159,9 +161,29 @@ class SqliteRecordTypes inherits QUnit::Test {
         checkIds("@ordered - @due + days(1) == null", (1, 2, 3));
     }
 
+    #! A missing date plus a duration is a missing value and not the duration
+    missingDateAndDuration() {
+        # both dates of ID 3 are SQL NULL; SQL finds the record, and the rest of the condition is evaluated here
+        checkIds("@id == 3", (3,));
+        foreach string field in ("@ordered", "@due") {
+            foreach string expr in (field + " + days(1)", "days(1) + " + field, field + " - days(1)") {
+                foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+                    foreach string duration in ("days(0)", "days(1)", "days(2)") {
+                        foreach string cond in (expr + " " + op + " " + duration, duration + " " + op + " " + expr) {
+                            checkIds("@id == 3 && " + cond, ());
+                            checkIds("@id == 3 && !(" + cond + ")", ());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private checkIds(string cond, list<auto> ids) {
         assertEq(ids, (map $1.id, provider.searchRecords(cond, Options)), cond);
-        assertEq(ids, provider.searchRecordsBulk(3, cond, Options).getValue().id, cond);
+        # there is no block if no record is found
+        *hash<auto> block = provider.searchRecordsBulk(3, cond, Options).getValue();
+        assertEq(ids, block.id ?? (), cond);
     }
 
     invalid() {

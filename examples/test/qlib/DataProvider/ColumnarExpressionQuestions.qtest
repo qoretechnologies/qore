@@ -38,6 +38,9 @@
 /** The questions are counted in a copy of the filter's source in which each question adds one to a counter; the
     copy filters the same block as the module's filter, and both must find the same records.  The copy also counts the
     evaluations by record, as an expression that can be evaluated by column must not be evaluated by record.
+
+    A condition with an operation that can have no value although all its arguments have one is evaluated by record,
+    where a missing value is unknown; so is one with a part of a nested value.  No question is asked for them.
 */
 class ColumnarExpressionQuestionsTest inherits QUnit::Test {
     private {
@@ -47,7 +50,8 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
         #! What makes one level of each kind of expression
         const Kinds = ("+", "-", "concat", "nullif", "coalesce", "compare", "ternary-value", "ternary-condition",
             "and", "or", "not", "between", "in", "contains", "regex", "list-contains", "constant", "and chain",
-            "or chain", "not chain", "predicate branch", "mixed");
+            "or chain", "not chain", "and chain, calculation", "or chain, calculation", "not chain, calculation",
+            "predicate branch", "mixed");
 
         #! The largest number of questions for each argument of an expression
         /** This is a measured limit with room to spare: an argument is asked by each argument around it that needs to
@@ -59,12 +63,22 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
         #! The kinds that take turns in the kind "mixed"
         const MixedKinds = ("between", "ternary-value", "+", "nullif", "and", "not", "compare", "coalesce");
 
+        #! The operations that can have no value although all their arguments have one
+        const RecordOps = (DP_OP_LIST_CONTAINS, DP_OP_LIST_CONTAINS_ANY, DP_OP_EXISTS, DP_FUNC_NULLIF, DP_FUNC_INDEX,
+            DP_FUNC_SLICE, DP_FUNC_KEY);
+
         #! The kinds that nest one expression for each level
         const OneLevelKinds = {
             "+": True, "-": True, "concat": True, "nullif": True, "coalesce": True, "ternary-value": True,
             "ternary-condition": True, "constant": True, "and chain": True, "or chain": True, "not chain": True,
+            "and chain, calculation": True, "or chain, calculation": True, "not chain, calculation": True,
             "predicate branch": True,
         };
+
+        #! The kinds made only of comparisons of a column with a constant
+        /** The comparison looks at its column and at its constant itself, so no question is asked for them.
+        */
+        const PlainKinds = {"and chain": True, "or chain": True, "not chain": True};
 
         #! The counter of the copy, and the functions that call its filter
         const Counters = "
@@ -72,11 +86,17 @@ public class Counter {
     public {
         static int asked = 0;
         static int by_record = 0;
+        static int columns = 0;
+        static int passes = 0;
+        static int patterns = 0;
     }
 
     static start() {
         asked = 0;
         by_record = 0;
+        columns = 0;
+        passes = 0;
+        patterns = 0;
     }
 }
 
@@ -84,14 +104,16 @@ public hash<auto> sub filter_columns(auto records, hash<DataProviderExpression> 
     Counter::start();
     auto result = Counting::ColumnarExpressionFilter::filterBufferColumns(records, expr);
     return {\"ids\": result.getColumn(\"id\").toList(), \"asked\": Counter::asked,
-        \"by_record\": Counter::by_record};
+        \"by_record\": Counter::by_record, \"columns\": Counter::columns, \"passes\": Counter::passes,
+        \"patterns\": Counter::patterns};
 }
 
 public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
     Counter::start();
     auto result = Counting::ColumnarExpressionFilter::filterDataFrame(df, expr);
     return {\"ids\": result.getColumn(\"id\"), \"asked\": Counter::asked,
-        \"by_record\": Counter::by_record};
+        \"by_record\": Counter::by_record, \"columns\": Counter::columns, \"passes\": Counter::passes,
+        \"patterns\": Counter::patterns};
 }
 ";
     }
@@ -103,6 +125,8 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         }
         addTestCase("both sides", \bothSidesTest());
         addTestCase("by record", \byRecordTest());
+        addTestCase("a condition with a part without a mask", \noMaskTest());
+        addTestCase("missing values of columns", \missingColumnTest());
 
         set_return_value(main());
     }
@@ -127,6 +151,18 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         src = regex_subst(src, "(\n    private static auto filterDataFrameViaRows\\([^)]*\\) \\{\n)",
             "$1        ++Counter::by_record;\n");
         assertGt(size, src.size(), "the evaluations by record are counted");
+        size = src.size();
+        src = regex_subst(src, "(\n    private:internal bool ask\\(string field\\) \\{\n)",
+            "$1        ++Counter::columns;\n");
+        assertGt(size, src.size(), "the columns asked for missing values are counted");
+        size = src.size();
+        src = regex_subst(src, "(\n        return block\\.nullMask\\(field\\))", "\n        ++Counter::passes;$1");
+        assertGt(size, src.size(), "the columns whose values are looked at are counted");
+
+        size = src.size();
+        src = regex_subst(src, "(\n    private static \\*auto buildPatternMask\\([^)]*\\) \\{\n)",
+            "$1        ++Counter::patterns;\n");
+        assertGt(size, src.size(), "the masks for patterns are counted");
 
         # the functions of the module that the filter uses and that are private there
         string lib = File::readTextFile(dir + "DataProviderExpressions.qc");
@@ -134,7 +170,13 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         int end = lib.find("bool sub dp_eval_string_predicate(");
         assertGt(-1, start, "start of the private functions");
         assertGt(start, end, "end of the private functions");
-        src += "\npublic namespace Counting {\n" + lib.substr(start, end - start) + "\n}\n";
+        # the functions evaluate the arguments of an expression with another private one
+        int arg_start = lib.find("auto sub dp_eval_arg(");
+        int arg_end = lib.find("\n}\n", arg_start);
+        assertGt(-1, arg_start, "start of the evaluation of an argument");
+        assertGt(arg_start, arg_end, "end of the evaluation of an argument");
+        src += "\npublic namespace Counting {\n" + lib.substr(arg_start, arg_end - arg_start + 3)
+            + lib.substr(start, end - start) + "\n}\n";
 
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p.loadModule("DataProvider");
@@ -175,6 +217,10 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "not chain":
             case "predicate branch":
                 return e(">", (f("n"), 2));
+            case "and chain, calculation":
+            case "or chain, calculation":
+            case "not chain, calculation":
+                return e(">", (e("+", (f("n"), 0)), 2));
         }
         return f("n");
     }
@@ -214,10 +260,13 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "list-contains":
                 return e(DP_OP_TERNARY, (e(DP_OP_LIST_CONTAINS, (f("l"), arg)), 3, 1));
             case "and chain":
+            case "and chain, calculation":
                 return e(DP_OP_AND, (arg, e("<", (f("n"), 100))));
             case "or chain":
+            case "or chain, calculation":
                 return e(DP_OP_OR, (arg, e(">", (f("n"), 100))));
             case "not chain":
+            case "not chain, calculation":
             case "predicate branch":
                 return e(DP_SEARCH_OP_NOT, (arg,));
             case "mixed":
@@ -238,6 +287,9 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             case "and chain":
             case "or chain":
             case "not chain":
+            case "and chain, calculation":
+            case "or chain, calculation":
+            case "not chain, calculation":
                 return arg;
             case "constant":
                 return e("==", (f("n"), e("+", (arg, 8 - levels))));
@@ -288,10 +340,30 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         return count;
     }
 
+    #! Returns True if the expression has a part that is evaluated by record
+    private bool hasRecordPart(auto arg) {
+        if (arg instanceof hash<DataProviderFieldReference>) {
+            return arg.field.contains(".");
+        }
+        if (!(arg instanceof hash<DataProviderExpression>)) {
+            return False;
+        }
+        return inlist(arg.exp, RecordOps) || (any hasRecordPart($1), arg.args);
+    }
+
     #! Filters with an expression and checks the number of questions for each argument
-    private checkQuestions(string label, hash<DataProviderExpression> expr, bool by_column = True) {
+    private checkQuestions(string label, hash<DataProviderExpression> expr, bool plain = False) {
         int count = countArguments(expr);
+        bool by_column = !hasRecordPart(expr);
         foreach int asked in (countQuestions(label, expr, by_column)) {
+            if (!by_column) {
+                assertEq(0, asked, label + ": no questions by record");
+                continue;
+            }
+            if (plain) {
+                assertEq(0, asked, label + ": no questions for comparisons with constants");
+                continue;
+            }
             assertGt(0, asked, label + ": questions were asked");
             assertLe(MaxQuestions * count, asked, sprintf("%s: %d questions for %d arguments", label, asked, count));
         }
@@ -302,7 +374,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         # the case ends with the first number of levels that fails; the last one is nearly as many as an expression can
         # have, where some kinds nest two expressions for one level here
         foreach int levels in ((2, 4, 6, OneLevelKinds{kind} ? 120 : 60)) {
-            checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels));
+            checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels), PlainKinds{kind} ?? False);
         }
     }
 
@@ -315,7 +387,84 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         }
     }
 
-    #! An expression with a part that has no evaluation by column is evaluated by record as before
+    #! A filter asks each column once for missing values, and looks at its values only if its type does not tell
+    private missingColumnTest() {
+        list<auto> all = map $1, xrange(0, 5);
+        # the values, the number of columns whose values are looked at in a ColumnarResult, and the records found
+        hash<auto> blocks = {
+            "no missing value": (new buffer<int64>(all), 0, (3, 4)),
+            "no missing value, but possible": (new buffer<*int64>(all), 1, (3, 4)),
+            "one missing value": (new buffer<*int64>((0, 1, 2, NOTHING, 4)), 1, (4,)),
+            "only missing values": (new buffer<*int64>((NOTHING, NOTHING, NOTHING, NOTHING, NOTHING)), 1, ()),
+        };
+        foreach hash<auto> i in (blocks.pairIterator()) {
+            hash<auto> columns = {"id": new buffer<int64>(all), "n": i.value[0]};
+            hash<auto> blocks_by_kind = {
+                "columns": ColumnarResult::fromColumnHash(columns),
+                "frame": new DataFrame::DataFrame(columns),
+            };
+            foreach int levels in ((0, 1, 16)) {
+                hash<DataProviderExpression> expr = e(">", (f("n"), 2));
+                for (int level = 0; level < levels; ++level) {
+                    expr = e("&&", (e(">=", (f("n"), level - 20)), expr));
+                }
+                foreach hash<auto> kind in (blocks_by_kind.pairIterator()) {
+                    string label = sprintf("%s, %d levels, %s", i.key, levels, kind.key);
+                    hash<auto> result = pgm.callFunction("Counting::filter_" + kind.key, kind.value, expr);
+                    assertEq(i.value[2], result.ids, label);
+                    assertEq(0, result.by_record, label + ": by column");
+                    assertEq(1, result.columns, label + ": one question for the column");
+                    assertEq(kind.key == "columns" ? i.value[1] : 0, result.passes, label + ": values looked at");
+                }
+                # nullif() is evaluated by record; the conditions around it are not asked again at each level
+                expr = e("&&", (expr, e("==", (e("nullif", (f("n"), 100)), 4))));
+                foreach hash<auto> kind in (blocks_by_kind.pairIterator()) {
+                    string label = sprintf("%s, %d levels and nullif, %s", i.key, levels, kind.key);
+                    hash<auto> result = pgm.callFunction("Counting::filter_" + kind.key, kind.value, expr);
+                    assertEq(i.value[2] ? (4,) : (), result.ids, label);
+                    assertEq(1, result.columns, label + ": one question for the column");
+                }
+            }
+        }
+    }
+
+    #! The mask of a part is not made again only because another part has none
+    /** A DataFrame has no mask for the comparison with a number, a ColumnarResult has none for a column that is
+        not a buffer, as one of numbers.
+    */
+    private noMaskTest() {
+        hash<auto> columns = getColumns();
+        DataFrame::DataFrame df(columns);
+        ColumnarResult block = ColumnarResult::fromColumnHash(columns + {"number": (1n, 2n, 3n)});
+        hash<DataProviderExpression> like = e(DP_OP_LIKE, (f("s"), "%b%"));
+        # a DataFrame is asked for the whole condition, then as columns, where both parts have a mask
+        hash<auto> result = pgm.callFunction("Counting::filter_frame", df, e("&&", (like, e("<", (f("n"), 1n)))));
+        assertEq((1,), result.ids, "DataFrame");
+        assertEq(2, result.patterns, "DataFrame: masks for the pattern");
+        # a ColumnarResult is asked once, and the DataFrame made of it has a mask for the whole condition
+        result = pgm.callFunction("Counting::filter_columns", block, e("&&", (like, e("<", (f("number"), 2)))));
+        assertEq((1,), result.ids, "ColumnarResult");
+        assertEq(2, result.patterns, "ColumnarResult: masks for the pattern");
+        # both parts have a mask
+        foreach hash<auto> i in ({"columns": block, "frame": df}.pairIterator()) {
+            result = pgm.callFunction("Counting::filter_" + i.key, i.value, e("&&", (like, e("<", (f("n"), 1)))));
+            assertEq((1,), result.ids, i.key);
+            assertEq(1, result.patterns, i.key + ": one mask for the pattern");
+        }
+
+        # a list without a value: the condition for its items is evaluated by record, and finds nothing there
+        columns.l = ((1, 2), NOTHING, (3, 1));
+        hash<DataProviderExpression> items = e("&&", (e(DP_OP_LIKE, (f("s"), "%")),
+            e(DP_OP_ANY, (e("==", (f("value"), 1)), f("l")))));
+        foreach hash<auto> i in ({"columns": ColumnarResult::fromColumnHash(columns),
+            "frame": new DataFrame::DataFrame(columns)}.pairIterator()) {
+            result = pgm.callFunction("Counting::filter_" + i.key, i.value, items);
+            assertEq((1, 3), result.ids, i.key + ": a list without a value");
+            assertEq(1, result.by_record, i.key + ": by record");
+        }
+    }
+
+    #! An expression with a part that has no evaluation by column is evaluated by record
     private byRecordTest() {
         foreach int levels in ((2, 4, 6, 120)) {
             # a part of a nested value is found in the record
@@ -323,7 +472,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             for (int i = 0; i < levels; ++i) {
                 arg = e("+", (arg, 1));
             }
-            checkQuestions(sprintf("by record %d", levels), e("==", (arg, levels + 5)), False);
+            checkQuestions(sprintf("by record %d", levels), e("==", (arg, levels + 5)));
         }
     }
 }

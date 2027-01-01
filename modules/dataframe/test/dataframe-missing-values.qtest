@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  dataframe-missing-values.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+
+%requires dataframe
+
+%exec-class DataFrameMissingValuesTest
+
+#! DataFrame::hasMissingValue() gives the same answer as a comparison of the column with @ref nothing
+class DataFrameMissingValuesTest inherits QUnit::Test {
+    private {
+        #! The number of rows that are looked at together
+        const BlockRows = 65536;
+    }
+
+    constructor() : Test("DataFrameMissingValuesTest", "1.0", \ARGV) {
+        addTestCase("lists", \listTest());
+        addTestCase("buffers", \bufferTest());
+        addTestCase("durations", \durationTest());
+        addTestCase("selected rows", \selectedRowsTest());
+        addTestCase("operations that make missing values", \operationTest());
+        addTestCase("files", \fileTest());
+        addTestCase("many rows", \manyRowsTest());
+        addTestCase("unknown column", \unknownColumnTest());
+        set_return_value(main());
+    }
+
+    #! Checks the answer for a column and that the comparison gives the same one
+    private check(bool expected, DataFrame::DataFrame df, string column, string label) {
+        assertEq(expected, df.hasMissingValue(column), label);
+        assertEq(expected, df.column(column).compare("==", NOTHING).count() > 0, label + ": comparison");
+    }
+
+    #! Columns made from lists
+    listTest() {
+        # each kind of value, without a missing one
+        hash<auto> columns = {
+            "int": (0, 1, 2),
+            "float": (0.0, 1.5, -2.5),
+            "NaN": (@nan@, 1.5, @nan@),
+            "string": ("", "a", "b"),
+            "bool": (False, True, False),
+            "date": (1970-01-01Z, 2026-01-01Z, 2026-03-01Z),
+            "number": (0n, 1.25n, 2n),
+            "mixed": (0, "a", 2026-01-01Z),
+            "lists": ((), (1, 2), (NOTHING, 1)),
+            "hashes": ({}, {"a": NOTHING}, {"a": 1}),
+        };
+        foreach hash<auto> i in (columns.pairIterator()) {
+            check(False, new DataFrame::DataFrame({"v": i.value}), "v", i.key);
+            # a missing value in each place, as both of the values that stand for one
+            foreach int row in (xrange(0, 3)) {
+                foreach auto value in ((NOTHING, NULL)) {
+                    list<auto> values = map $# == row ? value : $1, i.value;
+                    check(True, new DataFrame::DataFrame({"v": values}), "v",
+                        sprintf("%s, %s in row %d", i.key, value.type(), row));
+                }
+            }
+        }
+        check(True, new DataFrame::DataFrame({"v": (NOTHING, NOTHING)}), "v", "only NOTHING");
+        check(True, new DataFrame::DataFrame({"v": (NULL, NULL)}), "v", "only NULL");
+        check(False, new DataFrame::DataFrame({"v": ()}), "v", "no rows");
+    }
+
+    #! Columns that keep the buffer they were made from
+    bufferTest() {
+        hash<auto> columns = {
+            "int64": (new buffer<int64>((0, 1, 2)), False),
+            "int64 without rows": (new buffer<int64>(()), False),
+            "float64 with NaN": (new buffer<float64>((@nan@, 1.0, 2.0)), False),
+            "bool": (new buffer<bool>((False, False, True)), False),
+            "nullable int64 without a missing value": (new buffer<*int64>((0, 1, 2)), False),
+            "nullable int64": (new buffer<*int64>((0, NOTHING, 2)), True),
+            "nullable float64": (new buffer<*float64>((@nan@, 1.0, NOTHING)), True),
+            "nullable bool": (new buffer<*bool>((NOTHING, False, True)), True),
+            "nullable int64 with only missing values": (new buffer<*int64>((NOTHING, NOTHING, NOTHING)), True),
+        };
+        foreach hash<auto> i in (columns.pairIterator()) {
+            DataFrame::DataFrame df({"v": i.value[0]});
+            check(i.value[1], df, "v", i.key);
+            check(i.value[1], DataFrame::DataFrame::fromColumnarResult(df.toColumnarResult()), "v",
+                i.key + ", from a ColumnarResult");
+        }
+    }
+
+    #! Columns of durations
+    durationTest() {
+        foreach list<auto> i in (((5s, 0s, 1D), False), ((5s, NOTHING, 1D), True)) {
+            DataFrame::DataFrame df = DataFrame::DataFrame::fromColumnarResult(ColumnarResult::fromColumnHash(
+                {"v": i[0]}, {"v": {"schema": {"kind": "duration", "nullable": True}}}));
+            check(i[1], df, "v", sprintf("durations %y", i[0]));
+        }
+    }
+
+    #! Rows selected from a column with a missing value
+    selectedRowsTest() {
+        foreach auto values in (((0, NOTHING, 2, 3), new buffer<*int64>((0, NOTHING, 2, 3)), ("a", NOTHING, "", "b"),
+            (0, NOTHING, "x", 1.5))) {
+            DataFrame::DataFrame df({"id": (1, 2, 3, 4), "v": values});
+            string label = values.fullType() + sprintf(" %y: ", df.dtypes()[1]);
+            check(True, df, "v", label + "all rows");
+            check(False, df, "id", label + "other column");
+            check(False, df.filter("id", ">", 2), "v", label + "filter() without the row");
+            check(True, df.filter("id", "<", 3), "v", label + "filter() with the row");
+            check(False, df.filter("id", ">", 9), "v", label + "filter() without rows");
+            check(False, df.takeRows((3, 0)), "v", label + "takeRows() without the row");
+            check(True, df.takeRows((3, 1)), "v", label + "takeRows() with the row");
+            check(False, df.slice(2, 4), "v", label + "slice() without the row");
+            check(True, df.slice(1, 3), "v", label + "slice() with the row");
+            check(False, df.head(1), "v", label + "head()");
+            check(False, df.dropna(), "v", label + "dropna()");
+            check(True, df.sortBy(("id",), (False,)), "v", label + "sortBy()");
+        }
+        # a value of the type of the column replaces the missing one
+        DataFrame::DataFrame df({"v": new buffer<*int64>((0, NOTHING, 2))});
+        check(False, df.fillna(5), "v", "fillna()");
+        check(True, df, "v", "the DataFrame before fillna()");
+    }
+
+    #! Operations that make missing values in columns that have none
+    operationTest() {
+        DataFrame::DataFrame left({"k": (1, 2, 3), "a": (1, 2, 3)});
+        DataFrame::DataFrame right({"k": (1, 2), "b": new buffer<int64>((7, 8)), "s": ("x", "y")});
+        check(False, right, "b", "before join()");
+        DataFrame::DataFrame joined = left.join(right, ("k",), "left");
+        check(True, joined, "b", "left join, a row without a partner");
+        check(True, joined, "s", "left join, a row without a partner, string");
+        check(False, joined, "a", "left join, left column");
+        check(False, left.join(right, ("k",), "inner"), "b", "inner join");
+        DataFrame::DataFrame pivoted = new DataFrame::DataFrame({
+            "i": (1, 1, 2),
+            "c": ("x", "y", "x"),
+            "v": (1, 2, 3),
+        }).pivot("i", "c", "v");
+        check(False, pivoted, "x", "pivot(), a value for each row");
+        check(True, pivoted, "y", "pivot(), a row without a value");
+    }
+
+    #! Columns read from files
+    fileTest() {
+        TmpDir tmp("dataframe-missing-values");
+        string csv = tmp.path + DirSep + "values.csv";
+        {
+            File f();
+            f.open2(csv, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("id,n,s\n1,5,a\n2,,b\n3,7,c\n");
+        }
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(csv);
+        check(False, df, "id", "CSV, a value in each row");
+        check(True, df, "n", "CSV, an empty cell");
+
+        string parquet = tmp.path + DirSep + "values.parquet";
+        new DataFrame::DataFrame({"id": (1, 2, 3), "n": (5, NOTHING, 7)}).writeParquet(parquet);
+        df = DataFrame::DataFrame::readParquet(parquet);
+        check(False, df, "id", "Parquet, a value in each row");
+        check(True, df, "n", "Parquet, a missing value");
+
+        df = DataFrame::DataFrame::readParquet(get_script_dir() + DirSep + "data" + DirSep + "dense_float32.parquet");
+        check(True, df, "v", "Parquet, a float32 buffer with NaN and a missing value");
+        check(False, df.filter("id", "<", 3), "v", "Parquet, a float32 buffer with NaN");
+    }
+
+    #! The rows are looked at in blocks: a missing value is found in the first and the last row of each one
+    manyRowsTest() {
+        int rows = BlockRows * 2 + 1;
+        check(False, frameWithout(rows, -1), "v", "many rows without a missing value");
+        foreach int row in ((0, 1, BlockRows - 1, BlockRows, BlockRows * 2 - 1, BlockRows * 2)) {
+            check(True, frameWithout(rows, row), "v", sprintf("a missing value in row %d of %d", row, rows));
+        }
+        # exactly one block, and one row less and more
+        foreach int size in ((BlockRows - 1, BlockRows, BlockRows + 1)) {
+            check(False, frameWithout(size, -1), "v", sprintf("%d rows without a missing value", size));
+            check(True, frameWithout(size, size - 1), "v", sprintf("a missing value in the last of %d rows", size));
+        }
+    }
+
+    #! Returns a DataFrame whose column \c v has no value in the given row
+    private DataFrame::DataFrame frameWithout(int rows, int missing) {
+        return new DataFrame::DataFrame({"v": (map $1 == missing ? NOTHING : $1, xrange(0, rows))});
+    }
+
+    #! A column that does not exist gives the error of the comparison
+    unknownColumnTest() {
+        DataFrame::DataFrame df({"v": (1, 2)});
+        assertThrows("DATAFRAME-COLUMN-ERROR", "column 'none' not found", \df.hasMissingValue(), "none");
+        assertThrows("DATAFRAME-COLUMN-ERROR", "column 'none' not found", sub () {
+            df.column("none").compare("==", NOTHING);
+        });
+    }
+}

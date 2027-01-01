@@ -826,5 +826,10 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
     }
+
+    #! The conditions of searches are evaluated here, with the generic expressions
+    private bool evaluatesSearchConditions() {
+        return True;
+    }
 }
 } # CsvUtil namespace

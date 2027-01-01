@@ -183,9 +183,33 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         list<hash<auto>> items = map SharePointRecordTableDataProvider::flattenItem($1, columns),
             getAllPages(path, page_limit, NonIndexedQueryHeaders);
 
-        # when the condition could not be turned into a $filter the framework evaluates it here
-        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(items),
-            local_filter ? where_cond : NOTHING, search_options);
+        # when the condition could not be turned into a $filter it is evaluated here
+        if (local_filter) {
+            items = SharePointRecordTableDataProvider::getFittingItems(items,
+                new DataProviderSearchCondition(where_cond, columns), search_options);
+        }
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(items), NOTHING, search_options);
+    }
+
+    #! Returns the items that fit the condition of a search, up to the last one that the search options allow
+    /** The service can send a number or a date as text, which is compared as a value of the column's type
+    */
+    private:internal static list<hash<auto>> getFittingItems(list<hash<auto>> items, DataProviderSearchCondition cond,
+            *hash<auto> search_options) {
+        *int needed;
+        if (exists search_options.limit && search_options.limit >= 0) {
+            needed = search_options.limit + (search_options.offset > 0 ? search_options.offset : 0);
+        }
+        list<hash<auto>> rv = ();
+        foreach hash<auto> item in (items) {
+            if (exists needed && rv.size() >= needed) {
+                break;
+            }
+            if (cond.fits(item)) {
+                push rv, item;
+            }
+        }
+        return rv;
     }
 
     #! Returns the fields of the records; the columns of the list are read if they are not known yet
