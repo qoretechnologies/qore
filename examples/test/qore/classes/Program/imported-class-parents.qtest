@@ -173,7 +173,9 @@ list<auto> sub get_values() {
         addTestCase("a class declared with an imported parent", \declaredTest());
         addTestCase("the classes of a user module", \moduleTest());
         addTestCase("the reference counts", \countsTest());
+        addTestCase("the reference counts of a deep hierarchy", \deepCountsTest());
         addTestCase("a failed import", \failedImportTest());
+        addTestCase("an import after a failed one", \importAfterFailureTest());
         set_return_value(main());
     }
 
@@ -338,28 +340,31 @@ list<auto> sub get_constants() { return (Declared::DeclaredList, Declared::BaseH
         assertEq(expected, p.callFunction("get_values"));
 %ifdef QoreDebug
         hash<auto> before = getRefs(p, "ModuleImpl", "ModuleBase");
+        hash<auto> left = getRefs(p, "ModuleLeft");
 %endif
         Program p2(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
         p2.loadModule("ImportedClassParentsModule");
         p2.parse(ModuleCode, "code");
         assertEq(expected, p2.callFunction("get_values"));
 %ifdef QoreDebug
-        # one reference for each of the three public subclasses, and one for each entry of the class itself
-        hash<auto> with_p2 = getRefs(p, "ModuleImpl", "ModuleBase");
-        assertGe(before.consts + 3, with_p2.consts);
-        assertEq(with_p2.consts - before.consts, with_p2.data - before.data);
+        # the subclasses hold the data of the parent class, which is not public, for all Programs; the Program has one
+        # reference for its own entry of a class
+        assertEq(before, getRefs(p, "ModuleImpl", "ModuleBase"));
+        assertEq((left.consts + 1, left.data + 1), getRefs(p, "ModuleLeft"){"consts", "data"}.values());
 %endif
         # a class of the module is given on to a further Program
         Program p3 = getTarget(p2, ("ModuleImpl",), ModuleCode);
         assertEq(expected, p3.callFunction("get_values"));
 %ifdef QoreDebug
-        assertEq(with_p2.consts + 1, getRefs(p, "ModuleImpl", "ModuleBase").consts);
+        assertEq(before, getRefs(p, "ModuleImpl", "ModuleBase"));
+        assertEq((left.consts + 2, left.data + 2), getRefs(p, "ModuleLeft"){"consts", "data"}.values());
 %endif
         delete p2;
         assertEq(expected, p3.callFunction("get_values"));
         delete p3;
 %ifdef QoreDebug
         assertEq(before, getRefs(p, "ModuleImpl", "ModuleBase"));
+        assertEq(left, getRefs(p, "ModuleLeft"));
 %endif
         assertEq(expected, p.callFunction("get_values"));
     }
@@ -370,40 +375,106 @@ list<auto> sub get_constants() { return (Declared::DeclaredList, Declared::BaseH
         return dbg_class_data_refs(p, name, parent){"consts", "data"};
     }
 
-    #! each Program holds one reference for each of its classes that reaches the parent class, and gives it back
+    #! the counts of the constants and of the static variables of each class are the given ones
+    private checkRefs(hash<string, int> expected, Program p, *string name, *string label) {
+        hash<string, hash<auto>> refs = map {$1: name ? getRefs(p, name, $1) : getRefs(p, $1)}, keys expected;
+        assertEq((map {$1.key: {"consts": $1.value, "data": $1.value}}, expected.pairIterator()), refs, label);
+    }
+
+    #! a class that is shared holds the data of its direct parent classes once, whatever the number of the Programs
     countsTest() {
         Program src = getSource();
-        list<string> parents = ("Grand", "Base", "Left", "Right");
-        hash<string, hash<auto>> before = map {$1: getRefs(src, $1)}, parents;
-        assertEq({"consts": 1, "data": 1}, before.Base);
-        # one for each class, not for each path of the diamond
+        checkRefs({"Grand": 1, "Base": 1, "Left": 1, "Right": 1}, src, NOTHING, "no other Program");
+        # the import copy holds the direct parent classes; Left and Right hold Base, and Base holds Grand
         Program p = getTarget(src, ("Impl",));
-        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
+        hash<string, int> imported = {"Grand": 2, "Base": 3, "Left": 2, "Right": 2};
+        checkRefs(imported, src, NOTHING, "one import");
         Program p2 = getTarget(src, ("Impl", "Sibling"));
-        assertEq({"consts": 4, "data": 4}, getRefs(src, "Base"));
-        assertEq({"consts": 3, "data": 3}, getRefs(src, "Left"));
+        checkRefs({"Grand": 2, "Base": 4, "Left": 3, "Right": 3}, src, NOTHING, "two imports");
         delete p2;
-        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
+        checkRefs(imported, src, NOTHING, "one import left");
         # a parent class that is imported too is a copy with its own constants
         p2 = getTarget(src, ("Base", "Impl"));
-        assertEq({"consts": 3, "data": 3}, getRefs(src, "Base"));
+        checkRefs({"Grand": 3, "Base": 3, "Left": 3, "Right": 3}, src, NOTHING, "parent class imported too");
         delete p2;
-        # a child Program shares the classes: one reference for its own entry, and one for each subclass
+        checkRefs(imported, src, NOTHING, "one import left again");
+        # a child Program shares the classes: one reference for its own entry; Impl and Sibling hold their parent
+        # classes too from now on
         p2 = src.callFunction("get_child", ImplCode);
-        assertEq({"consts": 7, "data": 7}, getRefs(src, "Base"));
+        checkRefs({"Grand": 3, "Base": 5, "Left": 4, "Right": 4}, src, NOTHING, "a child Program");
+        Program p3 = src.callFunction("get_child", ImplCode);
+        checkRefs({"Grand": 4, "Base": 6, "Left": 5, "Right": 5}, src, NOTHING, "two child Programs");
         delete p2;
-        map assertEq({"consts": 2, "data": 2}, getRefs(src, $1), $1), parents;
-        # the references of the other Program are left
+        delete p3;
+        # the classes hold their parent classes until their own data is released
+        checkRefs({"Grand": 2, "Base": 4, "Left": 3, "Right": 3}, src, NOTHING, "the child Programs are gone");
+        # the references of the other Program, and those of the classes that it reaches, are left
         delete src;
-        map assertEq({"consts": 1, "data": 1}, getRefs(p, "Impl", $1), $1), parents;
+        checkRefs({"Grand": 1, "Base": 2, "Left": 1, "Right": 1}, p, "Impl", "the source Program is gone");
+        assertEq(Constants, p.callFunction("get_constants"));
         delete p;
         assertEq(("base", "shared"), sort(RecordedValue::deleted));
+    }
+
+    #! the number of the references to a class does not depend on the depth of the hierarchy above it, and the data at
+    #! each level is released with the last Program that reaches it, in threads with a small stack too
+    deepCountsTest() {
+        const int DeepLevels = 2000;
+        int old_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(old_size);
+        set_default_thread_stack_size(128 * 1024);
+        foreach bool source_first in (True, False) {
+            string label = sprintf("source first: %y", source_first);
+            Program src(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+            src.importClass("RecordedValue");
+            RecordedValue::deleted = ();
+            string code = "public class D0 {
+    const Deep = new RecordedValue(\"deep\");
+    public { static int s = 1; }
+}
+";
+            for (int i = 1; i < DeepLevels; ++i) {
+                code += sprintf("public class D%d inherits D%d {}\n", i, i - 1);
+            }
+            code += "Program sub get_child(string code) { Program p(PO_NEW_STYLE); p.parse(code, \"child\"); return p; }
+sub import_into(Program p, string name) { p.importClass(name); }";
+            src.parse(code, "deep");
+            string last = sprintf("D%d", DeepLevels - 1);
+            string get = sprintf("string sub get_deep() { return %s::Deep.name; }", last);
+            list<Program> programs = map src.callFunction("get_child", get), xrange(2);
+            # the source Program, the two child Programs and the one subclass
+            checkRefs({"D0": 4, "D1": 4, sprintf("D%d", DeepLevels - 2): 4, last: 3}, src, NOTHING, label);
+            programs += getTarget(src, (last,), get);
+            checkRefs({"D0": 4, sprintf("D%d", DeepLevels - 2): 5}, src, NOTHING, label);
+            if (source_first) {
+                delete src;
+            }
+            map assertEq("deep", $1.callFunction("get_deep"), label), programs;
+            assertEq((), RecordedValue::deleted, label);
+            # the last reference is released by a thread with a small stack
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                while (programs) {
+                    Program p = pop programs;
+                    delete p;
+                }
+                delete src;
+            }();
+            c.waitForZero();
+            assertEq(("deep",), RecordedValue::deleted, label);
+        }
     }
 
     #! an import that fails at any of its steps leaves the counts as they were, at the latest when its Program ends
     failedImportTest() {
         Program src = getSource();
         list<string> names = ("Grand", "Base", "Left", "Right", "Impl");
+        # the parent classes hold the data of their own ones from the first import on
+        {
+            Program first = getTarget(src, ("Impl",));
+            delete first;
+        }
         hash<string, hash<auto>> before = map {$1: dbg_class_data_refs(src, $1)}, names;
         int step = 0;
         int published = 0;
@@ -428,9 +499,39 @@ list<auto> sub get_constants() { return (Declared::DeclaredList, Declared::BaseH
         assertGt(0, published);
         map assertEq(before{$1}, dbg_class_data_refs(src, $1), $1), names;
     }
+
+    #! the first import fails at any of its steps: the next one completes the references between the classes
+    importAfterFailureTest() {
+        int step = 0;
+        while (True) {
+            Program src = getSource();
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+            hash<auto> h = dbg_import_class_fault(p, src, "Impl", ++step);
+            string label = sprintf("step %d", step);
+            delete p;
+            p = getTarget(src, ("Impl",));
+            checkRefs({"Grand": 2, "Base": 3, "Left": 2, "Right": 2}, src, NOTHING, label);
+            delete src;
+            assertEq(Constants, p.callFunction("get_constants"), label);
+            delete p;
+            assertEq(("base", "shared"), sort(RecordedValue::deleted), label);
+            if (!h.fault) {
+                break;
+            }
+        }
+        assertGt(4, step);
+    }
 %else
     countsTest() {
         testSkip("the counts can only be read with a debug build of the library");
+    }
+
+    deepCountsTest() {
+        testSkip("the counts can only be read with a debug build of the library");
+    }
+
+    importAfterFailureTest() {
+        testSkip("the fault injection is only available in a debug build of the library");
     }
 
     failedImportTest() {

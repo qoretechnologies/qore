@@ -77,105 +77,167 @@ private:
 };
 }
 
-namespace {
-//! Returns true for a static builtin class: its data, and that of its parent classes, ends with the process
-/** A class that a binary module has not added to a namespace yet can become the class of a Program: a module can add a
-    subclass to a Program, from which other Programs import it, while the class itself still gets its base classes
-    (qore#7614).  Its data ends with that Program then.  The class is marked as the Program's before it is published
-    (see QoreNamespace::addSystemClass()), so the marks are read in the reverse order here.
-*/
-bool ends_with_process(const qore_class_private& qc) {
-    return qc.reachable.load(std::memory_order_acquire) && qc.type_owner.isTypeOwnerSystem();
-}
-
-//! Finds the parent classes of a class at every level, each once
-class ClassParentFinder {
-public:
-    //! the classes found, in the order in which they are found
-    std::vector<qore_class_private*> found;
-
-    explicit ClassParentFinder(const qore_class_private& cls) : cls(cls) {
-        addParents(cls);
-        // the classes added meanwhile are visited too
-        for (size_t i = 0; i < found.size(); ++i) {
-            addParents(*found[i]);
-        }
+void QoreClassParentRefs::take(const qore_class_private& cls, bool shared, ExceptionSink* xsink) {
+    assert(refs.empty());
+    if (!cls.scl || cls.endsWithProcess()) {
+        return;
     }
-
-private:
-    const qore_class_private& cls;
-    //! the classes found, used once there are more of them than a scan of the list is fast for
+    QORE_CLASS_COPY_FAULT_POINT();
+    if (shared && cls.holdParentData()) {
+        return;
+    }
+    // the classes found, used once there are more of them than a scan of the list is fast for
     std::unordered_set<const qore_class_private*> index;
-
-    static constexpr size_t IndexMin = 16;
-
-    void add(qore_class_private* p) {
-        if (p == &cls || ends_with_process(*p)) {
+    constexpr size_t IndexMin = 16;
+    auto add = [&](qore_class_private* p) {
+        if (p == &cls || p->endsWithProcess()) {
             return;
         }
-        if (found.size() < IndexMin) {
-            if (std::find(found.begin(), found.end(), p) != found.end()) {
+        if (refs.size() < IndexMin) {
+            if (std::any_of(refs.begin(), refs.end(), [p](const Ref& r) { return r.cls == p; })) {
                 return;
             }
         } else {
             if (index.empty()) {
-                index.insert(found.begin(), found.end());
+                for (const Ref& r : refs) {
+                    index.insert(r.cls);
+                }
             }
             if (!index.insert(p).second) {
                 return;
             }
         }
-        if (found.empty()) {
-            // the list of the class has the ancestors at all levels, so that the vector normally does not grow
-            found.reserve(cls.scl->sml.size());
-        }
-        found.push_back(p);
-    }
-
-    //! adds the ancestors in the list of the class and the classes of its nodes
-    /** The list keeps one class for each class ID; a node can name another one (an import copy and its source, for
-        example), which only the node references (BCNode::held_ref) and which lookups through the node reach
-    */
-    void addParents(const qore_class_private& qc) {
+        refs.push_back({p, false, false});
+        // the class is referenced too: a list of ancestors can be replaced (BCSMList::resolveCopy())
+        p->ref();
+        // a count that is zero stays zero: the data has been released
+        refs.back().consts = p->const_refs.optRef();
+        refs.back().data = p->data_refs.optRef();
+    };
+    auto add_parents = [&](const qore_class_private& qc) {
         if (!qc.scl) {
             return;
         }
-        for (const class_virt_pair_t& i : qc.scl->sml.view()) {
-            add(qore_class_private::get(*i.first));
-        }
-        // another thread can add nodes to a builtin class while its base classes are not all added
         std::unique_lock<std::mutex> al;
-        if (!qc.ancestry_closed.load(std::memory_order_acquire)) {
-            al = qore_class_private::lockAncestry();
+        if (!qc.ancestryFinal()) {
+            // the ancestors that the class has now; the later ones are referenced by qore_class_private::late_parents.
+            // The list keeps one class for each class ID; a node can name another one (an import copy and its source,
+            // for example), which only the node references (BCNode::held_ref) and which lookups through the node reach
+            for (const class_virt_pair_t& i : qc.scl->sml.view()) {
+                add(qore_class_private::get(*i.first));
+            }
+            // another thread can add nodes to a builtin class while its base classes are not all added
+            if (!qc.ancestry_closed.load(std::memory_order_acquire)) {
+                al = qore_class_private::lockAncestry();
+            }
         }
+        // the list of ancestors is made from the nodes of the class and of its parent classes
         for (const BCNode* n : *qc.scl) {
             if (n->sclass) {
                 add(qore_class_private::get(*n->sclass));
             }
         }
+    };
+    try {
+        add_parents(cls);
+        // the classes added meanwhile are visited too
+        for (size_t i = 0; i < refs.size(); ++i) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            const Ref r = refs[i];
+            if (!r.consts || !r.data || !r.cls->holdParentData()) {
+                add_parents(*r.cls);
+            }
+        }
+    } catch (...) {
+        release(xsink);
+        throw;
     }
-};
 }
 
-void QoreClassParentRefs::take(const qore_class_private& cls) {
-    assert(refs.empty());
-    if (!cls.scl || ends_with_process(cls)) {
-        return;
+#ifdef DEBUG
+bool qore_class_private::dbgParentsReachAncestors() const {
+    BCSMList::View v = scl->sml.view();
+    if (scl->size() == 1 && scl->front()->sclass->priv->scl) {
+        // a class with one parent class has the list of this class and the class itself; compared without an index, as
+        // this is called for each class of a deep hierarchy
+        BCSMList::View pv = scl->front()->sclass->priv->scl->sml.view();
+        if (v.size() == pv.size() + 1 && v[pv.size()].first->priv == scl->front()->sclass->priv
+                && std::equal(pv.begin(), pv.end(), v.begin(),
+                    [](const class_virt_pair_t& a, const class_virt_pair_t& b) {
+                        return a.first->priv == b.first->priv;
+                    })) {
+            return true;
+        }
     }
-    ClassParentFinder f(cls);
-    if (f.found.empty()) {
-        return;
+    std::unordered_set<const qore_class_private*> reached;
+    for (const BCNode* n : *scl) {
+        const qore_class_private* p = n->sclass->priv;
+        reached.insert(p);
+        if (p->scl) {
+            for (const class_virt_pair_t& i : p->scl->sml.view()) {
+                reached.insert(i.first->priv);
+            }
+        }
     }
-    QORE_CLASS_COPY_FAULT_POINT();
-    refs.reserve(f.found.size());
-    for (qore_class_private* qc : f.found) {
-        // the class is referenced too: a list of ancestors can be replaced (BCSMList::resolveCopy())
-        qc->ref();
-        // a count that is zero stays zero: the data has been released
-        bool consts = qc->const_refs.optRef();
-        bool data = qc->data_refs.optRef();
-        refs.push_back({qc, consts, data});
+    return std::all_of(v.begin(), v.end(), [&reached](const class_virt_pair_t& i) {
+        return reached.count(i.first->priv) > 0;
+    });
+}
+#endif
+
+bool qore_class_private::holdParentData() const {
+    if (!scl || endsWithProcess()) {
+        return true;
     }
+    struct Frame {
+        const qore_class_private* cls;
+        //! the next node
+        size_t next;
+    };
+    // not recursive: a hierarchy can be deeper than the stack of the thread
+    std::vector<Frame> stack;
+    std::unique_lock<std::mutex> al = lockAncestry();
+    if (parent_data_held) {
+        return true;
+    }
+    stack.push_back({this, 0});
+    while (!stack.empty()) {
+        Frame& f = stack.back();
+        const qore_class_private& qc = *f.cls;
+        if (!f.next && (!qc.ancestry_final.load(std::memory_order_relaxed) || !qc.scl->valid)) {
+            return false;
+        }
+        if (f.next == qc.scl->size()) {
+            assert(qc.dbgParentsReachAncestors());
+            qc.parent_data_held = true;
+            stack.pop_back();
+            continue;
+        }
+        BCNode* n = (*qc.scl)[f.next++];
+        if (!n->sclass) {
+            return false;
+        }
+        const qore_class_private* p = n->sclass->priv;
+        if (p->endsWithProcess()) {
+            continue;
+        }
+        // the class of the node is referenced by the list of ancestors or by the node; a count that is zero stays zero:
+        // the data has been released
+        for (auto& i : {std::make_pair(&n->holds_consts, &p->const_refs),
+                std::make_pair(&n->holds_data, &p->data_refs)}) {
+            if (!i.first->load(std::memory_order_relaxed)) {
+                if (!i.second->optRef()) {
+                    return false;
+                }
+                i.first->store(true, std::memory_order_release);
+            }
+        }
+        if (p->scl && !p->parent_data_held) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            stack.push_back({p, 0});
+        }
+    }
+    return true;
 }
 
 void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSMList& next,
@@ -187,7 +249,7 @@ void QoreClassLateParentRefs::prepare(const qore_class_private& cls, const BCSML
         auto is_cur = [p](const class_virt_pair_t& c) {
             return qore_class_private::get(*c.first) == p;
         };
-        if (ends_with_process(*p)
+        if (p->endsWithProcess()
                 || std::any_of(cur.begin(), cur.end(), is_cur)
                 || std::any_of(refs.begin(), refs.end(), [p](const Ref& r) { return r.cls == p; })) {
             continue;
@@ -249,14 +311,41 @@ void QoreClassParentRefs::clearConstants(ExceptionSink* xsink) {
 
 namespace {
 //! Counts a reference to the constants of a class that a Program holds, if the number is needed
-/** It is not if this is the only reference, not for a class without constants, and not for a static builtin class,
-    whose constants the process references too: a child Program has several hundred of these classes
+/** It is not for a static builtin class, whose constants the process references too: a child Program has several
+    hundred of these classes; nor for a class that holds no references to the constants of parent classes, if this is
+    the only reference or the class has no constants
 */
 void count_constant_hold(class_const_holds_t& holds, const qore_class_private& qc) {
-    if (!qc.constlist.empty() && qc.const_refs.reference_count() > 1 && !ends_with_process(qc)) {
-        ++holds[&qc];
+    if (!qc.endsWithProcess()
+            && ((!qc.constlist.empty() && qc.const_refs.reference_count() > 1) || qc.holdsParentConstants())) {
+        holds.add(&qc);
     }
 }
+}
+
+std::vector<const qore_class_private*> class_const_holds_t::addParents() {
+    std::vector<const qore_class_private*> rv;
+    for (const qore_class_private* qc : classes) {
+        if (counts[qc] == qc->const_refs.reference_count()) {
+            rv.push_back(qc);
+        }
+    }
+    // the classes added meanwhile are visited too
+    for (size_t i = 0; i < rv.size(); ++i) {
+        const qore_class_private* qc = rv[i];
+        if (!qc->holdsParentConstants()) {
+            continue;
+        }
+        for (const BCNode* n : *qc->scl) {
+            if (n->holds_consts.load(std::memory_order_acquire)) {
+                const qore_class_private* p = qore_class_private::get(*n->sclass);
+                if (add(p) == p->const_refs.reference_count()) {
+                    rv.push_back(p);
+                }
+            }
+        }
+    }
+    return rv;
 }
 
 void QoreClassParentRefs::countConstantHolds(class_const_holds_t& holds) const {
@@ -403,7 +492,7 @@ cl_rec_t& QoreClassList::insertInternal(QoreClass* oc, bool priv, ExceptionSink&
     // the entry is inserted first, which can throw std::bad_alloc, so that a failed insertion leaves the copy with its
     // reference to the values (qore#7841); the entry then takes it over, which allocates nothing
     // the references to the parent classes are taken before it, as this can throw too, and given back if it fails
-    QoreClassParentRefsHolder parents(*qore_class_private::get(*oc), &xsink);
+    QoreClassParentRefsHolder parents(*qore_class_private::get(*oc), true, &xsink);
     QORE_CLASS_COPY_FAULT_POINT();
     cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, priv, false))).first->second;
     rec.parents = parents.take();
@@ -435,7 +524,7 @@ int QoreClassList::add(QoreClass* oc) {
     // binary module can add, is one of a class declared elsewhere, whose parent classes the list may not have
     std::optional<QoreClassParentRefsHolder> parents;
     if (oc != qore_class_private::get(*oc)->cls) {
-        parents.emplace(*qore_class_private::get(*oc), nullptr);
+        parents.emplace(*qore_class_private::get(*oc), true, nullptr);
     }
     cl_rec_t& rec = hm.insert(hm_qc_t::value_type(oc->getName(), cl_rec_t(oc, false, false))).first->second;
     if (parents) {

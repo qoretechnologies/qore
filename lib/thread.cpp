@@ -5376,18 +5376,19 @@ tid_node::~tid_node() {
 class BGThreadHelper {
 public:
     QoreBackgroundHelperCode code;
-    //! the generic specialization whose code started the thread, if any: the helper's IR is its own (issue #5765)
-    /** Taken when the thread is created, so the specialization outlives its cache entry and the call that started the
-        thread; released when the thread is done
+    //! the code that the helper belongs to: the variant whose code starts the thread, and its specialization (#5765)
+    /** Taken when the thread is created, as the helper, its parameters and what its code refers to can otherwise be
+        deleted while the thread runs: with a closure in the code of an Expression, or with the cache entry of a
+        specialization.  The thread's parameters take it (BGThreadParams::code_ref)
     */
-    QoreSpecializedIRRef owner;
+    QoreBackgroundCodeRef owner;
     //! the helper's parameters
     std::vector<LocalVar*> params;
     //! the value of each parameter: referenced, owned until the thread instantiates the parameters
     std::vector<QoreValue> values;
 
     DLLLOCAL BGThreadHelper(const QoreBackgroundHelperCode& code) : code(code),
-            owner(qore_ref_helper_specialization(code.ir)) {
+            owner(code) {
     }
 
     DLLLOCAL ~BGThreadHelper() {
@@ -5551,6 +5552,12 @@ private:
     DLLLOCAL ~BGThreadParams() {
     }
 
+    //! the runtime location of the starting code
+    DLLLOCAL static const QoreProgramLocation& getStartLocation() {
+        const ThreadData* td = thread_data.get();
+        return td->runtime_loc ? *td->runtime_loc : loc_builtin;
+    }
+
 public:
     QoreObject* obj = nullptr;
     //! true if the thread checks that \a obj has not been deleted when it starts (see QoreBackgroundHelperSelf)
@@ -5565,6 +5572,8 @@ public:
     QoreValue fc;
     //! the helper and the values of its parameters, for a background expression evaluated by a helper
     std::unique_ptr<BGThreadHelper> helper;
+    //! the code of \a helper, which is kept until the thread's code and its cleanup have run (see releaseCode())
+    QoreBackgroundCodeRef code_ref;
     QoreProgram* pgm;
     std::vector<QoreObject*> closure_objs;
     //! the sandbox of the starting code, which governs the new thread as its outermost caller, or nullptr
@@ -5584,7 +5593,10 @@ public:
     //! see QoreLimitCallState::paid_calls
     int paid_calls = 0;
     int tid;
-    const QoreProgramLocation* loc;
+    //! the location of the code that starts the thread
+    /** A copy: the location in the code of a compiled file belongs to that code, which the thread can outlive
+    */
+    QoreProgramLocation loc;
     //! the identity of the thread for its Program's lifecycle events
     ProgramThreadIdentity identity;
     //! the type arguments of the generic code that starts the thread, which its expression runs with (qore#5732)
@@ -5613,13 +5625,12 @@ public:
     */
     DLLLOCAL BGThreadParams(ValueHolder& f, int t, BackgroundClosureCaptureHelper& closure_capture,
             std::unique_ptr<QoreInheritedSandbox>& n_sandbox, ExceptionSink* xsink)
-        : pgm(getProgram()), tid(t) {
+        : pgm(getProgram()), tid(t), loc(getStartLocation()) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
             call_obj = td->current_obj;
             class_ctx = td->current_class;
-            loc = td->runtime_loc ? td->runtime_loc : &loc_builtin;
             setIdentity(*td);
         }
         setTypeParamInstantiation();
@@ -5700,18 +5711,18 @@ public:
     DLLLOCAL BGThreadParams(std::unique_ptr<BGThreadHelper>& n_helper, QoreBackgroundHelperSelf self_mode, int t,
             BackgroundClosureCaptureHelper& closure_capture, std::unique_ptr<QoreInheritedSandbox>& n_sandbox,
             ExceptionSink* xsink)
-        : pgm(getProgram()), tid(t) {
+        : pgm(getProgram()), tid(t), loc(getStartLocation()) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
             call_obj = td->current_obj;
             class_ctx = td->current_class;
-            loc = td->runtime_loc ? td->runtime_loc : &loc_builtin;
             setIdentity(*td);
         }
         setTypeParamInstantiation();
         // nothing that follows can throw
         helper = std::move(n_helper);
+        code_ref = std::move(helper->owner);
         take(closure_capture, n_sandbox);
 
         if (preregister(xsink)) {
@@ -5791,7 +5802,16 @@ public:
         return 0;
     }
 
+    //! releases the code that the thread ran, which can delete it and run destructors
+    /** Called by the thread while it is still in its Program, whose deletion waits for it, with no lock held
+    */
+    DLLLOCAL void releaseCode() {
+        code_ref.reset();
+    }
+
     DLLLOCAL void del() {
+        // the code is not released after the thread has left its Program
+        assert(!started || code_ref.empty());
         // decrement program's thread count
         if (started) {
             qore_program_private::decThreadCount(*pgm, tid, nullptr);
@@ -30245,9 +30265,9 @@ namespace {
                 {
                     CodeContextHelper cch(&xsink, CT_NEWTHREAD, "background operator",
                         btp->getContextObject(), btp->class_ctx, btp->check_obj);
-                    QoreInternalCallStackLocationHelper stack_loc(*btp->loc, "<background operator>", CT_NEWTHREAD);
+                    QoreInternalCallStackLocationHelper stack_loc(btp->loc, "<background operator>", CT_NEWTHREAD);
                     // save runtime location of thread creation call
-                    td->runtime_loc = btp->loc;
+                    td->runtime_loc = &btp->loc;
 
                     // dereference call object if present
                     btp->derefCallObj();
@@ -30345,6 +30365,13 @@ namespace {
                 // Program's thread count, so the Program is not being destroyed
                 entry_frame.exit(&xsink);
                 report_exceptions();
+
+                // the code that the thread ran is released now, after everything that can use it and while the
+                // thread is in its Program, where the destructors of what the code holds run; the thread's location and
+                // statement can be part of that code
+                td->runtime_loc = &loc_builtin;
+                td->runtime_statement = nullptr;
+                btp->releaseCode();
 
                 // the thread's work has ended: the code that it still runs waits for no other thread to be joined
                 // (qore#9437); the thread counts against its sandbox's thread limit until that code has run (qore#9751)

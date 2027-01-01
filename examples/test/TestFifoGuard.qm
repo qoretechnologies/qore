@@ -133,9 +133,12 @@ public class FifoGuard {
         }
         if (cancelled) {
             try {
-                File f();
-                f.open2(path, O_RDWR);
-                f.close();
+                # the open of a FIFO is a cancellation point too
+                defer_thread_cancel(sub () {
+                    File f();
+                    f.open2(path, O_RDWR);
+                    f.close();
+                });
             } catch () {
             }
             return;

@@ -2535,7 +2535,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     owners.reserve(1);
     // the parent classes of the copy are those of its source: the references to them are taken before the copy is made,
     // as nothing may fail afterwards, and given back if it cannot be made
-    QoreClassParentRefsHolder parents(*qore_class_private::get(*c), xsink);
+    QoreClassParentRefsHolder parents(*qore_class_private::get(*c), false, xsink);
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
     // nothing below can fail until the copy is published
     qore_class_private* npriv = qore_class_private::get(*nc);

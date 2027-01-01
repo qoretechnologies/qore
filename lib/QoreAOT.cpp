@@ -39153,7 +39153,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
     }
 
     // Pass 2: Counts match, allocate context and fill with refs
-    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContextHolder ctx_owner(new QoreAOTContext());
     QoreAOTContext* ctx = ctx_owner.get();
     ctx->num_locals = num_locals;
     ctx->num_globals = num_globals;

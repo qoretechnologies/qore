@@ -70567,8 +70567,9 @@ static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConf
 }
 
 //! Returns the reference counts of the data of a class of a Program, or of a parent class of it, at any level
-/** Each Program that has the class in one of its class lists, itself or as a parent class of a class that it took from
-    another Program, holds a reference to its constants and one to its static variables (see QoreClassParentRefs).
+/** Each Program that has the class in one of its class lists holds a reference to its constants and one to its static
+    variables, and so does each direct subclass that a Program took from another one, once for all Programs (see
+    qore_class_private::holdParentData() and QoreClassParentRefs).
 
     @param pgm the Program
     @param path the path of the class

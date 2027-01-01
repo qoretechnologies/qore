@@ -46,15 +46,41 @@ class ConstantReleaseList;
 class ExceptionSink;
 class qore_class_private;
 
-//! The references that a Program holds to the constants of classes: class -> number of references
-typedef std::unordered_map<const qore_class_private*, int> class_const_holds_t;
+//! The references that a Program holds to the constants of classes
+struct class_const_holds_t {
+    //! class -> number of references
+    std::unordered_map<const qore_class_private*, int> counts;
+    //! the classes in \a counts in the order in which they were added
+    std::vector<const qore_class_private*> classes;
+
+    //! Adds a reference to the constants of \a qc; returns the number of references
+    DLLLOCAL int add(const qore_class_private* qc) {
+        int& count = counts[qc];
+        if (!count) {
+            classes.push_back(qc);
+        }
+        return ++count;
+    }
+
+    //! Adds the references that the classes hold to the constants of their parent classes for the Program
+    /** A class holds one to those of each parent class until its own constants are released (see
+        qore_class_private::holdParentData()): if the Program holds all references to the constants of the class, it
+        holds these too
+
+        @return the classes whose constants the Program holds alone, each before its parent classes
+    */
+    DLLLOCAL std::vector<const qore_class_private*> addParents();
+};
 
 //! The references to the parent classes of a class that a Program took from elsewhere
 /** A Program that shares or imports a class reaches the constants and the static variables of the parent classes
     through it, also those of parent classes that it does not have itself.  The list of ancestors of the class keeps the
     parent classes, but not their constants and variables, which end with the last reference in
-    qore_class_private::const_refs and qore_class_private::data_refs.  The entry of the class in the Program's class
-    list therefore holds these references for each parent class at every level, and gives them back where it gives back
+    qore_class_private::const_refs and qore_class_private::data_refs.
+
+    A class that is shared normally holds these references itself (qore_class_private::holdParentData()), and there is
+    nothing here.  If it cannot, and for the import copy of a class, the entry of the class in the Program's class list
+    holds them for each parent class that no other parent class found holds, and gives them back where it gives back
     those of the class itself.
 
     The values of the static variables of a parent class are not shared (qore_class_private::var_refs): they are
@@ -87,13 +113,19 @@ public:
         assert(refs.empty());
     }
 
-    //! Takes the references to all parent classes of \a cls at every level, each class once
+    //! Takes the references to the parent classes of \a cls that are needed to hold the data of all of them
     /** The caller holds a reference to \a cls.  A reference to constants or variables that have been released already
         is not taken.
 
+        @param cls the class
+        @param shared true if the entry is one of \a cls itself and holds references to its constants and static
+        variables: nothing is taken then if the class holds the data of its parent classes itself; false for an import
+        copy of \a cls
+        @param xsink as for qore_class_private::deref()
+
         @throw std::bad_alloc nothing is taken then
     */
-    DLLLOCAL void take(const qore_class_private& cls);
+    DLLLOCAL void take(const qore_class_private& cls, bool shared, ExceptionSink* xsink);
 
     //! Returns true if a reference to constants is held
     DLLLOCAL bool holdsConstants() const {
@@ -200,9 +232,10 @@ private:
 */
 class QoreClassParentRefsHolder {
 public:
-    //! @param xsink as for qore_class_private::deref()
-    DLLLOCAL QoreClassParentRefsHolder(const qore_class_private& cls, ExceptionSink* xsink) : xsink(xsink) {
-        refs.take(cls);
+    //! see QoreClassParentRefs::take() for the arguments
+    DLLLOCAL QoreClassParentRefsHolder(const qore_class_private& cls, bool shared, ExceptionSink* xsink)
+            : xsink(xsink) {
+        refs.take(cls, shared, xsink);
     }
 
     DLLLOCAL ~QoreClassParentRefsHolder() {
