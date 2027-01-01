@@ -364,6 +364,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         addTestCase("a proxy that does not answer is limited by the connect timeout", \silentProxyTest());
         addTestCase("the limit given with a call", \callLimitTest());
         addTestCase("a request that is repeated on a new connection has the whole limit", \repeatTest());
+        addTestCase("each request of a chain is repeated within its own time", \chainRepeatTest());
         addTestCase("the time of a send callback does not count", \sendCallbackTimeTest());
         addTestCase("the time of a receive callback does not count", \receiveCallbackTimeTest());
         addTestCase("HTTP/1.1: the time in which the client does not read does not count", \h1SlowReaderTest());
@@ -938,6 +939,62 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         assertEq("ok", checkValue("repeat", result), "the request is repeated");
         assertGt(RepeatLimit.durationMicroseconds(), result.us, "both together take longer than the timeout");
         assertEq(("closed", "answered"), (served.get(Guard), served.get(Guard)));
+        stopped = True;
+        raw.stop();
+    }
+
+    #! A request that gets no connection because the client's connection manager was replaced is repeated
+    /** The time for it is the timeout and starts with each request of a chain: here the response before it, a redirect
+        or a challenge, took longer than that.  The manager is replaced with a debug hook before the second request, so
+        that it is repeated every time
+    */
+    chainRepeatTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_replace_manager_before_hop())");
+        }
+        on_exit call_function("dbg_http_client_replace_manager_before_hop", -1);
+        # with the number of redirects that the second request has followed
+        chainRepeatIntern("redirect", "302 Found\r\nLocation: /second", 1);
+        chainRepeatIntern("challenge",
+            "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth\"", 0);
+    }
+
+    private chainRepeatIntern(string what, string status, int hop) {
+        Queue requests();
+        RawServer raw(sub (Socket peer, int number) {
+            hash<auto> hdr = peer.readHTTPHeader(Guard);
+            requests.push({"path": hdr.path, "digest": (hdr.authorization ?? "") =~ /^Digest /});
+            if (number) {
+                peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+                return;
+            }
+            # the first request has its connection already, so this is for the second one
+            call_function("dbg_http_client_replace_manager_before_hop", hop);
+            peer.send(sprintf("HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n", status,
+                Part.size() * Pauses));
+            for (int i = 0; i < Pauses; ++i) {
+                # the response is slow on purpose
+                usleep(Pause);
+                peer.send(Part);
+            }
+        }, 2);
+        bool stopped = False;
+        on_exit if (!stopped) {
+            raw.stop();
+        }
+        HTTPClient client({
+            "url": regex_subst(raw.getUrl(), "^http://", "http://user:pass@"),
+            "timeout": Limit,
+            "connect_timeout": Guard,
+        });
+        on_exit client.disconnect();
+        hash<auto> result = runEach((what,), string sub (string key) {
+            return HttpClientProgressTimeoutTest::request(client, "send", "/first");
+        }){what};
+        checkSlow(what, "ok", result);
+        assertEq(-1, call_function("dbg_http_client_replace_manager_before_hop", -1), what + ": manager replaced");
+        assertEq({"path": "/first", "digest": False}, requests.get(Guard), what);
+        assertEq({"path": hop ? "/second" : "/first", "digest": !hop}, requests.get(Guard), what);
         stopped = True;
         raw.stop();
     }

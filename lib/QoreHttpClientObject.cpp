@@ -9274,8 +9274,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     bool force_own_mgr = false;
     // the end of the time in which a request that has no connection yet is repeated.  It does not reduce the timeout of
     // a request that has been submitted: that one limits the time in which no data of the request is sent or received,
-    // so it starts with each request that is submitted
-    int64 request_deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + (int64)timeout_ms * 1000 : 0;
+    // so it starts with each request that is submitted.  It is set for each request of the chain, so a redirect and the
+    // answer to an authentication challenge have the whole time, but not for a repetition that it limits
+    int64 request_deadline_us = 0;
+    // true if the next request is a repetition that request_deadline_us limits
+    bool repeat_on_new_mgr = false;
     // the connection of a persistent client: the only one that this request, its redirects and its authentication
     // retries can be sent on; none of the repetitions on a new connection below is made (qore#9677)
     HttpConnectionPin* pin = client_snapshot.pin.get();
@@ -9343,6 +9346,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
+        if (repeat_on_new_mgr) {
+            repeat_on_new_mgr = false;
+        } else if (timeout_ms > 0) {
+            request_deadline_us = q_get_monotonic_us() + (int64)timeout_ms * 1000;
+        }
         // checked before anything of the request is reported; decided when the connection is acquired
         if (pin) {
             if (pin->isDead()) {
@@ -9447,8 +9455,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // (qore#7741, qore#9674).  Checks isShutdown() on the manager actually used (xo_mgr_holder when set, else
         // mgr_holder) while comparing getConnMgrIfPresent() against mgr_holder.
         auto repeat_on_retired_mgr = [&]() -> bool {
-            return shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
+            repeat_on_new_mgr = shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
                 request_deadline_us, retried_same_gen, force_own_mgr, false, xo_mgr_holder);
+            return repeat_on_new_mgr;
         };
         // each request of the chain whose origin is not the client's (a target that sendUrl() selects, or a redirect
         // target) is sent without the TLS settings bound to the client's origin, on connections of their own, and a
@@ -9477,6 +9486,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 if (*xsink || !xo_mgr_holder) {
                     if (shouldRetryOnRetiredMgr(xsink, pin, mgr_holder, mgr_is_own, disconnect_gen,
                             request_deadline_us, retried_same_gen, force_own_mgr, true)) {
+                        repeat_on_new_mgr = true;
                         continue;
                     }
                     return nullptr;
