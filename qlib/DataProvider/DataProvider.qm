@@ -2782,8 +2782,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
     - a reader of one action waits for a thread that registers all pending actions of the application, and a reader of
       all actions for a thread that registers one; before, the action that was being registered could be missing; a
-      reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
-      \c SHARED-INIT-CYCLE then, as while other registrations of the application run
+      sandboxed reader that must not wait, as it is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR then, and a
+      reader that holds the lock of a schema \c SHARED-INIT-CYCLE; any other reader that must not wait still gets the
+      list without this action
       (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
     - an app that a module registers with
       @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"

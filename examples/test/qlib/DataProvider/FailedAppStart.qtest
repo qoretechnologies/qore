@@ -91,6 +91,7 @@ class FailedAppStartTest inherits QUnit::Test {
         }
         addTestCase("other code cannot make the claim for a module", \claimOtherCodeTest());
         addTestCase("another module that registers the app has a claim of its own", \claimOtherModuleTest());
+        addTestCase("code that names a module does not take its claim", \claimNamedModuleTest());
         addTestCase("another file of a module whose load fails keeps the app refused", \sameModuleNameTest());
         addTestCase("a started app that its module refuses itself closes only itself", \selfRefusedTest());
         addTestCase("the claim for a started app belongs to one registration", \selfRefusedEndTest());
@@ -926,6 +927,23 @@ class FailedAppStartTest inherits QUnit::Test {
         assertEq(Denied, moduleAccess(third));
         removeFailed(app, Own, True);
         assertNothing(moduleAccess(third), "the code that registered the app for the third module");
+    }
+
+    #! trusted code registers the app again and names the module, which keeps its claim
+    claimNamedModuleTest() {
+        string app = newApp();
+        string mod = loadClaimModule(app, app);
+        string path = get_module_hash(){mod}.filename;
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app, Uncontrolled); }, path);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "premise: the code of the test starts the app");
+        assertEq((path,), DataProviderActionCatalog::getModulePathsForApp(app), "premise: for the module");
+        assertEq(Denied, moduleAccess(mod));
+
+        assertThrows("APP-REFUSAL-NOT-ACCEPTED", app, \removeFailed(), (app, Own, True));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "nothing is changed");
+        CatalogOwnerRollbackFixture::runHook(mod + "/remove/direct");
+        assertNothing(DataProviderActionCatalog::getApp(app), "the module's own claim counts");
+        assertNothing(moduleAccess(mod));
     }
 
     #! two files of a module with one name have the app, and the load of one of them fails

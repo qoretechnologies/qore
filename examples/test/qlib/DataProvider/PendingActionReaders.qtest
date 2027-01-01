@@ -40,6 +40,7 @@ public class PendingActionReadersTest inherits QUnit::Test {
         }
         addTestCase("sandboxed code that loads a module gets an error for all actions", \moduleLoadTest());
         addTestCase("a caller that needs only the app does not wait", \appOnlyTest());
+        addTestCase("two registrations that read each other's app", \cycleTest());
         set_return_value(main());
     }
 
@@ -167,6 +168,59 @@ public class PendingActionReadersTest inherits QUnit::Test {
             }
         }
     }
+
+    #! Two threads register one action each, and each registration reads all actions of the other app
+    /** The first one waits for the second one, whose own wait would close the cycle: it reads what is registered
+    */
+    cycleTest() {
+%ifdef QoreDebug
+        hash<auto> first = newReadingApp();
+        hash<auto> second = newReadingApp();
+        first.other.push(second.app);
+        second.other.push(first.app);
+        list<hash<auto>> threads = ();
+        on_exit {
+            map $1.go.push(), (first, second);
+            map PendingActionReadersTest::cancel($1), threads;
+            map DataProviderActionCatalog::deregisterDynamicApp($1.app), (first, second);
+        }
+        foreach hash<auto> i in ((first, second)) {
+            string app = i.app;
+            threads += start(auto sub () { return PendingActionReadersTest::read(app, "own"); });
+            assertEq(threads.last().tid, i.entered.get(Limit), "premise: the thread runs the registration");
+        }
+        first.go.push();
+        assertTrue(waitsForThread(threads[0], second.app), "the first registration waits for the second thread");
+        second.go.push();
+        assertEq((), second.seen.get(Limit), "the second one reads the app of the first without the action");
+        assertEq(("own",), first.seen.get(Limit), "the first one reads the app of the second after its registration");
+        assertEq(("own", "own"), (getResult(threads[0]), getResult(threads[1])), "both are registered");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! Registers a new app with the pending action "own", whose registration reads the actions of another app
+    /** @return \c app; \c other: takes the name of the other app; \c entered: the TID of the thread that runs the
+        registration; \c go: lets it go on; \c seen: what it read
+    */
+    private hash<auto> newReadingApp() {
+        string app = "PendingReaders_" + get_random_string(8);
+        registerApp(app);
+        Queue other();
+        Queue entered();
+        Queue go();
+        Queue seen();
+        DataProviderActionCatalog::registerPendingAppAction(app, "own", sub () {
+            entered.push(gettid());
+            go.get(HoldLimit);
+            seen.push(PendingActionReadersTest::read(other.get(Limit)));
+            PendingActionReadersTest::registerAction(app, "own");
+        });
+        return {"app": app, "other": other, "entered": entered, "go": go, "seen": seen};
+    }
+%endif
 
     #! Registers actions of a new app for later, and starts a thread that runs them and is held in the one named "held"
     /** @param names the actions, in the order of their registrations
