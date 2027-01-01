@@ -131,23 +131,19 @@ public class SharePointListItemsDataProvider inherits SharePointDataProviderBase
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
         }
-        *int page_limit;
-        if (!where_cond && exists search_options.limit && search_options.limit >= 0) {
-            page_limit = search_options.offset > 0
-                ? search_options.offset + search_options.limit
-                : search_options.limit;
-        }
+        *int target = SharePointDataProviderBase::getMatchTarget(search_options);
         return new DefaultRecordIterator<hash<auto>>(
-            new ListIterator<hash<auto>>(getItems(search_options, page_limit)), where_cond, search_options);
+            new ListIterator<hash<auto>>(getItems(search_options, where_cond, target)), where_cond, search_options);
     }
 
     #! Retrieves the items matching the given search options
     /** @param search_options the search options
-        @param limit optional maximum number of items to fetch across pages
+        @param where_cond optional local filter used with \a match_target for early pagination stop
+        @param match_target optional number of matching items (including any \c offset) to stop after
 
         @return the matching items
     */
-    private list<hash<auto>> getItems(*hash<auto> search_options, *int limit) {
+    private list<hash<auto>> getItems(*hash<auto> search_options, *hash<auto> where_cond, *int match_target) {
         string path = getListBasePath(search_options) + "/items?$expand=fields";
         list<string> params = ();
         params += "$top=" + string(search_options.top ?? MaxPageSize);
@@ -158,7 +154,7 @@ public class SharePointListItemsDataProvider inherits SharePointDataProviderBase
             params += "$orderby=" + encode_url(search_options.orderby, True);
         }
         path += "&" + params.join("&");
-        return getAllPages(path, limit, NonIndexedQueryHeaders);
+        return getAllPages(path, NOTHING, NonIndexedQueryHeaders, where_cond, match_target);
     }
 }
 
@@ -208,8 +204,8 @@ public class SharePointGetListItemDataProvider inherits SharePointDataProviderBa
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the item ID is one segment of the path
-        return doRestCommand("GET", getListBasePath(req) + "/items/" + encode_url(req.item_id, True)
-            + "?$expand=fields").body;
+        return doRestCommand("GET", getListBasePath(req) + "/items/"
+            + SharePointDataProviderBase::getListItemPathSegment(req.item_id) + "?$expand=fields").body;
     }
 }
 
@@ -387,8 +383,8 @@ public class SharePointUpdateListItemDataProvider inherits SharePointListItemWri
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         hash<auto> body = SharePointListItemWriteDataProviderBase::getWritableFields(req.fields);
-        return doRestCommand("PATCH", getListBasePath(req) + "/items/" + encode_url(req.item_id, True) + "/fields",
-            body).body;
+        return doRestCommand("PATCH", getListBasePath(req) + "/items/"
+            + SharePointDataProviderBase::getListItemPathSegment(req.item_id) + "/fields", body).body;
     }
 }
 
@@ -437,7 +433,8 @@ public class SharePointDeleteListItemDataProvider inherits SharePointDataProvide
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        doRestCommand("DELETE", getListBasePath(req) + "/items/" + encode_url(req.item_id, True));
+        doRestCommand("DELETE", getListBasePath(req) + "/items/"
+            + SharePointDataProviderBase::getListItemPathSegment(req.item_id));
         return {
             "status": "deleted",
             "id": req.item_id,
