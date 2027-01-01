@@ -59,6 +59,13 @@ list<auto> sub in_thread() {
     background sub () { q.push(CallSiteProbe::sandboxIds()); }();
     return q.get();
 }
+our Program other;
+sub set_other(Program p) {
+    other = p;
+}
+auto sub call_other(string f, *softlist<auto> args) {
+    return other.callFunctionArgs(f, args);
+}
 ";
     }
 
@@ -66,6 +73,7 @@ list<auto> sub in_thread() {
         addTestCase("code that no sandbox governs", \noneTest());
         addTestCase("one sandbox", \oneTest());
         addTestCase("sandboxes that govern the code together", \nestedTest());
+        addTestCase("a sandbox that calls a Program with a sandbox of its own", \enclosingTest());
         addTestCase("the number of a deleted sandbox", \deletedTest());
         set_return_value(main());
     }
@@ -146,6 +154,32 @@ list<auto> sub in_thread() {
         assertEq((ia,), plain.callFunction("in_thread"));
         # and alone again
         assertEq((ia,), a.callFunction("ids"));
+    }
+
+    enclosingTest() {
+        # only the host can set this up: the called Program is not created by the code of the calling one
+        Program a = getTenant();
+        Program b = getTenant();
+        Program c = getTenant();
+        a.callFunction("set_other", b);
+        b.callFunction("set_other", c);
+        int ia = a.callFunction("ids")[0];
+        int ib = b.callFunction("ids")[0];
+        int ic = c.callFunction("ids")[0];
+        list<auto> ab = sort((ia, ib));
+        assertEq(ab, a.callFunction("call_other", "ids"));
+        # also in a thread that the called code starts, and in host code that it calls
+        assertEq(ab, a.callFunction("call_other", "in_thread"));
+        assertEq(ab, a.callFunction("call_other", "run", list<auto> sub () { return CallSiteProbe::sandboxIds(); }));
+        # three levels
+        assertEq(sort((ia, ib, ic)), a.callFunction("call_other", "call_other", "ids"));
+        # each sandbox once, also if it calls itself through another one
+        c.callFunction("set_other", a);
+        assertEq(sort((ia, ib, ic)), a.callFunction("call_other", "call_other", ("call_other", "ids")));
+        # without the call, the sandboxes have their own number only
+        assertEq((ia,), a.callFunction("ids"));
+        assertEq((ib,), b.callFunction("ids"));
+        assertEq((), CallSiteProbe::sandboxIds());
     }
 
     deletedTest() {

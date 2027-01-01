@@ -663,6 +663,9 @@ struct DLLLOCAL qore_fs_security_private {
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;
+    //! the members of the governing sandbox in a composition that counts threads, or none; set and kept as the
+    //! composition is, whose members keep them alive (QoreSandboxComposition::combineAccount())
+    std::shared_ptr<const std::vector<QoreSandboxManager*>> account_own;
     //! the uncontrolled-API policy of the QoreSandboxManager (see QoreSandboxManager::setUncontrolledApiPolicy());
     //! state of the whole manager, kept here as the composition is, so that the layout of QoreSandboxManager, which is
     //! part of the C++ API, does not change
@@ -3994,9 +3997,16 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
 
 //! Raises the exception for a thread that a sandbox at its thread limit cannot start, or marks \a limit_reached;
 //! returns -1
-static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached) {
+/** @param own false if the sandbox does not govern the code: the code is not told its limit then
+*/
+static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached, bool own = true) {
     if (limit_reached) {
         *limit_reached = true;
+        return -1;
+    }
+    if (!own) {
+        xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: a sandbox of the calls that the code "
+            "is in has reached its thread limit");
         return -1;
     }
     xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
@@ -4011,13 +4021,19 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
         for (auto* manager : *managers) {
             int max = manager->max_threads.load();
             if (max > 0 && manager->active_threads.load() >= max) {
-                return raise_thread_limit(max, xsink, limit_reached);
+                return raise_thread_limit(max, xsink, limit_reached, QoreSandboxComposition::ownsAccount(b, manager));
             }
         }
         size_t acquired = 0;
         for (auto* manager : *managers) {
+            // set if another thread took the last slot since the test above
+            bool full = false;
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
-                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, limit_reached)) {
+                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, &full)) {
+                if (full) {
+                    raise_thread_limit(manager->max_threads.load(), xsink, limit_reached,
+                        QoreSandboxComposition::ownsAccount(b, manager));
+                }
                 while (acquired) {
                     qore_sandbox_manager_ops((*managers)[--acquired]).releaseThreadSlotQuiet();
                     released = true;
@@ -6389,6 +6405,49 @@ QoreSandboxManager* QoreSandboxComposition::combine(const std::vector<QoreSandbo
     return result.release();
 }
 
+QoreSandboxManager* QoreSandboxComposition::combineAccount(QoreSandboxManager* governing,
+        const std::vector<QoreSandboxManager*>& enclosing) {
+    assert(governing);
+    std::vector<QoreSandboxManager*> own;
+    if (const auto* entries = members(governing)) {
+        own = *entries;
+    } else {
+        own.push_back(governing);
+    }
+    std::vector<QoreSandboxManager*> flat = own;
+    for (QoreSandboxManager* manager : enclosing) {
+        if (const auto* entries = members(manager)) {
+            flat.insert(flat.end(), entries->begin(), entries->end());
+        } else {
+            flat.push_back(manager);
+        }
+    }
+    std::sort(flat.begin(), flat.end(), std::less<QoreSandboxManager*>());
+    flat.erase(std::unique(flat.begin(), flat.end()), flat.end());
+    if (flat.size() == own.size()) {
+        // each enclosing sandbox governs the code as well
+        governing->ref();
+        return governing;
+    }
+    // the isolation domains of the members are fixed from now on, as in combine()
+    for (QoreSandboxManager* member : flat) {
+        setGoverns(member);
+    }
+    // always a new manager: another one with the same members can be the account of code that others of them govern
+    auto composition = std::make_shared<const QoreSandboxMembers>(std::move(flat));
+    auto account_own = std::make_shared<const std::vector<QoreSandboxManager*>>(std::move(own));
+    ReferenceHolder<QoreSandboxManager> result(new QoreSandboxManager, nullptr);
+    result->fs_mgr.priv->composition = composition;
+    result->fs_mgr.priv->account_own = std::move(account_own);
+    result->net_mgr.priv->composition = std::move(composition);
+    return result.release();
+}
+
+bool QoreSandboxComposition::ownsAccount(const QoreSandboxManager* account, const QoreSandboxManager* member) {
+    const auto* own = (account && account->fs_mgr.priv) ? account->fs_mgr.priv->account_own.get() : nullptr;
+    return !own || std::find(own->begin(), own->end(), member) != own->end();
+}
+
 QoreSandboxManagerHelper::QoreSandboxManagerHelper() {
     // Resolve the active manager across the thread's program-context (call) stack so that
     // module/library code invoked from a sandboxed program inherits the caller's sandbox.
@@ -6612,11 +6671,17 @@ std::vector<uint64_t> qore_sandbox_member_ids() {
             assert(!QoreSandboxComposition::members(i));
             rv.push_back(QoreSandboxComposition::getManagerId(i));
         }
-        std::sort(rv.begin(), rv.end());
-        rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
     } else {
         rv.push_back(QoreSandboxComposition::getManagerId(sm.get()));
     }
+    // the sandboxes of the calls that the code is in, as for the threads that it starts
+    QoreEnclosingSandboxes enclosing;
+    qore_get_enclosing_sandboxes(enclosing, sm.get(), nullptr, true);
+    for (const QoreSandboxManager* i : enclosing.get()) {
+        rv.push_back(QoreSandboxComposition::getManagerId(i));
+    }
+    std::sort(rv.begin(), rv.end());
+    rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
     assert(rv.front());
     return rv;
 }

@@ -15041,10 +15041,12 @@ enum class QoreCallWalk {
     @param end the mark that the segment ends at, or nullptr
     @param mib the barrier that the segment ends at, or nullptr; only used without \a end
     @param visit called with each manager
+    @param skip the provenance frames that do not count, or nullptr
 */
 template <typename V>
 static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCallState& top,
-        const QoreCallBoundary* end, const ThreadData::ModuleInitBarrier* mib, V& visit) {
+        const QoreCallBoundary* end, const ThreadData::ModuleInitBarrier* mib, V& visit,
+        const QoreProvenanceFrameSkip* skip) {
     auto visit_ctx = [&visit](const QoreSandboxContext* ctx) -> bool {
         // borrowed from the context, which outlives the walk
         if ((ctx->manager && !visit(ctx->manager)) || (ctx->provenance_manager && !visit(ctx->provenance_manager))) {
@@ -15076,8 +15078,10 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
         continued = nullptr;
     }
     // the Programs that the thread has entered: all of them, or those entered since the continued operation or the
-    // boundary began
-    if ((!mib || mib->build || top.pgm_ctx != mib->ctx || top.pgm != mib->pgm)
+    // boundary began.  A Program that was current when the mark was set belongs to the next segment, whose own rule
+    // decides: the initialization of a module can make a governed call without entering a Program
+    if (!(end && top.pgm_ctx == end->below.pgm_ctx && top.pgm == end->below.pgm)
+        && (!mib || mib->build || top.pgm_ctx != mib->ctx || top.pgm != mib->pgm)
         && !visit_program_sandboxes(top.pgm, visit)) {
         return QoreCallWalk::Ended;
     }
@@ -15098,6 +15102,9 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
         : (mib ? mib->provenance : nullptr);
     for (const auto* frame = top.provenance; frame && !(bounded && frame == provenance_end);
             frame = frame->getPrevious()) {
+        if (skip && skip->skips(frame)) {
+            continue;
+        }
         QoreSandboxManager* sm = frame->getContext()->manager;
         if (sm && !visit(sm)) {
             return QoreCallWalk::Ended;
@@ -15115,10 +15122,13 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
     if (end && end->governed && !visit_ctx(end->governed)) {
         return QoreCallWalk::Ended;
     }
-    // that of a call context is the context itself, also where the same context is applied twice
+    // that of a call context is the context itself, also where the same context is applied twice: it is not left out as
+    // the one below the mark then, as a capture ends at the mark and would not record it.  The same goes for a capture
+    // that was applied again after the mark
     const QoreSandboxContext* inherited = top.inherited_sandbox_context;
-    if (inherited && !(mib && inherited == mib->inherited_sandbox_context)
-        && !(end && end->governed && inherited == end->below.inherited_sandbox_context)
+    if (inherited && !(mib && inherited == mib->inherited_sandbox_context && top.capture_depth <= mib->capture_depth)
+        && !(end && end->governed && inherited == end->below.inherited_sandbox_context
+            && top.capture_depth <= end->below.capture_depth)
         && !visit_ctx(inherited)) {
         return QoreCallWalk::Ended;
     }
@@ -15129,7 +15139,7 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
 static QoreThreadCallState get_thread_call_state(const ThreadData* td) {
     return {td->current_pgm, td->current_pgm_ctx, td->sandbox_provenance, td->sandbox_context,
         td->sandbox_context_pgm_ctx, td->inherited_sandbox_context, td->call_program_context,
-        td->foreign_code_entries.size()};
+        td->foreign_code_entries.size(), td->capture_depth};
 }
 
 QoreCallBoundary::QoreCallBoundary(const QoreSandboxContext* governed) : governed(governed) {
@@ -15171,13 +15181,19 @@ QoreCallBoundary::~QoreCallBoundary() {
     @param td the thread
     @param capture true for the record of work that continues the code: the walk then ends at a call context
     @param visit called with each manager
+    @param skip the provenance frames that do not count for a builtin method that acts for its caller, or nullptr
 
     @return false if \a visit ended the walk, true otherwise
 */
 template <typename V>
-static bool visit_thread_call_sandboxes(ThreadData* td, bool capture, V& visit) {
+static bool visit_thread_call_sandboxes(ThreadData* td, bool capture, V& visit,
+        const QoreProvenanceFrameSkip* skip = nullptr) {
     assert(td);
     QoreThreadCallState top = get_thread_call_state(td);
+    // for a builtin method that acts for its caller, that of the calling code
+    if (QoreProgram* const* call_pgm = skip ? skip->callProgramContext() : nullptr) {
+        top.call_program_context = *call_pgm;
+    }
     const QoreCallBoundary* end = td->call_boundary;
     size_t depth = td->module_init_barriers.size();
     // the lowest build whose caller's code was found: the walk goes on below it
@@ -15206,7 +15222,7 @@ static bool visit_thread_call_sandboxes(ThreadData* td, bool capture, V& visit) 
         }
         // the next boundary: a context that was applied under the barrier, or else the barrier
         const QoreCallBoundary* mark = (end && end->barriers >= depth) ? end : nullptr;
-        switch (visit_thread_call_segment(td, top, mark, mib, visit_segment)) {
+        switch (visit_thread_call_segment(td, top, mark, mib, visit_segment, skip)) {
             case QoreCallWalk::Ended:
                 return false;
             case QoreCallWalk::Complete:
@@ -15227,7 +15243,7 @@ static bool visit_thread_call_sandboxes(ThreadData* td, bool capture, V& visit) 
         }
         // the caller's code belongs to the call that made the build
         top = {mib->pgm, mib->ctx, mib->provenance, mib->sandbox_context, mib->sandbox_context_pgm_ctx,
-            mib->inherited_sandbox_context, td->call_program_context, mib->foreign_entries};
+            mib->inherited_sandbox_context, top.call_program_context, mib->foreign_entries, mib->capture_depth};
         --depth;
     }
 }
@@ -15280,6 +15296,50 @@ void qore_get_enclosing_sandboxes(QoreEnclosingSandboxes& out, const QoreSandbox
         return true;
     };
     visit_thread_call_sandboxes(td, capture, collect);
+}
+
+QoreSandboxManager* QoreEnclosingSandboxes::threadAccountRef(QoreSandboxManager* governing) const {
+    assert(governing);
+    std::vector<QoreSandboxManager*> limited;
+    for (QoreSandboxManager* sm : managers) {
+        if (sm->getMaxThreads() > 0) {
+            limited.push_back(sm);
+        }
+    }
+    if (limited.empty()) {
+        governing->ref();
+        return governing;
+    }
+    return QoreSandboxComposition::combineAccount(governing, limited);
+}
+
+QoreSandboxManager* qore_sandbox_thread_account_ref(QoreSandboxManager* governing, ExceptionSink* xsink,
+        const QoreObject* receiver) {
+    ThreadData* td = thread_data.get();
+    if (!governing) {
+        return nullptr;
+    }
+    if (!td) {
+        governing->ref();
+        return governing;
+    }
+    try {
+        QoreEnclosingSandboxes enclosing;
+        auto collect = [&enclosing, governing](QoreSandboxManager* sm) -> bool {
+            enclosing.add(sm, governing, nullptr);
+            return true;
+        };
+        if (receiver) {
+            const QoreProvenanceFrameSkip skip(td, receiver);
+            visit_thread_call_sandboxes(td, true, collect, &skip);
+        } else {
+            visit_thread_call_sandboxes(td, true, collect);
+        }
+        return enclosing.threadAccountRef(governing);
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
 }
 
 //! Returns true while no sandbox manager has been created in the process, so that no lookup can find one (qore#7374)
@@ -16588,16 +16648,24 @@ QoreSandboxLimitCaps qore_sandbox_limit_caps() {
     // calls of the thread started
     QoreSandboxContext ctx(false);
     if (const QoreSandboxManager* sm = ctx.manager) {
-        int64 max_threads = sm->getMaxThreads();
-        if (max_threads > 0 && (caps.max_threads <= 0 || max_threads < caps.max_threads)) {
-            caps.max_threads = max_threads;
-        }
         caps.tighten(QoreSandboxCallLimits(*sm));
         // a composition reports the CPU time limit for each period of one of its members only
         if (const auto* members = QoreSandboxComposition::members(*sm)) {
             for (const auto* member : *members) {
                 caps.tighten(QoreSandboxCallLimits(*member));
             }
+        }
+        // the threads of the code count against the enclosing sandboxes as well
+        auto tighten_threads = [&caps](const QoreSandboxManager* sm) -> bool {
+            int64 limit = sm->getMaxThreads();
+            if (limit > 0 && (caps.max_threads <= 0 || limit < caps.max_threads)) {
+                caps.max_threads = limit;
+            }
+            return true;
+        };
+        tighten_threads(sm);
+        if (ThreadData* td = thread_data.get()) {
+            visit_thread_call_sandboxes(td, true, tighten_threads);
         }
     }
     return caps;
@@ -24414,11 +24482,20 @@ int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInhe
     }
     // the thread is counted against the limit of the manager that governs everything but policy checks; the
     // policy manager differs only under a policy barrier, which does not change who started the thread
-    if (QoreSandboxManager* sm = sbx->ctx.manager) {
-        if (qore_sandbox_manager_ops(sm).acquireThreadSlot(xsink, limit_reached)) {
+    if (sbx->ctx.manager) {
+        // and against the limits of the enclosing sandboxes; the new thread continues their calls, so what it starts
+        // does too
+        ReferenceHolder<QoreSandboxManager> account(nullptr);
+        try {
+            account = sbx->ctx.enclosing.threadAccountRef(sbx->ctx.manager);
+        } catch (const std::bad_alloc&) {
+            xsink->outOfMemory();
             return -1;
         }
-        sm->ref();
+        if (qore_sandbox_manager_ops(**account).acquireThreadSlot(xsink, limit_reached)) {
+            return -1;
+        }
+        QoreSandboxManager* sm = account.release();
         sbx->counted = sm;
         // the OS thread counts until it is joined (qore#9437); waits for the threads of the sandbox that have ended
         // and are not joined yet; the destructor releases the slot if this fails

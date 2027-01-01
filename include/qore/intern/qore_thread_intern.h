@@ -3317,6 +3317,16 @@ public:
         return managers.empty();
     }
 
+    //! Returns the sandbox that a thread of the code counts against (referenced)
+    /** The result is only for counting: it does not govern anything.  It is \a governing itself if no enclosing sandbox
+        has a thread limit, otherwise a composition, whose members are counted once each, and all or none of them
+
+        @param governing the sandbox that governs the code that starts the thread, not nullptr
+
+        May throw std::bad_alloc
+    */
+    DLLLOCAL QoreSandboxManager* threadAccountRef(QoreSandboxManager* governing) const;
+
     //! Returns true if both hold the same sandboxes, in any order
     DLLLOCAL bool same(const QoreEnclosingSandboxes& other) const;
 
@@ -3355,6 +3365,9 @@ struct QoreThreadCallState {
     const QoreSandboxContext* inherited_sandbox_context;
     const QoreProgram* call_program_context;
     size_t foreign_entries;
+    //! the number of captures applied: with more than at a mark, the inherited context was applied after it, also if it
+    //! is the same one again
+    size_t capture_depth;
 };
 
 //! Marks where a sandbox context is applied to code that still runs inside of the calls that the thread is in
@@ -3390,6 +3403,18 @@ public:
 
 //! Returns true if two contexts have the same governing sandboxes and restrictions, whatever sandboxes enclose them
 DLLLOCAL bool qore_sandbox_context_same_governing(const QoreSandboxContext& a, const QoreSandboxContext& b);
+
+//! Returns the sandbox that a thread started by a builtin method for its caller counts against (referenced)
+/** See QoreEnclosingSandboxes::threadAccountRef()
+
+    @param governing the sandbox that governs the caller, or nullptr
+    @param xsink \c MEMORY-ALLOCATION-ERROR if the memory for the result cannot be allocated
+    @param receiver the object of the method, whose own sandbox does not count, if any (see QoreProvenanceFrameSkip)
+
+    @return the manager, or nullptr if \a governing is nullptr or an exception was raised
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_thread_account_ref(QoreSandboxManager* governing, ExceptionSink* xsink,
+    const QoreObject* receiver = nullptr);
 
 //! The sandbox managers that govern the current thread, captured to continue an operation on another thread
 /** An operation started by sandboxed code (possibly through module code running in an unsandboxed Program) and

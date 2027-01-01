@@ -34,6 +34,16 @@ class QoreSandboxComposition {
 public:
     //! Returns a referenced intersection, flattening and deduplicating its borrowed arguments.
     DLLLOCAL static QoreSandboxManager* combine(const std::vector<QoreSandboxManager*>& managers);
+    //! Returns a referenced intersection for counting threads of code that \a governing governs, or \a governing itself
+    /** It remembers which members are those of \a governing: only their limits are named to the code; see ownsAccount()
+
+        @param governing the sandbox that governs the code, not nullptr
+        @param enclosing the other sandboxes that the threads count against
+    */
+    DLLLOCAL static QoreSandboxManager* combineAccount(QoreSandboxManager* governing,
+        const std::vector<QoreSandboxManager*>& enclosing);
+    //! Returns true unless \a account is of combineAccount() and \a member is not one of its governing sandbox
+    DLLLOCAL static bool ownsAccount(const QoreSandboxManager* account, const QoreSandboxManager* member);
     DLLLOCAL static bool same(const QoreSandboxManager* a, const QoreSandboxManager* b);
     //! Returns the unique monotonic ID of \a manager (0 for nullptr), never reused after destruction (qore#8988)
     DLLLOCAL static uint64_t getManagerId(const QoreSandboxManager* manager);
