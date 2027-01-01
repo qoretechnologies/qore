@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. MIT license (see COPYING.MIT).
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires QoreModelRegistry
+%requires DataProviderML
+%exec-class ProcessorHelpersTest
+
+class ProcessorHelpersTest inherits QUnit::Test {
+    constructor() : Test("ML processor helpers", "1.0", \ARGV) {
+        addTestCase("event rows and column blocks", \shapesTest());
+        addTestCase("generated values follow the selected rows", \selectionTest());
+        addTestCase("field paths and output collisions", \namesTest());
+        addTestCase("aligned columns and numeric matrix", \valuesTest());
+        addTestCase("registry options and execution metadata", \metadataTest());
+        addTestCase("required and incompatible tasks", \taskTest());
+        addTestCase("record forecasts and window decomposition", \analyticsTest());
+        set_return_value(main());
+    }
+
+    shapesTest() {
+        list<auto> events = ({"id": 9, "score": -2.5}, {"id": 3, "score": 0.0});
+        hash<auto> columns = AbstractDataProviderMLProcessor::convertRecordListOutputShape(
+            events, DataProviderShape::HashOfLists);
+        assertEq((9, 3), columns.id);
+        assertEq((-2.5, 0.0), columns.score);
+        assertNothing(AbstractDataProviderMLProcessor::convertRecordListOutputShape((), DataProviderShape::HashOfLists));
+        assertNothing(AbstractDataProviderMLProcessor::convertRecordListOutputShape(NOTHING,
+            DataProviderShape::BufferColumns));
+        assertNothing(AbstractDataProviderMLProcessor::convertBulkOutputShape(NOTHING, DataProviderShape::DataFrameBlock));
+        auto block = AbstractDataProviderMLProcessor::convertBulkOutputShape(columns, DataProviderShape::BufferColumns);
+        assertEq(DataProviderShape::BufferColumns, AbstractDataProcessor::detectShape(block));
+        assertEq((9, 3), AbstractDataProviderMLProcessor::getShapeFieldValues(block,
+            DataProviderShape::BufferColumns, "id", 2));
+        auto shaped = AbstractDataProviderMLProcessor::convertBulkOutputShape(block,
+            DataProviderShape::BufferColumns, True);
+        assertEq((-2.5, 0.0), AbstractDataProviderMLProcessor::getShapeFieldValues(shaped,
+            DataProviderShape::BufferColumns, "score", 2));
+        auto frame = AbstractDataProviderMLProcessor::convertRecordListOutputShape(events,
+            DataProviderShape::DataFrameBlock);
+        assertEq(DataProviderShape::DataFrameBlock, AbstractDataProcessor::detectShape(frame));
+        assertEq((-2.5, 0.0), AbstractDataProviderMLProcessor::getShapeFieldValues(frame,
+            DataProviderShape::DataFrameBlock, "score", 2));
+    }
+
+    selectionTest() {
+        hash<auto> data = {"id": (10, 20, 30), "label": ("α", "β", "γ")};
+        list<hash<auto>> rows = AbstractDataProviderMLProcessor::materializeShapeRows(data,
+            DataProviderShape::HashOfLists, 1, 2);
+        assertEq(({"id": 20, "label": "β"}, {"id": 30, "label": "γ"}), rows);
+        hash<auto> selected = AbstractDataProviderMLProcessor::appendGeneratedShapeRows(data,
+            DataProviderShape::HashOfLists, (2, 0), {"rank": (1, 2)});
+        assertEq((30, 10), selected.id);
+        assertEq(("γ", "α"), selected.label);
+        assertEq((1, 2), selected.rank);
+        assertNothing(AbstractDataProviderMLProcessor::appendGeneratedShapeRows(data,
+            DataProviderShape::HashOfLists, (), {}));
+    }
+
+    namesTest() {
+        assertEq("avg_Unit.Price_Δ", AbstractDataProviderMLProcessor::getDerivedFieldName(
+            "Unit\\.Price", "avg_", "_Δ"));
+        assertTrue(AbstractDataProviderMLProcessor::hasNestedFieldPath(("qty", "order.price")));
+        assertFalse(AbstractDataProviderMLProcessor::hasNestedFieldPath(("qty", "résumé")));
+        assertFalse(AbstractDataProviderMLProcessor::hasNestedFieldPath(()));
+        string suffix = strmul("x", 4096);
+        AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("a." + suffix, "b." + suffix));
+        assertThrows("CONSTRUCTOR-ERROR", sub () {
+            AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.id", "order\\.id"));
+        });
+    }
+
+    valuesTest() {
+        hash<auto> data = {"x": (99, -3, 0), "y": (88.0, 0.25, 4.5)};
+        hash<auto> values = AbstractDataProviderMLProcessor::getShapeFieldValueLists(data,
+            DataProviderShape::HashOfLists, ("x", "y", "missing"), 3);
+        assertEq((NOTHING, NOTHING, NOTHING), values.missing);
+        assertEq((NOTHING, NOTHING), AbstractDataProviderMLProcessor::getShapeFieldValues(
+            {"x": (1, 2)}, DataProviderShape::HashOfLists, "absent", 2));
+        assertEq(("99", "-3", "0"), AbstractDataProviderMLProcessor::getShapeFieldStringValues(
+            data, DataProviderShape::HashOfLists, "x", 3));
+        list<list<float>> matrix = AbstractDataProviderMLProcessor::fieldValueListsToMatrix(values, ("y", "x"), 1, 2);
+        assertEq(((0.25, -3.0), (4.5, 0.0)), matrix);
+        assertTrue(matrix[0][1] === -3.0);
+        assertEq({"Unit.Price": -3}, AbstractDataProviderMLProcessor::recordValuesFromFieldValueLists(
+            {"Unit\\.Price": values.x, "y": values.y}, ("Unit\\.Price",), 1));
+    }
+
+    private hash<ModelVersionInfo> manifest() {
+        return <ModelVersionInfo>{"name": "sample", "version_id": "1", "algorithm": "linear",
+            "created": "2026-01-01", "file_size": 0, "format": "onnx"};
+    }
+
+    metadataTest() {
+        assertEq("filesystem", AbstractDataProviderMLProcessor::buildModelRegistryOptions({}).backend_type);
+        hash<auto> opts = AbstractDataProviderMLProcessor::buildModelRegistryOptions(
+            {"registry_path": "données", "fields": ("x",)});
+        assertEq("données", opts.path);
+        assertFalse(opts.hasKey("fields"));
+        hash<ModelVersionInfo> m = manifest();
+        assertNothing(AbstractDataProviderMLProcessor::getRegistryExecutionTask(m));
+        assertNothing(AbstractDataProviderMLProcessor::getRegistryExecutionPlanArtifactName(m));
+        assertNothing(AbstractDataProviderMLProcessor::getRegistryExecutionPlanOutputNames(m));
+        m.execution = <ModelExecutionInfo>{"plan": {"task": "regression", "artifact_name": "fit.onnx",
+            "output_names": ("score", "error")}};
+        assertEq("regression", AbstractDataProviderMLProcessor::getRegistryExecutionTask(m));
+        assertEq("fit.onnx", AbstractDataProviderMLProcessor::getRegistryExecutionPlanArtifactName(m));
+        assertEq(("score", "error"), AbstractDataProviderMLProcessor::getRegistryExecutionPlanOutputNames(m));
+    }
+
+    taskTest() {
+        hash<ModelVersionInfo> m = manifest();
+        AbstractDataProviderMLProcessor::validateRegistryExecutionTask(m, "regression", "predict", False);
+        foreach *string task in ((NOTHING, "raw", "classification")) {
+            m.task = task;
+            assertThrows("CONSTRUCTOR-ERROR", sub () {
+                AbstractDataProviderMLProcessor::validateRegistryExecutionTask(m, "regression", "predict", True);
+            });
+        }
+        m.task = "classification";
+        assertThrows("CONSTRUCTOR-ERROR", sub () {
+            AbstractDataProviderMLProcessor::validateRegistryExecutionTask(m, "regression", "predict", False);
+        });
+        m.task = "regression";
+        AbstractDataProviderMLProcessor::validateRegistryExecutionTask(m, "regression", "predict", True);
+    }
+
+    analyticsTest() {
+        QoreHoltWintersProcessor forecast();
+        QoreSeasonalDecompositionProcessor decomposition();
+        assertEq(ANALYTICS_MODE_RECORD, forecast.getAnalyticsMode());
+        assertEq(ANALYTICS_MODE_WINDOW, decomposition.getAnalyticsMode());
+        AbstractDataProviderType prediction = forecast.getAnalyticsOutputType();
+        AbstractDataProviderType seasonal = decomposition.getAnalyticsOutputType();
+        assertTrue(prediction.getFields().hasKey("forecast"));
+        assertTrue(prediction.getFields().hasKey("level"));
+        assertFalse(prediction.getFields().hasKey("decomposition_type"));
+        assertTrue(seasonal.getFields().hasKey("decomposition_type"));
+        assertTrue(seasonal.getFields().hasKey("seasonal_value"));
+        assertFalse(seasonal.getFields().hasKey("forecast"));
+    }
+}
