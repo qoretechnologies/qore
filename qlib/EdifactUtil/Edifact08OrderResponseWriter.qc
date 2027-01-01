@@ -180,6 +180,8 @@ public namespace EdifactUtil {
         }
 
         #! Validates a GS1 Modulo-10 check digit on an all-digit identifier (SSCC-18, GTIN, GLN)
+        /** @throw EDIFACT-VALIDATION-ERROR the GS1 check digit is incorrect
+        */
         static checkGs1Mod10(string digits, string label, string ctx) {
             binary b = binary(digits);
             int n = b.size();
@@ -324,6 +326,8 @@ public namespace EdifactUtil {
         }
 
         #! Resolves a wire unit code from raw_unit_of_measure or normalized unit_of_measure
+        /** @throw EDIFACT-VALIDATION-ERROR the unit is "other" but no raw unit of measure was supplied
+        */
         static string resolveWireUnit(*string unit_of_measure, *string raw_unit, string syntax_id, string ctx) {
             if (exists raw_unit && raw_unit.val()) {
                 return checkElement(raw_unit, 3, syntax_id, ctx);
