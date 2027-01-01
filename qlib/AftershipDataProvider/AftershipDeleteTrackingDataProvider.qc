@@ -68,7 +68,7 @@ public class AftershipDeleteTrackingDataProvider inherits AftershipDataProviderB
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doTrackingCommand("DELETE", "trackings/" + req.id).body.data.tracking;
+        return doTrackingCommand("DELETE", "trackings/" + pathId(req.id)).body.data;
     }
 }
 }

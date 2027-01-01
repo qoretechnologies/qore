@@ -68,7 +68,7 @@ public class AftershipGetReturnDataProvider inherits AftershipDataProviderBase {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doReturnsCommand("GET", "returns/" + req.id).body.data;
+        return doReturnsCommand("GET", "returns/" + pathId(req.id)).body.data;
     }
 }
 }
