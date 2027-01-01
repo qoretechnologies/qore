@@ -29,7 +29,7 @@ class WeakLocalStoresTest inherits QUnit::Test {
         #! qore#10134), so the local gets the copy, and the other weak reference reads as an empty container; native
         #! code gives the result of the AST interpreter
         const OpenIR = "^(left_operand_(list|hash)|splice_(offset|length|new|member)"
-            "|extract_(offset|length|member))_(typed|auto)";
+            "|extract_(offset|length|member))_(typed_try|auto)";
 
         #! enough rounds for the functions that become hot to change the tier
         const Rounds = 10;
