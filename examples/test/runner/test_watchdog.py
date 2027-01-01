@@ -73,7 +73,8 @@ def session_processes(sid):
             if not entry.isdigit():
                 continue
             try:
-                with open(f"/proc/{entry}/stat") as f:
+                # the name of a process can be cut within a character
+                with open(f"/proc/{entry}/stat", errors="replace") as f:
                     stat = f.read()
             except OSError:
                 continue
@@ -780,7 +781,7 @@ def children(parent):
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             try:
-                with open("/proc/%s/stat" % entry) as f:
+                with open("/proc/%s/stat" % entry, errors="replace") as f:
                     stat = f.read()
             except OSError:
                 continue
@@ -1279,6 +1280,24 @@ class WatchdogReadTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the names of processes are read from /proc")
+class SessionProcessesTest(unittest.TestCase):
+    def test_a_name_cut_within_a_character(self):
+        # Linux keeps 15 bytes of a name, here the first byte of a two-byte character is the last one
+        process = start_in_session([sys.executable, "-I", "-S", "-c",
+            "import sys; open('/proc/self/comm', 'wb').write(b'12345678901234\\xc3\\xa4'); print('named', flush=True); "
+            "sys.stdin.read()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"named\n", process.stdout.readline())
+            with open(f"/proc/{process.pid}/comm", "rb") as f:
+                self.assertEqual(b"12345678901234\xc3\n", f.read())
+            self.assertEqual([process.pid], session_processes(process.pid))
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            process.wait(timeout=60)
+
+
 class EventFdCheckTest(unittest.TestCase):
     """The runner checks that descriptor 4 is the event FIFO by the descriptor itself, not by the name /dev/fd/4
 
