@@ -391,8 +391,8 @@ void QoreGMM::fitLocked(const StateLock& lk,
 
         n_features = static_cast<int>(data.cols());
 
-        // the covariance matrices, and the shares of each sample in the components
-        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, n_components),
+        // the covariance matrices and three more for a calculation, and the shares of each sample in the components
+        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, static_cast<size_t>(n_components) + 3),
                 mlMatrixBytes(data.rows(), n_components)), "GaussianMixture fit", xsink)) {
             return;
         }
@@ -465,8 +465,8 @@ void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
             return;
         }
 
-        // the covariance matrices are there twice until the update is complete
-        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, n_components),
+        // the covariance matrices are there once more until the update is complete, and three for a calculation
+        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, static_cast<size_t>(n_components) + 3),
                 mlMatrixBytes(data.rows(), n_components)), "GaussianMixture update", xsink)) {
             return;
         }

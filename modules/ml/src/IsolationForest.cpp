@@ -408,7 +408,9 @@ QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
             nh->setKeyValue("left", static_cast<int64>(node.left), xsink);
             nh->setKeyValue("right", static_cast<int64>(node.right), xsink);
             nh->setKeyValue("size", static_cast<int64>(node.size), xsink);
-            node_list->push(nh.release(), xsink);
+            if (*xsink || node_list->push(nh.release(), xsink)) {
+                return nullptr;
+            }
         }
         rv->push(node_list.release(), xsink);
     }

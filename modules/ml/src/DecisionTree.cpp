@@ -329,7 +329,9 @@ QoreListNode* QoreDecisionTree::getTreeData(ExceptionSink* xsink) const {
             }
             nh->setKeyValue("class_probs", probs.release(), xsink);
         }
-        rv->push(nh.release(), xsink);
+        if (*xsink || rv->push(nh.release(), xsink)) {
+            return nullptr;
+        }
     }
     return rv.release();
 }

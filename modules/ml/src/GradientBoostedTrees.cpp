@@ -259,6 +259,8 @@ void QoreGradientBoostedTrees::fit(const MatrixXd& X, const VectorXd& y,
                     return;
                 }
 
+                held = mlMatrixBytes(n_samples, n_classes, 2);
+
                 // F[i][k] = raw score for sample i, class k
                 MatrixXd F(n_samples, n_classes);
                 for (int i = 0; i < n_samples; ++i) {
@@ -734,7 +736,9 @@ QoreListNode* QoreGradientBoostedTrees::getTreesData(ExceptionSink* xsink) const
                 }
                 nh->setKeyValue("class_probs", probs.release(), xsink);
             }
-            node_list->push(nh.release(), xsink);
+            if (*xsink || node_list->push(nh.release(), xsink)) {
+                return nullptr;
+            }
         }
         rv->push(node_list.release(), xsink);
     }

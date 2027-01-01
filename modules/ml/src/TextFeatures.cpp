@@ -199,9 +199,16 @@ QoreListNode* QoreTextFeatures::transformLocked(const StateLock& lk, const QoreL
     }
 
     int64_t num_docs = documents->size();
+    // the result has a value for each word of the vocabulary in each document
+    if (mlCheckMemory(mlBytes(mlBytes(num_docs, n_features), sizeof(QoreValue)), "TextFeatures result", xsink)) {
+        return nullptr;
+    }
     ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
 
     for (int64_t i = 0; i < num_docs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(xsink, "TextFeatures transform")) {
+            return nullptr;
+        }
         QoreValue v = documents->retrieveEntry(i);
         if (v.isNullOrNothing()) {
             xsink->raiseException("ML-TEXT-FEATURES-ERROR",
@@ -251,9 +258,13 @@ QoreListNode* QoreTextFeatures::transformLocked(const StateLock& lk, const QoreL
         // Convert vector to QoreListNode
         ReferenceHolder<QoreListNode> row(new QoreListNode(floatTypeInfo), xsink);
         for (int j = 0; j < n_features; ++j) {
-            row->push(vec[j], xsink);
+            if (row->push(vec[j], xsink)) {
+                return nullptr;
+            }
         }
-        result->push(row.release(), xsink);
+        if (result->push(row.release(), xsink)) {
+            return nullptr;
+        }
     }
 
     return result.release();

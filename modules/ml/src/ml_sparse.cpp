@@ -27,8 +27,10 @@
 
 #include "ml_sparse.h"
 
+#include <algorithm>
 #include <cmath>
 #include <new>
+#include <vector>
 
 //! Converts the row or column of a triplet to an index of a dimension of the given size
 /** An index is an integer in the range of the dimension; a float value is one when it is finite and integral.
@@ -164,4 +166,67 @@ QoreListNode* sparseToQoreTripletList(const SparseMatrixXd& sparse,
     }
 
     return rv.release();
+}
+
+//! the bytes of the values of a sparse matrix, each with its index
+static size_t sparseValueBytes(size_t values) {
+    return mlBytes(values, sizeof(double) + sizeof(SparseMatrixXd::StorageIndex));
+}
+
+size_t sparseColumnBytes(const SparseMatrixXd& X) {
+    return mlBytes(static_cast<size_t>(X.cols()), 128);
+}
+
+size_t sparseNormalBytes(const SparseMatrixXd& X, bool dense) {
+    size_t values = 0;
+    for (Eigen::Index i = 0; i < X.outerSize(); ++i) {
+        size_t n = static_cast<size_t>(X.innerVector(i).nonZeros());
+        values = mlAddBytes(values, mlBytes(n, n));
+    }
+    const size_t cols = static_cast<size_t>(X.cols());
+    const size_t product = sparseValueBytes(std::min(values, mlBytes(cols, cols)));
+    // the product exists three times while it is made.  The dense equations are the matrix, what is taken from it, and
+    // the copy of the solver, beside one product; the order of the columns for a sparse solver needs five at most
+    const size_t bytes = dense
+        ? std::max(mlBytes(product, 3), mlAddBytes(product, mlMatrixBytes(X.cols(), X.cols(), 3)))
+        : mlBytes(product, 5);
+    return mlAddBytes(bytes, sparseColumnBytes(X));
+}
+
+size_t sparseFactorBytes(const Eigen::SparseMatrix<double>& A) {
+    using Matrix = Eigen::SparseMatrix<double>;
+    using Index = Matrix::StorageIndex;
+    const Index n = static_cast<Index>(A.cols());
+
+    // the order of the columns, and the upper part in this order, as in SimplicialCholeskyBase::ordering()
+    Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, Index> inverse;
+    {
+        Matrix full = A.selfadjointView<Eigen::Lower>();
+        Eigen::AMDOrdering<Index> order;
+        order(full, inverse);
+    }
+    Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, Index> order;
+    if (inverse.size() > 0) {
+        order = inverse.inverse();
+    }
+    Matrix upper(n, n);
+    upper.selfadjointView<Eigen::Upper>() = A.selfadjointView<Eigen::Lower>().twistedBy(order);
+
+    // the elimination tree, as in SimplicialCholeskyBase::analyzePattern_preordered(), which allocates the factor at
+    // its end; the values are only counted here
+    std::vector<Index> parent(n, -1), tag(n);
+    size_t values = 0;
+    for (Index k = 0; k < n; ++k) {
+        tag[k] = k;
+        for (Matrix::InnerIterator it(upper, k); it; ++it) {
+            for (Index i = static_cast<Index>(it.index()); i < k && tag[i] != k; i = parent[i]) {
+                if (parent[i] == -1) {
+                    parent[i] = k;
+                }
+                ++values;
+                tag[i] = k;
+            }
+        }
+    }
+    return sparseValueBytes(values);
 }

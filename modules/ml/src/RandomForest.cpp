@@ -461,7 +461,9 @@ QoreListNode* QoreRandomForest::getTreesData(ExceptionSink* xsink) const {
                 }
                 nh->setKeyValue("class_probs", probs.release(), xsink);
             }
-            node_list->push(nh.release(), xsink);
+            if (*xsink || node_list->push(nh.release(), xsink)) {
+                return nullptr;
+            }
         }
         rv->push(node_list.release(), xsink);
     }

@@ -70,6 +70,12 @@ DLLLOCAL inline int mlCheckMemory(size_t bytes, const char* what, ExceptionSink*
     return q_sb_check_alloc(bytes, xsink, what);
 }
 
+//! Sizes a matrix for the given number of rows and columns of input data, whose size is checked first
+DLLLOCAL int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink);
+
+//! Returns a matrix as a list of rows, whose size is checked first, or nullptr if an exception was raised
+DLLLOCAL QoreListNode* mlMatrixToList(const MatrixXd& matrix, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! debug builds: holds the calling thread at the named point if a test armed it (qore#7893)
 /** The test arms one point with \c ml_dbg_state_hold_arm(); the first thread that reaches it is held there, with the

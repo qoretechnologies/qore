@@ -158,7 +158,11 @@ QoreSparseMatrix* QoreSparseMatrix::deserializeState(const uint8_t* data, size_t
         return nullptr;
     }
 
-    // the storage of a sparse matrix grows with its dimensions
+    // the storage of a sparse matrix grows with its dimensions, which the state only names
+    if (mlCheckMemory(mlBytes(static_cast<size_t>(rows) + static_cast<size_t>(cols),
+            2 * sizeof(SparseMatrixXd::StorageIndex)), "SparseMatrix", xsink)) {
+        return nullptr;
+    }
     try {
         SparseMatrixXd sparse(rows, cols);
         if (!triplets.empty()) {

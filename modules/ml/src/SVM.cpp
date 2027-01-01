@@ -37,7 +37,7 @@ double QoreSVM::kernelFunc(const RowVectorXd& a, const RowVectorXd& b) const {
 }
 
 QoreSVM::BinarySVM QoreSVM::trainBinary(const MatrixXd& X, const VectorXd& y,
-        double pos_class, double neg_class, ExceptionSink* xsink) {
+        double pos_class, double neg_class, size_t held, ExceptionSink* xsink) {
     // Convert labels to +1/-1
     int n = (int)X.rows();
     VectorXd y_bin(n);
@@ -53,7 +53,7 @@ QoreSVM::BinarySVM QoreSVM::trainBinary(const MatrixXd& X, const VectorXd& y,
     MatrixXd K;
     bool use_cache = (n <= 5000);
     if (use_cache) {
-        if (mlCheckMemory(mlMatrixBytes(n, n), "SVM kernel matrix", xsink)) {
+        if (mlCheckMemory(mlAddBytes(held, mlMatrixBytes(n, n)), "SVM kernel matrix", xsink)) {
             return BinarySVM();
         }
         K.resize(n, n);
@@ -271,7 +271,7 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
 
     if (new_n_classes == 2) {
         // Binary: single model
-        new_models.push_back(trainBinary(X, y, new_classes[1], new_classes[0], xsink));
+        new_models.push_back(trainBinary(X, y, new_classes[1], new_classes[0], 0, xsink));
         if (*xsink) { return; }
     } else {
         // Multiclass: one-vs-one; each sample can be a support vector of the models of all pairs of its class
@@ -299,7 +299,8 @@ void QoreSVM::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
                     X_sub.row(k) = X.row(indices[k]);
                     y_sub(k) = y(indices[k]);
                 }
-                new_models.push_back(trainBinary(X_sub, y_sub, new_classes[j], new_classes[i], xsink));
+                new_models.push_back(trainBinary(X_sub, y_sub, new_classes[j], new_classes[i], mlAddBytes(held, next),
+                    xsink));
                 if (*xsink) { return; }
                 held = mlAddBytes(held, mlAddBytes(mlMatrixBytes(new_models.back().support_X.rows(), n_features + 2),
                     sizeof(BinarySVM)));
