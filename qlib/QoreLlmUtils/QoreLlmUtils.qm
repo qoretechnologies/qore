@@ -179,7 +179,6 @@ LlmAsyncOperation op = backend.chatCompletionsAsync({"messages": messages}, <Llm
 
     @par Example: HTTP mode (OpenAI-compatible)
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
@@ -192,10 +191,9 @@ printf("Response: %s\n", result.content);
 
     @par Example: Anthropic mode
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
-LlmBackend llm({"mode": "anthropic", "url": "https://api.anthropic.com",
+LlmBackend llm(<LlmBackendConfig>{"mode": "anthropic", "url": "https://api.anthropic.com",
     "model": "claude-sonnet-4-20250514", "api_key": ENV.ANTHROPIC_API_KEY});
 hash<LlmCompletionResult> result = llm.complete(
     "You are an extraction engine.",

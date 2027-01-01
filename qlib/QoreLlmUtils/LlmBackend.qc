@@ -724,7 +724,6 @@ public class LlmStructuredRepair {
 
     @par Example: Create an HTTP backend and get a completion
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{
@@ -1134,7 +1133,6 @@ try {
 
         @par Example: Stream a response
         @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",

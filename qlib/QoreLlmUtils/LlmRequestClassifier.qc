@@ -66,7 +66,6 @@ public hashdecl LlmRequestClassification {
 
     @par Example: classify a support request
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend backend(<LlmBackendConfig>{"mode": "callback",
