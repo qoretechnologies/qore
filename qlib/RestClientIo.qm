@@ -6498,8 +6498,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! was replaced
         /** Called when a request was refused within @ref RestClient::RestClient::MinimumTokenRefresh: makes no token
             request of its own, does not wait for the calling thread's own renewal, holds no other lock of the client
-            while waiting, and ends with the client's time limit (setting \a wait_note and returning @ref False so the
-            request ends with its own refused response) or thread cancellation.
+            while waiting, and ends with the request's or client's time limit (setting \a wait_note and returning
+            @ref False so the request ends with its own refused response) or thread cancellation.
         */
         private:internal bool waitForLoginReplacement(*hash<auto> hdr, *int deadline_us,
                 *reference<*string> wait_note, *int limit_ms, bool request_limit = False) {
