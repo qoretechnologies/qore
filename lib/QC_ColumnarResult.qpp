@@ -393,7 +393,8 @@ list<hash<auto>> ColumnarResult::toRows() [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-ColumnarResult active = result.filter(result.getColumn("status_id") == 1);
+buffer<int64> status = result.getColumn("status_id");
+ColumnarResult active = result.filter(status == 1);
     @endcode
 
     @throw COLUMNAR-RESULT-ERROR if the mask type or length is invalid
@@ -466,9 +467,9 @@ ColumnarResult ColumnarResult::slice(int offset, int count) [flags=RET_VALUE_ONL
 
     @par Example:
     @code{.py}
-buffer<bool> active = result.getColumn("status_id") == 1;
-buffer<bool> large = result.getColumn("amount") >= 1000.0;
-ColumnarResult selected = result.filter(result.combineMasks(active, large, "&&"));
+buffer<int64> status = result.getColumn("status_id");
+buffer<float64> amounts = result.getColumn("amount");
+ColumnarResult selected = result.filter(result.combineMasks(status == 1, amounts >= 1000.0, "&&"));
     @endcode
 
     @throw COLUMNAR-RESULT-ERROR if either mask type or length is invalid, or the operator is not supported
