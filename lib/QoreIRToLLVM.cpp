@@ -54233,9 +54233,10 @@ bool QoreIRToLLVM::tryEmitListIndexAccess(const QoreIRInstruction* inst, llvm::M
     // by the helper.  For other lists the tests would only add to the call that most of their elements need
     bool int_elements = false;
     if (current_ir_func) {
-        const QoreIRValueFacts* list_facts = current_ir_func->getValueFacts(inst->operands[0]);
-        const QoreTypeInfo* element_type = list_facts && list_facts->type_info
-            ? QoreTypeInfo::getUniqueReturnComplexList(list_facts->type_info) : nullptr;
+        // the declared type of a local or a parameter: its facts can have only the kind of the value, a list (see
+        // qore_ir_propagate_exact_boxed_local_facts())
+        const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(
+            qore_ir_value_input_type(*current_ir_func, inst->operands[0]));
         int_elements = element_type == bigIntTypeInfo || element_type == bigIntOrNothingTypeInfo;
     }
     auto read_element = [&](llvm::Value* idx_int) -> llvm::Value* {
