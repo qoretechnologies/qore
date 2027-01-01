@@ -126,7 +126,7 @@ hashdecl Qore::Krb5::GssMicVerifyInfo {
 
 //! Creates an initiator-side GSSAPI context for the given service principal
 /** @param service_principal a Kerberos service principal such as
-    \c "HTTP/qorus.example.com@EXAMPLE.COM"
+    \c "HTTP/web.example.com@EXAMPLE.COM"
 
     @throw KRB5-GSS-ARG-ERROR if \a service_principal is empty
     @throw KRB5-GSS-ERROR if the GSSAPI target name cannot be imported
@@ -167,7 +167,7 @@ GssClientContext::constructor(string service_principal, hash<GssClientContextOpt
 
 //! Creates an initiator-side GSSAPI context bound to explicit credentials
 /** @param service_principal a Kerberos service principal such as
-    \c "HTTP/qorus.example.com@EXAMPLE.COM"
+    \c "HTTP/web.example.com@EXAMPLE.COM"
     @param cred explicit GSSAPI credential
 
     @throw KRB5-GSS-ARG-ERROR if \a service_principal is empty
