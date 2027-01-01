@@ -13887,11 +13887,19 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     if (pin.dirfd < 0) {
         // a component that is a link (it became one after the path was resolved) denies the operation; one that is
         // not a directory (ENOTDIR) is the error of the operation, as without a policy
-        if (errno == ELOOP) {
+        const int err = errno;
+        if (err == ELOOP) {
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(name).c_str());
             return -1;
         }
+        // the policy is asked first, as the error tells what is in the place
+        pin.procfs = q_procfs_path(pin.canon);
+        if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode,
+                pin.procfs, xsink)) {
+            return -1;
+        }
+        errno = err;
         return -2;
     }
 
@@ -14253,16 +14261,19 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
     // the path is pinned with the first policy (the canonical path does not depend on the policy), and the canonical
     // path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
     int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, xsink);
-    if (rc) {
+    // an error of the system for a path that was resolved is only given if every policy allows the path
+    if (rc && (rc != -2 || pin.canon.empty())) {
         return rc;
     }
+    const int err = errno;
     for (size_t i = 1; i < managers.size(); ++i) {
-        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name, mode,
-                pin.procfs, xsink)) {
+        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name,
+                mode, pin.procfs, xsink)) {
             return -1;
         }
     }
-    return 0;
+    errno = err;
+    return rc;
 }
 #endif
 

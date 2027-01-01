@@ -691,6 +691,20 @@ hash<auto> sub pool_check(string path) {
             (denying, allowed + DirSep + "denied.tmp", ("create",), False, PinEntry));
         assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
             (exact, allowed + DirSep + "exact.csv", ("read",), False, PinEntry));
+        # the error for a place that is not allowed does not tell what is there
+        foreach string name in (basename(secret), basename(secret) + DirSep + "x", "none", "none" + DirSep + "x") {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+                (sandbox, outside + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+        }
+        # in a place that is allowed, it is the error of the system
+        string regular = allowed + DirSep + "regular";
+        File r();
+        r.open2(regular, O_CREAT | O_WRONLY);
+        r.close();
+        on_exit unlink(regular);
+        assertEq({"errno": ENOTDIR}, pin(sandbox, regular + DirSep + "new", mode, False, PinEntry), "a file");
+        assertEq({"errno": ENOENT},
+            pin(sandbox, allowed + DirSep + "none" + DirSep + "new", mode, False, PinEntry), "nothing");
         # a link is pinned in the same way without a policy
         symlink(secret, link);
         hash<auto> h1 = pin(plain, link, mode, False, PinEntry);
