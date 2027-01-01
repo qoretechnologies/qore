@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires reflection
+%exec-class ReflectionKindsTest
+
+const GlobalLabel = "outside";
+
+class PlainSample {
+}
+
+class CopySample {
+    public {
+        const Label = "inside";
+    }
+
+    constructor() {
+    }
+
+    copy() {
+    }
+
+    int count() {
+        return 1;
+    }
+}
+
+class ReflectionKindsTest inherits QUnit::Test {
+    constructor() : Test("ReflectionKindsTest", "1.0") {
+        addTestCase("Class and constant owners", \owners());
+        addTestCase("Methods and variants distinguish pseudo methods from ordinary ones", \methods());
+        addTestCase("Declared construction and copying", \construction());
+        addTestCase("Scalar and object defaults", \defaults());
+        set_return_value(main());
+    }
+
+    private owners() {
+        Class sample("CopySample");
+        assertFalse(sample.isPseudoClass());
+        assertTrue(StringPseudoClass.isPseudoClass());
+        assertTrue(sample.getConstant("Label").isClassConstant());
+        Constant label("GlobalLabel");
+        assertFalse(label.isClassConstant());
+    }
+
+    private methods() {
+        Class sample("CopySample");
+        AbstractMethod ordinary = sample.getMethod("count");
+        AbstractMethod pseudo = StringPseudoClass.getMethod("size");
+        Function standalone("pow");
+        assertTrue(ordinary.isMethod());
+        assertFalse(ordinary.isPseudoMethod());
+        assertFalse(pseudo.isMethod());
+        assertTrue(pseudo.isPseudoMethod());
+        assertFalse(standalone.isMethod());
+        assertFalse(standalone.isPseudoMethod());
+        assertTrue(ordinary.getVariant().isMethodVariant());
+        assertFalse(ordinary.getVariant().isPseudoMethodVariant());
+        assertFalse(pseudo.getVariant().isMethodVariant());
+        assertTrue(pseudo.getVariant().isPseudoMethodVariant());
+        FunctionVariant power = standalone.getVariant(IntType, IntType);
+        assertFalse(power.isMethodVariant());
+        assertFalse(power.isPseudoMethodVariant());
+    }
+
+    private construction() {
+        Class plain("PlainSample");
+        Class sample("CopySample");
+        assertFalse(plain.hasConstructorMethod());
+        assertNothing(plain.getIfCopyVariant());
+        assertTrue(sample.hasConstructorMethod());
+        assertTrue(sample.getIfCopyVariant() instanceof CopyMethodVariant);
+    }
+
+    private defaults() {
+        assertTrue(IntType.hasDefaultValue());
+        assertTrue(StringType.hasDefaultValue());
+        assertFalse(ObjectType.hasDefaultValue());
+    }
+}
