@@ -70504,9 +70504,20 @@ static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const Qor
     return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
 }
 
-//! Debug-only: returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl)
+//! Debug-only: returns the process-wide count of buffer<string> storage builds
 static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
     return qore_dbg_get_buffer_string_storage_builds();
+}
+
+//! Debug-only: returns the bytes of the storage of a buffer<string> (qore#10452)
+static QoreValue f_dbg_buffer_string_storage_info(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreValue v = get_param_value(args, 0);
+    if (v.getType() != NT_BUFFER
+            || v.get<const QoreBufferNode>()->getElementType() != QoreBufferElementType::String) {
+        xsink->raiseException("DBG-BUFFER-ERROR", "expected a buffer<string>; got type '%s'", v.getFullTypeName());
+        return QoreValue();
+    }
+    return qore_dbg_get_buffer_string_storage_info(v.get<const QoreBufferNode>());
 }
 #endif
 
@@ -73196,6 +73207,9 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_buffer_string_storage_builds",
         f_dbg_buffer_string_storage_builds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_buffer_string_storage_info",
+        f_dbg_buffer_string_storage_info, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, anyTypeInfo,
+        QORE_PARAM_NO_ARG, "buffer");
 #endif
 }
 

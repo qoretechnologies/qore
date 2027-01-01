@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class BufferStringElementsTest
+
+#! Assignments to the elements of buffer<string> and buffer<*string>, compared with a list (qore#10452)
+public class BufferStringElementsTest inherits QUnit::Test {
+    private {
+        #! the bytes of a string's length, which is stored in front of it
+        const int LengthSize = 8;
+
+        #! the bytes of the storage's header
+        const int HeaderSize = 24;
+
+        #! the bytes of the entry of an element
+        const int EntrySize = 8;
+    }
+
+    constructor() : Test("BufferStringElements", "1.0") {
+        addTestCase("shorter, longer, equal and empty strings", \sizesTest());
+        addTestCase("missing values", \nullTest());
+        addTestCase("characters of several bytes and other encodings", \encodingTest());
+        addTestCase("a string with a zero byte", \zeroByteTest());
+        addTestCase("copies that share the storage", \sharedCopyTest());
+        addTestCase("views", \viewTest());
+        addTestCase("operations after assignments", \operationsTest());
+        addTestCase("refused assignments change nothing", \refusedTest());
+        addTestCase("many assignments compared with a list", \modelTest());
+%ifdef QoreDebug
+        addTestCase("the work does not grow with the number of elements", \countedWorkTest());
+        addTestCase("the size of the storage follows its strings", \storageSizeTest());
+%endif
+
+        set_return_value(main());
+    }
+
+    sizesTest() {
+        buffer<string> b = new buffer<string>(("alpha", "beta", "", "z"));
+        b[0] = "a";
+        assertEq(("a", "beta", "", "z"), b.toList());
+        b[1] = "a much longer string than the one before";
+        assertEq(("a", "a much longer string than the one before", "", "z"), b.toList());
+        b[2] = "three";
+        b[3] = "y";
+        assertEq(("a", "a much longer string than the one before", "three", "y"), b.toList());
+        b[1] = "";
+        assertEq(("a", "", "three", "y"), b.toList());
+        b[-1] = "last";
+        assertEq("last", b[3]);
+        # the element's own value and that of another element
+        b[2] = b[2];
+        b[0] = b[3];
+        assertEq(("last", "", "three", "last"), b.toList());
+        b[1] += "added";
+        b[1] += " again";
+        assertEq(("last", "added again", "three", "last"), b.toList());
+
+        buffer<string> one = new buffer<string>(("",));
+        foreach string str in (("x", "", "xy", strmul("x", 5000), "", "end")) {
+            one[0] = str;
+            assertEq((str,), one.toList());
+        }
+
+        # storage without a value from the start
+        buffer<string> sized = buffer<string>::sized(3);
+        sized[1] = "middle";
+        assertEq(("", "middle", ""), sized.toList());
+    }
+
+    #! Returns the number of missing values, as the buffer itself sees them
+    private int getMissing(buffer<*string> b) {
+        return foldl $1 + $2, (map exists $1 ? 0 : 1, b.toList());
+    }
+
+    nullTest() {
+        buffer<*string> b = new buffer<*string>(("one", NOTHING, "", "four"));
+        b[0] = NOTHING;
+        assertEq((NOTHING, NOTHING, "", "four"), b.toList());
+        assertEq(2, getMissing(b));
+        # a missing value again
+        b[0] = NOTHING;
+        b[1] = NOTHING;
+        assertEq(2, getMissing(b));
+        b[1] = "two";
+        b[2] = NOTHING;
+        assertEq((NOTHING, "two", NOTHING, "four"), b.toList());
+        # an empty string is not a missing value
+        b[0] = "";
+        assertEq(("", "two", NOTHING, "four"), b.toList());
+        assertEq(1, getMissing(b));
+
+        # an old string never comes back
+        b[3] = NOTHING;
+        b[1] = "a string that needs more room than there is: " + strmul("x", 300);
+        assertEq(NOTHING, b[3]);
+        b[3] = "";
+        assertEq("", b[3]);
+
+        buffer<*string> all = buffer<*string>::filled(3, NOTHING);
+        all[2] = "c";
+        assertEq((NOTHING, NOTHING, "c"), all.toList());
+    }
+
+    encodingTest() {
+        buffer<string> b = new buffer<string>(("ascii", "žluťoučký", "日本"));
+        b[0] = "日本語";
+        b[1] = "é";
+        b[2] = "x";
+        assertEq(("日本語", "é", "x"), b.toList());
+        assertEq(3, b[0].length());
+        assertEq(9, b[0].size());
+
+        # converted to the encoding of the buffer
+        string latin = convert_encoding("café", "ISO-8859-1");
+        assertEq(4, latin.size());
+        b[2] = latin;
+        assertEq("café", b[2]);
+        assertEq("UTF-8", b[2].encoding());
+        assertEq(5, b[2].size());
+    }
+
+    zeroByteTest() {
+        string str = "a" + chr(0) + "b";
+        assertEq(3, str.size());
+        buffer<string> b = new buffer<string>(("one", "two"));
+        b[0] = str;
+        assertEq(3, b[0].size());
+        assertTrue(str === b[0]);
+        assertEq("two", b[1]);
+    }
+
+    sharedCopyTest() {
+        buffer<*string> a = new buffer<*string>(("one", "two", NOTHING));
+        buffer<*string> b = a;
+        a[0] = "changed in a";
+        assertEq(("changed in a", "two", NOTHING), a.toList());
+        assertEq(("one", "two", NOTHING), b.toList());
+        b[1] = NOTHING;
+        b[2] = "changed in b";
+        assertEq(("changed in a", "two", NOTHING), a.toList());
+        assertEq(("one", NOTHING, "changed in b"), b.toList());
+
+        # a copy made after assignments has the same strings, and room of its own
+        buffer<*string> c = a;
+        c[2] = strmul("x", 1000);
+        a[2] = "y";
+        assertEq(strmul("x", 1000), c[2]);
+        assertEq("y", a[2]);
+        assertEq(NOTHING, b[1]);
+    }
+
+    viewTest() {
+        buffer<string> b = new buffer<string>(("a", "b", "c", "d"));
+        b[1] = "changed";
+        buffer<string> view = b.view(start: 1, count: 2);
+        assertEq(("changed", "c"), view.toList());
+        b[2] = "a longer string";
+        assertEq(("a", "changed", "a longer string", "d"), b.toList());
+        # a view shares the storage: an assignment is seen in both
+        assertEq(("changed", "a longer string"), view.toList());
+        view[0] = "in the view";
+        assertEq(("a", "in the view", "a longer string", "d"), b.toList());
+
+        # assigned often enough to build the storage anew, through the buffer, the view and a view of the view
+        buffer<string> inner = view.view(start: 1, count: 1);
+        for (int i = 0; i < 50; ++i) {
+            string text = strmul("x", i) + i;
+            switch (i % 3) {
+                case 0: b[2] = text; break;
+                case 1: view[1] = text; break;
+                default: inner[0] = text; break;
+            }
+            assertEq((text, text, text), (b[2], view[1], inner[0]), string(i));
+        }
+        assertEq(("a", "in the view", "d"), (b[0], b[1], b[3]));
+
+        # null elements through a view that starts in the middle of a byte of the null marks
+        buffer<*string> nb = new buffer<*string>((map string($1), xrange(20)));
+        buffer<*string> nview = nb.view(start: 5, count: 10);
+        nview[0] = NOTHING;
+        nb[6] = NOTHING;
+        nview[9] = "last";
+        assertEq((NOTHING, NOTHING, "7"), (nb[5], nview[1], nview[2]));
+        assertEq(("4", "last", "15"), (nb[4], nb[14], nb[15]));
+        nview[0] = "again";
+        assertEq("again", nb[5]);
+    }
+
+    operationsTest() {
+        buffer<*string> b = new buffer<*string>(("d", "b", NOTHING, "a"));
+        b[0] = "delta";
+        b[2] = "gamma";
+        b[3] = NOTHING;
+        b[1] = "";
+
+        assertEq((NOTHING, "gamma", "", "delta"), b[3..0].toList());
+        assertEq(("", "gamma"), b[1..2].toList());
+        assertEq((False, False, True, NOTHING), (b == "gamma").toList());
+        assertEq((False, True, False, NOTHING), (b == "").toList());
+
+        list<*string> seen = ();
+        foreach *string str in (b) {
+            seen += str;
+        }
+        assertEq(b.toList(), seen);
+
+        # the same strings, written in another order, are the same value
+        buffer<*string> same = new buffer<*string>(("delta", "", "gamma", NOTHING));
+        assertTrue(b === same);
+        assertEq(same.toList(), b.toList());
+        same[2] = "gammb";
+        assertFalse(b === same);
+        same[2] = "gamma";
+        assertTrue(b === same);
+        same[1] = NOTHING;
+        assertFalse(b === same);
+    }
+
+    refusedTest() {
+        buffer<string> b = new buffer<string>(("one", "two"));
+        b[1] = "changed";
+        auto any = b;
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { any[0] = 1; });
+        assertThrows("BUFFER-INDEX-ERROR", sub () { any[2] = "x"; });
+        assertThrows("NEGATIVE-BUFFER-INDEX", sub () { any[-3] = "x"; });
+        assertEq(("one", "changed"), b.toList());
+        assertEq(("one", "changed"), any.toList());
+    }
+
+    #! The same assignments to a buffer and to a list, in an order that is the same in every run
+    modelTest() {
+        foreach int size in ((1, 7, 130)) {
+            buffer<*string> b = buffer<*string>::filled(size, "");
+            list<*string> model = map "", xrange(size);
+            int state = 12345 + size;
+            int differences = 0;
+            for (int i = 0; i < 3000; ++i) {
+                state = (state * 1103515245 + 12345) & 0x7fffffff;
+                int index = (state >> 8) % size;
+                int kind = (state >> 20) % 10;
+                *string value;
+                if (kind == 0) {
+                    value = NOTHING;
+                } else if (kind == 1) {
+                    value = "";
+                } else if (kind == 2) {
+                    value = strmul("é", (state >> 4) % 400);
+                } else {
+                    value = sprintf("%d-%d", i, state);
+                }
+                b[index] = value;
+                model[index] = value;
+                if (!(i % 97) && b.toList() != model) {
+                    ++differences;
+                }
+            }
+            assertEq(0, differences, sprintf("%d elements", size));
+            assertEq(model, b.toList(), sprintf("%d elements", size));
+        }
+    }
+
+%ifdef QoreDebug
+    #! Returns the number of times that the storage of buffers with strings has been built
+    private int getBuilds() {
+        return call_function("dbg_buffer_string_storage_builds");
+    }
+
+    private hash<auto> getStorage(buffer<*string> b) {
+        return call_function("dbg_buffer_string_storage_info", b);
+    }
+
+    #! Returns the number of times that the storage is built while every element gets a new string, twice
+    private int countBuilds(int size, string old_value, string new_value) {
+        buffer<string> b = buffer<string>::filled(size, old_value);
+        int before = getBuilds();
+        for (int i = 0; i < size * 2; ++i) {
+            b[i % size] = new_value;
+        }
+        int rv = getBuilds() - before;
+        # the assertions are not made for each element
+        assertEq(size, (foldl $1 + $2, (map $1 == new_value ? 1 : 0, b.toList())));
+        return rv;
+    }
+
+    countedWorkTest() {
+        foreach hash<auto> row in ((
+            {"name": "equal size", "old": "12345678", "new": "abcdefgh"},
+            {"name": "from empty to one character", "old": "", "new": "x"},
+            {"name": "longer", "old": "x", "new": strmul("x", 100)},
+            {"name": "shorter", "old": strmul("x", 100), "new": "x"},
+        )) {
+            foreach int size in ((500, 1000, 2000, 4000)) {
+                # each build copies all strings, so that a number of builds that does not depend on the size is work
+                # in proportion to the size, and a constant amount for one assignment
+                assertLt(9, countBuilds(size, row.old, row.new), sprintf("%s, %d elements", row.name, size));
+            }
+        }
+    }
+
+    #! Checks the bytes of the storage against the strings that are in it
+    private checkStorage(buffer<*string> b, string label) {
+        hash<auto> info = getStorage(b);
+        int live = 0;
+        int text = 0;
+        foreach *string str in (b.toList()) {
+            if (str.val()) {
+                live += LengthSize + str.size();
+                text += str.size();
+            }
+        }
+        int fixed = HeaderSize + EntrySize * b.size();
+        assertEq(live, info.used - info.dead, label + ": used");
+        assertEq(text, info.text, label + ": the bytes of the strings");
+        assertEq(text, b.payloadBytes(0, b.size()), label + ": payloadBytes()");
+        assertTrue(info.size >= fixed + info.used, label + ": the strings are inside the storage");
+        assertTrue(info.dead <= live + fixed, label + ": the bytes that are not used any more");
+        assertTrue(info.size <= 4 * (fixed + live), label + ": size");
+    }
+
+    storageSizeTest() {
+        buffer<*string> b = new buffer<*string>((map sprintf("string %04d", $1), xrange(1000)));
+        checkStorage(b, "new");
+
+        # one element again and again
+        for (int i = 0; i < 20000; ++i) {
+            b[500] = sprintf("%d", i);
+        }
+        checkStorage(b, "one element");
+
+        # long strings that are gone again
+        for (int i = 0; i < 1000; ++i) {
+            b[i] = strmul("x", 2000);
+        }
+        checkStorage(b, "long");
+        assertGt(2000000, getStorage(b).size);
+        for (int i = 0; i < 1000; ++i) {
+            b[i] = i % 2 ? NOTHING : "y";
+        }
+        checkStorage(b, "short");
+        assertLt(100000, getStorage(b).size);
+
+        # a missing value given again and again needs nothing
+        hash<auto> before = getStorage(b);
+        int builds = getBuilds();
+        for (int i = 0; i < 5000; ++i) {
+            b[1] = NOTHING;
+        }
+        assertEq(before, getStorage(b));
+        assertEq(builds, getBuilds());
+
+        for (int i = 0; i < 1000; ++i) {
+            b[i] = NOTHING;
+        }
+        checkStorage(b, "all missing");
+    }
+%endif
+}
