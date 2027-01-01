@@ -305,10 +305,10 @@
       object of a subclass declared there has one value of a member inherited through
       @ref private_inheritance "private:internal" in every class context, and such classes combine as in one Program
       (issues #6671, #6668)
-    - code that the AST interpreter runs (in any execution mode) returns the value of a return in an
-      @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" handler when a handler of the
-      same block that runs after it completes normally, as compiled code does, instead of going on with the function
-      (see @ref on_exit_return "Return Statements in Handlers"; issue #6677)
+    - the AST interpreter now keeps the return value of an @ref on_exit "on_exit" or @ref on_success "on_success"
+      handler when a later handler of the same block completes normally, as compiled code does, while a return in
+      an @ref on_error "on_error" handler still lets the exception propagate
+      (see @ref on_exit_return "Return Statements in Handlers", issue #6677)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)
