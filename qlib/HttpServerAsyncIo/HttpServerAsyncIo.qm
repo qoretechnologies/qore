@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
-%requires HttpServerUtil >= 1.37
+%requires HttpServerUtil >= 1.38
 %requires AsyncSocketIo >= 3.11
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.28";
+    version = "1.29";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -303,6 +303,12 @@ module HttpServerAsyncIo {
 
     @section httpserverasyncio_relnotes Release Notes
 
+    @subsection httpserverasyncio_v1_29 Version 1.29
+    - added per-listener connection limit enforcement shared across HTTP/1.x, HTTP/2, WebSocket, SSE, and paired
+      HTTP/3 (QUIC) listeners, with immediate TCP close over the limit, exact-once slot release on every connection
+      exit, and 60-second rate-limited refusal warnings
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+
     @subsection httpserverasyncio_v1_28 Version 1.28
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::setLogCallback() "setLogCallback()" and
       @ref HttpServerAsyncIo::HttpRequestLogContext "HttpRequestLogContext", with which each message about a request is
@@ -313,10 +319,6 @@ module HttpServerAsyncIo {
       requests so streaming handlers can detect peer stream reset or connection loss without polling; the watch
       shares the stream's exclusive listener slot with SSE and refuses concurrent exclusive registrations with
       \c HTTP-STREAM-LISTENER-ERROR without replacing the existing listener
-    - added per-listener connection limit enforcement shared across HTTP/1.x, HTTP/2, WebSocket, SSE, and paired
-      HTTP/3 (QUIC) listeners, with immediate TCP close over the limit, exact-once slot release on every connection
-      exit, and 60-second rate-limited refusal warnings
-      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
 
     @subsection httpserverasyncio_v1_27 Version 1.27
     - the stop of a server or a listener no longer waits for a request whose task the handler pool could not run

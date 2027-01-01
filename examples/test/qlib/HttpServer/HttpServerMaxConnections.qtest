@@ -233,7 +233,7 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
     }
 
     #! Waits until the given listener's active_connections equals expected (or throws on hang guard)
-    private waitForActiveCount(HttpServer srv, int lid, int expected, string ctx, timeout wait_to = 10s) {
+    private waitForActiveCount(HttpServer srv, int lid, int expected, string ctx, timeout wait_to = HangGuard) {
         date deadline = now_us() + wait_to;
         int cur = -1;
         while (now_us() < deadline) {
@@ -249,14 +249,14 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
     #! Opens a keep-alive HTTP/1.1 connection on plain TCP and exchanges one 200 OK request
     private Socket openKeepAliveHttp1(int port, string path = "/ok") {
         Socket sock();
-        sock.connectINET("127.0.0.1", port, 5s);
+        sock.connectINET("127.0.0.1", port, HangGuard);
         sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", path, port));
-        hash<auto> hdr = sock.readHTTPHeader(5s);
+        hash<auto> hdr = sock.readHTTPHeader(HangGuard);
         assertEq(200, hdr.status_code, sprintf("HTTP/1.1 GET %s returned 200", path));
         if (hdr."content-length") {
             int cl = hdr."content-length".toInt();
             if (cl > 0) {
-                string body = sock.recv(cl, 5s);
+                string body = sock.recv(cl, HangGuard);
                 assertEq("ok:" + path, body);
             }
         }
@@ -268,14 +268,14 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         Socket sock();
         sock.setSslVerifyMode(SSL_VERIFY_NONE);
         sock.setAlpnProtocols(("http/1.1",));
-        sock.connectINETSSL("127.0.0.1", port, 5s);
+        sock.connectINETSSL("127.0.0.1", port, HangGuard);
         sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", path, port));
-        hash<auto> hdr = sock.readHTTPHeader(5s);
+        hash<auto> hdr = sock.readHTTPHeader(HangGuard);
         assertEq(200, hdr.status_code, sprintf("HTTPS/1.1 GET %s returned 200", path));
         if (hdr."content-length") {
             int cl = hdr."content-length".toInt();
             if (cl > 0) {
-                string body = sock.recv(cl, 5s);
+                string body = sock.recv(cl, HangGuard);
                 assertEq("ok:" + path, body);
             }
         }
@@ -288,16 +288,16 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         bool closed_cleanly = False;
         *string received;
         try {
-            sock.connectINET("127.0.0.1", port, 5s);
+            sock.connectINET("127.0.0.1", port, HangGuard);
             try {
-                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 2s);
+                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangGuard);
             } catch (hash<ExceptionInfo> send_ex) {
                 # EPIPE / ECONNRESET / SOCKET-CLOSED on immediate close is expected
                 closed_cleanly = True;
             }
             if (!closed_cleanly) {
                 try {
-                    received = sock.recv(4096, 3s);
+                    received = sock.recv(4096, HangGuard);
                     if (!received) {
                         closed_cleanly = True;
                     }
@@ -328,11 +328,11 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         sock.setSslVerifyMode(SSL_VERIFY_NONE);
         bool failed = False;
         try {
-            sock.connectINETSSL("127.0.0.1", port, 3s);
+            sock.connectINETSSL("127.0.0.1", port, HangGuard);
             # If handshake somehow didn't fail yet (e.g. accept backlog timing), a read must fail/EOF immediately
             try {
-                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 2s);
-                *string data = sock.recv(4096, 2s);
+                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangGuard);
+                *string data = sock.recv(4096, HangGuard);
                 if (!data) {
                     failed = True;
                 } else {
@@ -367,7 +367,7 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
     }
 
     private hash<auto> startQuicClient(AsyncSocketIo::AsyncSocketIoController ctrl, int server_port, string owner,
-            timeout to = 10s) {
+            timeout to = HangGuard) {
         Socket csock();
         csock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
         csock.setSslVerifyMode(SSL_VERIFY_NONE);
@@ -647,22 +647,22 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         # 1. Persistent HTTP/1.1 session across 3 requests must retain its connection slot throughout
         {
             Socket ps();
-            ps.connectINET("127.0.0.1", port, 5s);
+            ps.connectINET("127.0.0.1", port, HangGuard);
             on_exit try { ps.close(); } catch () {}
 
             # Request 1 enters persistent queue mode
             ps.send(sprintf("GET /sess/start HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", port));
-            hash<auto> h1 = ps.readHTTPHeader(5s);
+            hash<auto> h1 = ps.readHTTPHeader(HangGuard);
             assertEq(200, h1.status_code);
-            string b1 = ps.recv(h1."content-length".toInt(), 5s);
+            string b1 = ps.recv(h1."content-length".toInt(), HangGuard);
             assertRegex("True", b1, "1st persistent request entered persistent mode");
             waitForActiveCount(srv, lid, 1, "after 1st persistent request");
 
             # Request 2 is routed via routeRequestToPersistentQueue()
             ps.send(sprintf("GET /sess/step2 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", port));
-            hash<auto> h2 = ps.readHTTPHeader(5s);
+            hash<auto> h2 = ps.readHTTPHeader(HangGuard);
             assertEq(200, h2.status_code);
-            string b2 = ps.recv(h2."content-length".toInt(), 5s);
+            string b2 = ps.recv(h2."content-length".toInt(), HangGuard);
             assertRegex("step2", b2, "2nd persistent request handled on persistent thread");
             waitForActiveCount(srv, lid, 1, "slot preserved across 2nd persistent request");
 
@@ -672,10 +672,10 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
 
             # Request 3 ends the persistent session with Connection: close
             ps.send(sprintf("GET /sess/end HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
-            hash<auto> h3 = ps.readHTTPHeader(5s);
+            hash<auto> h3 = ps.readHTTPHeader(HangGuard);
             assertEq(200, h3.status_code);
             if (h3."content-length") {
-                ps.recv(h3."content-length".toInt(), 5s);
+                ps.recv(h3."content-length".toInt(), HangGuard);
             }
             ps.close();
         }
@@ -684,12 +684,12 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         # 2. Streamed InputStream + lingering close returns slot cleanly
         {
             Socket ss();
-            ss.connectINET("127.0.0.1", port, 5s);
+            ss.connectINET("127.0.0.1", port, HangGuard);
             on_exit try { ss.close(); } catch () {}
             ss.send(sprintf("GET /stream-is HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
-            hash<auto> hdr = ss.readHTTPHeader(5s);
+            hash<auto> hdr = ss.readHTTPHeader(HangGuard);
             assertEq(200, hdr.status_code);
-            string body = ss.recv(hdr."content-length".toInt(), 5s);
+            string body = ss.recv(hdr."content-length".toInt(), HangGuard);
             assertEq("streamed-body", body);
             ss.close();
         }
@@ -698,12 +698,12 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         # 3. Chunked send_callback + lingering close returns slot cleanly
         {
             Socket sc();
-            sc.connectINET("127.0.0.1", port, 5s);
+            sc.connectINET("127.0.0.1", port, HangGuard);
             on_exit try { sc.close(); } catch () {}
             sc.send(sprintf("GET /stream-cb HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
-            hash<auto> hdr = sc.readHTTPHeader(5s);
+            hash<auto> hdr = sc.readHTTPHeader(HangGuard);
             assertEq(200, hdr.status_code);
-            hash<auto> chunked = sc.readHTTPChunkedBody(5s);
+            hash<auto> chunked = sc.readHTTPChunkedBody(HangGuard);
             assertEq("part1-part2", chunked.body);
             sc.close();
         }
@@ -728,10 +728,10 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
         # 1. Failed TLS handshake (plain garbage sent to TLS port) must release its slot
         {
             Socket bad();
-            bad.connectINET("127.0.0.1", port, 5s);
+            bad.connectINET("127.0.0.1", port, HangGuard);
             bad.send("NOT-A-TLS-CLIENT-HELLO\r\n");
             try {
-                bad.recv(256, 2s);
+                bad.recv(256, HangGuard);
             } catch () {
             }
             bad.close();
@@ -995,11 +995,11 @@ class HttpServerMaxConnectionsTest inherits QUnit::Test {
 
         # 2. Open an HTTP/1.1 SSE connection
         Socket sse_sock();
-        sse_sock.connectINET("127.0.0.1", port, 5s);
+        sse_sock.connectINET("127.0.0.1", port, HangGuard);
         on_exit try { sse_sock.close(); } catch () {}
         sse_sock.send(sprintf(
             "GET /sse HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAccept: text/event-stream\r\n\r\n", port));
-        hash<auto> sse_hdr = sse_sock.readHTTPHeader(5s);
+        hash<auto> sse_hdr = sse_sock.readHTTPHeader(HangGuard);
         assertEq(200, sse_hdr.status_code, "SSE endpoint returned 200");
         waitForActiveCount(srv, lid, 2, "WebSocket + SSE hold 2 connection slots");
 

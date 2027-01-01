@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.37";
+    version = "1.38";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -521,12 +521,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
-    @section httputil1_37 HttpServerUtil 1.37
-    - added the \c log-context key of the @ref httpserverutil_request_context "request context"
-      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
+    @section httputil1_38 HttpServerUtil 1.38
     - added @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to set
       the maximum number of open connections of a listener across HTTP/1.x, HTTP/2, and HTTP/3
       (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+
+    @section httputil1_37 HttpServerUtil 1.37
+    - added the \c log-context key of the @ref httpserverutil_request_context "request context"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
 
     @section httputil1_36 HttpServerUtil 1.36
     - the trailer fields whose value is a URI (@ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders") are
@@ -2220,7 +2222,7 @@ public hashdecl HttpListenerOptionInfo {
         At most one warning is logged per listener per 60-second interval, reporting the count of refusals suppressed
         since the previous warning.
 
-        @since HttpServerUtil 1.37
+        @since HttpServerUtil 1.38
     */
     *int max_connections;
 

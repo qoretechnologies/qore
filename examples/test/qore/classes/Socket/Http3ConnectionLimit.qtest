@@ -178,6 +178,16 @@ class Http3ConnectionLimitTest inherits QUnit::Test {
 
     private hash<auto> exchangeRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock,
             Http3ServerPollOperation h3op, TestH3CompletionSink sink, hash<auto> client, string path) {
+        hash<auto> req = receiveRequest(ctrl, server_sock, h3op, sink, client, path);
+        answerRequest(ctrl, server_sock, client, req);
+        return req;
+    }
+
+    #! Sends a request on the client's connection and returns it as the server received it, without an answer
+    /** The server has completed the handshake then, with which the connection counts for the limit
+    */
+    private hash<auto> receiveRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock,
+            Http3ServerPollOperation h3op, TestH3CompletionSink sink, hash<auto> client, string path) {
         int stream_id = client.sock.submitQuicRequest("GET", path);
         assertTrue(stream_id >= 0, sprintf("submitQuicRequest(%s) returned valid stream_id", path));
         ctrl.wakeSocket(client.sock);
@@ -187,21 +197,27 @@ class Http3ConnectionLimitTest inherits QUnit::Test {
         hash<auto> req = h3op.getOutput();
         assertEq(path, req.path, sprintf("server got expected path %s", path));
 
-        # Queue 200 OK response and resubmit h3op (getOutput() already transitioned h3op to READING)
-        server_sock.submitQuicResponse(req.session_id, req.stream_id, 200, {"content-type": "text/plain"},
-            "ok:" + path);
+        # Resubmit h3op (getOutput() already transitioned h3op to READING)
         ctrl.submit(<SocketPollOperationInfo>{
             "sock": server_sock,
             "spop": h3op,
             "owner": "h3-server",
             "to": -1s,
         });
+        return req;
+    }
+
+    #! Answers a request that receiveRequest() returned, and checks that the client gets the response
+    private answerRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock, hash<auto> client,
+            hash<auto> req) {
+        server_sock.submitQuicResponse(req.session_id, req.stream_id, 200, {"content-type": "text/plain"},
+            "ok:" + req.path);
         ctrl.wakeSocket(server_sock);
 
         # Read client response
         hash<SocketPollResultInfo> cres = client.result_q.get(HangGuard);
-        assertFalse(exists cres.ex, sprintf("client received response %s without error: %y", path, cres.ex));
-        return req;
+        assertFalse(exists cres.ex, sprintf("client received response %s without error: %y", req.path,
+            cres.ex));
     }
 
     testInternalClassAccess() {
@@ -272,11 +288,14 @@ class Http3ConnectionLimitTest inherits QUnit::Test {
         # Exchange a request on Client 1
         exchangeRequest(ctrl, server_sock, h3op, sink, c1, "/first");
 
+        # Client 2 counts when the server has its request; the answer follows after Client 3
+        hash<auto> second = receiveRequest(ctrl, server_sock, h3op, sink, c2, "/second");
+
         # Client 3 must be refused because 2 sessions are still open (even after read_op swap)
         assertRegex("CONNECTION_REFUSED", getHttp3Error(port), "client 3 refused while 2 QUIC sessions are active");
 
         # Existing Client 2 remains healthy after Client 3 was refused
-        exchangeRequest(ctrl, server_sock, h3op, sink, c2, "/second");
+        answerRequest(ctrl, server_sock, c2, second);
 
         # Close Client 1 so the server receives CONNECTION_CLOSE and frees its slot
         closeQuicClient(ctrl, c1);

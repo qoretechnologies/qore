@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.37
+%requires(reexport) HttpServerUtil >= 1.38
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.28
+%requires HttpServerAsyncIo >= 1.29
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.47";
+    version = "1.48";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -610,12 +610,7 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_47 HttpServer 1.47
-    - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
-      connections go to a callback, with a value that the application sets for each request
-      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
-    - the content type, the user agent and the fields \c Expect, \c Content-Length and \c :protocol in the log messages
-      about a request are masked, and so is a method that is not a word of at most 32 letters
+    @section http1_48 HttpServer 1.48
     - added @ref HttpServer::HttpServerOptionInfo::max_connections "HttpServerOptionInfo::max_connections" and
       @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to bound the
       number of open connections of a listener across HTTP/1.x, HTTP/2, WebSocket, SSE, and HTTP/3 (QUIC)
@@ -626,6 +621,13 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpListener::getInfo() "HttpListener::getInfo()" now include \c active_connections and
       \c max_connections (reporting the effective QUIC session limit for QUIC listeners)
       (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+
+    @section http1_47 HttpServer 1.47
+    - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
+      connections go to a callback, with a value that the application sets for each request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10377">issue 10377</a>)
+    - the content type, the user agent and the fields \c Expect, \c Content-Length and \c :protocol in the log messages
+      about a request are masked, and so is a method that is not a word of at most 32 letters
 
     @section http1_46 HttpServer 1.46
     - @ref httpserver_handler_socket describes the socket that a callback of a read of the chunked body gets, and how
@@ -1804,7 +1806,7 @@ public hashdecl HttpServerOptionInfo {
 
         @throw HTTP-SERVER-INIT-ERROR the value is negative
 
-        @since HttpServer 1.47
+        @since HttpServer 1.48
     */
     *int max_connections;
 
