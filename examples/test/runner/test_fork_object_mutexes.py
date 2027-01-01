@@ -34,8 +34,9 @@ QUEUE_LOCK = re.compile(r"\b(?:AutoLocker|SafeLocker|QoreSafe\w*Locker)\s+\w+\s*
     r"\bl\.(?:lock|trylock)\(")
 
 # the only uses of the mutex of a channel: its declaration, the guard, the waits, which get it held, and the values
-# visitor and the renewal
-CHANNEL_LOCK_USES = re.compile(r"mutable QoreThreadLock lck;|return &c\.lck;|_cond\.waitWithInterrupt\(&lck, wait_ms")
+# visitor and the renewal; HttpClientProgressWait::wait() gets the mutex held too, and returns with it held
+CHANNEL_LOCK_USES = re.compile(r"mutable QoreThreadLock lck;|return &c\.lck;|_cond\.waitWithInterrupt\(&lck, wait_ms|"
+    r"\bpw\.wait\(lck, recv_cond,")
 CHANNEL_LOCK_FUNCTIONS = {
     "renew": re.compile(r"\blck\.(?:trylock|unlock|reinitAfterFork)\(\)"),
     "getValuesForCheck": re.compile(r"QorePollOperationValueLock l\(lck\)"),
@@ -372,6 +373,8 @@ class ForkObjectMutexes(unittest.TestCase):
                 False),
             ("void QoreChannel::renew() noexcept {\n    if (!lck.trylock()) {\n", False),
             ("void QoreChannel::other() {\n    if (!lck.trylock()) {\n", True),
+            ("        return pw.wait(lck, recv_cond, xsink, [this]() { return closed; });\n", False),
+            ("        return pw.wait(lck);\n", True),
         ):
             self.assertEqual(bad, bool(channel_lock_errors("c", text)), text)
         self.assertTrue(relock_errors("c", "    sl.unlock();\n    f();\n    sl.lock();\n"))

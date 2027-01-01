@@ -559,7 +559,11 @@ private:
     */
     DLLLOCAL void renew() noexcept;
 
-    //! Holds the channel's lock, which is taken only in this way or by getValuesForCheck()
+    //! Holds the channel's lock, which the channel takes only in this way or by getValuesForCheck()
+    /** The wait for the data of an HTTP response gets the lock held, and takes it again itself: HttpClientProgressWait
+        in the waiting thread, and HttpClientReadPassWaiter::done() in the I/O thread of the connection.  Neither calls
+        enter(): the thread that waits took the lock with this class before
+    */
     class Locker : public SafeLocker {
     public:
         DLLLOCAL explicit Locker(const QoreChannel& c) : SafeLocker(prepare(c)) {

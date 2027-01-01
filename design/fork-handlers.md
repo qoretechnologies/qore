@@ -878,6 +878,12 @@ a `ThreadPool`, a callback worker and the main thread fork.
 - The internal mutexes of the HTTP/2 and HTTP/3 sessions, which the paths of the sessions' own data take: a child that
   uses a connection of the parent waits for ever if a thread of the parent was inside it.  Taking a value that was
   already delivered does not take them.
+- The two mutexes of the waits for a read pass of an HTTP client connection: `HttpClientReadPassWaiters::m`, one for
+  each connection, and `HttpClientReadPassWaiter::m`, one for each wait.
+- A `fork()` while the wait for the data of an HTTP response (`HttpClientProgressWait`) has released the channel's lock
+  for a moment: the wait takes the lock again without `enter()`.  The thread runs no Qore code then, unless it releases
+  the last reference to the socket or to the asynchronous I/O controller, which is possible only while another thread
+  ends that object at the same moment.
 - The values of a `Queue` or `Channel` that another thread was using (see "What the child repairs"): `Queue::size()` and
   `Queue::empty()` take no lock, so before the first other use they give what they gave in the parent, and after it say
   that the queue is empty, without an error.  The library's own events (sockets, files, asynchronous I/O) that are given
