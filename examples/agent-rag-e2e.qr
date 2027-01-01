@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Search the web and answer a question using passages from the retrieved page.
+# Run   qore examples/agent-rag-e2e.qr
+# Needs the service configuration below and network access. Calls may incur charges.
+
 #! @file agent-rag-e2e.qr
 #! Answers a question from a web page: finds the page, stores its text in a vector database, and gives the parts that
 #! fit the question to a language model:

@@ -1,9 +1,13 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Connect an interactive terminal to a Telnet server. Press Ctrl+] to exit.
+# Run   qore examples/telnet.qr SERVER
+# Needs TelnetClient, ConnectionProvider, a terminal and a reachable server.
+
 # @file telnet.qr example program using the TelnetClient module
 
-/*  telnet.qr Copyright 2012 - 2023 Qore Technologies, s.r.o.
+/*  telnet.qr Copyright 2012 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,17 +28,6 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-/*  Version History
-    * 1.0: initial example program showing usage of the TelnetClient user module
-
-    This is a very simple telnet client program using the TelnetClient user module.
-    To exit the client, just type ^] (ie ctrl-])
-
-    Note that there is a bug on Darwin where SIGWINCH is not delivered to
-    Qore's signal handling thread; window resizing does not work on Darwin.
-*/
-
-
 # execute the telnet class as the application object
 %exec-class telnet
 
@@ -54,7 +47,7 @@ class telnet {
             );
 
         # command-line options
-        hash opt;
+        hash<auto> opt;
 
         # Telnet server
         string server;

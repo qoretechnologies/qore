@@ -1,8 +1,9 @@
+# Check the forwarded arguments and the counter initialized by Base.
+# Load Base.qc, Mid.qc, Top.qc and main.q in order and call batch_test().
+# The AOT example uses examples/aot/qo_batch_inherit_test.sh and a Qore build with qcc.
+
 %modern
 
-# Factory that instantiates Top and asserts both cross-session
-# invariants held: ctor-args chain propagated to Base, AND Base's
-# `counter` member default initialized so counter.inc() ran.
 sub batch_test() {
     list<string> av = ("alpha", "beta");
     BatchInherit::Top t(\av);

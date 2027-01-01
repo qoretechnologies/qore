@@ -1,5 +1,9 @@
 #!/usr/bin/env qore
 
+# Retrieve mail from a POP3 server using Pop3Client and MailMessage.
+# Run   qore examples/pop3.qr --help
+# Review the options and select a mailbox before connecting.
+
 # @file pop3.qr example program using the Pop3Client module
 
 /*  pop3.qr Copyright 2012 - 2026 David Nichols
@@ -22,11 +26,6 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 */
-
-/*  Version History
-    * 2012-06-23 v1.0: simple example program using the Pop3Client user module to retrieve emails from the command line from a POP3 server
-*/
-
 
 %exec-class pop3
 
@@ -53,7 +52,7 @@ class pop3 {
             );
 
         # command-line options
-        hash opt;
+        hash<auto> opt;
 
         # SMTP server
         string server;

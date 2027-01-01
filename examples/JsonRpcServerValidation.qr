@@ -1,7 +1,8 @@
 #!/usr/bin/env qore
 
-# this program implements an HTTP server with a JSON-RPC handler that implements the "validator1" test methods
-# usage: JsonRpcServerValidation.qr [-p [interface:]port]
+# Serve the validator1 JSON-RPC methods over HTTP.
+# Run   qore examples/JsonRpcServerValidation.qr -p 127.0.0.1:8080
+# Needs HttpServer, JsonRpcHandler, Logger, Mime and a free port.
 
 %requires HttpServer
 %requires JsonRpcHandler
