@@ -205,6 +205,11 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         return "imap";
     }
 
+    #! Returns @ref nothing: the client refuses the size 0 (see AbstractConnection::getClientLimits(); qore#10305)
+    private *int getZeroSizeMeaningImpl(string option) {
+        return NOTHING;
+    }
+
     #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
     bool hasDataProvider() {
         return True;
@@ -271,14 +276,26 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         execPollOperation(op, sprintf("imap-ping:%s", name));
     }
 
+    #! The runtime options that replace the connection's own options for a client; see get()
+    /** @since %ImapClient 1.10
+    */
+    const RuntimeOptions = ("logger", "connect_timeout", "io_timeout", "max_response_size");
+
     #! returns an @ref ImapClient::ImapClient "ImapClient" object
     /** @param connect if @ref True, \c ImapClient::connect() is called
         @param rtopts runtime options for the connection
 
+        These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout and
+        \c max_response_size; other runtime options, such as credentials, are ignored, as is an
+        option without a value.  Restricted code that was lent the connection may give only \c logger and
+        \c connect_timeout of them (see @ref ConnectionProvider::AbstractConnection::get() "get()")
+
         @return an @ref ImapClient::ImapClient "ImapClient" object
     */
     private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        ImapClient client(url, opts + {"logger": logger});
+        # the target and the credentials are always the connection's own
+        ImapClient client(url, opts + {"logger": logger}
+            + (map {$1.key: $1.value}, rtopts{RuntimeOptions}.pairIterator(), exists $1.value));
         if (connect) {
             client.connect();
         }

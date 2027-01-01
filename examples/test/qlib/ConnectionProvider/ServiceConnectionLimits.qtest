@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The limits of a connection's creator with the clients of the service protocols (qore#10305)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires A2aClient
+%requires ConnectionProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires JsonRpcClientIo
+%requires JsonRpcConnection
+%requires McpClient
+%requires OneRecordClient
+%requires ServerSentEventClient
+%requires YamlRpcClient
+%requires YamlRpcClientIo
+%requires json
+%requires yaml
+
+%exec-class ServiceConnectionLimitsTest
+
+class SizedAnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        int size = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string pad = strmul("x", size);
+        if (hdr.path =~ /events/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/event-stream", "Transfer-Encoding": "chunked"},
+                "body": new StringInputStream("data: " + pad + "\n\n"),
+            };
+        }
+        if (hdr.method == "GET") {
+            # an agent card, or the information on a ONE Record server; McpClient's event stream is refused
+            return hdr.accept =~ /event-stream/
+                ? makeResponse(405, "")
+                : makeResponse(200, make_json({"name": "test", "pad": pad}), {"Content-Type": "application/json"});
+        }
+        if (hdr.path =~ /yaml/) {
+            return makeResponse(200, make_yaml({"yamlrpc": "1.0", "result": pad}), {"Content-Type": "text/x-yaml"});
+        }
+        hash<auto> request = parse_json(body.toString());
+        if (hdr.path =~ /agent/) {
+            return makeResponse(200, sprintf("data: %s\n\ndata: %s\n\n", make_json({"type": "RUN_STARTED",
+                "threadId": "t1", "runId": "r1", "pad": pad}), make_json({"type": "RUN_FINISHED", "threadId": "t1",
+                "runId": "r1"})), {"Content-Type": "text/event-stream"});
+        }
+        hash<auto> answer = {
+            "jsonrpc": "2.0",
+            "id": request.id,
+            "result": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "serverInfo": {"name": "test", "version": "1"},
+                "kind": "status-update",
+                "pad": pad,
+            },
+        };
+        return request.method == "message/stream"
+            ? makeResponse(200, sprintf("data: %s\n\n", make_json(answer)), {"Content-Type": "text/event-stream"})
+            : makeResponse(200, make_json(answer), {"Content-Type": "application/json"});
+    }
+}
+
+#! Notes the events of an event stream client
+class EventLog inherits Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push(event_id);
+    }
+}
+
+public class ServiceConnectionLimitsTest inherits QUnit::Test {
+    private {
+        const Limit = 2000;
+        const Large = 100000;
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+        const Opt = "max_response_body_size";
+
+        HttpServer server;
+        SizedAnswerHandler handler();
+        #! the server's address without a scheme
+        string address;
+
+        #! The connections: the class, the URL and the code that makes a request
+        const Services = {
+            "JSON-RPC": {
+                "cls": "JsonRpcConnection", "scheme": "jsonrpc", "path": "/json",
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "JSON-RPC I/O": {
+                "cls": "JsonRpcIoConnection", "scheme": "jsonrpcio", "path": "/json",
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "YAML-RPC": {
+                "cls": "YamlRpcConnection", "scheme": "yamlrpc", "path": "/yaml",
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "YAML-RPC I/O": {
+                "cls": "YamlRpcIoConnection", "scheme": "yamlrpcio", "path": "/yaml", "methods": ("get",),
+                "request": sub (auto client) { client.callArgs("test", ()); },
+            },
+            "MCP": {
+                "cls": "McpConnection", "scheme": "mcp", "path": "/mcp",
+                "request": sub (auto client) {
+                    client.initialize(<McpClientInfo>{"name": "test", "version": "1"});
+                },
+            },
+            "A2A": {
+                "cls": "A2aConnection", "scheme": "a2a", "path": "/a2a",
+                "request": sub (auto client) { client.sendMessage({"role": "user", "parts": ()}); },
+            },
+            "ONE Record": {
+                "cls": "OneRecordConnection", "scheme": "onerecord", "path": "",
+                "request": sub (auto client) { client.getServerInfo(); },
+            },
+        };
+    }
+
+    constructor() : Test("ServiceConnectionLimitsTest", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("sized", handler);
+        address = "127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit delete server;
+        foreach hash<auto> i in (Services.pairIterator()) {
+            addTestCase(i.key, \serviceTest(), (i.key, i.value));
+        }
+        addTestCase("server-sent events", \sseTest());
+        set_return_value(main());
+    }
+
+    private static AbstractConnection make(string cls, string url, *hash<auto> opts, *int limit) {
+        hash<auto!> config = {"name": "limited", "url": url};
+        # not narrowed to the type of the values
+        config.opts = {} + opts;
+        config += limit ? {"limits": {Opt: limit}} : {};
+        return create_object(cls, config);
+    }
+
+    #! Makes a request and returns the error, if any
+    private *hash<ExceptionInfo> request(code request, auto client, int size) {
+        handler.size = size;
+        on_exit handler.size = 0;
+        try {
+            request(client);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    serviceTest(string name, hash<auto> info) {
+        string url = info.scheme + "://" + address + info.path;
+        foreach *hash<auto> given in ((NOTHING, {Opt: 0}, {Opt: Large * 2})) {
+            foreach string method in (info.methods ?? ("get", "getAsync")) {
+                string label = sprintf("%s, %s(), given %y", name, method, given);
+                AbstractConnection conn = ServiceConnectionLimitsTest::make(info.cls, url, given);
+                assertNothing(request(info.request, call_object_method(conn, method, False), Large).err,
+                    label + ": no limit");
+                conn = ServiceConnectionLimitsTest::make(info.cls, url, given, Limit);
+                *hash<ExceptionInfo> ex = request(info.request, call_object_method(conn, method, False), Large);
+                # some clients raise an error of their own with the text of the cause
+                assertRegex(TooLarge, ex.err + " " + ex.desc, label);
+                assertRegex(sprintf("%d bytes", Limit), ex.desc ?? "", label);
+                assertNothing(request(info.request, call_object_method(conn, method, False), 0).err,
+                    label + ": a small answer");
+            }
+        }
+    }
+
+    #! An event that is larger than the limit ends the stream
+    sseTest() {
+        foreach *hash<auto> given in ((NOTHING, {Opt: 0}, {Opt: Large * 2})) {
+            foreach string method in (("get", "getAsync")) {
+                foreach *int limit in ((NOTHING, Limit)) {
+                    foreach int size in ((1, Large)) {
+                        handler.size = size;
+                        on_exit handler.size = 0;
+                        string label = sprintf("%s(), given %y, limit %y, event of %d bytes", method, given, limit,
+                            size);
+                        auto client = call_object_method(ServiceConnectionLimitsTest::make("ServerSentEventConnection",
+                            "sse://" + address + "/events", given, limit), method, False);
+                        EventLog events();
+                        client.registerObserver(events);
+                        client.connect();
+                        on_exit client.disconnect();
+                        list<string> got = ();
+                        while (!got || got.last() != EVENT_SSE_CLOSED) {
+                            got += events.events.get(30s);
+                        }
+                        assertEq(!limit || size < limit, inlist(EVENT_SSE_DATA, got), label);
+                    }
+                }
+            }
+        }
+    }
+}

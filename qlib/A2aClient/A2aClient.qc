@@ -627,6 +627,12 @@ public class A2aClient {
         #! Async I/O connection manager for all HTTP requests (JSON-RPC and SSE streaming)
         HttpClientIo::HttpClientConnectionManager mgr;
 
+        #! Held while the connection manager is replaced or limited
+        Mutex mgr_lck();
+
+        #! The limit of a copy that uses the connection manager of the original; 0 = none
+        int body_size_limit = 0;
+
         #! Connect timeout in milliseconds
         int connect_timeout;
 
@@ -828,7 +834,8 @@ public class A2aClient {
             } + default_headers;
 
             try {
-                hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
+                hash<auto> resp = mgr.request(url, "GET", card_path, req_headers, NOTHING, NOTHING, True,
+                    getRequestOptions());
                 v10_status = resp.status_code;
                 if (resp.status_code >= 200 && resp.status_code < 300) {
                     status = resp.status_code;
@@ -842,7 +849,8 @@ public class A2aClient {
             # Fall back to v0.3 path
             if (!got_card) {
                 card_path = AgentCardPath;
-                hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
+                hash<auto> resp = mgr.request(url, "GET", card_path, req_headers, NOTHING, NOTHING, True,
+                    getRequestOptions());
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     throw "A2A-HTTP-ERROR", sprintf("Failed to get agent card: HTTP %d", resp.status_code), {
                         "status_code": resp.status_code,
@@ -1355,6 +1363,62 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         return agent_card;
     }
 
+    #! Limits the maximum size of a response body for all requests of the client
+    /** A maximum size given in the options of the client that is higher than the limit, or that is \c 0 (no limit), is
+        lowered to it; a response body that exceeds it raises an exception.  The limit can only be lowered, and applies
+        until the client is destroyed, also after @ref close(): a higher limit than the current one has no effect.  Any
+        code that has the client can lower the limit, for all users of the client.
+
+        The limit is also that of an event of an event stream.  A copy has the limit that the original has when it is
+        made; a limit that is set for the copy then does not apply to the original.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+client.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since A2aClient 1.13
+    */
+    limitMaxResponseBodySize(int limit) {
+        # pinned: the client can be deleted while the call waits
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        if (shared_mgr) {
+            # the original keeps its limit
+            body_size_limit = HttpClientIo::http_client_lower_body_size_limit(limit, body_size_limit);
+        } else {
+            mgr.limitMaxResponseBodySize(limit);
+        }
+    }
+
+    #! Returns the highest maximum size of a response body that the client uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(); 0 if there is none
+
+        @since A2aClient 1.13
+    */
+    int getMaxResponseBodySizeLimit() {
+        int mgr_limit = mgr.getMaxResponseBodySizeLimit();
+        return body_size_limit
+            ? HttpClientIo::http_client_limit_body_size(mgr_limit, body_size_limit)
+            : mgr_limit;
+    }
+
+    #! Returns the options of a request; nothing if the limit of the connection manager is enough
+    private:internal *hash<HttpClientIo::HttpClientRequestOptions> getRequestOptions() {
+        if (body_size_limit) {
+            return <HttpClientIo::HttpClientRequestOptions>{
+                "max_response_body_size": HttpClientIo::http_client_limit_body_size(mgr.getMaxResponseBodySize(),
+                    body_size_limit),
+            };
+        }
+    }
+
     #! The copy uses the connections of the original until it is closed itself
     /** Closing or deleting the copy does not affect the original and its streams.  The shared connections end with the
         original, and the requests of the copy fail then until it is closed itself.  Sandboxed code that copies a client
@@ -1367,6 +1431,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         shared_mgr = True;
         lck = new Mutex();
         detect_lck = new Mutex();
+        mgr_lck = new Mutex();
         closing = new Counter();
         sse_cnt = new Counter();
     }
@@ -1400,12 +1465,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         sse_cnt.waitForZero();
         lck.lock();
         on_exit lck.unlock();
+        if (new_mgr) {
+            useConnectionManager(new_mgr);
+        }
         remove agent_card;
         remove callbacks;
-        if (new_mgr) {
-            mgr = new_mgr;
-            shared_mgr = False;
-        }
         if (closer) {
             closer();
         }
@@ -1496,7 +1560,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 "Content-Type": MimeTypeJson,
                 "Accept": MimeTypeJson,
             } + default_headers + wire_headers + getExtensionRequestHeaders();
-            hash<auto> resp = mgr.request(url, "POST", url_path, req_headers, body, timeout);
+            hash<auto> resp = mgr.request(url, "POST", url_path, req_headers, body, timeout, True,
+                getRequestOptions());
 
             # record the extensions the agent activated, whether or not the call itself succeeded
             setActivatedExtensions(resp.headers ?? resp."response-headers" ?? resp);
@@ -1675,7 +1740,9 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             } catch () {}
         }
         try {
-            HttpClientStreamingIo::SseStreamReader reader(stream);
+            HttpClientStreamingIo::SseStreamReader reader(stream, NOTHING, NOTHING,
+                HttpClientIo::http_client_limit_body_size(HttpClientStreamingIo::DefaultMaxEventSize,
+                    getMaxResponseBodySizeLimit()));
 
             # an error response has no events: it is not a stream that ended (qore#9770)
             *int status;
@@ -1768,6 +1835,20 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 logDebug("A2A event callback for %y threw: %s", event_type, log_get_masked_exception_summary(ex));
             }
         }
+    }
+
+    #! Uses a new connection manager, with the limit that the client has (see limitMaxResponseBodySize())
+    /** @param new_mgr the connection manager; it is made before the call, as that can be refused
+    */
+    private:internal useConnectionManager(HttpClientIo::HttpClientConnectionManager new_mgr) {
+        # a limit that is set at the same time is not lost
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        if (*int limit = getMaxResponseBodySizeLimit()) {
+            new_mgr.limitMaxResponseBodySize(limit);
+        }
+        mgr = new_mgr;
+        shared_mgr = False;
     }
 
     #! Creates a new connection manager with current settings

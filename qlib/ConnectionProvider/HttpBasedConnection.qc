@@ -1270,7 +1270,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
     #! Returns HTTP options for ping operations
     private hash<auto> getPingHttpOpts() {
-        return opts{keys HttpConnection::ConnectionScheme.options} + {"url": getPingBaseUrl()};
+        return limitClientOptions(opts{keys HttpConnection::ConnectionScheme.options} + {"url": getPingBaseUrl()},
+            True);
     }
 
     #! Returns HTTP headers for ping operations

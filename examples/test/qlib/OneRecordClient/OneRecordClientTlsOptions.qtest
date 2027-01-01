@@ -33,6 +33,9 @@ class OneRecordHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, make_json({"access_token": "test-token", "expires_in": 3600}),
                 {"Content-Type": MimeTypeJson});
         }
+        if (cx.url.path =~ /large$/) {
+            return makeResponse(200, make_json({"pad": strmul("x", 100000)}), {"Content-Type": MimeTypeJson});
+        }
         return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
     }
 }
@@ -109,6 +112,7 @@ public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
         addTestCase("client", \client());
         addTestCase("connection", \connection());
         addTestCase("other origins", \otherOrigins());
+        addTestCase("limit of the response body size at another origin", \bodySizeLimit());
         addTestCase("option value types", \valueTypes());
         addTestCase("close", \closeTest());
         addTestCase("lent to sandboxed code", \lentToSandbox());
@@ -210,6 +214,32 @@ public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
         OneRecordClientTlsOptionsTest::info(c);
         refused("the client certificate is not presented to another origin",
             sub () { c.sendNotification(s.mtls_h3_url + "/notify", {"n": 1}); });
+    }
+
+    #! The limit applies to the manager of the requests to another origin, made before or after it is set (qore#10305)
+    bodySizeLimit() {
+        checkPki();
+        string other = s.getOtherUrl();
+        foreach bool before in ((False, True)) {
+            # the pin makes the client use another manager for the other origin
+            OneRecordClient c(s.url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+                "ssl_pinned_cert": s.pki.localhost_cert});
+            if (!before) {
+                c.sendNotification(other + "/large", {"n": 1});
+            }
+            c.limitMaxResponseBodySize(1000);
+            foreach string url in (s.url, other) {
+                *hash<ExceptionInfo> ex;
+                try {
+                    c.sendNotification(url + "/large", {"n": 1});
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                assertRegex("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE.*1000 bytes", ex.err + " " + ex.desc,
+                    sprintf("%s, limit set %s the first request", url, before ? "before" : "after"));
+                c.sendNotification(url + "/notify", {"n": 1});
+            }
+        }
     }
 
     #! close() closes the manager of the requests to another origin also when closing the client's manager raises an

@@ -114,6 +114,11 @@ public namespace MllpUtil {
             return "mllp";
         }
 
+        #! Returns @ref nothing: the client refuses the size 0 (see AbstractConnection::getClientLimits(); qore#10305)
+        private *int getZeroSizeMeaningImpl(string option) {
+            return NOTHING;
+        }
+
         #! returns an @ref MllpUtil::MllpClient "MllpClient" object
         private MllpClient getImpl(bool connect = True, *hash<auto> rtopts) {
             hash<auto> client_opts = opts + (rtopts ?? {}) + {

@@ -3523,7 +3523,7 @@ void Http2ClientPollOperationPriv::installFrameState(int32_t stream_id, Queue* m
 
 void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream) {
+        ExceptionSink* xsink, bool aws_event_stream, int64 max_event_size) {
     // the parser installed: server-sent events, or the AWS binary event stream (qore#7247)
     const char* kind = aws_event_stream ? "AWS event-stream" : "SSE";
     ChannelAction* ch_action = nullptr;
@@ -3564,7 +3564,7 @@ void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* que
     }
 
     ch_action->installSseState(queue, notifier, notifier_obj, initial_holder.release(), xsink,
-        aws_event_stream);
+        aws_event_stream, max_event_size);
     ch_action->deref(xsink);
     if (completed_action) {
         ch_action->deref(xsink);
@@ -4191,6 +4191,8 @@ int Http2ClientPollOperationBase::submitRequestStreaming(string method, string p
     @param queue Queue for parsed SSE event delivery
     @param max_streams maximum concurrent streams (0 = unlimited)
     @param notifier optional EventNotifier signaled after queue updates
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @return the stream ID assigned to this request
 
@@ -4202,7 +4204,7 @@ int Http2ClientPollOperationBase::submitRequestStreaming(string method, string p
 */
 int Http2ClientPollOperationBase::submitRequestSse(string method, string path,
         *hash<auto> headers, *data body, Queue[Queue] queue, int max_streams,
-        *EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_ARGS] {
+        *EventNotifier[QoreEventNotifier] notifier, int max_event_size = 0) [flags=NAMED_ARGS] {
     // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
     // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
     // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
@@ -4243,7 +4245,7 @@ int Http2ClientPollOperationBase::submitRequestSse(string method, string path,
 
     // Create SseAction — priv takes ownership; release from QPP holder
     Queue* queue_ptr = queue.release();
-    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr);
+    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr, max_event_size);
     queue_ptr->deref(xsink);  // SseAction refs the queue itself
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);  // SseAction refs the notifier itself
@@ -4441,12 +4443,14 @@ nothing Http2ClientPollOperationBase::installFrameState(int stream_id,
     @param notifier optional EventNotifier signaled after queue updates
     @param initial_body optional body bytes already received before installing
         the SSE parser
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::installSseState(int stream_id,
         Queue[Queue] queue, *EventNotifier[QoreEventNotifier] notifier,
-        *data initial_body) [flags=NAMED_ARGS] {
+        *data initial_body, int max_event_size = 0) [flags=NAMED_ARGS] {
     QoreEventNotifier* notifier_ptr = nullptr;
     QoreObject* notifier_obj_ptr = nullptr;
     if (notifier) {
@@ -4468,7 +4472,7 @@ nothing Http2ClientPollOperationBase::installSseState(int stream_id,
         initial = h.release();
     }
     priv->installSseState(static_cast<int32_t>(stream_id), queue_ptr,
-        notifier_ptr, notifier_obj_ptr, initial, xsink);
+        notifier_ptr, notifier_obj_ptr, initial, xsink, false, max_event_size);
     queue_ptr->deref(xsink);
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);
