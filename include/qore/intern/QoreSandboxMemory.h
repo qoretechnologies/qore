@@ -36,6 +36,8 @@
 
 #include <qore/QoreSandboxManager.h>
 
+#include "qore/intern/QoreInlineMacros.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cassert>
