@@ -79,7 +79,8 @@ public class RedditRestConnection inherits RestClient::RestConnection {
     }
 
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
-        return new RedditDataProvider(self);
+        # getAsync() makes the access check of the connection first
+        return new RedditDataProvider(getAsync());
     }
 
     private setChildCapabilities() {

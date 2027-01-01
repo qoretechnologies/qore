@@ -28,10 +28,12 @@ public namespace RedditDataProvider {
 
 #! The Reddit data provider factory
 public class RedditDataProviderFactory inherits DataProvider::AbstractDataProviderFactory {
-    private {
+    private:internal {
         #! The class for the data provider
         static Class cls = new Class("RedditDataProvider");
+    }
 
+    private {
         #! Factory info
         const FactoryInfo = <DataProviderFactoryInfo>{
             "name": "reddit",
