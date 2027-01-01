@@ -27,6 +27,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires GoogleDocumentAiDataProvider
 %requires HttpServer
 %requires HttpServerUtil

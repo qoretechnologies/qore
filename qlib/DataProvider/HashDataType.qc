@@ -523,7 +523,8 @@ type.setRequiredGroups((("input_path", "data"), ("output_path", "return_data")))
         if (type.isOrNothingType()) {
             return;
         }
-        hash<string, AbstractDataField> f = lazy_fields ? getFieldSource().fields : fields;
+        # a type without fields has no value here
+        *hash<string, AbstractDataField> f = lazy_fields ? getFieldSource().fields : fields;
         foreach AbstractDataField field in (f.iterator()) {
             if (!field.getType().isOrNothingType() && !exists field.getDefaultValue()) {
                 return;

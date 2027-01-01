@@ -74,8 +74,10 @@ string sub check_connect(string host, int port) {
 
     #! a child runs its own process-end callbacks only; they append their lines to the file PE_FILE
     private callbacks() {
+        # debug-builtin-guard: fork-process-identity.qtest skips this case without library debugging
         dbg_register_process_end_probe(ENV.PE_FILE, "parent", 0);
         int child = cpp_api_fork_same_pid(int sub () {
+            # debug-builtin-guard: fork-process-identity.qtest skips this case without library debugging
             if (dbg_register_process_end_probe(ENV.PE_FILE, "child", 0) <= 0) {
                 return 1;
             }

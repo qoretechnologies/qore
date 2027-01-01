@@ -2570,11 +2570,10 @@
       the end of a line, so that such a line is no longer refused; a line with a separator too many, or without the last
       separator of its header line, is refused now (see @ref csvutil_v1_18 "CsvUtil 1.18";
       <a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
-    - an empty @ref csvutilintro "CsvUtil" field of type \c int, \c float or \c number raises
-      \c FIELD-VALUE-ERROR instead of \c RUNTIME-OVERLOAD-ERROR. The error names the field and the line.
-      For \c *int, \c *float or \c *number, the reader returns \c NOTHING for the empty field
-      (see @ref csvutil_v1_13 "CsvUtil 1.13")
-      (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
+    - an empty @ref csvutilintro "CsvUtil" field of type \c int, \c float or \c number raises \c FIELD-VALUE-ERROR,
+      which names the field and the line, instead of \c RUNTIME-OVERLOAD-ERROR; for \c *int, \c *float or \c *number
+      it gives \c NOTHING (see @ref csvutil_v1_13 "CsvUtil 1.13";
+      <a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
     - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
       message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process
       previously crashed (issue #9232)
