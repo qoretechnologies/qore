@@ -2913,6 +2913,17 @@ public:
     DLLLOCAL const QoreParseOptions* getUniformParseOptions() const;
 
 protected:
+    //! Returns the parse options of a closure without a block: those of its AOT record, otherwise the given ones
+    /** Not inlined, as it is rare: see inlineParseOptions()
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreParseOptions& getAOTClosureParseOptions(const QoreParseOptions& po) const;
+
+    //! getParseOptions() as a part of its caller, for evalTiered()
+    /** A call returns the options in memory of the caller's frame: evalTiered() is on the per-call path of interpreted
+        code, where its frame is limited (see tools/stack-usage-budgets*.txt)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreParseOptions inlineParseOptions(const QoreParseOptions& po) const;
+
     //! the block of getDebugEntryStatementBlock() for code without a parse tree or an entry block: an AOT closure
     DLLLOCAL StatementBlock* getAOTClosureDebugBlock() const;
 

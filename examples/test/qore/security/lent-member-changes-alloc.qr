@@ -1,0 +1,490 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# lent objects while the allocations of a copy, a construction, a deserialization, a merge or a store fail one after
+# the other; lent-member-changes-alloc.qtest runs this program in each execution mode without native code
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+%allow-opaque-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%include LentMemberViews.qc
+
+%exec-class LentMemberAllocTest
+
+#! its copy method gives the copy to other code, and lets the nth allocation of a list from then on fail
+public class LentGiving inherits Lent {
+    public {
+        *Queue given;
+        int fail_n;
+    }
+
+    copy(LentGiving old) {
+        given.push(self);
+        call_function("dbg_fail_allocation", fail_n, 1);
+    }
+}
+
+public class OtherCopied {
+    copy(OtherCopied old) {
+    }
+}
+
+#! has the copy methods of its base classes, which are called one after the other
+public class LentTwoCopies inherits LentGiving, OtherCopied {
+}
+
+#! gives itself to other code when it is deserialized, which ends in the given way then
+public class ViewerRead inherits Serializable {
+    public {
+        auto o;
+        hash<auto> h = {"n": 1, "t": "x"};
+
+        static Queue given();
+        static *code init;
+        static string end = "none";
+        static int fail_n = 0;
+        static int fail_kind = 1;
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+        h = {"n": 1, "t": "x"};
+        if (init) {
+            init(self);
+        }
+        given.push(self);
+        switch (end) {
+            case "throw":
+                throw "TEST-DESERIALIZATION";
+            case "alloc":
+                # debug-builtin-guard: failedDeserializationTest() skips this end without debugging functions
+                call_function("dbg_fail_allocation", fail_n, fail_kind);
+                break;
+        }
+    }
+}
+
+#! is deserialized after another object in the same data: its members are read for its deserializeMembers() method
+public class ReadLater inherits Serializable {
+    public {
+        int a = 1;
+        string b = "x";
+        list<auto> l = (1, "x");
+        hash<auto> h = {"n": 1, "t": "x"};
+    }
+
+    private:internal deserializeMembers(hash<auto> m) {
+        a = m.a;
+    }
+}
+
+public class ViewerTwoCopies inherits ViewerGiving, OtherCopied {
+    constructor(code init) : ViewerGiving(init) {
+    }
+}
+
+class LentMemberAllocTest inherits LentMemberTest {
+    constructor() : LentMemberTest("lent-member-changes-alloc", "1.0", \ARGV) {
+        addTestCase("a copy that ends with a C++ exception", \failedCopyTest());
+        addTestCase("objects given to other code whose values cannot be prepared", \givenNotPreparedTest());
+        addTestCase("objects whose constructor failed and whose values cannot be prepared",
+            \failedConstructorNotPreparedTest());
+        addTestCase("objects whose deserialization failed", \failedDeserializationTest());
+        addTestCase("a merge of other code that cannot be checked", \mergeNotCheckedTest());
+        addTestCase("stores whose values cannot be prepared", \storeNotPreparedTest());
+        set_return_value(main());
+    }
+
+    #! a copy that a copy method gave to other code has the rule also when the copy ends with a C++ exception afterwards
+    failedCopyTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = tenant("");
+        int failed;
+        string err;
+        for (int n = 1; n <= 20; ++n) {
+            LentTwoCopies lent();
+            lent.given = new Queue();
+            lent.fail_n = n;
+            err = "none";
+            # the exception for a std::bad_alloc that left the copy is raised where it leaves compiled code, so that the
+            # function that makes the copy is another one than that with the try block (qore#7466)
+            try {
+                makeCopy(lent);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            if (disarm()) {
+                assertEq("none", err, n.toString());
+            }
+            if (err == "none") {
+                break;
+            }
+            ++failed;
+            assertEq("MEMORY-ALLOCATION-ERROR", err, n.toString());
+            assertEq(1, lent.given.size(), n.toString());
+            object c = lent.given.get();
+            assertEq(Refused, p.callFunction("storeNew", c), n.toString());
+            assertEq("done", p.callFunction("setData", c), n.toString());
+            # its owner stores what it likes
+            c.a = new Mutex();
+            assertTrue(c.a instanceof Mutex, n.toString());
+        }
+        assertGt(0, failed);
+        # every allocation was failed until none was left
+        assertEq("none", err);
+    }
+
+    #! such an object is prepared also when a C++ exception follows, and is deleted if its members cannot be prepared
+    givenNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = viewTenant();
+        foreach string cls in (("ViewerGiving", "ViewerTwoCopies")) {
+            hash<string, int> seen;
+            foreach int kind in ((1, -1)) {
+                for (int n = 1; n <= 40; ++n) {
+                    string label = sprintf("%s %d/%d", cls, kind, n);
+                    string err;
+                    bool deleted;
+                    hash<auto> view = {"x": 1, "t": "x"};
+                    list<auto> l = (1, "x");
+                    ViewerGiving lent = create_object(cls, sub (object o) {
+                        o.o := view;
+                        o.h.view := view;
+                        o.h.list := l;
+                    });
+                    ViewerGiving::given.clear();
+                    lent.end = "alloc";
+                    lent.fail_n = n;
+                    lent.fail_kind = kind;
+                    err = "none";
+                    try {
+                        makeCopy(lent);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    if (disarm()) {
+                        assertEq("none", err, label);
+                    }
+                    assertEq(1, ViewerGiving::given.size(), label);
+                    *object given = ViewerGiving::given.get();
+                    deleted = !given;
+                    ++seen{err + (deleted ? ": deleted" : ": kept")};
+                    if (given) {
+                        foreach string name in (keys ViewForms) {
+                            if (name =~ /behind|nested/) {
+                                continue;
+                            }
+                            string rc = p.callFunction("v_" + $#, given);
+                            string desc = sprintf("%s: %s: %s", label, name, rc);
+                            # a form that changes a copy of its own is not refused, and leaves the owner's values
+                            assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR" || rc == "done", desc);
+                            assertFalse(holdsObject(map {$1: given{$1}}, keys given), desc);
+                            assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), desc);
+                        }
+                    }
+                    assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), label);
+                    if (err == "none") {
+                        break;
+                    }
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, label);
+                }
+            }
+            string seen_desc = sprintf("%y", seen);
+            # every allocation of each kind was failed until none was left
+            assertEq(2, seen."none: kept", cls + ": " + seen_desc);
+            assertGt(0, seen."MEMORY-ALLOCATION-ERROR: deleted", cls + ": " + seen_desc);
+            if (cls == "ViewerTwoCopies") {
+                assertGt(0, seen."MEMORY-ALLOCATION-ERROR: kept", cls + ": " + seen_desc);
+            }
+        }
+    }
+
+    #! the same when an allocation fails after the constructor gave the object away: it is prepared or deleted
+    failedConstructorNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        Program p = viewTenant();
+        foreach string end in (("alloc", "alloc-throw")) {
+            hash<string, int> seen = checkFailing(p, "constructor " + end, ViewerFailing::given,
+                sub (code init, int n, int kind) {
+                    ViewerFailing::fail_n = n;
+                    ViewerFailing::fail_kind = kind;
+                    new ViewerFailing(init, end);
+                }, end == "alloc" ? "none" : "TEST-CONSTRUCTOR");
+            if (end == "alloc-throw") {
+                # the constructor failed, and then the preparation or not
+                assertGt(0, seen."TEST-CONSTRUCTOR: deleted", sprintf("%y", seen));
+                assertGt(0, seen."TEST-CONSTRUCTOR: kept", sprintf("%y", seen));
+            }
+        }
+    }
+
+    #! an object whose deserialization failed is not valid any more for the code that it was given to; without a
+    #! failure it has the rule
+    failedDeserializationTest() {
+        data d = Serializable::serialize(new ViewerRead());
+        on_exit {
+            remove ViewerRead::init;
+            ViewerRead::end = "none";
+        }
+        ViewerRead::given.clear();
+        ViewerRead::end = "throw";
+        assertThrows("TEST-DESERIALIZATION", \Serializable::deserialize(), d);
+        assertEq(1, ViewerRead::given.size());
+        *object given = ViewerRead::given.get();
+        assertFalse(exists given && given.val(), "not valid");
+
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        Program p = viewTenant();
+        ViewerRead::end = "alloc";
+        # with another object after it, an allocation also fails between the deserializeMembers() methods of the two,
+        # where the failure is not an exception of Qore code
+        foreach hash<auto> i in (
+            {"what": "deserialization", "d": d},
+            {"what": "deserialization of two", "d": Serializable::serialize((new ViewerRead(), new ReadLater()))},
+        ) {
+            data dn = i.d;
+            hash<string, int> seen = checkFailing(p, i.what, ViewerRead::given,
+                sub (code init, int n, int kind) {
+                    ViewerRead::init = init;
+                    ViewerRead::fail_n = n;
+                    ViewerRead::fail_kind = kind;
+                    Serializable::deserialize(dn);
+                });
+            # after any failure
+            assertGt(0, seen."MEMORY-ALLOCATION-ERROR: deleted", sprintf("%s: %y", i.what, seen));
+            assertNothing(seen."MEMORY-ALLOCATION-ERROR: kept", sprintf("%s: %y", i.what, seen));
+        }
+    }
+
+    #! makes an object that is given to other code before the n-th allocation fails, for every n
+    /** @param last the result without a failed allocation
+
+        @return the number of objects by the error and whether the other code can still use the object
+    */
+    private hash<string, int> checkFailing(Program p, string what, Queue given, code make, string last = "none") {
+        on_exit disarm();
+        int failed;
+        hash<string, int> seen;
+        foreach int kind in ((1, -1)) {
+            string err;
+            int past = 0;
+            for (int n = 1; n <= 200; ++n) {
+                string label = sprintf("%s %d/%d", what, kind, n);
+                hash<auto> view = {"x": 1, "t": "x"};
+                list<auto> l = (1, "x");
+                given.clear();
+                bool ended;
+                try {
+                    err = makeFailing(make, sub (object o) {
+                        o.o := view;
+                        o.h.view := view;
+                        o.h.list := l;
+                    }, n, kind);
+                    ended = disarm();
+                } catch () {
+                    # an allocation of makeFailing() itself failed, so none of the object's did
+                    err = last;
+                    ended = True;
+                }
+                if (ended) {
+                    assertEq(last, err, label);
+                }
+                assertEq(1, given.size(), label);
+                *object o = given.get();
+                ++seen{err + (o && (keys o) ? ": kept" : ": deleted")};
+                if (o) {
+                    foreach string name in (keys ViewForms) {
+                        if (name =~ /behind|nested/) {
+                            continue;
+                        }
+                        string rc = p.callFunction("v_" + $#, o);
+                        string desc = sprintf("%s: %s: %s", label, name, rc);
+                        assertTrue(rc == Refused || rc == "SANDBOX-REGISTRATION-ERROR" || rc == "done", desc);
+                        assertFalse(holdsObject(map {$1: o{$1}}, keys o), desc);
+                    }
+                }
+                assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), label);
+                if (ended) {
+                    # no later allocation is one of the object's either
+                    if (++past == 4) {
+                        break;
+                    }
+                    continue;
+                }
+                assertEq(0, past, label);
+                assertTrue(err == "MEMORY-ALLOCATION-ERROR" || err == last, label + ": " + err);
+                ++failed;
+            }
+            # every allocation was failed until none was left
+            assertEq(4, past, sprintf("%s %d", what, kind));
+        }
+        assertGt(0, failed, what);
+        return seen;
+    }
+
+    #! returns the error of the call or "none"; in a function of its own, as it does not catch the failure of its own
+    #! allocations: its catch block makes the exception's information
+    private static string makeFailing(code make, code init, int n, int kind) {
+        try {
+            make(init, n, kind);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
+    }
+
+    #! a merge of code that does not own the object, whose check has no memory, is refused with an exception
+    mergeNotCheckedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = tenant(getFunc("merge", "auto", "o += {'h': {'a': {'t': 'y', 'l': (1, 'z')}}, 'o': 'text'};"));
+        int failed;
+        foreach int kind in ((1, -1)) {
+            string rc;
+            for (int n = 1; n <= 200; ++n) {
+                Viewer lent();
+                rc = "none";
+                try {
+                    rc = callFailing(p, lent, n, kind);
+                } catch (hash<ExceptionInfo> ex) {
+                    rc = ex.err;
+                }
+                if (disarm()) {
+                    assertEq("done", rc, sprintf("%d/%d", kind, n));
+                }
+                if (rc == "done") {
+                    break;
+                }
+                assertEq("MEMORY-ALLOCATION-ERROR", rc, sprintf("%d/%d", kind, n));
+                ++failed;
+            }
+            assertEq("done", rc, kind.toString());
+        }
+        assertGt(0, failed);
+    }
+
+    static string callFailing(Program p, Viewer lent, int n, int kind) {
+        call_function("dbg_fail_allocation", n, kind);
+        return p.callFunction("merge", lent);
+    }
+
+    #! a store of the owner whose value cannot be prepared raises an exception and leaves the member as it was
+    storeNotPreparedTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        on_exit disarm();
+        Program p = viewTenant();
+        foreach string how in (("assign", "nested", "merge", "weak")) {
+            int failed;
+            foreach int kind in ((1, -1)) {
+                string err;
+                for (int n = 1; n <= 200; ++n) {
+                    string label = sprintf("%s %d/%d", how, kind, n);
+                    hash<auto> view = {"x": 1, "t": "x"};
+                    list<auto> l = (1, "x");
+                    hash<auto> value = {"n": 2, "t": "y"};
+                    value.view := view;
+                    # values of different types, so that the hash takes any
+                    value.sub = {"twice": value, "again": value, "n": 1};
+                    value.sub.list := l;
+                    Viewer lent();
+                    err = "none";
+                    bool stored = False;
+                    try {
+                        storeFailing(lent, how, value, kind, n, \stored);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # an allocation that failed after the store is not one of the store
+                        if (!stored) {
+                            err = ex.err;
+                        }
+                    }
+                    if (disarm()) {
+                        assertEq("none", err, label);
+                    }
+                    if (err != "none") {
+                        assertEq("MEMORY-ALLOCATION-ERROR", err, label);
+                        ++failed;
+                        assertNothing(lent.o, label);
+                        assertEq({"n": 1, "t": "x"}, lent.h, label);
+                    }
+                    foreach string name in (keys ViewForms) {
+                        if (name =~ /behind|nested/) {
+                            continue;
+                        }
+                        string rc = p.callFunction("v_" + $#, lent);
+                        string desc = sprintf("%s: %s: %s", label, name, rc);
+                        assertFalse(holdsObject(map {$1: lent{$1}}, keys lent), desc);
+                        assertEq(({"x": 1, "t": "x"}, (1, "x")), (view, l), desc);
+                    }
+                    if (err == "none") {
+                        break;
+                    }
+                }
+                # every allocation was failed until none was left
+                assertEq("none", err, sprintf("%s %d", how, kind));
+            }
+            assertGt(0, failed, how);
+        }
+    }
+
+    #! disarms the failures of both kinds; returns True if one was still armed: the tested code then made fewer
+    #! allocations than were counted, and none of them failed
+    static bool disarm() {
+        bool rv = False;
+        try {
+            LentMemberAllocTest::allocate();
+        } catch (hash<ExceptionInfo> ex) {
+            # a failure is disarmed when it has failed an allocation
+            rv = True;
+        }
+        call_function("dbg_fail_allocation", 0, 1);
+        call_function("dbg_fail_allocation", 0, -1);
+        return rv;
+    }
+
+    #! makes more allocations of each kind than the tests count; in a function of its own, as makeCopy()
+    static int allocate() {
+        hash<auto> h;
+        for (int i = 0; i < 250; ++i) {
+            h{"key" + i} = (i, "x");
+        }
+        return h.size();
+    }
+
+    #! stores the value while the given allocation fails; in a function of its own, as makeCopy()
+    static storeFailing(Viewer lent, string how, hash<auto> value, int kind, int n, reference<bool> stored) {
+        call_function("dbg_fail_allocation", n, kind);
+        switch (how) {
+            case "assign": lent.o = value; break;
+            case "nested": lent.h.sub = value; break;
+            case "merge": lent += {"h": value}; break;
+            case "weak": lent.o := value; break;
+        }
+        stored = True;
+        call_function("dbg_fail_allocation", 0, kind);
+    }
+
+    #! makes a copy whose copy method arms the failure of an allocation; the caller disarms it
+    static makeCopy(object o) {
+        o.copy();
+    }
+}

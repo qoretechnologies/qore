@@ -132,7 +132,7 @@ printf(\"body plus: %s\\n\", f(TimeoutDateFixture::body_plus()));
             shellQuote(lib_dir), shellQuote(lib_dir));
         addTestCase("the source module in every execution mode", \sourceTest());
         addTestCase("the AOT module in every execution mode", \aotTest());
-        addTestCase("an AOT module of the format before is refused", \staleFormatTest());
+        addTestCase("an AOT module of a format before the format floor is refused", \staleFormatTest());
         set_return_value(main());
     }
 
@@ -159,7 +159,7 @@ printf(\"body plus: %s\\n\", f(TimeoutDateFixture::body_plus()));
         }
     }
 
-    #! an image of the format before the one that this build writes, which has no timeout flags, is refused
+    #! an image of the format before the format floor, which the library names in its error, is refused
     staleFormatTest() {
         TmpDir tmp("aot-timeout-date-stale-");
         string mod_dir = compileModule(tmp.path, "-O0");
@@ -167,23 +167,35 @@ printf(\"body plus: %s\\n\", f(TimeoutDateFixture::body_plus()));
         binary image = ReadOnlyFile::readBinaryFile(path);
         int off = formatVersionOffset(image);
         int version = getU16(image, off);
-        binary stamped = image.substr(0, off) + binary(chr((version - 1) & 0xff) + chr(((version - 1) >> 8) & 0xff))
-            + image.substr(off + 2);
-        File f();
-        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0755);
-        f.write(stamped);
-        f.close();
-        if (PlatformOS == "Darwin") {
-            # a patched module loses its code signature: it is signed again ad hoc
-            system(sprintf("codesign -f -s - %s >/dev/null 2>&1", shellQuote(path)));
-        }
+        stampFormat(path, image, off, 1);
+        hash<ExecModeHarness::ModeRunResult> first = runDriver(tmp.path, mod_dir, "ast");
+        string first_out = first.stdout + first.stderr + first.loader_warnings.join("\n");
+        *string v = (first_out =~ x/unsupported binary format version 1 \(supported ([0-9]+)-[0-9]+\)/)[0];
+        assertTrue(exists v, "the error names the supported versions: " + first_out);
+        int floor = v.toInt();
+        assertTrue(floor > 1 && floor <= version, sprintf("format floor %d, format %d", floor, version));
+        stampFormat(path, image, off, floor - 1);
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, mod_dir, mode);
             string out = r.stdout + r.stderr + r.loader_warnings.join("\n");
             assertNeq(0, r.rc, mode + ": " + out);
-            assertTrue(out.find(sprintf("unsupported binary format version %d", version - 1)) >= 0, mode + ": " + out);
+            assertTrue(out.find(sprintf("unsupported binary format version %d (supported %d-%d)", floor - 1, floor,
+                version)) >= 0, mode + ": " + out);
             assertTrue(out.find("rebuild the artifact with this version of qcc") >= 0, mode + ": " + out);
             assertEq(-1, r.stdout.find("arg plus"), mode + ": the module is not run: " + out);
+        }
+    }
+
+    #! writes the image with another format version to the path
+    private stampFormat(string path, binary image, int off, int version) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0755);
+        f.write(image.substr(0, off) + parse_hex_string(sprintf("%02x%02x", version & 0xff, version >> 8))
+            + image.substr(off + 2));
+        f.close();
+        if (PlatformOS == "Darwin") {
+            # a patched module loses its code signature: it is signed again ad hoc
+            system(sprintf("codesign -f -s - %s >/dev/null 2>&1", shellQuote(path)));
         }
     }
 
