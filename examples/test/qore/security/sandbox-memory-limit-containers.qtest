@@ -67,6 +67,15 @@ public sub numbers(int count, string value) {
         kept += number(value);
     }
 }
+public sub makeContainers(string kind, int count) {
+    for (int i = 0; i < count; ++i) {
+        switch (kind) {
+            case 'queue': kept += new Queue(); break;
+            case 'channel': kept += new Channel<int>(1); break;
+            case 'promise': kept += new Promise<int>(); break;
+        }
+    }
+}
 public sub drop() {
     kept = ();
     q.clear();
@@ -88,6 +97,8 @@ public sub drop() {
         addTestCase("entries that native code adds", \nativeEntryTest());
         addTestCase("a copy of a queue", \queueCopyTest());
         addTestCase("a channel", \channelTest());
+        map addTestCase("the memory of a " + $1 + " itself", \emptyContainerTest(), $1),
+            ("queue", "channel", "promise");
         addTestCase("a tree map", \treeMapTest());
         addTestCase("numbers", \numberTest());
         addTestCase("no limit", \noLimitTest());
@@ -233,7 +244,9 @@ public sub drop() {
         assertGe(160000, sm.getMemoryUsage() - start, "the copy is charged to the code that makes it");
         copy.clear();
         assertEq(10000, hq.size());
-        assertEq(start, sm.getMemoryUsage());
+        int empty = sm.getMemoryUsage() - start;
+        assertGt(0, empty, "the copy itself counts");
+        assertLt(10000, empty, "its entries are given back");
         delete copy;
         assertEq(start, sm.getMemoryUsage());
     }
@@ -250,6 +263,18 @@ public sub drop() {
         # deleted with values in it
         delete ch;
         assertEq(start, sm.getMemoryUsage(), "a deleted channel gives its places back");
+    }
+
+    emptyContainerTest(string kind) {
+        # one of each first: what the first one makes for the process is not measured
+        p.callFunction("makeContainers", kind, 1);
+        p.callFunction("drop");
+        start = sm.getMemoryUsage();
+        p.callFunction("makeContainers", kind, 1000);
+        # each has a lock, two conditions and its state: more than 200 bytes on every platform, besides its place in
+        # the list, which has 8 or 16 bytes
+        assertGe(200 * 1000, sm.getMemoryUsage() - start, kind);
+        checkReleased(kind);
     }
 
     treeMapTest() {

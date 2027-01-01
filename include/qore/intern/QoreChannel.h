@@ -185,7 +185,7 @@ public:
 
     //! Non-blocking send of a value that the library sends
     DLLLOCAL bool trySend(QoreValue val) {
-        qore_sb_adopt_put(sb_owner, val);
+        qore_sb_adopt_put(sb_owner.get(), val);
         return trySend(val, nullptr, nullptr);
     }
 
@@ -282,7 +282,7 @@ public:
         @return true if the value was sent; the caller keeps its reference otherwise
     */
     DLLLOCAL bool trySendAndClose(QoreValue val) {
-        qore_sb_adopt_put(sb_owner, val);
+        qore_sb_adopt_put(sb_owner.get(), val);
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
         bool sent = false;
@@ -525,9 +525,6 @@ protected:
         if (dropped) {
             consume_hook->consumed(dropped);
         }
-        if (sb_owner) {
-            sb_owner->deref();
-        }
     }
 
 private:
@@ -752,8 +749,8 @@ private:
     */
     DLLLOCAL void syncChargeLocked() {
         const size_t size = buffer.size() * sizeof(QoreValue);
-        if (sb_owner && !sb.charge && !qore_sb_mem.charge) {
-            sb.adopt(sb_owner, size);
+        if (sb_owner.get() && !sb.charge && !qore_sb_mem.charge) {
+            sb.adopt(sb_owner.get(), size);
             return;
         }
         sb.sync(size);
@@ -839,6 +836,8 @@ private:
         return SendResult::Sent;
     }
 
+    //! charged to the sandbox call that created the channel; destroyed last
+    QoreSandboxContainerCharge sb_owner{sizeof(QoreChannel)};
     mutable QoreThreadLock lck;
     //! for the senders that wait until they can store a value, and the one that waits until its value is taken
     QoreCondition send_cond;
@@ -847,8 +846,6 @@ private:
     std::deque<QoreValue> buffer;
     //! the sandbox memory charge of the buffer's places; see syncChargeLocked()
     QoreSandboxChargeRecord sb;
-    //! the charge of the sandbox call that created the channel, with a reference, or nullptr
-    QoreSandboxCharge* const sb_owner = qore_sb_ref_owner();
     int cap;
     bool closed;
     bool deleted;

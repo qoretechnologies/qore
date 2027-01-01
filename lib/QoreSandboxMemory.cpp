@@ -110,7 +110,7 @@ QoreSandboxMemoryAccount* QoreSandboxCharge::findOverLimit() const {
 }
 
 bool QoreSandboxCharge::cleanupAllows(int64_t n) {
-    int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (REF_UNIT - 1));
+    int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (HOLD - 1));
     int64_t most = cleanup_limit.load(std::memory_order_relaxed);
     if (!most) {
         // a request before an allocation, which may never be made, starts nothing: what the cleanups may use is
@@ -531,12 +531,16 @@ thread_local constinit bool qore_sb_received_data = false;
 //! the most levels below a value that qore_sb_adopt_put() charges
 constexpr int SB_PUT_DEPTH = 4;
 
-static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int depth) {
+/** @param unique true if only the value that is put in the container holds what \a v is in: what is in a hash or list
+    that other code holds too can be reached by that code, even if nothing else references it
+*/
+static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int depth, bool unique) {
     switch (v.getType()) {
         case NT_HASH: {
             const QoreHashNode* h = v.get<const QoreHashNode>();
             // the storage of a hash or list that other code holds too is not touched: that code can change it now
-            if (h->is_unique()) {
+            unique = unique && h->is_unique();
+            if (unique) {
                 qore_hash_private::get(*const_cast<QoreHashNode*>(h))->adoptCharge(owner);
             }
             if (!depth) {
@@ -547,14 +551,15 @@ static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int
             ConstHashIterator i(h);
             while (i.next()) {
                 if (!skip_arg || strcmp(i.getKey(), "arg")) {
-                    sb_adopt_put_value(owner, i.get(), depth - 1);
+                    sb_adopt_put_value(owner, i.get(), depth - 1, unique);
                 }
             }
             break;
         }
         case NT_LIST: {
             const QoreListNode* l = v.get<const QoreListNode>();
-            if (l->is_unique()) {
+            unique = unique && l->is_unique();
+            if (unique) {
                 qore_list_private::get(*const_cast<QoreListNode*>(l))->adoptCharge(owner);
             }
             if (!depth) {
@@ -562,7 +567,7 @@ static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int
             }
             ConstListIterator i(l);
             while (i.next()) {
-                sb_adopt_put_value(owner, i.getValue(), depth - 1);
+                sb_adopt_put_value(owner, i.getValue(), depth - 1, unique);
             }
             break;
         }
@@ -579,7 +584,7 @@ void qore_sb_adopt_put_intern(QoreSandboxCharge* owner, const QoreValue& v) {
             && !qore_in_async_io_continue_poll_worker())) {
         return;
     }
-    sb_adopt_put_value(owner, v, SB_PUT_DEPTH);
+    sb_adopt_put_value(owner, v, SB_PUT_DEPTH, true);
 }
 
 void qore_sb_adopt_stream_intern(StreamBase* stream) {

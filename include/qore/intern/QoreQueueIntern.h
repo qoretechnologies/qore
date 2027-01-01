@@ -125,13 +125,13 @@ class qore_queue_private {
 private:
     enum queue_status_e { Queue_Deleted = -1 };
 
+    //! charged to the sandbox call that created the queue (see QoreQueueNode); destroyed last
+    QoreSandboxContainerCharge sb_owner{sizeof(qore_queue_private)};
     mutable QoreThreadLock l;
     QoreCondition read_cond,   // read Condition variable
                     write_cond;  // write Condition variable
     QoreQueueNode* head,
                     * tail;
-    //! the charge of the sandbox call that created the queue, with a reference, or nullptr (see QoreQueueNode)
-    QoreSandboxCharge* const sb_owner = qore_sb_ref_owner();
     //! told about the values taken from the queue and those dropped with it, if set; see QoreConsumeHook
     std::shared_ptr<QoreConsumeHook> consume_hook;
     //! told when the queue has room after tryPush() found it full, and when it is deleted or set to an error state
@@ -382,9 +382,6 @@ public:
         assert(getLenIntern() == Queue_Deleted || !getLenIntern());
         assert(!desc);
         assert(!scan_holder);
-        if (sb_owner) {
-            sb_owner->deref();
-        }
     }
 
     // push at the end of the queue and take the reference - can only be used when len == -1; the reference is
@@ -471,7 +468,7 @@ public:
 
     //! Charges a value that the library adds on an I/O thread to the creator of the queue; called without the lock
     DLLLOCAL void adoptPut(const QoreValue& v) const {
-        qore_sb_adopt_put(sb_owner, v);
+        qore_sb_adopt_put(sb_owner.get(), v);
     }
 
     //! push at the end of the queue

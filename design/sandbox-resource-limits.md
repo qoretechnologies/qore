@@ -595,8 +595,9 @@ QoreSandboxMemoryAccount   one per QoreSandboxManager (created with it); atomic 
                            manager and by every charge, so it outlives the manager while data is charged to it
 QoreSandboxCharge          one per call into a sandbox with a memory limit: the accounts it charges (its own and
                            those of the enclosing call's charge, innermost first, referenced); one atomic word with
-                           references (frames, captured continuations; units of 2^44) and charged bytes; whoever
-                           takes it to zero deletes it, so data keeps its charge alive after the call ended
+                           the one hold of the call's budget (2^44) and charged bytes; whoever takes it to zero
+                           deletes it, so data keeps its charge alive after the call ended.  Nothing else holds it
+                           without bytes: the number of whatever a sandbox can make is not counted here
 QoreSandboxMemTls          thread_local {charge, balance}: the thread's current charge and the bytes it has borrowed
 QoreSandboxChargeRecord    {charge, charged} in the private data of each piece of storage
 ```
@@ -626,8 +627,8 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   estimate per entry, as for hashes), `QoreChannel` (the places of its buffer).
 - **Queues charge each entry** (`QoreQueueNode::sb`), not the queue: threads of different sandboxes and of the host use
   one queue, and with adoption the first sandbox that adds a value would pay for the entries of all others. The thread's
-  charge pays, or without one the charge of the call that created the queue (`qore_queue_private::sb_owner`, with a
-  reference), so that a library thread or the host cannot fill a queue of the sandbox at nobody's cost. The size is
+  charge pays, or without one the charge of the call that created the queue (`qore_queue_private::sb_owner`),
+  so that a library thread or the host cannot fill a queue of the sandbox at nobody's cost. The size is
   fixed, and the bytes charged keep the charge alive.
 - **Fast path:** `qore_sb_charge()` / `qore_sb_release()` against the thread's own charge only adjust the
   thread-local balance. A refill borrows `missing + chunk` (256 KB, shrinking to an eighth of the smallest remaining
@@ -703,8 +704,10 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
     `getData()` takes it. The nodes of a hash that the I/O thread made are not charged, and neither are strings more
     than one level down, such as header fields, whose size the limits for headers bound.
   - What the library puts in a `Queue`, a `Channel` or a `Promise` on an I/O thread is charged to the call that created
-    the container (`qore_sb_adopt_put()`), which keeps a reference to the charge of that call (`sb_owner`; also the
-    places of a channel's buffer are charged to it if the thread has no charge). Examples are server-sent events
+    the container (`qore_sb_adopt_put()`; also the places of a channel's buffer are charged to it if the thread has
+    no charge). The container keeps that charge by its own memory, which is charged to it from its creation to its end
+    (`QoreSandboxContainerCharge`): the code in the sandbox chooses the number of containers, so they take no reference
+    that would have to be counted in a limited number of bits. Examples are server-sent events
     (`SseAction`), event-stream messages (`EventStreamAction`), WebSocket messages, the data of an FTP transfer
     on its way to a stream that only the calling thread can write (`FtpRelayOutputStream`), the data of HTTP/2 and
     HTTP/3 streams that have a queue (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and
@@ -717,9 +720,11 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
       I/O threads charge only where they hand over data that arrived earlier (`QoreSandboxReceivedData`): in the parsers
       of response streams and WebSocket messages, which can be installed when data has arrived, and where a QUIC stream
       or an FTP transfer gets its queue.
-    - Charged are strings, binary values, and the storage of hashes and lists that only the value holds, up to four
-      levels down (`SB_PUT_DEPTH`): an error, the response in its argument, the fields of the response, and the list of
-      the values of a field that was sent more than once. The frames of an event stream need two levels.
+    - Charged are strings, binary values, and the storage of hashes and lists that only the value holds (so nothing
+      below a hash or list that other code holds too), up to four levels down (`SB_PUT_DEPTH`): an error, the response
+      in its argument, the fields of the response, and the list of the values of a field that was sent more than once.
+      The frames of an event stream need two levels. If host code raised an error on an I/O thread, strings of the host
+      in its argument count for the sandbox too, until they are freed.
     - Not charged: objects and what they hold; deeper levels; the storage of a hash or list that other code holds too
       (its strings are charged), as that code can change it at the same time; the `arg` of an event, which is the value
       that the program gave for its events; the text of an error in a promise, which is no Qore value; and the result

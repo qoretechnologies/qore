@@ -416,10 +416,10 @@ int qore_queue_private::waitWriteIntern(ExceptionSink *xsink, int timeout_ms, co
 
 void qore_queue_private::pushNode(QoreValue v) {
     if (!head) {
-        head = new QoreQueueNode(v, nullptr, nullptr, sb_owner);
+        head = new QoreQueueNode(v, nullptr, nullptr, sb_owner.get());
         tail = head;
     } else {
-        QoreQueueNode* qn = new QoreQueueNode(v, tail, nullptr, sb_owner);
+        QoreQueueNode* qn = new QoreQueueNode(v, tail, nullptr, sb_owner.get());
         tail->next = qn;
         tail = qn;
     }
@@ -440,10 +440,10 @@ void qore_queue_private::pushIntern(QoreValue v) {
 
 void qore_queue_private::insertIntern(QoreValue v) {
     if (!head) {
-        head = new QoreQueueNode(v, nullptr, nullptr, sb_owner);
+        head = new QoreQueueNode(v, nullptr, nullptr, sb_owner.get());
         tail = head;
     } else {
-        QoreQueueNode* qn = new QoreQueueNode(v, nullptr, head, sb_owner);
+        QoreQueueNode* qn = new QoreQueueNode(v, nullptr, head, sb_owner.get());
         head->prev = qn;
         head = qn;
     }

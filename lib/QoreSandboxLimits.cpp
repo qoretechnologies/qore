@@ -984,7 +984,7 @@ QoreSandboxCallBudget::~QoreSandboxCallBudget() {
         by->deref();
     }
     if (charge) {
-        charge->deref();
+        charge->unhold();
     }
     if (manager) {
         manager->deref(nullptr);
@@ -1655,7 +1655,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
         frames.push_back({carrier, owner, false, 0, 0, 0, nullptr, false, false, q_object_destructor_depth()});
     } catch (std::bad_alloc&) {
         if (charge) {
-            charge->deref();
+            charge->unhold();
         }
         if (carrier) {
             carrier->deref();
@@ -1770,7 +1770,7 @@ void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, const 
             budget = new QoreSandboxCallBudget(sm, limits, charge);
         } catch (...) {
             if (charge) {
-                charge->deref();
+                charge->unhold();
             }
             throw;
         }

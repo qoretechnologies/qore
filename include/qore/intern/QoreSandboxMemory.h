@@ -321,16 +321,17 @@ DLLLOCAL int qore_sandbox_set_async_queue_limits(QoreSandboxManager* sm, int64_t
 //! What the memory of the storage created in one call is charged to: the accounts of the call's sandbox and of every
 //! enclosing sandbox call with a memory limit
 /** Storage (the buffer of a string, list or binary, the members of a hash) records the charge it was charged to and
-    releases its bytes to it when it shrinks or is freed, on whatever thread.  The charge lives while a call or a
-    captured continuation references it, or while any bytes are charged to it: both are kept in one atomic word, and
-    whoever takes it to zero deletes the charge.
+    releases its bytes to it when it shrinks or is freed, on whatever thread.  The charge lives while its one hold
+    lasts, that of the call (QoreSandboxCallBudget, which a captured continuation shares), or while any bytes are
+    charged to it: both are kept in one atomic word, and whoever takes it to zero deletes the charge.  No references
+    are counted here: everything else that needs the charge, such as a container, has bytes charged to it.
 */
 class QoreSandboxCharge {
 public:
-    //! the unit of a reference in the state word; the bytes are below it
-    static constexpr uint64_t REF_UNIT = 1ull << 44;
+    //! the hold of the call in the state word; the bytes are below it
+    static constexpr uint64_t HOLD = 1ull << 44;
 
-    //! Creates a charge with one reference; takes over the references of the accounts (innermost first)
+    //! Creates a charge with its one hold; takes over the references of the accounts (innermost first)
     DLLLOCAL QoreSandboxCharge(std::vector<QoreSandboxMemoryAccount*>&& accounts)
             : accounts(std::move(accounts)) {
         for (const QoreSandboxMemoryAccount* account : this->accounts) {
@@ -341,12 +342,11 @@ public:
     DLLLOCAL QoreSandboxCharge(const QoreSandboxCharge&) = delete;
     DLLLOCAL QoreSandboxCharge& operator=(const QoreSandboxCharge&) = delete;
 
-    DLLLOCAL void ref() {
-        state.fetch_add(REF_UNIT, std::memory_order_relaxed);
-    }
-
-    DLLLOCAL void deref() {
-        if (state.fetch_sub(REF_UNIT, std::memory_order_acq_rel) == REF_UNIT) {
+    //! Gives up the hold that the charge was created with; the charge must not be used afterwards
+    /** There is no way to take another one: whatever else keeps the charge has bytes charged to it
+    */
+    DLLLOCAL void unhold() {
+        if (state.fetch_sub(HOLD, std::memory_order_acq_rel) == HOLD) {
             delete this;
         }
     }
@@ -395,8 +395,8 @@ public:
 private:
     //! see getMask()
     uint64_t mask = 0;
-    //! references (in units of REF_UNIT) and charged bytes
-    std::atomic<uint64_t> state{REF_UNIT};
+    //! the hold of the call (HOLD) and the charged bytes
+    std::atomic<uint64_t> state{HOLD};
     //! the most bytes that can be charged while cleanups of trusted code run over a limit, 0 if none has run
     std::atomic<int64_t> cleanup_limit{0};
 
@@ -716,14 +716,38 @@ static inline void qore_sb_adopt_put(QoreSandboxCharge* owner, const QoreValue& 
     }
 }
 
-//! Returns the charge of the current thread's call with a new reference, or nullptr: the owner of a container
-static inline QoreSandboxCharge* qore_sb_ref_owner() {
-    QoreSandboxCharge* rv = qore_sb_mem.charge;
-    if (rv) {
-        rv->ref();
+//! The charge of the call that creates a container, for what is put in the container later (qore#10483)
+/** The container's own memory is charged to it, which keeps the charge for the life of the container.  The number of
+    containers is up to the code in the sandbox, so none of them takes a hold that would have to be counted.
+
+    The first member of the container that other members can depend on, as it is to be destroyed after them
+*/
+class QoreSandboxContainerCharge {
+public:
+    //! Charges the container to the current thread's call, if that has a memory limit
+    /** @param size the size of the container; not 0
+    */
+    DLLLOCAL explicit QoreSandboxContainerCharge(size_t size) {
+        assert(size);
+        record.sync(size);
     }
-    return rv;
-}
+
+    DLLLOCAL ~QoreSandboxContainerCharge() {
+        // can delete the charge
+        record.release();
+    }
+
+    DLLLOCAL QoreSandboxContainerCharge(const QoreSandboxContainerCharge&) = delete;
+    DLLLOCAL QoreSandboxContainerCharge& operator=(const QoreSandboxContainerCharge&) = delete;
+
+    //! Returns the charge, or nullptr if the call that created the container has no memory limit
+    DLLLOCAL QoreSandboxCharge* get() const {
+        return record.charge;
+    }
+
+private:
+    QoreSandboxChargeRecord record;
+};
 
 //! Charges the data for qore_sb_adopt_stream()
 DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_stream_intern(StreamBase* stream);
