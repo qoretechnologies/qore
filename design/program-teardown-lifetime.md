@@ -410,6 +410,9 @@ Expression frees that code with the closures in it (`qore_program_private::delet
 addresses of the freed one in the same Program, on every platform.  A deleted Program frees its code too, and macOS
 gives its memory to a Program parsed right after it at once.
 
+A thread started by such code can outlive it, and holds its variant while it runs (see "The code is kept for the
+thread" in `design/background-helpers.md`).
+
 Such a cache is keyed by an identity that is never reused: the serial of a variant (`UserVariantBase::serial`) or of
 a closure function (`UserClosureFunction::serial`), both from one 64-bit counter (`UserVariantBase::getNextSerial()`).
 The IR of a variant is published once and never replaced (`UserVariantBase::setCachedIR()`), and a closure function

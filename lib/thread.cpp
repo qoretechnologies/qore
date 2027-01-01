@@ -5373,18 +5373,19 @@ tid_node::~tid_node() {
 class BGThreadHelper {
 public:
     QoreBackgroundHelperCode code;
-    //! the generic specialization whose code started the thread, if any: the helper's IR is its own (issue #5765)
-    /** Taken when the thread is created, so the specialization outlives its cache entry and the call that started the
-        thread; released when the thread is done
+    //! the code that the helper belongs to: the variant whose code starts the thread, and its specialization (#5765)
+    /** Taken when the thread is created, as the helper, its parameters and what its code refers to can otherwise be
+        deleted while the thread runs: with a closure in the code of an Expression, or with the cache entry of a
+        specialization.  The thread's parameters take it (BGThreadParams::code_ref)
     */
-    QoreSpecializedIRRef owner;
+    QoreBackgroundCodeRef owner;
     //! the helper's parameters
     std::vector<LocalVar*> params;
     //! the value of each parameter: referenced, owned until the thread instantiates the parameters
     std::vector<QoreValue> values;
 
     DLLLOCAL BGThreadHelper(const QoreBackgroundHelperCode& code) : code(code),
-            owner(qore_ref_helper_specialization(code.ir)) {
+            owner(code) {
     }
 
     DLLLOCAL ~BGThreadHelper() {
@@ -5562,6 +5563,8 @@ public:
     QoreValue fc;
     //! the helper and the values of its parameters, for a background expression evaluated by a helper
     std::unique_ptr<BGThreadHelper> helper;
+    //! the code of \a helper, which is kept until the thread's code and its cleanup have run (see releaseCode())
+    QoreBackgroundCodeRef code_ref;
     QoreProgram* pgm;
     std::vector<QoreObject*> closure_objs;
     //! the sandbox of the starting code, which governs the new thread as its outermost caller, or nullptr
@@ -5709,6 +5712,7 @@ public:
         setTypeParamInstantiation();
         // nothing that follows can throw
         helper = std::move(n_helper);
+        code_ref = std::move(helper->owner);
         take(closure_capture, n_sandbox);
 
         if (preregister(xsink)) {
@@ -5788,7 +5792,16 @@ public:
         return 0;
     }
 
+    //! releases the code that the thread ran, which can delete it and run destructors
+    /** Called by the thread while it is still in its Program, whose deletion waits for it, with no lock held
+    */
+    DLLLOCAL void releaseCode() {
+        code_ref.reset();
+    }
+
     DLLLOCAL void del() {
+        // the code is not released after the thread has left its Program
+        assert(!started || code_ref.empty());
         // decrement program's thread count
         if (started) {
             qore_program_private::decThreadCount(*pgm, tid, nullptr);
@@ -30075,6 +30088,10 @@ namespace {
                 // Program's thread count, so the Program is not being destroyed
                 entry_frame.exit(&xsink);
                 report_exceptions();
+
+                // the code that the thread ran is released now, after everything that can use it and while the
+                // thread is in its Program, where the destructors of what the code holds run
+                btp->releaseCode();
 
                 // the thread's work has ended: the code that it still runs waits for no other thread to be joined
                 // (qore#9437); the thread counts against its sandbox's thread limit until that code has run (qore#9751)

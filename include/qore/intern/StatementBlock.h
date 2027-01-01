@@ -731,10 +731,7 @@ public:
     }
 
     //! Register a pre-compiled AOT function pointer with context for top-level code
-    DLLLOCAL void registerPrecompiledAOTTopLevel(AotFunctionPtr fn, QoreAOTContext* ctx) {
-        cached_toplevel_aot_fn = fn;
-        cached_toplevel_aot_ctx = ctx;
-    }
+    DLLLOCAL void registerPrecompiledAOTTopLevel(AotFunctionPtr fn, QoreAOTContext* ctx);
 
     //! Set the local variable list from AOT context (for stripped binary deserialization)
     /** This must be called after registerPrecompiledAOTTopLevel() so that doTopLevelInstantiation()

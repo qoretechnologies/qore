@@ -106,6 +106,31 @@ parameters and a reference to each value. The new thread instantiates the parame
 `qore_run_background_helper()` (`lib/JITRuntime.cpp`) and uninstantiates them in reverse order, however the helper
 returns. If the thread cannot be started, the values are released.
 
+### The code is kept for the thread
+
+The helper's IR and its parameters belong to the instruction that starts the thread, and its code refers to nodes of
+the starting code.  All of it belongs to the variant that contains the expression, which can be deleted while its
+Program lives: an Expression deletes its code, and the last reference to a closure of it deletes the closure's variant.
+So the thread holds references to the code (`QoreBackgroundCodeRef`), which the starting thread takes while it runs that
+code:
+
+- to the variant (`QoreIRFunction::helper_variant`, or `QoreAOTContext::owner_variant` for native code of an image),
+  which owns its IR, every native lowering's IR, its statements and the AOT context;
+- to the generic specialization, if the code runs one, which has IR of its own.
+
+Top-level code has no variant: its Program owns it, and the deletion of a Program waits for the threads that run in it.
+
+`qore_ir_set_helper_variant()` records the variant in every helper of a function, including those in handlers and in
+other helpers, when the IR is final and before it is published; `QoreAOTContext::setOwner()` does so for a context.  A
+thread is not started with a helper whose owner has not been recorded (`BACKGROUND-HELPER-ERROR`, and an assertion in a
+debug build), also if the owner is known to be none.
+
+The thread releases the code in `op_background_thread()` after the expression, its result, the thread's resources and the
+Program's exit handler, and before it leaves the Program: no lock is held, and the Program is still there for
+destructors that the release runs.  If the thread cannot be started, the starting thread releases the references, whose
+code still runs.  The references are not part of a cycle: a variant holds no value of a running closure, so nothing that
+the thread waits for depends on them.
+
 The new thread's call stack is that of AST execution: `*thread start*` followed by the code the expression calls; the
 helper pushes no frame of its own.
 
@@ -179,5 +204,7 @@ swaps its values out), so each evaluation uses a copy of the list (`getEvalTmpAr
   says, for members, local variables of a function, top-level local variables, thread-local variables and implicit
   arguments, in each execution mode and in a compiled
   program.
+- `examples/test/qore/threads/background-code-owner.qtest`: a thread goes on after the Expression or the closure that
+  started it has been deleted, in each execution mode and in compiled code; the code is released with the thread.
 - The existing background tests in `examples/test/qore/{operators,threads,classes,closures}` and
   `examples/test/ir/BackgroundOperator.qtest` in each execution mode.

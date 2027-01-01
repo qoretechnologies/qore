@@ -1363,6 +1363,15 @@ TopLevelStatementBlock::~TopLevelStatementBlock() {
     delete cached_toplevel_ir;
 }
 
+void TopLevelStatementBlock::registerPrecompiledAOTTopLevel(AotFunctionPtr fn, QoreAOTContext* ctx) {
+    if (ctx) {
+        // the Program owns the code, and its deletion waits for the threads that the code starts
+        ctx->setOwner(nullptr);
+    }
+    cached_toplevel_aot_fn = fn;
+    cached_toplevel_aot_ctx = ctx;
+}
+
 QoreIRFunction* TopLevelStatementBlock::getAOTDebugIR(ExceptionSink* xsink) const {
     std::lock_guard<QoreForkSafeMutex> lock(toplevel_aot_debug_ir_mutex);
     if (!cached_toplevel_aot_debug_ir) {
@@ -1374,6 +1383,7 @@ QoreIRFunction* TopLevelStatementBlock::getAOTDebugIR(ExceptionSink* xsink) cons
                 error.empty() ? "unknown error" : error.c_str());
             return nullptr;
         }
+        qore_ir_set_helper_variant(*ir, nullptr);
         cached_toplevel_aot_debug_ir = ir.release();
     }
     return cached_toplevel_aot_debug_ir;
@@ -1780,6 +1790,8 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
                         qore_ir_fuse_call_target_checks(*func);
                         qore_ir_compact_source_statement_ends(*func);
+                        // the Program owns the code, and its deletion waits for the threads that the code starts
+                        qore_ir_set_helper_variant(*func, nullptr);
                         // IR whose passes did not run to their end is not the code's final IR: it is not kept, and the
                         // next run lowers the code again (qore#9787)
                         if (qore_get_cancel_found_count() != found_count) {

@@ -549,6 +549,20 @@ struct QoreAOTConcreteHashDeclCache {
 */
 struct QoreAOTContext {
     QoreAOTContext();
+    ~QoreAOTContext();
+
+    //! Records the variant that owns the context, or nullptr for top-level code and for an initializer
+    /** Called once, before the context is published: no thread is started with a context without it
+    */
+    DLLLOCAL void setOwner(const AbstractQoreFunctionVariant* variant) {
+        owner_variant = variant;
+        owner_set = true;
+    }
+
+    //! the variant that owns the context, if any; see setOwner()
+    const AbstractQoreFunctionVariant* owner_variant = nullptr;
+    //! true once setOwner() has been called
+    bool owner_set = false;
 
     QoreProgram* pgm = nullptr;     //!< Program owning the deserialized AOT symbols for type/name resolution
     QoreProgram* local_owner_pgm = nullptr;  //!< Optional owner for lazily deserialized LocalVars
@@ -693,7 +707,6 @@ struct QoreAOTContext {
 
     //! Destructor: deref all held expression values, then free arrays.
     //! Implemented in QoreAOT.cpp because it needs QoreValue.
-    ~QoreAOTContext();
 
     //! Returns true when source-stripped debug IR can be materialized lazily.
     bool hasLazyDebugIR() const {

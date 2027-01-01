@@ -3357,16 +3357,21 @@ public:
 QoreValue deserializeExprTreeFromBlob(const uint8_t* data, uint32_t size, QoreProgram* pgm,
         LocalVar** locals, int num_locals) {
     // Build a minimal QoreAOTContext for the deserializer with just local var slots.
-    // We borrow the locals pointer; must null it before ctx destructor runs (which frees it).
-    QoreAOTContext ctx;
-    ctx.pgm = pgm;
-    ctx.locals = locals;
-    ctx.num_locals = num_locals;
-    ExprTreeDeserializer deser(data, size, pgm, &ctx);
+    // We borrow the locals pointer, which is cleared before the context is released, as the context would free it
+    struct BorrowedLocalsReleaser {
+        void operator()(QoreAOTContext* ctx) const {
+            ctx->locals = nullptr;
+            ctx->num_locals = 0;
+            delete ctx;
+        }
+    };
+    std::unique_ptr<QoreAOTContext, BorrowedLocalsReleaser> ctx(new QoreAOTContext);
+    ctx->pgm = pgm;
+    ctx->locals = locals;
+    ctx->num_locals = num_locals;
+    ExprTreeDeserializer deser(data, size, pgm, ctx.get());
     uint64_t bits = deser.deserialize();
-    // Null out borrowed pointer before destructor frees it
-    ctx.locals = nullptr;
-    ctx.num_locals = 0;
+    ctx.reset();
     if (!bits) {
         return QoreValue();
     }
@@ -10508,6 +10513,8 @@ static void registerAOTFunctionsFromSlotMaps(
             // Check if this is an init function (for constants/static vars)
             bool is_init_func = isAOTInitFunctionName(func_name);
             if (is_init_func && init_func_contexts) {
+                // an initializer has no variant
+                ctx->setOwner(nullptr);
                 AOTInitFuncExecInfo info;
                 info.ctx = ctx;
                 info.fn_ptr = aot_func->fn_ptr;
