@@ -127,7 +127,6 @@ nothing sub parse_unread(Program p, string source) {
     Queue result();
     code parser = sub () {
         CancelledTid = gettid();
-        on_exit CancelledTid = 0;
         try {
             p.parse(source, "later");
             result.push("parsed");
@@ -139,6 +138,8 @@ nothing sub parse_unread(Program p, string source) {
     Waiting.get(60s);
     cancel_thread(tid, "constant initializer test");
     string err = result.get(60s);
+    # not in the thread: it would be after its result, when the next call can have set the ID of its own thread
+    CancelledTid = 0;
     Waiting.clear();
     if (err != "THREAD-CANCELLED") {
         throw "TEST-ERROR", err;
