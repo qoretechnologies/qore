@@ -34,6 +34,20 @@ args = sys.argv[1:]
 if "--version" in args:
     print("qcc (Qore Code Compiler) v1.0\nBuild checks: module-sources")
     sys.exit(0)
+if "--dump-info" in args:
+    name = Path(args[args.index("--dump-info") + 1]).name
+    with open(Path(__file__).parent / "reads.log", "a") as log:
+        print(name, file=log)
+    if os.environ.get("QORE_MODULE_DIR") != "metadata-env":
+        sys.exit(1)
+    if name == "Probe.qmod":
+        print("    unavailable optional modules: 2")
+        print("      msgpack")
+        print("      xml >= 1.0")
+        print("    other metadata: 1")
+    else:
+        print("    unavailable optional modules: 0")
+    sys.exit(0)
 if "--check-module-sources" in args:
     qmods = Path(args[args.index("--check-module-sources") + 1][1:]).read_text().splitlines()
     env = {name: value for name, value in os.environ.items() if name.startswith("QMOD_ENV_TEST_")}
@@ -201,6 +215,7 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         result = subprocess.run([CMAKE, "--build", str(self.build), "--target", "Probe-qmod", "Other-qmod", *targets],
                                 capture_output=True, text=True, timeout=120, env=clean_environment())
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.build_output = result.stdout + result.stderr
         # each target of the command line runs the check with the Makefile generator: the checks that it ran
         self.last_checks = []
         for check in self.checks()[before_checks:]:
@@ -329,6 +344,36 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.settings("")
         result = self.configure()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_external_optional_module_report(self):
+        cmake = self.source / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace('qore_user_module("qlib/Probe.qm")',
+            'qore_external_user_module("qlib/Probe.qm" "")').replace('qore_user_module("qlib/Other.qm")',
+            'qore_external_user_module("qlib/Other.qm" "")'))
+        (self.source / "qlib" / "Probe.qm").write_text("%modern\n%try-module xml\n")
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        builds = self.build_all("Probe-qmod-variants")
+        self.assertIn("Probe.without-xml.qmod", builds)
+        self.assertEqual(1, self.build_output.count("Probe.qmod was compiled without"))
+        self.assertIn("msgpack, xml >= 1.0", self.build_output)
+        self.assertNotIn("Other.qmod was compiled without", self.build_output)
+        self.assertIn("loads the source instead", self.build_output)
+        self.assertNotIn("other metadata", self.build_output)
+        self.assertEqual({}, self.build_all("Probe-qmod-variants"))
+        self.assertNotIn("was compiled without", self.build_output)
+        self.assertCountEqual(["Probe.qmod", "Other.qmod"], (self.source / "reads.log").read_text().splitlines())
+
+    def test_failed_info_does_not_fail_compile(self):
+        cmake = self.source / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace('qore_user_module("qlib/Probe.qm")',
+            'qore_external_user_module("qlib/Probe.qm" "")'))
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QORE_MODULE_DIR=override")\n')
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Probe.qmod", self.build_all())
+        self.assertNotIn("was compiled without", self.build_output)
+        self.assertEqual(["Probe.qmod"], (self.source / "reads.log").read_text().splitlines())
 
     def test_optional_module_variants(self):
         """The --without-module variants of a module are compiled in its environment, and again when it or a

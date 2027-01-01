@@ -3496,6 +3496,29 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     # The names that these assign are part of the module's key in the qmod build cache, as are the files of the
     # dependencies (absolute paths; a relative entry is a target, which orders the build only).
     set(_qmod_compile_env ${QORE_QM_METADATA_ENV} ${QORE_QMOD_COMPILE_ENV} ${QORE_QMOD_COMPILE_ENV_${_name}})
+    # Report the primary external module in its compile rule. The separate variant rules intentionally omit modules.
+    set(_qmod_report_command "")
+    if (_qore_report_external_qmod)
+        set(_qmod_report_script "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/qore-report-optional.cmake")
+        file(WRITE "${_qmod_report_script}" [=[
+execute_process(COMMAND "${qcc}" --dump-info "${output}" RESULT_VARIABLE rc OUTPUT_VARIABLE info ERROR_QUIET)
+if (NOT rc EQUAL 0)
+    return()
+endif()
+# Each missing request occupies one indented line and may include a version constraint.
+string(REPLACE "\r\n" "\n" info "${info}")
+if (info MATCHES "(^|\n)    unavailable optional modules: [1-9][0-9]*\n      ([^\n]+(\n      [^\n]+)*)")
+    string(REPLACE "\n      " ", " requests "${CMAKE_MATCH_2}")
+    get_filename_component(name "${output}" NAME)
+    message(STATUS "${name} was compiled without these optional modules: ${requests}. "
+        "Where a missing module is available, Qore loads the source instead. "
+        "Install the missing modules before building to avoid this fallback.")
+endif()
+]=])
+        set(_qmod_report_command COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
+            ${CMAKE_COMMAND} "-Dqcc=${_qore_qcc_command}"
+            "-Doutput=${_qmod_out}" -P "${_qmod_report_script}")
+    endif()
     set(_qmod_compile_depends ${QORE_QMOD_COMPILE_DEPENDS} ${QORE_QMOD_COMPILE_DEPENDS_${_name}})
     set(_qmod_compile_env_names "")
     _QORE_QMOD_COMPILE_ENV_NAMES(QORE_QMOD_COMPILE_ENV _qmod_compile_env_names)
@@ -3721,6 +3744,7 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
+            ${_qmod_report_command}
             DEPENDS ${ARGN} ${_qmod_jar_srcs} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp}
                 ${_qmod_sources_stamp} ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
@@ -3788,6 +3812,7 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
+            ${_qmod_report_command}
             DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp} ${_qmod_sources_stamp}
                 ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
@@ -5188,6 +5213,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
     # AOT: build a .qmod alongside the .qm source when enabled
     QORE_USER_MODULE_AOT_ENABLED(_qore_user_module_aot)
     if (_qore_user_module_aot)
+        set(_qore_report_external_qmod TRUE)
         if (IS_DIRECTORY ${CMAKE_SOURCE_DIR}/qlib/${f})
             QORE_USER_MODULE_AOT_RULES(${f} 1
                 ${CMAKE_SOURCE_DIR}/qlib/${f} ${_mod_targets})
@@ -5195,6 +5221,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
             QORE_USER_MODULE_AOT_RULES(${f} 0
                 ${CMAKE_SOURCE_DIR}/${_module_file} ${_mod_targets})
         endif()
+        unset(_qore_report_external_qmod)
         foreach(_dep ${_mod_deps})
             get_filename_component(_dep_name ${_dep} NAME_WE)
             if (TARGET ${_dep_name})

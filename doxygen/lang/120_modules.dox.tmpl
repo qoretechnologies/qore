@@ -1640,6 +1640,8 @@ different Qore library and cannot be run with this one; rebuild it with the qcc 
     Modules built outside of the %Qore source tree with the %Qore CMake support (\c qore_user_modules() and
     \c qore_external_user_module()) recompile their AOT modules whenever \c qcc, the %Qore library or the installed
     qcc format fingerprint changes, so rebuilding such a module after installing a new %Qore library is enough.
+    After compiling the primary \c .qmod, \c qore_external_user_module() lists any missing optional modules that
+    would cause %Qore to load the source on a system where those modules are available.
     \c qcc compiles them, and the module metadata is extracted, with an \c LD_LIBRARY_PATH of the module's build
     directory and the directory of the %Qore library found by \c find_package(Qore) only.  The \c LD_LIBRARY_PATH of the
     environment that runs CMake is not used, so a library path that names another %Qore build tree cannot make
