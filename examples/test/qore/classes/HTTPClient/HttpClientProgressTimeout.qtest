@@ -31,6 +31,11 @@
     A request that has to fail gets no more data until the test ends, so load can only make it fail later.  It fails
     after the limit, and at most one second later, with the limits here, if the I/O thread is late; the tests
     allow for load (see EndsWithin).
+
+    Set QORE_TEST_VALGRIND when the test runs under valgrind, which slows a program down many times: a slow response of
+    the HTTP server, and one that stops in the middle, then have a limit ten times as long with the same pause, and the
+    times of their parts are printed.  QORE_TEST_HTTP_VERSION makes the requests with one HTTP version only:
+    QORE_TEST_VALGRIND=1 QORE_TEST_HTTP_VERSION=3 valgrind --fair-sched=yes qore -b <this file>
 */
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
@@ -49,8 +54,11 @@
 
 %exec-class HttpClientProgressTimeoutTest
 
+#! True if the test runs under valgrind: longer limits are used, and the times of the parts are printed
+const Valgrind = getenv("QORE_TEST_VALGRIND").val();
+
 #! The bound of every wait for something that a correct client and server always do; never waited out
-const Guard = 60s;
+const Guard = Valgrind ? 600s : 60s;
 
 #! The timeout of the clients whose transfer must succeed
 const Limit = 3s;
@@ -65,7 +73,16 @@ const Pauses = 10;
 const ShortLimit = 1s;
 
 #! The time in which a request without data has failed: at most one second more, and load
-const EndsWithin = 30s;
+const EndsWithin = Valgrind ? 300s : 30s;
+
+#! The timeout of the clients that get a slow response from the HTTP server
+const SlowLimit = Valgrind ? 30s : Limit;
+
+#! The number of pauses of this response, which together are longer than its limit
+const SlowPauses = Valgrind ? 70 : Pauses;
+
+#! The timeout of the clients whose response stops in the middle; the server must give the first part within it
+const SilentLimit = Valgrind ? 30s : 3s;
 
 const Part = "0123456789";
 
@@ -79,7 +96,7 @@ const SlowBody = strmul(Part, Pauses);
 const PartsHdr = {"Content-Type": "text/event-stream"};
 
 #! The HTTP versions
-const Versions = ("1.1", "2", "3");
+const Versions = getenv("QORE_TEST_HTTP_VERSION") ? (getenv("QORE_TEST_HTTP_VERSION"),) : ("1.1", "2", "3");
 
 #! The ways to make a request and get the whole response
 /** - \c "send": the client collects the response
@@ -107,6 +124,47 @@ class ClosureBody inherits InputStream {
     }
 }
 
+#! The times of the steps of requests, by the key of the request and the name of the step
+class StepTimes {
+    private {
+        hash<string, hash<string, list<int>>> times = {};
+        Mutex m();
+    }
+
+    #! Records the current time
+    add(string key, string step) {
+        AutoLock al(m);
+        int now = clock_get_monotonic_us();
+        hash<string, list<int>> steps = times{key} ?? {};
+        steps{step} = (steps{step} ?? ()) + now;
+        times{key} = steps;
+    }
+
+    #! Returns the last time of a step; NOTHING if there was none
+    *int getLast(string key, string step) {
+        AutoLock al(m);
+        *list<int> l = times{key}{step};
+        return l ? l.last() : NOTHING;
+    }
+
+    #! Returns the times of each step in milliseconds from a start, and the longest time between two of them
+    string describe(string key, int start) {
+        AutoLock al(m);
+        string rv;
+        foreach hash<auto> i in ((times{key} ?? {}).pairIterator()) {
+            int longest = 0;
+            for (int j = 1; j < i.value.size(); ++j) {
+                longest = max(longest, i.value[j] - i.value[j - 1]);
+            }
+            rv += sprintf("\n    %s:%s", i.key, foldl $1 + $2, (map sprintf(" %d", ($1 - start) / 1000), i.value));
+            if (longest) {
+                rv += sprintf(" (longest gap %d)", longest / 1000);
+            }
+        }
+        return rv;
+    }
+}
+
 #! The server's side of the tests
 class ProgressHandler inherits AbstractHttpRequestHandler {
     public {
@@ -114,8 +172,9 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
         Counter hold(1);
         #! the parts that the test gives for "/given", by key
         hash<string, Queue> given = {};
-        #! the time before the last data of a "/silent" request was given to the server, by key
-        hash<string, int> silent_us = {};
+        #! the times of the requests and of the parts of the "/slow" and "/silent" responses, before each was given to
+        #! the server, and of the steps of their clients
+        StepTimes times();
         #! the client's port of the requests, by key
         hash<string, int> ports = {};
         #! the "/busy" response ends when this is zero
@@ -134,18 +193,20 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             ports{key} = cx."peer-info".port;
         }
+        times.add(key, "server has request");
         hash<auto> rhdr = {"Content-Type": "text/plain"};
         int count = 0;
         switch (path) {
             case "/slow":
                 return makeResponse(200, new ClosureBody(*binary sub () {
-                    if (count++ == Pauses) {
+                    if (count++ == SlowPauses) {
                         return;
                     }
                     # the response is slow on purpose
                     usleep(Pause);
+                    times.add(key, "server gives part");
                     return binary(Part);
-                }), rhdr);
+                }), Valgrind && key =~ /receive/ ? PartsHdr : rhdr);
 
             case "/silent":
                 return makeResponse(200, new ClosureBody(*binary sub () {
@@ -153,8 +214,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
                         hold.waitForZero(Guard);
                         return;
                     }
-                    AutoLock al(m);
-                    silent_us{key} = clock_get_monotonic_us();
+                    times.add(key, "server gives part");
                     return binary(Part);
                 }), PartsHdr);
 
@@ -196,11 +256,6 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
     int getPort(string key) {
         AutoLock al(m);
         return ports{key};
-    }
-
-    int getSilentUs(string key) {
-        AutoLock al(m);
-        return silent_us{key};
     }
 
     #! Reads an HTTP/3 request body with a pause after each half of the stream's window; returns its size
@@ -336,7 +391,9 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
     }
 
     #! Makes a request in one of the Ways; returns the body of the response
-    private static string request(HTTPClient client, string way, string path) {
+    /** @param step is called with the steps of the request that the client's code is told of, if given
+    */
+    private static string request(HTTPClient client, string way, string path, *code<nothing(string)> step) {
         switch (way) {
             case "send":
                 return string(client.send(NOTHING, "GET", path, NOTHING, True).body);
@@ -344,6 +401,9 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             case "receive callback": {
                 string body;
                 client.sendWithRecvCallback(sub (hash<auto> h) {
+                    if (step) {
+                        step(h.data ? "client has part" : "client has header or end");
+                    }
                     if (h.data) {
                         body += string(h.data);
                     }
@@ -353,13 +413,17 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         }
         list<string> parts = ("request",);
         return string(client.sendWithSendCallback(*data sub () {
+            # the connection is ready before the first call
+            if (step && parts) {
+                step("client is connected");
+            }
             return shift parts;
         }, "POST", path, NOTHING, 0, True).body);
     }
 
     #! Runs the code with each key in a thread of its own, as each transfer takes seconds; returns the results
     /** The value of each key is a hash with the return value in \c value, or the exception in \c ex, and the time in
-        \c us
+        \c us from \c start
     */
     private static hash<string, hash<auto>> runEach(list<string> keylist, code<auto(string)> run) {
         Queue results();
@@ -377,7 +441,10 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
                     } catch (hash<ExceptionInfo> ex) {
                         r.ex = ex;
                     }
-                    results.push({"key": k, "result": r + {"us": clock_get_monotonic_us() - start}});
+                    results.push({
+                        "key": k,
+                        "result": r + {"start": start, "us": clock_get_monotonic_us() - start},
+                    });
                 }(key);
             } catch () {
                 # no thread was started
@@ -424,28 +491,49 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
     }
 
     #! Checks that a transfer has succeeded although it took longer than the timeout
-    private checkSlow(string key, auto expected, hash<auto> result) {
+    private checkSlow(string key, auto expected, hash<auto> result, timeout limit = Limit) {
         assertEq(expected, checkValue(key, result), key);
-        assertGt(Limit.durationMicroseconds(), result.us, key + ": the transfer takes longer than the timeout");
+        assertGt(limit * 1000, result.us, key + ": the transfer takes longer than the timeout");
+    }
+
+    #! Prints the times of requests in milliseconds from the start of each, under valgrind
+    /** @param results the results of the requests, by key
+        @param prefix what the key of the handler has before the key of the result
+    */
+    private printTimes(hash<string, hash<auto>> results, string prefix) {
+        if (!Valgrind) {
+            return;
+        }
+        foreach hash<auto> i in (results.pairIterator()) {
+            *hash<auto> ex = i.value.ex ?? (i.value.value.typeCode() == NT_HASH ? i.value.value.ex : NOTHING);
+            printf("TIMES %s%s: ended after %d ms: %s%s\n", prefix, i.key, i.value.us / 1000,
+                ex ? sprintf("%s: %s", ex.err, ex.desc) : "ok",
+                handler.times.describe(get_id(prefix + i.key), i.value.start));
+        }
+        flush();
     }
 
     #! Checks that a request has failed with the timeout
     /** @param silent_us the time in which the request had no data
     */
-    private checkTimeout(string key, hash<auto> result, int silent_us) {
+    private checkTimeout(string key, hash<auto> result, int silent_us, timeout limit = ShortLimit) {
         assertEq("SOCKET-TIMEOUT", result.ex.err, sprintf("%s: %s", key, result.ex ? result.ex.desc : "no exception"));
-        assertGe(ShortLimit.durationMicroseconds(), silent_us, key + ": not before the limit");
+        assertGe(limit * 1000, silent_us, key + ": not before the limit");
         assertLt(EndsWithin.durationMicroseconds(), result.us, key + ": the request ends");
     }
 
     slowResponseTest() {
         hash<string, hash<auto>> results = runEach(getKeys(), string sub (string key) {
             (string version, string way) = split_key(key);
-            HTTPClient client = getClient(version, Limit);
+            HTTPClient client = getClient(version, SlowLimit);
             on_exit client.disconnect();
-            return HttpClientProgressTimeoutTest::request(client, way, "/slow");
+            string id = get_id("slow " + key);
+            return HttpClientProgressTimeoutTest::request(client, way, "/slow?" + id, sub (string step) {
+                handler.times.add(id, step);
+            });
         });
-        map checkSlow($1.key, SlowBody, $1.value), results.pairIterator();
+        printTimes(results, "slow ");
+        map checkSlow($1.key, strmul(Part, SlowPauses), $1.value, SlowLimit), results.pairIterator();
     }
 
     restClientTest() {
@@ -454,32 +542,42 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
                 "url": url,
                 "http_version": version,
                 "ssl_verify_cert": False,
-                "timeout": Limit,
+                "timeout": SlowLimit,
                 "connect_timeout": Guard,
                 "data": "text",
             });
             on_exit client.disconnect();
-            return client.get("/slow").body;
+            return client.get("/slow?" + get_id("rest " + version)).body;
         });
-        map checkSlow($1.key, SlowBody, $1.value), results.pairIterator();
+        printTimes(results, "rest ");
+        map checkSlow($1.key, strmul(Part, SlowPauses), $1.value, SlowLimit), results.pairIterator();
     }
 
     silentTest() {
         hash<string, hash<auto>> results = runEach(getKeys(), auto sub (string key) {
             (string version, string way) = split_key(key);
-            HTTPClient client = getClient(version, ShortLimit);
+            HTTPClient client = getClient(version, SilentLimit);
             on_exit client.disconnect();
-            string id = replace(key, " ", "-");
+            string id = get_id("silent " + key);
             try {
-                return HttpClientProgressTimeoutTest::request(client, way, "/silent?" + id);
+                return HttpClientProgressTimeoutTest::request(client, way, "/silent?" + id, sub (string step) {
+                    handler.times.add(id, step);
+                });
             } catch (hash<ExceptionInfo> ex) {
-                return {"ex": ex, "silent_us": clock_get_monotonic_us() - handler.getSilentUs(id)};
+                int now = clock_get_monotonic_us();
+                *int given = handler.times.getLast(id, "server gives part");
+                return {"ex": ex, "silent_us": exists given ? now - given : NOTHING};
             }
         });
+        printTimes(results, "silent ");
         foreach hash<auto> i in (results.pairIterator()) {
             auto value = checkValue(i.key, i.value);
             assertEq(NT_HASH, value.typeCode(), i.key + ": the request fails");
-            checkTimeout(i.key, i.value + {"ex": value.ex}, value.silent_us);
+            if (!exists value.silent_us) {
+                fail(sprintf("%s: the request ended before the server gave the first part of the response: %s: %s",
+                    i.key, value.ex.err, value.ex.desc));
+            }
+            checkTimeout(i.key, i.value + {"ex": value.ex}, value.silent_us, SilentLimit);
         }
     }
 
@@ -892,6 +990,11 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", h.err, sprintf("%s: %s", version, h.desc ?? ""));
         }
     }
+}
+
+#! Returns the key of a request for the query of its URL
+string sub get_id(string key) {
+    return replace(key, " ", "-");
 }
 
 #! Splits a key of HttpClientProgressTimeoutTest::getKeys() into the HTTP version and the way
