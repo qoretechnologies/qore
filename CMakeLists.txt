@@ -3544,58 +3544,46 @@ endif()
 #add_executable(qr ${QR_CPP_SRC})
 #target_link_libraries(qr libqore)
 
-if (SINGLE_COMPILATION_UNIT)
-    set(QORE_IR_PHASE0_SMOKE_RUNTIME_SRC ${LIBQORE_SCU_SRC} ${LIBQORE_EXTRA_SRC})
-else (SINGLE_COMPILATION_UNIT)
-    set(QORE_IR_PHASE0_SMOKE_RUNTIME_SRC ${LIBQORE_QPP_CPP_SRC} ${LIBQORE_CPP_SRC} ${LIBQORE_ASM_SRC})
-endif (SINGLE_COMPILATION_UNIT)
+# A smoke test of the runtime's internals, which libqore does not export: the program is linked from the objects of
+# libqore, so that the library is not compiled again for it.
+function(qore_add_runtime_smoke_test target source)
+    add_executable(${target} EXCLUDE_FROM_ALL ${source} $<TARGET_OBJECTS:libqore>)
+    # the generated headers and the objects are made by the build of libqore
+    add_dependencies(${target} libqore)
+    qore_compile_race_guard(${target})
+    target_compile_definitions(${target} PRIVATE _QORE_LIB_INTERN HAVE_UNIX_CONFIG_H)
+    if (APPLE)
+        target_compile_definitions(${target} PRIVATE __APPLE_USE_RFC_3542)
+    endif()
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}/include
+        ${BZIP2_INCLUDE_DIR}
+        ${ICONV_INCLUDE_DIR}
+        ${MPFR_INCLUDE_DIRS}
+        ${GMP_INCLUDE_DIRS}
+        ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
+        ${OPENSSL_INCLUDE_DIR}
+        ${PCRE2_INCLUDE_DIRS}
+        ${ZLIB_INCLUDE_DIRS}
+        ${LLVM_INCLUDE_DIRS})
+    target_link_libraries(${target} PRIVATE ${QORE_LIBS} ${QORE_PLUGIN_LLVM_LIBRARY})
+    if (APPLE)
+        # the objects of the runtime include the module signature check
+        target_link_libraries(${target} PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
+    endif()
+    if (WIN32 OR MINGW OR MSYS)
+        target_compile_definitions(${target} PRIVATE BUILDING_DLL)
+        target_link_libraries(${target} PRIVATE ${WINSOCKET_LIBRARIES})
+    endif (WIN32 OR MINGW OR MSYS)
+    if (ADDRESS_SANITIZER)
+        target_compile_options(${target} PRIVATE -fno-omit-frame-pointer -fsanitize=address)
+        target_link_options(${target} PRIVATE -fno-omit-frame-pointer -fsanitize=address)
+    endif()
+endfunction()
 
-add_executable(qore-ir-phase0-smoke EXCLUDE_FROM_ALL
-    examples/test/ir/phase0_metadata_smoke.cpp
-    ${QORE_IR_PHASE0_SMOKE_RUNTIME_SRC})
-add_dependencies(qore-ir-phase0-smoke QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity)
-qore_compile_race_guard(qore-ir-phase0-smoke)
-target_compile_definitions(qore-ir-phase0-smoke PRIVATE
-    _QORE_LIB_INTERN
-    HAVE_UNIX_CONFIG_H
-    MODULE_DIR="${MODULE_DIR}"
-    MODULE_VER_DIR="${MODULE_VER_DIR}"
-    USER_MODULE_DIR="${USER_MODULE_DIR}"
-    USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}"
-    QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
-if (APPLE)
-    target_compile_definitions(qore-ir-phase0-smoke PRIVATE __APPLE_USE_RFC_3542)
-endif()
-target_include_directories(qore-ir-phase0-smoke PRIVATE
-    ${CMAKE_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    ${BZIP2_INCLUDE_DIR}
-    ${ICONV_INCLUDE_DIR}
-    ${MPFR_INCLUDE_DIRS}
-    ${GMP_INCLUDE_DIRS}
-    ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
-    ${OPENSSL_INCLUDE_DIR}
-    ${PCRE2_INCLUDE_DIRS}
-    ${ZLIB_INCLUDE_DIRS}
-    ${LLVM_INCLUDE_DIRS})
-target_link_libraries(qore-ir-phase0-smoke PRIVATE ${QORE_LIBS})
-if (APPLE)
-    # These executables compile the runtime themselves, including the module signature check.
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
-endif()
-if(LLVM_LIBS)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${LLVM_LIBS})
-elseif(TARGET LLVM::LLVM)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE LLVM::LLVM)
-endif()
-if (WIN32 OR MINGW OR MSYS)
-    target_compile_definitions(qore-ir-phase0-smoke PRIVATE BUILDING_DLL)
-    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${WINSOCKET_LIBRARIES})
-endif (WIN32 OR MINGW OR MSYS)
-if (ADDRESS_SANITIZER)
-    target_compile_options(qore-ir-phase0-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-    target_link_options(qore-ir-phase0-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-endif()
+qore_add_runtime_smoke_test(qore-ir-phase0-smoke examples/test/ir/phase0_metadata_smoke.cpp)
+qore_add_runtime_smoke_test(qore-ir-plugin-registry-smoke examples/test/ir/plugin_registry_smoke.cpp)
 
 # JSON C++ API smoke test.  Unlike the IR smoke targets above this deliberately links
 # only libqore and includes only installed public headers -- it resolves the json module's
@@ -3628,52 +3616,6 @@ target_include_directories(qore-xxhash-compat-test PRIVATE ${CMAKE_SOURCE_DIR}/i
 # Sets the checksum of the AOT metadata of a module again after a test patched it (qore#6451).
 add_executable(qore-aot-reseal examples/test/ir/aot_reseal.cpp lib/xxhash.cpp)
 target_include_directories(qore-aot-reseal PRIVATE ${CMAKE_SOURCE_DIR}/include)
-
-add_executable(qore-ir-plugin-registry-smoke EXCLUDE_FROM_ALL
-    examples/test/ir/plugin_registry_smoke.cpp
-    ${QORE_IR_PHASE0_SMOKE_RUNTIME_SRC})
-add_dependencies(qore-ir-plugin-registry-smoke QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity)
-target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE
-    _QORE_LIB_INTERN
-    HAVE_UNIX_CONFIG_H
-    MODULE_DIR="${MODULE_DIR}"
-    MODULE_VER_DIR="${MODULE_VER_DIR}"
-    USER_MODULE_DIR="${USER_MODULE_DIR}"
-    USER_MODULE_VER_DIR="${USER_MODULE_VER_DIR}"
-    QORE_INSTALL_PREFIX="${CMAKE_INSTALL_PREFIX}")
-if (APPLE)
-    target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE __APPLE_USE_RFC_3542)
-endif()
-target_include_directories(qore-ir-plugin-registry-smoke PRIVATE
-    ${CMAKE_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    ${BZIP2_INCLUDE_DIR}
-    ${ICONV_INCLUDE_DIR}
-    ${MPFR_INCLUDE_DIRS}
-    ${GMP_INCLUDE_DIRS}
-    ${LIBQORE_OPTIONAL_INCLUDE_DIRS}
-    ${OPENSSL_INCLUDE_DIR}
-    ${PCRE2_INCLUDE_DIRS}
-    ${ZLIB_INCLUDE_DIRS}
-    ${LLVM_INCLUDE_DIRS})
-target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${QORE_LIBS})
-if (APPLE)
-    # These executables compile the runtime themselves, including the module signature check.
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
-endif()
-if(LLVM_LIBS)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${LLVM_LIBS})
-elseif(TARGET LLVM::LLVM)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE LLVM::LLVM)
-endif()
-if (WIN32 OR MINGW OR MSYS)
-    target_compile_definitions(qore-ir-plugin-registry-smoke PRIVATE BUILDING_DLL)
-    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${WINSOCKET_LIBRARIES})
-endif (WIN32 OR MINGW OR MSYS)
-if (ADDRESS_SANITIZER)
-    target_compile_options(qore-ir-plugin-registry-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-    target_link_options(qore-ir-plugin-registry-smoke PRIVATE -fno-omit-frame-pointer -fsanitize=address)
-endif()
 
 add_executable(qore-arrow-c-data-smoke EXCLUDE_FROM_ALL
     examples/test/ir/arrow_c_data_smoke.cpp)
