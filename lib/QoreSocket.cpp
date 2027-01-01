@@ -19627,9 +19627,9 @@ struct QoreDbgPollStepHolds {
     QoreThreadLock m;
     QoreCondition cond;
     //! per point: the operation armed, whether a thread is held there, whether it is released
-    const SocketPollOperationBase* armed[4] = {nullptr, nullptr, nullptr, nullptr};
-    bool held[4] = {false, false, false, false};
-    bool released[4] = {false, false, false, false};
+    const SocketPollOperationBase* armed[5] = {};
+    bool held[5] = {};
+    bool released[5] = {};
 };
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {

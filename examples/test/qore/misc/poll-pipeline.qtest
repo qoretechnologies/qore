@@ -126,6 +126,12 @@ public class PollPipelineTest inherits QUnit::Test {
         addTestCase("check regex", \checkRegex());
         addTestCase("IDs and indexes that do not exist", \invalidIndexes());
         addTestCase("steps that are repeated", \repeatedSteps());
+        addTestCase("a value returned is not changed by later steps", \returnedValues());
+        addTestCase("a pipeline that is aborted", \aborted());
+        addTestCase("a pipeline that delegates to itself", \ownDelegate());
+        addTestCase("other threads while a step runs", \otherThreads());
+        addTestCase("an abort while a step runs", \abortInStep());
+        addTestCase("a result action sees the completed pipeline", \resultAction());
         set_return_value(main());
     }
 
@@ -661,6 +667,148 @@ public class PollPipelineTest inherits QUnit::Test {
             p.addGoto(2);
             assertThrows("POLL-PIPELINE-ERROR", "without any progress", \drivePollOp(), (p,));
             assertTrue(p.isClosed());
+        }
+    }
+
+    returnedValues() {
+        PollPipeline p("values");
+        p.addSetContextValue("a", "1");
+        p.addYield(2);
+        p.addSetContextValue("a", "2");
+        p.addSetContextValue("b", "3");
+        # without a socket, the yield step has no poll info to return: an error, and the state stays as it is
+        assertThrows("POLL-ERROR", \p.continuePoll());
+        hash<auto> first = p.getResult();
+        assertEq({"a": "1"}, first.extra);
+        assertNothing(p.continuePoll());
+        assertEq({"a": "1"}, first.extra, "the hash returned before is as it was");
+        hash<auto> second = p.getResult();
+        assertEq({"a": "2", "b": "3"}, second.extra);
+        # the caller's changes are not those of the pipeline
+        second.extra.a = "changed";
+        assertEq({"a": "2", "b": "3"}, p.getResult().extra);
+    }
+
+    aborted() {
+        PollPipeline p("abort");
+        p.addSetContextBool("x", True);
+        Promise result();
+        p.setResultPromise(result);
+        assertFalse(p.isClosed());
+        p.abort();
+        p.abort();
+        assertTrue(p.isClosed());
+        assertTrue(p.goalReached());
+        assertEq("closed", p.getState());
+        assertThrows("POLL-PIPELINE-ABORT", \result.getFuture().get(), (30s,));
+        assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+        assertEq({}, p.getResult(), "no step was made");
+    }
+
+    ownDelegate() {
+        PollPipeline p("own");
+        assertThrows("POLL-PIPELINE-ERROR", "cannot delegate to itself", \p.addDelegate(), p);
+        assertEq(0, p.getStepCount());
+        p.abort();
+        assertTrue(p.isClosed());
+    }
+
+    otherThreads() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        PollPipeline p("threads");
+        int id = p.addQueue();
+        p.addSetContextValue("a", "1");
+        Queue done();
+        p.pushQueueItem(id, "item");
+        on_exit call_function("dbg_poll_step_release", 4);
+        call_function("dbg_poll_step_hold", p, 4);
+        background sub () {
+            try {
+                done.push({"info": p.continuePoll()});
+            } catch (hash<ExceptionInfo> ex) {
+                done.push({"ex": ex});
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 4, 30s), "the step has been made and is held");
+        # the state is that before the step
+        assertFalse(p.goalReached());
+        assertFalse(p.isClosed());
+        assertEq("transform", p.getState());
+        assertEq({}, p.getResult());
+        assertNothing(p.getOutput());
+        # Queues are used while a step runs
+        assertEq(1, p.getQueueSize(id));
+        assertEq("item", p.getQueueItem(id));
+        assertFalse(p.queueHasItems(id));
+        assertNothing(p.getQueueItemBlocking(id, 1ms));
+        # the pipeline is neither changed nor continued
+        assertEq(1, p.getStepCount());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addSetContextBool(), ("x", True));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addSend(), "data");
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addQueue());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.addDelegate(), new PollPipeline("other"));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setStepTarget(), (0, 0, 0));
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setResultPromise(), new Promise());
+        assertThrows("POLL-PIPELINE-ERROR", "cannot be changed", \p.setResultChannel(), new Channel());
+        assertThrows("SOCKET-POLL-OPERATION-ERROR", "being continued in another thread", \p.continuePoll());
+        assertEq(1, p.getStepCount());
+        call_function("dbg_poll_step_release", 4);
+        assertEq({"info": NOTHING}, done.get(30s));
+        assertTrue(p.goalReached());
+        assertEq("completed", p.getState());
+        assertEq({"extra": {"a": "1"}}, p.getResult());
+        assertEq(1, p.addSetContextBool("x", True), "the pipeline can be changed again");
+    }
+
+    abortInStep() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        PollPipeline p("abort");
+        p.addSetContextValue("a", "1");
+        p.addYield(0);
+        Promise result();
+        p.setResultPromise(result);
+        Future aborted = result.getFuture();
+        Queue done();
+        on_exit call_function("dbg_poll_step_release", 0);
+        call_function("dbg_poll_step_hold", p, 0);
+        background sub () {
+            try {
+                done.push({"info": p.continuePoll()});
+            } catch (hash<ExceptionInfo> ex) {
+                done.push({"err": ex.err});
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the step is held");
+        p.abort();
+        assertTrue(p.isClosed(), "closed at once");
+        assertTrue(p.goalReached());
+        assertEq("closed", p.getState());
+        assertFalse(aborted.isDone(), "the abort is made when the step ends");
+        assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+        call_function("dbg_poll_step_release", 0);
+        hash<auto> h = done.get(30s);
+        assertTrue(exists h.err, "the step that was aborted raises an error");
+        assertThrows("POLL-PIPELINE-ABORT", \aborted.get(), (30s,));
+        assertTrue(p.isClosed());
+    }
+
+    resultAction() {
+        # the thread that waits for the result reads the pipeline while the step that delivered it runs
+        for (int i = 0; i < 100; ++i) {
+            PollPipeline p("result");
+            p.addSetContextValue("a", "1");
+            p.addDeliverResult();
+            Promise result();
+            p.setResultPromise(result);
+            background p.continuePoll();
+            hash<auto> h = result.getFuture().get(30s);
+            assertEq({"extra": {"a": "1"}}, h);
+            assertTrue(p.goalReached());
+            assertEq(h, p.getResult());
         }
     }
 

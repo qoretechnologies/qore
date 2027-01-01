@@ -193,6 +193,8 @@ enum class QoreDbgPollStepHoldPoint : int {
     Checked = 2,
     //! a step has ended and is about to make the abort that waited for it
     AbortDeferred = 3,
+    //! a step of a PollPipeline has been made, and the methods of the pipeline still give the state before it
+    PipelineStepped = 4,
 };
 
 //! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)

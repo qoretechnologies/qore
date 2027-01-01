@@ -1754,6 +1754,34 @@ This contract is required for **every** wrapper that holds both a `poll_state` a
 owning reference, including HTTPClient-level wrappers, WebSocket/SSE wrappers, and any future
 poll-op composition.
 
+### PollPipeline: Steps, Aborts and Readers in Several Threads
+
+The object of a `PollPipeline` has a `QoreSyncPollPipeline` (`QC_PollPipeline.h`), a subclass of the exported
+`PollPipelinePriv`, whose layout does not change.  The steps work on the members of the base class without a lock,
+because one thread at a time makes a step or an abort:
+
+- `continuePoll()` marks the pipeline as being continued.  A second caller is refused with the exceptions of a socket
+  poll operation, and the refusal is reported to the wrapper of the step (`qore_socket_poll_step_report_rejected()`);
+  this is also what ends two
+  pipelines that delegate to each other.  `addDelegate()` refuses the pipeline itself.
+- `abort()` while a step runs sets a flag, which closes the pipeline for all readers, and the thread of the step makes
+  the abort when the step ends.  A pipeline that was aborted is not continued again.
+- The methods that add or change steps, Queues or the result action take the lock (`QorePollPipelineBuildGuard`) and are
+  refused while a step runs, as they change the tables that the step reads.
+- The methods that only read use a copy of the state with references of its own (`QorePollPipelineState`).  The thread
+  of the step replaces it with the lock held (`publish()`): at the end of the step, and before anything that another
+  thread can wait for, which is the result action, an item pushed to a Queue, and the step of a delegate operation.
+
+Rules for a change of the steps:
+
+- The lock is never held while a value is released or other code runs.  A state that was replaced is kept until the step
+  has ended and is released then, as its values can be the last references to objects.
+- A value in the context that is changed in place must not be one that was given out.  The steps replace all values
+  except the `extra` hash: call `prepareExtra()` before it is changed, which copies it if it has another reference.
+- A new step that another thread can learn of before it ends calls `publish()` first.
+- A loop of steps that receive nothing ends with an error after a number of steps that depends on the size of the
+  pipeline: the step would otherwise never return to the I/O thread.
+
 ### HTTP Server References the Collector Does Not Follow
 
 `HttpAsyncSocketIoController` holds every open connection of a server, and every request writes to it.  A scan

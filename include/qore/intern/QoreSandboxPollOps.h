@@ -39,6 +39,7 @@
 #include <utility>
 
 struct QoreNetworkLeaseState;
+class QorePollPipelineState;
 
 /** The non-virtual DLLLOCAL member functions of PollPipelinePriv, QoreSandboxManager and QoreNetworkSecurityManager were declared in the public headers although no module can call them (they are
     not exported); they are members of the classes below, in the implementation of the library.  Each class is a friend
@@ -89,6 +90,34 @@ public:
     DLLLOCAL QoreHashNode* buildResultHash(ExceptionSink* xsink) {
         return buildResultHashImpl(b, xsink);
     }
+
+    //! the same of the given values
+    DLLLOCAL static QoreHashNode* buildResultHash(int status_code, const QoreHashNode* headers, const BinaryNode* body,
+        const QoreValue& last_output, const QoreHashNode* extra, ExceptionSink* xsink);
+
+    //! returns true if the state of the pipeline is that of @p s
+    DLLLOCAL static bool isStateImpl(const PollPipelinePriv* b, const QorePollPipelineState& s);
+    //! stores the state of the pipeline in @p s, which has no values, with references to the values
+    DLLLOCAL static void getStateImpl(const PollPipelinePriv* b, QorePollPipelineState& s);
+    //! returns the state string
+    DLLLOCAL static const char* getStateStringImpl(const PollPipelinePriv* b);
+    //! publishes the state for the methods that other threads call; see QoreSyncPollPipeline::publish()
+    DLLLOCAL static void publishImpl(PollPipelinePriv* b);
+    DLLLOCAL void publish() {
+        publishImpl(b);
+    }
+
+    //! called before the "extra" hash of the context is changed: it is copied if anything else references it
+    DLLLOCAL static void prepareExtraImpl(PollPipelinePriv* b, ExceptionSink* xsink);
+    DLLLOCAL void prepareExtra(ExceptionSink* xsink) {
+        prepareExtraImpl(b, xsink);
+    }
+
+    //! returns the Queue with the given ID or nullptr
+    DLLLOCAL static Queue* findQueueImpl(const PollPipelinePriv* b, int64 id);
+
+    //! sets the result action, whose reference is taken over, and returns the one that was set
+    DLLLOCAL static AbstractAsyncAction* swapResultActionImpl(PollPipelinePriv* b, AbstractAsyncAction* action);
 
     //! Create the inner poll operation for a step
     DLLLOCAL static SocketPollOperationBase* createInnerOpImpl(PollPipelinePriv* b, const PollPipelinePriv::Step& step, ExceptionSink* xsink);
