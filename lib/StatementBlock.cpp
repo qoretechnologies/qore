@@ -1359,7 +1359,7 @@ void TopLevelStatementBlock::setLocalVarsCommitted() {
 
 TopLevelStatementBlock::~TopLevelStatementBlock() {
     delete cached_toplevel_aot_debug_ir;
-    delete cached_toplevel_aot_ctx;
+    QoreAOTContext::release(cached_toplevel_aot_ctx);
     delete cached_toplevel_ir;
 }
 
@@ -1396,7 +1396,7 @@ void TopLevelStatementBlock::delCompiledCode() {
     // the debug IR materialized from the AOT context (qore#5851) goes first, as in the destructor
     delete cached_toplevel_aot_debug_ir;
     cached_toplevel_aot_debug_ir = nullptr;
-    delete cached_toplevel_aot_ctx;
+    QoreAOTContext::release(cached_toplevel_aot_ctx);
     cached_toplevel_aot_ctx = nullptr;
     delete cached_toplevel_ir;
     cached_toplevel_ir = nullptr;

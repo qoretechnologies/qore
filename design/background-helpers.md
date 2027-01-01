@@ -116,7 +116,11 @@ code:
 
 - to the variant (`QoreIRFunction::helper_variant`, or `QoreAOTContext::owner_variant` for native code of an image),
   which owns its IR, every native lowering's IR, its statements and the AOT context;
-- to the generic specialization, if the code runs one, which has IR of its own.
+- to the generic specialization, if the code runs one, which has IR of its own;
+- to the AOT context (`QoreAOTContext::ref()`): the context of an initializer of a compiled module (the init and del
+  closures, constants, static variables) has no variant and is released as soon as the initializer has run.  Only the
+  initializers of constants and static variables can start a thread, as a module header is parsed without thread
+  control.
 
 Top-level code has no variant: its Program owns it, and the deletion of a Program waits for the threads that run in it.
 
@@ -154,8 +158,8 @@ a private constant array). The nested lowering takes the parent's settings (AOT 
 exception checking).
 
 In AOT the helper shares the starting function's `QoreAOTContext`, which holds only per-function metadata (slot
-tables, expression slots, locations) and is shared by every thread running the function anyway; the values are on the
-new thread's local variable stack. Therefore:
+tables, expression slots, locations) and is shared by every thread running the function anyway (the thread holds a
+reference to it); the values are on the new thread's local variable stack. Therefore:
 
 - `buildAOTSlotMap()` (`lib/QoreAOT.cpp`) walks the helper at its instruction, without seeding the helper's own IR
   slot ids (`seed_ir_local_slots = false`), so its synthetic parameters and its expressions get slots of the starting
@@ -205,6 +209,7 @@ swaps its values out), so each evaluation uses a copy of the list (`getEvalTmpAr
   arguments, in each execution mode and in a compiled
   program.
 - `examples/test/qore/threads/background-code-owner.qtest`: a thread goes on after the Expression or the closure that
-  started it has been deleted, in each execution mode and in compiled code; the code is released with the thread.
+  started it has been deleted, or after the initializer of a compiled module has ended, in each execution mode and in
+  compiled code; the code is released with the thread.
 - The existing background tests in `examples/test/qore/{operators,threads,classes,closures}` and
   `examples/test/ir/BackgroundOperator.qtest` in each execution mode.

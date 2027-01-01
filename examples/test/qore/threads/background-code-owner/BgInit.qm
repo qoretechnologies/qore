@@ -1,0 +1,56 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# BgInit.qm - test module: threads that the initializers of a module start (see background-code-owner.qtest); the init
+# and del closures of a module cannot start any, as a module header is parsed without thread control
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module BgInit {
+    version = "1.0";
+    desc = "test module whose initialization starts threads";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace BgInit {
+#! the threads that have started and wait
+public const Started = new Queue();
+#! each element lets a thread go on
+public const Hold = new Queue();
+#! what the threads report
+public const Results = new Queue();
+
+#! called in the new thread: says that it runs its code, and waits until the initialization has ended
+/** The compiler runs the initializers too: the threads that start there do not wait
+*/
+public int sub gate(int v) {
+    if (!ENV.QORE_TEST_BACKGROUND_HOLD) {
+        return v;
+    }
+    Started.push(v);
+    return Hold.get(60000) + v;
+}
+
+#! reports the arguments evaluated in the new thread
+public nothing sub report(int a, string b, auto c) {
+    Results.push(sprintf("%d %s %y", a, b, c));
+}
+
+#! calls the code
+public int sub start(code c) {
+    return c();
+}
+
+#! a constant whose initializer calls a closure that starts a thread
+public const ConstTid = start(int sub () { return background report(gate(10), "constant", (1, "c")); });
+
+#! a class with a static variable whose initializer starts a thread
+public class Statics {
+    public {
+        #! the TID of the thread
+        static int tid = background BgInit::report(BgInit::gate(20), "static", {"s": 2});
+    }
+}
+}

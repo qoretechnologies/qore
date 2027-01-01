@@ -3362,7 +3362,7 @@ QoreValue deserializeExprTreeFromBlob(const uint8_t* data, uint32_t size, QorePr
         void operator()(QoreAOTContext* ctx) const {
             ctx->locals = nullptr;
             ctx->num_locals = 0;
-            delete ctx;
+            QoreAOTContext::release(ctx);
         }
     };
     std::unique_ptr<QoreAOTContext, BorrowedLocalsReleaser> ctx(new QoreAOTContext);
@@ -3986,7 +3986,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         "body_locals=%d has_unsupported=%d uvb=%p\n", name, num_locals, num_globals, num_exprs, num_stmts,
         num_regex_cases, num_body_locals, has_unsupported, (void*)uvb);
 
-    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContextHolder ctx_owner(new QoreAOTContext());
     QoreAOTContext* ctx = ctx_owner.get();
     ctx->pgm = pgm;
     ctx->local_owner_pgm = local_owner_pgm;
@@ -9514,7 +9514,7 @@ std::unique_ptr<QoreIRFunction> qore_aot_materialize_lazy_function_ir(
         ? uvb->getUserSignature()->getTypeParamOwner() : nullptr);
     std::unique_ptr<QoreIRFunction> ir = context->materializeDebugIR(name, error);
     if (!ir) {
-        delete context;
+        QoreAOTContext::release(context);
         context = nullptr;
         return nullptr;
     }
@@ -9695,7 +9695,7 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     removeSignatureLocalsFromBodyLocals(ir_func->all_body_locals, sig);
 
     // Build the context from the fresh IR (same walk order → same slot indices)
-    std::unique_ptr<QoreAOTContext> ctx(buildAOTContext(*ir_func, aot_func.num_locals,
+    QoreAOTContextHolder ctx(buildAOTContext(*ir_func, aot_func.num_locals,
         aot_func.num_globals, aot_func.num_exprs, aot_func.num_stmts,
         qore_aot_func_num_regex_cases(aot_func)));
     if (ctx) {
@@ -10513,7 +10513,7 @@ static void registerAOTFunctionsFromSlotMaps(
             // Check if this is an init function (for constants/static vars)
             bool is_init_func = isAOTInitFunctionName(func_name);
             if (is_init_func && init_func_contexts) {
-                // an initializer has no variant
+                // an initializer has no variant: a thread that it starts holds the context itself
                 ctx->setOwner(nullptr);
                 AOTInitFuncExecInfo info;
                 info.ctx = ctx;
@@ -10526,13 +10526,13 @@ static void registerAOTFunctionsFromSlotMaps(
             } else if (is_init_func) {
                 // Init function but no init_func_contexts — deferred to ns_init.
                 // Count as registered so the warning doesn't fire for these.
-                delete ctx;
+                QoreAOTContext::release(ctx);
                 ++registered;
                 func_map.erase(it);
                 printd(2, "AOT slot-reg: init function '%s' deferred to ns_init\n", func_name);
             } else {
                 // Toplevel or unresolved — handled separately
-                delete ctx;
+                QoreAOTContext::release(ctx);
                 printd(2, "AOT slot-reg: context built for '%s' but no variant (uvb=%p)\n",
                     func_name, (void*)uvb);
                 if (trace_slot_reg) {
@@ -11243,7 +11243,7 @@ struct AotModuleState {
     //! The compiled body of the module's \c del closure (a MODULE_DEL init function), built by the pass that
     //! populates the shadow (the module's own Program, whose locals it owns), run by qore_aot_module_delete() when
     //! the module is unloaded (#6015)
-    std::unique_ptr<QoreAOTContext> del_ctx;
+    QoreAOTContextHolder del_ctx;
     AotFunctionPtr del_fn = nullptr;
 };
 
@@ -14148,7 +14148,7 @@ static void runAOTModuleDelClosure(const std::string& mod_name, const std::strin
             }
         }
     }
-    delete ctx;
+    QoreAOTContext::release(ctx);
     xsink.handleExceptions();
 }
 
@@ -14158,7 +14158,7 @@ extern "C" DLLEXPORT void qore_aot_module_delete() {
     const char* mod_name = get_module_context_name();
     QoreProgram* pgm = nullptr;
     if (mod_name) {
-        std::unique_ptr<QoreAOTContext> del_ctx;
+        QoreAOTContextHolder del_ctx;
         AotFunctionPtr del_fn = nullptr;
         std::string del_path;
         {
@@ -14203,7 +14203,7 @@ extern "C" DLLEXPORT void qore_aot_module_delete() {
             std::string name;
             std::string path;
             QoreProgram* pgm;
-            std::unique_ptr<QoreAOTContext> ctx;
+            QoreAOTContextHolder ctx;
             AotFunctionPtr fn;
         };
         std::vector<DelInfo> dels;
@@ -14316,7 +14316,7 @@ DLLLOCAL void qore_aot_run_all_module_del_closures() {
         std::string name;
         std::string path;
         QoreProgram* pgm;
-        std::unique_ptr<QoreAOTContext> ctx;
+        QoreAOTContextHolder ctx;
         AotFunctionPtr fn;
     };
     std::vector<DelInfo> dels;
@@ -14956,7 +14956,7 @@ struct AOTPendingConstantInit {
 
     DLLLOCAL ~AOTPendingConstantInit() {
         if (owns_ctx) {
-            delete ctx;
+            QoreAOTContext::release(ctx);
         }
     }
 };
@@ -15234,7 +15234,7 @@ public:
         // the contexts are deleted outside the leaf lock: their destructors release values; a script record's
         // context is only used with the lazy initialization lock held, which this thread holds
         for (AOTPendingConstantInit* rec : records) {
-            delete rec->ctx;
+            QoreAOTContext::release(rec->ctx);
             rec->ctx = nullptr;
         }
     }
@@ -15512,7 +15512,7 @@ static int executeInitFunctions(
         std::unordered_set<QoreAOTContext*> deleted;
         for (auto& info : exec_infos) {
             if (deleted.insert(info.ctx).second) {
-                delete info.ctx;
+                QoreAOTContext::release(info.ctx);
             }
         }
         if (failure_sink) {
@@ -15690,7 +15690,7 @@ static int executeInitFunctions(
             }
             for (auto& info : exec_infos) {
                 if (deleted.insert(info.ctx).second) {
-                    delete info.ctx;
+                    QoreAOTContext::release(info.ctx);
                 }
             }
             return -1;
@@ -16442,7 +16442,7 @@ static int executeInitFunctions(
                     }
                     rec->needs_recovery_cleanup.store(false, std::memory_order_release);
                 }
-                delete stale_ctx;
+                QoreAOTContext::release(stale_ctx);
             }
         } else {
             AutoLocker al(aotPendingConstantInitLock());
@@ -16492,7 +16492,7 @@ static int executeInitFunctions(
                     QoreProgram* pgm;
                     std::string name;
                     std::string path;
-                    std::unique_ptr<QoreAOTContext> ctx;
+                    QoreAOTContextHolder ctx;
                     AotFunctionPtr fn;
 
                     ScriptDel(QoreProgram* pgm, const std::string& name, const std::string& path,
@@ -16522,7 +16522,7 @@ static int executeInitFunctions(
     for (auto& info : exec_infos) {
         // contexts retained for lazy initialization are owned by their AOTPendingConstantInit record
         if (deferred_contexts.find(info.ctx) == deferred_contexts.end()) {
-            delete info.ctx;
+            QoreAOTContext::release(info.ctx);
         }
     }
 

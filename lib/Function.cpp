@@ -10741,11 +10741,19 @@ QoreBackgroundCodeRef::QoreBackgroundCodeRef(const QoreBackgroundHelperCode& cod
     if (v) {
         variant = const_cast<AbstractQoreFunctionVariant*>(v)->ref();
     }
+    if (code.aot_ctx) {
+        code.aot_ctx->ref();
+        aot_ctx = code.aot_ctx;
+    }
 }
 
 void QoreBackgroundCodeRef::reset() {
-    // the IR of the specialization refers to the nodes of the variant
+    // the IR of the specialization and the context refer to the nodes of the variant
     specialization.reset();
+    if (QoreAOTContext* ctx = aot_ctx) {
+        aot_ctx = nullptr;
+        QoreAOTContext::release(ctx);
+    }
     if (AbstractQoreFunctionVariant* v = variant) {
         variant = nullptr;
         v->deref();
@@ -10774,7 +10782,7 @@ UserVariantBase::~UserVariantBase() {
     if (specialized_ir_registration) {
         qore_generic_cache_unregister(specialized_ir_registration.get());
     }
-    delete cached_aot_ctx.load(std::memory_order_relaxed);
+    QoreAOTContext::release(cached_aot_ctx.load(std::memory_order_relaxed));
     // the JIT call-reference entries published, the last first (qore#5725)
     for (const QoreJITCallRefEntry* e = jit_callref_entry.load(std::memory_order_relaxed); e;) {
         const QoreJITCallRefEntry* prev = e->prev;
@@ -10869,7 +10877,7 @@ void UserVariantBase::registerPrecompiledAOTFunction(
     }
     QoreAOTContext* old_ctx = cached_aot_ctx.exchange(ctx, std::memory_order_acq_rel);
     if (old_ctx != ctx) {
-        delete old_ctx;
+        QoreAOTContext::release(old_ctx);
     }
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
@@ -10896,7 +10904,7 @@ void UserVariantBase::registerLazyPrecompiledAOTFunction(AotFunctionPtr fn, cons
         std::shared_ptr<const QoreAOTLazyFunctionIR> lazy_ir,
         uint32_t entry_index, bool context_uses_argv, bool context_uses_self) {
     QoreAOTContext* old_ctx = cached_aot_ctx.exchange(nullptr, std::memory_order_acq_rel);
-    delete old_ctx;
+    QoreAOTContext::release(old_ctx);
     cached_aot_fn = fn;
     aot_body_loc = body_loc;
     {

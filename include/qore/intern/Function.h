@@ -685,8 +685,9 @@ DLLLOCAL void qore_ir_set_helper_variant(const QoreIRFunction& func, const Abstr
 
 //! The code that a background thread runs for a background expression, which is not deleted while the thread runs
 /** References the variant whose code starts the thread, which owns the IR, the native code's metadata and the nodes that
-    the expression's helper refers to, and the generic specialization of it, if any.  Top-level code has no variant: its
-    Program owns it.
+    the expression's helper refers to, the generic specialization of it, if any, and the context of code compiled ahead of
+    time.  The initializers of compiled code have no variant: their context is released when they have run.  Top-level
+    code has no variant either: its Program owns it.
 
     The references are taken by the starting thread, which runs the code.  Releasing them can delete the variant, which
     can run destructors: no lock is held, and the thread's Program is still current (see op_background_thread()).
@@ -699,14 +700,16 @@ public:
     DLLLOCAL explicit QoreBackgroundCodeRef(const QoreBackgroundHelperCode& code);
 
     DLLLOCAL QoreBackgroundCodeRef(QoreBackgroundCodeRef&& old) noexcept : variant(old.variant),
-            specialization(std::move(old.specialization)) {
+            aot_ctx(old.aot_ctx), specialization(std::move(old.specialization)) {
         old.variant = nullptr;
+        old.aot_ctx = nullptr;
     }
 
     DLLLOCAL QoreBackgroundCodeRef& operator=(QoreBackgroundCodeRef&& old) noexcept {
         if (this != &old) {
             reset();
             std::swap(variant, old.variant);
+            std::swap(aot_ctx, old.aot_ctx);
             specialization = std::move(old.specialization);
         }
         return *this;
@@ -724,11 +727,12 @@ public:
 
     //! returns true if the object holds no reference
     DLLLOCAL bool empty() const {
-        return !variant && !specialization;
+        return !variant && !aot_ctx && !specialization;
     }
 
 private:
     AbstractQoreFunctionVariant* variant = nullptr;
+    QoreAOTContext* aot_ctx = nullptr;
     QoreSpecializedIRRef specialization;
 };
 

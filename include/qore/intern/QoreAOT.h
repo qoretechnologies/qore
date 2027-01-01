@@ -548,8 +548,24 @@ struct QoreAOTConcreteHashDeclCache {
     native code uses index-based lookups instead of embedded pointers.
 */
 struct QoreAOTContext {
+    //! the context has one reference, which the caller owns; it is released with release()
     QoreAOTContext();
-    ~QoreAOTContext();
+
+    //! Takes a reference for a thread that runs code with the context
+    DLLLOCAL void ref() {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    //! Releases a reference to \a ctx, if any; the last one deletes the context
+    /** The owner of a context (a variant, top-level code, or the code that runs an initializer) has one reference, and so
+        does each background thread that runs the helper of a background expression with it: the context of an
+        initializer is released when the initializer has run, which such a thread can outlive
+    */
+    DLLLOCAL static void release(QoreAOTContext* ctx) {
+        if (ctx && ctx->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete ctx;
+        }
+    }
 
     //! Records the variant that owns the context, or nullptr for top-level code and for an initializer
     /** Called once, before the context is published: no thread is started with a context without it
@@ -756,7 +772,23 @@ struct QoreAOTContext {
             }
         }
     }
+
+private:
+    std::atomic<unsigned> refs{1};
+
+    //! private: a context is deleted only by release()
+    ~QoreAOTContext();
 };
+
+//! Releases the reference of a QoreAOTContextHolder
+struct QoreAOTContextReleaser {
+    DLLLOCAL void operator()(QoreAOTContext* ctx) const {
+        QoreAOTContext::release(ctx);
+    }
+};
+
+//! Holds one reference to an AOT context
+using QoreAOTContextHolder = std::unique_ptr<QoreAOTContext, QoreAOTContextReleaser>;
 
 //! Compile-time slot assignment map for AOT pointer indirection.
 /** Assigns monotonically increasing slot indices to each unique pointer encountered

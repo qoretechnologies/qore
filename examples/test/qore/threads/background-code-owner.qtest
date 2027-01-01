@@ -37,8 +37,9 @@
 %exec-class BackgroundCodeOwnerTest
 
 #! checks that a background thread keeps the code that it runs until it has ended
-/** The code of a closure in an Expression is deleted with the Expression and the closure.  The thread waits in the
-    evaluation of its expression until that has happened, goes on, and releases the code when it ends.
+/** The code of a closure in an Expression is deleted with the Expression and the closure, and the code of an
+    initializer of a compiled module when the initializer has run.  In each case the thread waits in the evaluation of
+    its expression until that has happened, goes on, and releases the code when it ends.
 */
 class BackgroundCodeOwnerTest inherits QUnit::Test {
     public {
@@ -62,12 +63,22 @@ program deleted: 0
 Programs left: 0
 DONE
 ";
+
+        #! the output of use.q
+        const ExpectedInit = "threads: True
+started: [10, 20]
+11 constant [1, \"c\"]
+21 static {s: 2}
+DONE
+";
     }
 
     private {
         string qore_bin;
         #! the library path of the compiles and of the runs
         string lib_env;
+        #! the module path of the runs, after the directory of the test's module
+        string module_path;
         #! the directory of the scripts
         string dir = get_script_dir() + "background-code-owner" + DirSep;
     }
@@ -76,12 +87,14 @@ DONE
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        module_path = ENV.QORE_MODULE_DIR ?? "";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase("code of an Expression, " + mode, \expressionTest(), mode);
         }
         addTestCase("code of an Expression, IR tier", \expressionIrTierTest());
         addTestCase("code of an Expression in a compiled program", \compiledTest());
         addTestCase("an exception of the thread", \exceptionTest());
+        addTestCase("initializers of a module", \initializerTest());
         set_return_value(main());
     }
 
@@ -124,6 +137,34 @@ DONE
                 + " exception");
             assertEq(Expected, r.stdout, mode);
             assertRegex("FAIL: expected", r.stderr, mode + ": the exception is reported");
+        }
+    }
+
+    initializerTest() {
+        TmpDir tmp("qore-background-code-owner-");
+        hash<string, string> dirs = {"source": dir};
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (OptLevels) {
+            string aot_dir = join_paths(tmp.path, "aot" + opt);
+            mkdir(aot_dir);
+            int rc;
+            string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %sBgInit.qm 2>&1", lib_env,
+                module_path, qcc_bin, opt, join_paths(aot_dir, "BgInit.qmod"), dir), \rc);
+            assertEq(0, rc, sprintf("qcc %s: %s", opt, out.substr(-2000)));
+            dirs{"qmod " + opt} = aot_dir;
+        }
+        # the script is not in the directory of the module's source
+        string script = join_paths(tmp.path, "use.q");
+        copy_file(dir + "use.q", script);
+        foreach hash<auto> i in (dirs.pairIterator()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s "
+                    "QORE_TEST_BACKGROUND_HOLD=1 %s %s -b --enable-debug --exec-mode=%s %s", lib_env,
+                    module_path ? i.value + ":" + module_path : i.value, CompileEnv, qore_bin, mode, script));
+                string label = sprintf("%s, %s", i.key, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+                assertEq(ExpectedInit, r.stdout, label);
+            }
         }
     }
 }
