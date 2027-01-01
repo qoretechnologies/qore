@@ -2904,6 +2904,7 @@
       declaration without one instead of dropping it or copying it unprocessed, takes <tt>-vv</tt> and
       <tt>-v</tt><i>n</i> (not <tt>-v</tt> <i>n</i>), and gives generated code its source lines; see the \c qpp(1)
       manual page
+    - \c qpp keeps the method that follows an empty doc comment (<tt>/</tt><tt>**</tt><tt>/</tt>)
     - \c qpp reads a hashdecl member comment of several <tt>//!</tt> lines as one comment, and reports a hashdecl
       member type that is not a type with the line of its declaration, instead of generating C++ code that does not
       compile (<a href="https://github.com/qoretechnologies/qore/issues/7956">issue 7956</a>)

@@ -924,6 +924,10 @@ sub test() {
         assertEq(("a", "b", "c", "d"), getMethodNames(parser, code), "off: every branch");
         parser.setConditionalParsing(True);
         assertEq(("a", "b", "d"), getMethodNames(parser, code), "on again");
+        parser.clearDefines();
+        assertEq(("a", "c", "d"), getMethodNames(parser, code), "without defines again");
+        parser.addDefine("SOME_DEFINE");
+        assertEq(("a", "b", "d"), getMethodNames(parser, code), "with the define added");
     }
 
     #! the syntax that the core parser accepts: a trailing comma in a foreach list and the ungreedy regex option
