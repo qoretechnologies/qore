@@ -363,8 +363,6 @@ compile_single_member() {
     # so the compile status has to be captured in the else branch.
     if QORE_QCC_SOURCE_PARSE_DEFINE_FILE=$extra_define_file \
             QORE_QCC_SOURCE_MANIFEST_INPUT_FILE=$manifest_input_file \
-            QORUS_QO_SOURCE_PARSE_DEFINE_FILE=$extra_define_file \
-            QORUS_QO_SOURCE_MANIFEST_INPUT_FILE=$manifest_input_file \
             sh "$single_script" "$source" "$output" "$single_preload" \
                 >> "$single_log" 2>&1; then
         rc=0

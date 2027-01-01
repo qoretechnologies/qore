@@ -1808,7 +1808,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         assertEq("test-id", handler.requests[0].api_id);
         assertEq(hmac("sha256", "customerName=Acme%20Co&pageSize=200", "test-key").toBase64(),
             handler.requests[0].signature);
-        assertEq(UnleashedRestClient::UnleashedRestClientBase::DefaultClientType, handler.requests[0].client_type);
+        assertEq("qoretechnologies/qore", handler.requests[0].client_type);
 
         # the day of a change is sent in UTC, and the day of a document as it is
         foreach string name in ("customers", "sales-orders", "products", "credit-notes") {

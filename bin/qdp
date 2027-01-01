@@ -2758,8 +2758,6 @@ class QdpCmd {
         printHelpLine(color.key("@<app>/<action>"), "Use an app action", key_width);
         printHelpLine(color.key("@<app>/<action>{...}"), "Use an app action with options, ex: connection=<name>",
             key_width);
-        printHelpLine(color.key("  qorus_app_connection"), "Alias of the connection option of an app action",
-            key_width);
         printHelpLine(color.key("<provider>/child/..."), "Navigate to child providers", key_width);
         printf("\n");
 
