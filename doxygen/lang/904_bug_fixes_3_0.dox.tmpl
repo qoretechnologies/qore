@@ -520,8 +520,8 @@
         stale captured object
       - fixed false-positive and missing @ref instanceof "instanceof" \c always-returns-False parse warnings
       - fixed regular expression matching never completing on subjects larger than 5,000,000 bytes and reporting "no
-        match" when PCRE2 gives up; global matching, substitution and splitting are interrupt points; see
-        @ref qore_regex_limits and
+        match" when PCRE2 gives up; long matches, global matching, substitution and splitting are interrupt points;
+        see @ref qore_regex_limits and
         @ref qore_3_0_0_regex_errors "Regular Expression Resource Limits Now Raise an Exception"
     - fixed a bug handling nested conditional parsing directives
       (<a href="https://github.com/qoretechnologies/qore/issues/4999">issue 4999</a>)

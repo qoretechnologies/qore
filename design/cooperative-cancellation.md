@@ -942,6 +942,15 @@ before each item make a match several times slower, so there are two steps:
 2. a match that reaches the lowered limit is made again, from the attempt that reached it, with code compiled with
    `PCRE2_AUTO_CALLOUT`, whose callout before each item makes the check.
 
+The callouts of both steps also look for a cancellation of the thread (`qore_check_work_cancel()`).  A match is no
+cancellation point: cleanup code uses regular expressions on a cancelled thread, so an ordinary match must complete
+there.  From the first callout that finds a request of `cancel_thread()` or of a cancellation scope the work is counted,
+in the unit of the walk limits (one part for the callout and one for every 100 bytes of the rest of the subject), and
+`THREAD-CANCELLED` is raised only after `QORE_WORK_PAST_CANCEL` (10000000) parts.  That is more than the attempts of a
+pattern with a few items at all start offsets of a subject of 10000 bytes take, also without the PCRE2 JIT.  The count
+begins again with each match.  The check is that of `qore_check_cancel()` without the limits of the sandbox, so a
+deferred request is not raised.
+
 The results are those of an unlimited match.  A pattern with `\G` or a backtracking verb goes to the second step
 directly, as its result can depend on where the search starts.  A pattern that is too large to be compiled with a callout
 before each item (a list of about 900 words) runs with the code of the first step instead, with a match limit that a list

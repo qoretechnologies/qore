@@ -6309,6 +6309,14 @@ void q_destructor_stack_floor_leave() {
 //! the containers that code of the host goes into after a limit of the sandbox that governs it was reached
 #define QORE_WALK_PAST_LIMIT 100000
 
+//! How many parts an operation that is no cancellation point can do after the thread was cancelled; see
+//! qore_check_work_cancel()
+/** More than a regular expression with a few items needs for the attempts at all start offsets of a text of 10000 bytes:
+    each attempt, or each item of it if the attempts run with a callout before each item, counts one part and one for
+    every 100 bytes of the rest of the text
+*/
+#define QORE_WORK_PAST_CANCEL 10000000
+
 static bool qore_check_walk_limits_intern(ThreadData* td, ExceptionSink* xsink, const char* operation, size_t parts);
 
 int q_check_stack(ExceptionSink* xsink) {
@@ -34091,6 +34099,21 @@ void qore_reset_walk_past_limit() {
 // documented in qore_thread_intern.h
 bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts) {
     return qore_check_walk_limits_intern(thread_data.get(), xsink, operation, parts);
+}
+
+// documented in qore_thread_intern.h
+bool qore_check_work_cancel(ExceptionSink& xsink, const char* operation, size_t parts, size_t& work) {
+    ThreadData* td = thread_data.get();
+    if (!td || !(thread_list.getCancelBits(td->tid) & (QCR_THREAD_CANCEL | QCR_SCOPE_CANCEL))) {
+        return false;
+    }
+    work += std::min<size_t>(parts, QORE_WORK_PAST_CANCEL);
+    if (work < QORE_WORK_PAST_CANCEL) {
+        return false;
+    }
+    // a request that does not apply to the code that runs, or that is deferred, is looked at again after as much work
+    work = 0;
+    return qore_check_cancel_impl<false>(td, &xsink, operation);
 }
 
 // documented in qore_thread_intern.h

@@ -782,16 +782,24 @@ struct QoreRegexCalloutData {
     ExceptionSink* xsink;
     //! where the last attempt started
     PCRE2_SIZE start;
+    //! the work done since the thread was cancelled; see qore_check_work_cancel()
+    size_t cancelled_work = 0;
 };
 }
 
-//! Checks the limits before an attempt or an item of the pattern; a value other than 0 ends the match with this value
+//! Checks the limits and the cancellation of the thread before an attempt or an item of the pattern
+/** A match is no cancellation point, so that code that cleans up on a cancelled thread can use it: only one that goes
+    on for long after the thread was cancelled ends with THREAD-CANCELLED
+
+    @return 0 to go on; another value ends the match with this value
+*/
 static int qore_regex_callout(pcre2_callout_block* block, void* ptr) {
     QoreRegexCalloutData* data = static_cast<QoreRegexCalloutData*>(ptr);
     data->start = block->start_match;
     // an attempt or an item can read the rest of the subject
-    return qore_check_walk_limits(data->xsink, "regular expression match",
-        1 + (block->subject_length - std::min(block->current_position, block->subject_length)) / 100)
+    const size_t parts = 1 + (block->subject_length - std::min(block->current_position, block->subject_length)) / 100;
+    return qore_check_walk_limits(data->xsink, "regular expression match", parts)
+        || qore_check_work_cancel(*data->xsink, "regular expression match", parts, data->cancelled_work)
         ? PCRE2_ERROR_CALLOUT : 0;
 }
 
