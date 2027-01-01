@@ -41,7 +41,7 @@ static void FILEINPUTSTREAM_system_constructor(QoreObject* self, int fd, va_list
 /** @par Example: FileInputStream basic usage
     @code{.py}
     FileInputStream fis("file.ext");
-    binary *b;
+    *binary b;
     while (b = fis.read(100)) {
         printf("read %s\n", make_hex_string(b));
     }
