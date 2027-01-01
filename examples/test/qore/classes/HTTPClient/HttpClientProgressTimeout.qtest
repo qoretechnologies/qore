@@ -954,12 +954,15 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         }
         on_exit call_function("dbg_http_client_replace_manager_before_hop", -1);
         # with the number of redirects that the second request has followed
-        chainRepeatIntern("redirect", "302 Found\r\nLocation: /second", 1);
-        chainRepeatIntern("challenge",
-            "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth\"", 0);
+        foreach string way in ("send", "receive callback") {
+            chainRepeatIntern("redirect", way, "302 Found\r\nLocation: /second", 1);
+            chainRepeatIntern("challenge", way,
+                "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth\"", 0);
+        }
     }
 
-    private chainRepeatIntern(string what, string status, int hop) {
+    private chainRepeatIntern(string response, string way, string status, int hop) {
+        string what = response + " " + way;
         Queue requests();
         RawServer raw(sub (Socket peer, int number) {
             hash<auto> hdr = peer.readHTTPHeader(Guard);
@@ -970,13 +973,13 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             }
             # the first request has its connection already, so this is for the second one
             call_function("dbg_http_client_replace_manager_before_hop", hop);
-            peer.send(sprintf("HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n", status,
-                Part.size() * Pauses));
+            peer.send("HTTP/1.1 " + status + "\r\n");
             for (int i = 0; i < Pauses; ++i) {
-                # the response is slow on purpose
+                # the header is slow on purpose: with a receive callback, the body of this response is not read
                 usleep(Pause);
-                peer.send(Part);
+                peer.send(sprintf("X-Part-%d: %s\r\n", i, Part));
             }
+            peer.send("Content-Length: 0\r\n\r\n");
         }, 2);
         bool stopped = False;
         on_exit if (!stopped) {
@@ -989,7 +992,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         });
         on_exit client.disconnect();
         hash<auto> result = runEach((what,), string sub (string key) {
-            return HttpClientProgressTimeoutTest::request(client, "send", "/first");
+            return HttpClientProgressTimeoutTest::request(client, way, "/first");
         }){what};
         checkSlow(what, "ok", result);
         assertEq(-1, call_function("dbg_http_client_replace_manager_before_hop", -1), what + ": manager replaced");
