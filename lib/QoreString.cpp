@@ -726,7 +726,8 @@ int qore_string_private::concatDecodeUriIntern(ExceptionSink* xsink, const qore_
         return -1;
     }
 
-    bool in_query = false;
+    // the fragment starts at the first "#" in the path or in the query, and goes to the end
+    int state = QUS_PATH;
     // the decoded text is appended from here; it is checked when the decoding is complete
     size_t start = len;
 
@@ -829,18 +830,17 @@ int qore_string_private::concatDecodeUriIntern(ExceptionSink* xsink, const qore_
             continue;
         }
 
-        if (detect_query) {
-            if (!in_query) {
-                if ((*url) == '?')
-                    in_query = true;
-            } else {
-                if ((*url) == '+') {
-                    ++url;
-                    concat(' ');
-                    continue;
-                } else if ((*url) == '#') {
-                    in_query = false;
+        if (detect_query && state != QUS_FRAGMENT) {
+            if (*url == '#') {
+                state = QUS_FRAGMENT;
+            } else if (state == QUS_PATH) {
+                if (*url == '?') {
+                    state = QUS_QUERY;
                 }
+            } else if (*url == '+') {
+                ++url;
+                concat(' ');
+                continue;
             }
         }
 
@@ -923,14 +923,17 @@ int qore_string_private::concatEncodeUriRequest(ExceptionSink* xsink, const qore
             else
                 concat(*p);
         } else if (state == QUS_QUERY) {
-            if ((*p) == ' ')
+            if ((*p) == '#') {
+                state = QUS_FRAGMENT;
+                concat(*p);
+            } else if ((*p) == ' ')
                 concat('+');
             else if ((*p) == '+')
                 concat("%2b");
             else
                 concat(*p);
         } else {
-            assert(state == QUS_PATH);
+            assert(state == QUS_FRAGMENT);
             if ((*p) == ' ')
                 concat("%20");
             else
