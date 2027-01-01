@@ -263,13 +263,15 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
     }
 
     #! checks that an update and a delete are refused and that nothing is written
+    /** @param err the code of the error, if it is not that of the operation
+    */
     private checkRefused(string regex, hash<DataProviderExpression> cond, string label, int reads = 0,
-            *hash<auto> options, *hash<auto> info, list<hash<auto>> records = Records) {
+            *hash<auto> options, *hash<auto> info, list<hash<auto>> records = Records, *string err) {
         foreach bool update in (True, False) {
             StoreClient client(records);
             RestSchemaTableDataProvider t = table(client, info);
             string what = label + (update ? ": update" : ": delete");
-            assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", regex, sub () {
+            assertThrows(err ?? (update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR"), regex, sub () {
                 if (update) {
                     t.updateRecords({"name": "new"}, cond, options);
                 } else {
@@ -646,9 +648,14 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         hash<DataProviderExpression> fail = RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count,
             RestSchemaRecordWriteConditionTest::ref("fail"));
         checkRefused("TEMPLATE-RESOLUTION-ERROR.*cannot be resolved", fail, "an error");
-        # an error that ended the work of the thread keeps its code, also without the value
-        foreach string err in ("PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "STACK-LIMIT-EXCEEDED",
-                "INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE", "SANDBOX-REGISTRATION-BUSY") {
+        # an error that ended the work of the thread is raised as it is, also without the value
+        foreach string err in ("PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "STACK-LIMIT-EXCEEDED") {
+            checkRefused("^a template reference.*cannot be resolved$", RestSchemaRecordWriteConditionTest::exp(
+                DP_SEARCH_OP_EQ, count, RestSchemaRecordWriteConditionTest::ref("raise:" + err)), err, 0, NOTHING,
+                NOTHING, Records, err);
+        }
+        # other errors that do not come from the value keep their code in the description
+        foreach string err in ("INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE", "SANDBOX-REGISTRATION-BUSY") {
             checkRefused(err + ": a template reference.*cannot be resolved$", RestSchemaRecordWriteConditionTest::exp(
                 DP_SEARCH_OP_EQ, count, RestSchemaRecordWriteConditionTest::ref("raise:" + err)), err);
         }
