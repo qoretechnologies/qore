@@ -979,7 +979,8 @@ list<int> l = getgroups();
     @endcode
 
     @return the list of the supplementary group IDs of the current process; it depends on the system whether the
-    effective group ID is in the list
+    effective group ID is in the list; on macOS the list of the groups that the user belongs to by default, which
+    @ref Qore::setgroups() "setgroups()" does not change
 
     @throw GETGROUPS-ERROR the system call failed
 
@@ -1035,6 +1036,10 @@ setgroups(l);
     @param group_ids the list of supplementary group IDs for the current process; with an empty list, or without a
     value, the process has no supplementary groups afterwards
 
+    @note On macOS, and on other systems that keep the effective group ID of the process as the first entry of its
+    list, the first ID of \a group_ids becomes the effective group ID. With an empty list, or without a value, the
+    effective group ID does not change; on macOS it is then the only entry of the list.
+
     @since
     - %Qore 0.8.11.1
     - %Qore 3.0 an empty list removes all supplementary groups; previously the call was ignored
@@ -1068,7 +1073,15 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         }
         l[i] = static_cast<gid_t>(id);
     }
-    if (setgroups(group_ids->size(), l)) {
+#ifdef DARWIN
+    // the first entry of the list is the effective group ID there, and the system makes one entry, the group 0, of an
+    // empty list; the effective group ID as the only entry removes all other groups and does not change it
+    gid_t own = getegid();
+    int rc = group_ids->empty() ? setgroups(1, &own) : setgroups(group_ids->size(), l);
+#else
+    int rc = setgroups(group_ids->size(), l);
+#endif
+    if (rc) {
         xsink->raiseErrnoException("SETGROUPS-ERROR", errno, "error calling setgroups()");
     }
 #else

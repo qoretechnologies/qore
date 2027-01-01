@@ -19,6 +19,7 @@ class SupplementaryGroupsTest inherits QUnit::Test {
     constructor() : QUnit::Test("SupplementaryGroupsTest", "1.0", \ARGV) {
         addTestCase("a process without the right to set its groups", \refusedTest());
         addTestCase("many groups, a few and none", \setTest());
+        addTestCase("no groups: the effective group stays", \noneTest());
         addTestCase("the number of groups changes while they are read", \concurrentTest());
         set_return_value(main());
     }
@@ -31,19 +32,31 @@ class SupplementaryGroupsTest inherits QUnit::Test {
     }
 
     private setTest() {
+        needLinux();
         assertEq("300 groups from 1 to 300\n2 groups from 1 to 2\nno groups\n", run(getPrefix(), "set"));
     }
 
+    #! also on macOS as root, where the first entry of the list is the effective group
+    private noneTest() {
+        string groups = PlatformOS == "Darwin" ? "" : ", no groups";
+        assertEq(sprintf("effective group kept: True%s\neffective group 2: True%s\nas another user: 2 2\n", groups,
+            groups), run(getPrefix(), "none"));
+    }
+
     private concurrentTest() {
+        needLinux();
         assertEq("other sizes: []\n", run(getPrefix(), "concurrent"));
+    }
+
+    #! other systems limit the number of groups to 16 or add groups of the user to the list
+    private needLinux() {
+        if (PlatformOS != "Linux") {
+            testSkip("the lists of this case are those of Linux");
+        }
     }
 
     #! returns the start of a command that has the right to set the groups; skips the test case if there is none
     private string getPrefix() {
-        # other systems limit the number of groups to 16 or add groups of the user to the list
-        if (PlatformOS != "Linux") {
-            testSkip("the lists of this case are those of Linux");
-        }
         if (!getuid()) {
             return "";
         }

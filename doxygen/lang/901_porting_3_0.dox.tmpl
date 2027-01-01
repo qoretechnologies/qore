@@ -1001,7 +1001,8 @@
 
     @par setgroups() With an Empty List Removes All Supplementary Groups
     @ref Qore::setgroups() "setgroups()" with an empty list, or without a value, removes all supplementary groups of
-    the process, and raises \c SETGROUPS-ERROR if the system does not allow it; before, the call was ignored.
+    the process (on macOS all but its effective group, which does not change), and raises \c SETGROUPS-ERROR if the
+    system does not allow it; before, the call was ignored.
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended 128 + the
