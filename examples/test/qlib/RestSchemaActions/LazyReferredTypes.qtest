@@ -471,11 +471,14 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         });
         rep_schema.setLazyReferredFields(True);
         assertTrue(rep_schema.getLazyReferredFields());
-        # Populate Inner's cache first (replaceTypeForReference replaces a cached reference type)
-        rep_schema.getTypeForReference("Inner");
+        # Failed replaceTypeForReference must leave lazy_referred_fields enabled
         HashDataType custom_inner("CustomInner");
         custom_inner.addField(new QoreDataField("tag", "Tag", StringType, "default-tag"));
         assertEq({"tag": "default-tag"}, custom_inner.getDefaultValue());
+        assertThrows("INVALID-REFERENCE-TYPE", \rep_schema.replaceTypeForReference(), ("NoSuchType", custom_inner));
+        assertTrue(rep_schema.getLazyReferredFields());
+        # Populate Inner's cache first (replaceTypeForReference replaces a cached reference type)
+        rep_schema.getTypeForReference("Inner");
         rep_schema.replaceTypeForReference("Inner", custom_inner);
         assertFalse(rep_schema.getLazyReferredFields());
         assertEq({"tag": "default-tag"}, rep_schema.getTypeForReference("Inner").getDefaultValue());
@@ -484,6 +487,72 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         assertFalse(p_type.hasLazyFields());
         assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.acceptsValue({}));
         assertEq({"outer": {"inner": {"tag": "default-tag"}}}, p_type.getDefaultValue());
+
+        # 4. Reverse order: replaceTypeForReference() first, then construct RestSchemaActionSet with
+        # lazy_response_types: setLazyReferredFields(True) must leave deferral off so defaults still propagate
+        OpenApi3Schema rep_first_schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "ReplacedBeforeActionSet", "version": "1.0.0"},
+            "paths": {
+                "/p": {
+                    "get": {
+                        "operationId": "getP",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": "#/components/schemas/P"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            "components": {
+                "schemas": {
+                    "P": {
+                        "type": "object",
+                        "required": ("outer",),
+                        "properties": {
+                            "outer": {"$ref": "#/components/schemas/Outer"},
+                        },
+                    },
+                    "Outer": {
+                        "type": "object",
+                        "required": ("inner",),
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Inner"},
+                        },
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "tag": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        });
+        rep_first_schema.getTypeForReference("Inner");
+        rep_first_schema.replaceTypeForReference("Inner", custom_inner);
+        assertFalse(rep_first_schema.getLazyReferredFields());
+        RestSchemaActions::RestSchemaActionSet rep_aset(rep_first_schema, (
+            <RestSchemaActions::RestSchemaActionInfo>{
+                "action": "get-p",
+                "display_name": "Get P",
+                "short_desc": "Get P",
+                "desc": "Get P",
+                "method": "GET",
+                "path": "/p",
+            },
+        ), NOTHING, NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+        assertFalse(rep_first_schema.getLazyReferredFields());
+        AbstractDataProviderType resp_p = rep_aset.getOperation("get-p").getResponseType();
+        assertFalse(cast<HashDataType>(resp_p).hasLazyFields());
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, resp_p.acceptsValue({}));
+        assertEq({"outer": {"inner": {"tag": "default-tag"}}}, resp_p.getDefaultValue());
     }
 
     # M3: serialize() of a plain HashDataType and a restored hashdecl type has the exact base members (no optional_members)

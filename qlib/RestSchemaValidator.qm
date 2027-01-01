@@ -6261,6 +6261,8 @@ public namespace RestSchemaValidator {
             transient bool opaque_type_caches;
             #! When True, object schema types built from this schema populate their fields on first read (qore#10474)
             transient bool lazy_referred_fields = False;
+            #! When True, a reference type was replaced via replaceTypeForReference(); keeps lazy_referred_fields off
+            transient bool has_replaced_type = False;
 
             #! The schema objects holding types they cache through opaque references: unique hash -> weak reference
             transient hash<auto> opaque_type_cache_holders = {};
@@ -6352,6 +6354,7 @@ public namespace RestSchemaValidator {
             type_build_undoing = False;
             opaque_type_caches = False;
             lazy_referred_fields = False;
+            has_replaced_type = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -6374,6 +6377,7 @@ public namespace RestSchemaValidator {
             type_build_undoing = False;
             opaque_type_caches = False;
             lazy_referred_fields = False;
+            has_replaced_type = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -6387,8 +6391,8 @@ public namespace RestSchemaValidator {
             caller_types_owner = new CallerTypesOwner();
             # the transient members, and the inherited one for the logger, are never taken from the data
             self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
-                "lazy_referred_fields", "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id",
-                "type_build_cached", "type_build_committing", "type_build_commit_id", "in_type_build",
+                "lazy_referred_fields", "has_replaced_type", "opaque_type_cache_holders", "release_opaque_type_caches",
+                "type_build_id", "type_build_cached", "type_build_committing", "type_build_commit_id", "in_type_build",
                 "type_build_private", "type_build_stage_hit", "type_publications", "caller_types_owner", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
@@ -7443,7 +7447,8 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             @ref RestSchemaActions::RestSchemaActionSet).  Standalone schemas default to @ref False so types built from
             them continue to work after the schema document is destroyed.  Calling
             @ref replaceTypeForReference() turns this off for this schema so default values supplied by a replaced type
-            are propagated eagerly to referencing types.
+            are propagated eagerly to referencing types; once a type has been replaced on this schema, calling
+            @c setLazyReferredFields(True) leaves the option off.
 
             @param val @ref True to populate object schema fields on first read, @ref False to populate them eagerly
 
@@ -7451,6 +7456,9 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
         */
         setLazyReferredFields(bool val = True) {
             AbstractRestSchemaValidator::checkNotPublished(self, "change lazy referred fields");
+            if (val && has_replaced_type) {
+                return;
+            }
             if (SandboxManager::isSharedObject(self)) {
                 update_shared_cache(self, sub () { lazy_referred_fields = val; });
             } else {
@@ -7738,12 +7746,18 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         replaceTypeForReference(string rstr, AbstractDataProviderType t) {
             # a published schema is immutable (qore#6947)
             AbstractRestSchemaValidator::checkNotPublished(self, "replace a type");
-            if (lazy_referred_fields) {
-                setLazyReferredFields(False);
-            }
             *AbstractRestSchemaObject ref = getSchemaObjectForReferenceImpl(rstr);
             if (!ref) {
                 throw "INVALID-REFERENCE-TYPE", sprintf("%y is not a known type", rstr);
+            }
+            if (SandboxManager::isSharedObject(self)) {
+                update_shared_cache(self, sub () {
+                    has_replaced_type = True;
+                    lazy_referred_fields = False;
+                });
+            } else {
+                has_replaced_type = True;
+                lazy_referred_fields = False;
             }
             ref.replaceType(t);
         }
