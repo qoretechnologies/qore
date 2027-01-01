@@ -1757,7 +1757,8 @@
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
     the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
     argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
-    of its own, so check the key and not the error code.
+    of its own as well.  The driver's exception for the loss itself can be without it: to decide if a transaction can be
+    repeated, call \c get_restart_transaction_reason() in the \c SqlUtil module.
     @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error

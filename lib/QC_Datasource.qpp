@@ -811,7 +811,7 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
     @par Transactions Lost With Their Connection
     If the connection to the server is lost in a transaction, the work done in the transaction is lost with it.  The
     call that finds the loss raises the exception of the DBI driver.  After that, every call of the same thread that
-    uses the connection raises \c DATASOURCE-TRANSACTION-LOST, so that the rest of the transaction is not executed
+    works in the transaction raises \c DATASOURCE-TRANSACTION-LOST, so that the rest of the transaction is not executed
     alone with a new connection (since %Qore 3.0).  This holds for %Datasource, @ref Qore::SQL::DatasourcePool
     "DatasourcePool" and @ref Qore::SQL::SQLStatement "SQLStatement" objects:
     - \c rollback() ends the lost transaction without an error; then repeat the whole transaction
@@ -839,13 +839,16 @@ while (True) {
         do_work(db);
         break;
     } catch (hash<ExceptionInfo> ex) {
-        if (!(ex.arg.typeCode() == NT_HASH && ex.arg.transaction_lost)) {
+        # knows the error of the driver that found the loss as well
+        if (!SqlUtil::get_restart_transaction_reason(db.getDriverName(), ex)) {
             rethrow;
         }
     }
 }
     @endcode
-    The \c RestartableTransaction class of the \c SqlUtil module does the same with a limit for the number of attempts.
+    The exception that is caught here is normally that of the DBI driver, from the call that found the loss.  Drivers
+    have codes of their own for it, and not each one sets \c transaction_lost; the \c SqlUtil module knows them.  Its
+    \c RestartableTransaction class repeats a transaction with a limit for the number of attempts.
 
     @anchor datasource_fork
     @par Child Processes Created with fork()
