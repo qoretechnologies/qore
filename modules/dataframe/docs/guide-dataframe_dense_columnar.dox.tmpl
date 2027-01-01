@@ -62,7 +62,7 @@ buffer<bool> active = columns.getColumn("active") == True;
 buffer<bool> selected_mask = columns.combineMasks(high, active, "&&");
 ColumnarResult high_active = columns.filter(selected_mask);
 ColumnarResult missing_scores = columns.filter(columns.nullMask("score"));
-ColumnarResult first_page = columns.slice(offset: 0, count: 1000);
+ColumnarResult first_page = columns.slice(offset: 0, count: columns.numRows() < 1000 ? columns.numRows() : 1000);
 ColumnarResult ranked_rows = columns.take((3, 0, 2));
 DataFrame::DataFrame ranked_df = scores.takeRows((3, 0, 2));
     @endcode
