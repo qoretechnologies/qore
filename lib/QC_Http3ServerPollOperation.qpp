@@ -158,8 +158,10 @@ void Http3ServerPollOperationPriv::creditWaitingStream(int64_t session_id, int64
 }
 
 Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
-        QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only)
+        QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only,
+        int64_t max_connections)
     : SocketPollOperationBase(self), sock_obj(sock), headers_only(headers_only),
+      connection_limit(HttpConnectionLimit::create(max_connections)),
       drain_timeout(drain_timeout) {
     // sock is already ref'd by the caller; ownership transferred
     // the maps of stream keys hash with the keyed hash of the process (qore#7750)
@@ -189,6 +191,14 @@ void Http3ServerPollOperationPriv::setInputStreamSendBoundDefault(int64_t min_ra
     send_bound_stall_ms = stall_ms;
     if (read_op) {
         read_op->setInputStreamSendBoundDefault(min_rate, window_ms, stall_ms);
+    }
+}
+
+void Http3ServerPollOperationPriv::setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit) {
+    AutoLocker al(op_lock);
+    connection_limit = std::move(limit);
+    if (read_op) {
+        read_op->setConnectionLimit(connection_limit);
     }
 }
 
@@ -1151,6 +1161,9 @@ void Http3ServerPollOperationPriv::startReadRequest(ReplacedRefs& replaced, Exce
     if (send_bound_set) {
         new_op->setInputStreamSendBoundDefault(send_bound_min_rate, send_bound_window_ms, send_bound_stall_ms);
     }
+    if (connection_limit) {
+        new_op->setConnectionLimit(connection_limit);
+    }
 
     // Set self on the inner op so it can build SocketPollInfo hashes
     new_op->setSelf(*self);
@@ -1542,15 +1555,21 @@ const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
     @param headers_only if @ref True, dispatches requests as soon as headers are
     received (before the full body arrives)
     @param max_request_body_size maximum request body size in bytes; 0 = unlimited
+    @param max_connections maximum number of concurrent QUIC sessions; 0 = default maximum (10,000)
 
+    @throw HTTP3-ERROR \a socket is null or \a max_connections is negative
     @throw HASH-SECRET-KEY-ERROR no random source works to create the secret key of the keyed hashes of the process
     (see @ref keyed_internal_tables)
 */
 Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
         timeout drain_timeout = 5s, bool headers_only = False,
-        int max_request_body_size = 0) [flags=NAMED_ARGS] {
+        int max_request_body_size = 0, int max_connections = 0) [flags=NAMED_ARGS] {
     if (!*socket) {
         xsink->raiseException("HTTP3-ERROR", "socket cannot be null");
+        return;
+    }
+    if (max_connections < 0) {
+        xsink->raiseException("HTTP3-ERROR", "max_connections must be >= 0; got " QLLD, max_connections);
         return;
     }
 
@@ -1574,7 +1593,7 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
     // Create private data — ref sock for ownership
     sock_ptr->ref();
     ReferenceHolder<Http3ServerPollOperationPriv> p(new Http3ServerPollOperationPriv(self, sock_ptr,
-        std::chrono::microseconds(drain_timeout), (bool)headers_only), xsink);
+        std::chrono::microseconds(drain_timeout), (bool)headers_only, max_connections), xsink);
 
     // Start accepting QUIC connection and reading HTTP/3 request
     Http3ServerPollOperationPriv::ReplacedRefs replaced(xsink);

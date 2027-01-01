@@ -75,6 +75,7 @@
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
+#include "qore/intern/QC_HttpConnectionLimit.h"
 #include "qore/intern/QuicSession.h"
 #include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
@@ -39313,6 +39314,16 @@ static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: sets the limit of the sessions of a QUIC server socket; 0 restores the one of a normal build
+/** See qore_quic_test_max_server_sessions()
+*/
+static QoreValue f_dbg_quic_max_server_sessions(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 max = get_param_value(params, 0).getAsBigInt();
+    qore_quic_test_max_server_sessions(max > 0 ? static_cast<size_t>(max) : 0);
+    return QoreValue();
+}
+
 //! Debug-only: the poll operations of QUIC servers do not send what waits for their sessions while this is set
 /** See qore_quic_test_hold_server_output()
 */
@@ -70809,6 +70820,12 @@ static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const Qor
 static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
     return qore_dbg_get_buffer_string_storage_builds();
 }
+
+//! Debug-only: creates an internal HttpConnectionLimit object for testing the shared TCP/QUIC seam (qore#10346)
+static QoreValue f_dbg_http_connection_limit_create(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 max_connections = get_param_value(args, 0).getAsBigInt();
+    return qore_create_http_connection_limit_object(max_connections, xsink);
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -71932,6 +71949,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_max_server_sessions", f_dbg_quic_max_server_sessions,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "max");
     qns.addBuiltinVariant("dbg_quic_hold_server_output", f_dbg_quic_hold_server_output,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
@@ -73518,6 +73538,9 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_buffer_string_storage_builds",
         f_dbg_buffer_string_storage_builds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_http_connection_limit_create",
+        f_dbg_http_connection_limit_create, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_HTTPCONNECTIONLIMIT->getTypeInfo(), 1, bigIntTypeInfo, QoreValue(0), "max_connections");
 #endif
 }
 

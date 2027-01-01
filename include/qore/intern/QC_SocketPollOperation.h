@@ -3032,7 +3032,7 @@ public:
         }
     }
 
-    //! Maximum concurrent QUIC sessions per server socket.
+    //! Maximum QUIC sessions per server socket, in any state; a higher limit of connections raises it.
     //! Prevents memory exhaustion from a flood of Initial packets;
     //! new connection attempts beyond this limit are silently dropped
     //! (clients will retry or time out).
@@ -3054,6 +3054,9 @@ public:
     /** Applied to the sessions and to those accepted later; see QuicSession::setInputStreamSendBound()
     */
     DLLLOCAL void setInputStreamSendBoundDefault(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
+
+    //! Attaches a shared connection limit counter for accepting new QUIC sessions
+    DLLLOCAL void setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit);
 
     //! Drains per-session lifecycle events accumulated since the last call
     /** Surfaces, to the H3 server poll operation (and thence the controller),
@@ -3110,6 +3113,22 @@ private:
     int64_t send_bound_min_rate_ = 0;
     int64_t send_bound_window_ms_ = 0;
     int64_t send_bound_stall_ms_ = 0;
+
+    //! Optional shared connection limit counter (shared with TCP listener when paired)
+    std::shared_ptr<HttpConnectionLimit> connection_limit_;
+
+    //! Returns the limit of the sessions in memory, whatever their state (see MAX_QUIC_SERVER_SESSIONS)
+    DLLLOCAL size_t getMaxSessions() const;
+
+    //! Logs that a new connection was refused, once in a while if the listener has a connection limit counter
+    DLLLOCAL void logConnectionRefused(const char* what, int64_t max, const char* action);
+
+    //! Counts a connection for the listener's limit when its handshake is complete
+    /** If the limit is reached, the connection is closed with CONNECTION_REFUSED
+
+        @return true if the connection counts, or if there is no limit counter; false if it was closed
+    */
+    DLLLOCAL bool acquireConnectionSlot(QuicSession& session);
 
     //! Cached completed stream info; mutable so getOutput() (const) can consume it.
     //! Thread safety: the poll framework serializes continuePoll() and getOutput()

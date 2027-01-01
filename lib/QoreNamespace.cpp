@@ -247,6 +247,8 @@ DLLLOCAL QoreClass* initHttp1ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp3ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp3ServerPollOperationClass(QoreNamespace& ns);
 extern QoreClass* QC_HTTP3SERVERPOLLOPERATION;
+DLLLOCAL QoreClass* initHttpConnectionSlotClass(QoreNamespace& ns);
+DLLLOCAL QoreClass* initHttpConnectionLimitClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp2ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttpClientPingPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttpClientConnectionBaseClass(QoreNamespace& ns);
@@ -3129,6 +3131,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     qns.addSystemClass(initHttp3ClientPollOperationBaseClass(qns));
     // the class constant DefaultDrainTimeout is declared in its qpp file (qore#1789)
     qns.addSystemClass(initHttp3ServerPollOperationClass(qns));
+    // Internal connection limit classes (not in public docs; not creatable by a program)
+    qns.addSystemClass(initHttpConnectionSlotClass(qns));
+    qns.addSystemClass(initHttpConnectionLimitClass(qns));
     qns.addSystemClass(initHttp2ClientPollOperationBaseClass(qns));
     // HttpClientPingPollOperationBase must be after SocketPollOperationBase
     qns.addSystemClass(initHttpClientPingPollOperationBaseClass(qns));

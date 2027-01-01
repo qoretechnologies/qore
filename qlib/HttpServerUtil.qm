@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.37";
+    version = "1.38";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -520,6 +520,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_38 HttpServerUtil 1.38
+    - added @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to set
+      the maximum number of open connections of a listener across HTTP/1.x, HTTP/2, and HTTP/3
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
 
     @section httputil1_37 HttpServerUtil 1.37
     - added the \c log-context key of the @ref httpserverutil_request_context "request context"
@@ -2196,6 +2201,30 @@ public hashdecl HttpListenerOptionInfo {
         @since HttpServerUtil 1.24
     */
     *int max_connection_handler_threads;
+
+    #! Maximum number of open connections allowed on this listener across all protocols
+    /** Overrides @ref HttpServer::HttpServerOptionInfo::max_connections "HttpServerOptionInfo::max_connections" for
+        this listener.  When not set (@ref nothing), the server-wide default applies.
+
+        - \c 0 (the default when the server default is also unset or \c 0): no limit for HTTP/1.x and HTTP/2
+          connections, while HTTP/3 (QUIC) keeps its own maximum of 10,000 concurrent sessions independent of TCP
+          connections
+        - \c > \c 0: one combined limit governing all protocols served by the listener (HTTP/1.x, HTTP/2, WebSocket,
+          SSE, and a paired HTTP/3 QUIC listener created with \c enable_h3), raising or lowering the HTTP/3 session
+          limit accordingly
+        - \c < \c 0: raises \c HTTPSERVER-ADDLISTENER-ERROR when adding the listener
+
+        When the limit is reached:
+        - TCP connections (plain HTTP/1.x, TLS, HTTP/2, WebSocket) are closed immediately with no HTTP 503 response
+        - HTTP/3 (QUIC) connections are closed with \c CONNECTION_REFUSED when their handshake is complete, from which
+          on they count for the limit
+
+        At most one warning is logged per listener per 60-second interval, reporting the count of refusals suppressed
+        since the previous warning.
+
+        @since HttpServerUtil 1.38
+    */
+    *int max_connections;
 
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6

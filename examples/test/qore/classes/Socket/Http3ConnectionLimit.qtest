@@ -1,0 +1,432 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Http3ConnectionLimit.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpClientIo
+
+# Self-signed test certificate (RSA 2048-bit, CN=localhost, valid 10 years)
+const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+const HangGuard = 30s;
+
+#! Minimal completion receiver for Http3ServerPollOperation::setCompletionContext()
+class TestH3CompletionSink {
+    public {
+        Queue results();
+    }
+
+    handleQuicAcceptResult(hash<SocketPollResultInfo> result, object listener, *object target, string owner,
+            Http3ServerPollOperation h3op) {
+        results.push(result);
+    }
+}
+
+%exec-class Http3ConnectionLimitTest
+
+class Http3ConnectionLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Http3ConnectionLimitTest", "1.0", \ARGV, Opts) {
+        addTestCase("internal counter and slot classes are not creatable by a program", \testInternalClassAccess());
+        addTestCase("Http3ServerPollOperation enforces max_connections on loopback", \testHttp3MaxConnections());
+        addTestCase("shared TCP and QUIC counter budget and slot lifecycle", \testSharedTcpAndQuicBudget());
+        set_return_value(main());
+    }
+
+    private Socket makeServerUdpSocket() {
+        Socket sock();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setCertificate(new SSLCertificate(CertPem));
+        sock.setPrivateKey(new SSLPrivateKey(KeyPem));
+        return sock;
+    }
+
+    private hash<auto> startQuicClient(AsyncSocketIo::AsyncSocketIoController ctrl, int server_port, string owner,
+            timeout to = 10s) {
+        Socket csock();
+        csock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        csock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation cop = csock.startPollQuicConnect("127.0.0.1", server_port);
+        Queue<hash<SocketPollStateInfo>> states();
+        Queue result_q = ctrl.submit(<SocketPollOperationInfo>{
+            "sock": csock,
+            "spop": cop,
+            "owner": owner,
+            "to": to,
+            "stateQueue": states,
+            "notifyStates": "reading",
+        });
+        return {
+            "sock": csock,
+            "op": cop,
+            "states": states,
+            "result_q": result_q,
+            "owner": owner,
+        };
+    }
+
+    private bool waitClientReady(hash<auto> client) {
+        hash<SocketPollStateInfo> ev = client.states.get(HangGuard);
+        return !ev.done && ev.state == "reading";
+    }
+
+    #! Returns the error of a request on an HTTP/3 connection of its own
+    /** It has the reason that the server gives when it closes the connection, which the operation of a socket does not
+        report once the handshake is complete
+    */
+    private string getHttp3Error(int port) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_request_retries": 0,
+        });
+        try {
+            hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/refused", NOTHING, NOTHING);
+            return sprintf("a response: %y", resp.status_code);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    private closeQuicClient(AsyncSocketIo::AsyncSocketIoController ctrl, hash<auto> client) {
+        ctrl.cancel(client.sock);
+        try {
+            # Send QUIC CONNECTION_CLOSE even if the client poll op already completed and left ctrl
+            client.op.abort();
+        } catch () {
+        }
+        try {
+            client.sock.close();
+        } catch () {
+        }
+    }
+
+    private hash<auto> exchangeRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock,
+            Http3ServerPollOperation h3op, TestH3CompletionSink sink, hash<auto> client, string path) {
+        hash<auto> req = receiveRequest(ctrl, server_sock, h3op, sink, client, path);
+        answerRequest(ctrl, server_sock, client, req);
+        return req;
+    }
+
+    #! Sends a request on the client's connection and returns it as the server received it, without an answer
+    /** The server has completed the handshake then, with which the connection counts for the limit
+    */
+    private hash<auto> receiveRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock,
+            Http3ServerPollOperation h3op, TestH3CompletionSink sink, hash<auto> client, string path) {
+        int stream_id = client.sock.submitQuicRequest("GET", path);
+        assertTrue(stream_id >= 0, sprintf("submitQuicRequest(%s) returned valid stream_id", path));
+        ctrl.wakeSocket(client.sock);
+
+        hash<SocketPollResultInfo> sres = sink.results.get(HangGuard);
+        assertFalse(exists sres.ex, sprintf("server received request %s without error: %y", path, sres.ex));
+        hash<auto> req = h3op.getOutput();
+        assertEq(path, req.path, sprintf("server got expected path %s", path));
+
+        # Resubmit h3op (getOutput() already transitioned h3op to READING)
+        ctrl.submit(<SocketPollOperationInfo>{
+            "sock": server_sock,
+            "spop": h3op,
+            "owner": "h3-server",
+            "to": -1s,
+        });
+        return req;
+    }
+
+    #! Answers a request that receiveRequest() returned, and checks that the client gets the response
+    private answerRequest(AsyncSocketIo::AsyncSocketIoController ctrl, Socket server_sock, hash<auto> client,
+            hash<auto> req) {
+        server_sock.submitQuicResponse(req.session_id, req.stream_id, 200, {"content-type": "text/plain"},
+            "ok:" + req.path);
+        ctrl.wakeSocket(server_sock);
+
+        # Read client response
+        hash<SocketPollResultInfo> cres = client.result_q.get(HangGuard);
+        assertFalse(exists cres.ex, sprintf("client received response %s without error: %y", req.path,
+            cres.ex));
+    }
+
+    testInternalClassAccess() {
+        # Direct construction of HttpConnectionLimit or HttpConnectionSlot is a parse error (private constructor)
+        assertThrows("PARSE-EXCEPTION", sub () {
+            Program p(PO_NEW_STYLE);
+            p.parse("HttpConnectionLimit x();", "test");
+        });
+        assertThrows("PARSE-EXCEPTION", sub () {
+            Program p(PO_NEW_STYLE);
+            p.parse("HttpConnectionSlot x();", "test");
+        });
+
+        # Dynamic construction via create_object() is refused (private constructor inaccessible)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            create_object("HttpConnectionLimit");
+        });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            create_object("HttpConnectionSlot");
+        });
+
+        # Factory method refuses user programs
+        assertThrows("INTERNAL-ONLY", sub () {
+            HttpConnectionLimit::create(2);
+        });
+
+        # Negative max_connections on Http3ServerPollOperation raises HTTP3-ERROR
+        Socket sock = makeServerUdpSocket();
+        on_exit sock.close();
+        assertThrows("HTTP3-ERROR", sub () {
+            new Http3ServerPollOperation(sock, 5s, False, 0, -1);
+        });
+    }
+
+    testHttp3MaxConnections() {
+        AsyncSocketIo::AsyncSocketIoController ctrl(True);
+        ctrl.start();
+        on_exit ctrl.stop();
+
+        Socket server_sock = makeServerUdpSocket();
+        on_exit server_sock.close();
+        int port = server_sock.getSocketInfo().port;
+
+        # Cap at 2 concurrent QUIC sessions
+        TestH3CompletionSink sink();
+        Http3ServerPollOperation h3op(server_sock, 5s, False, 0, 2);
+        h3op.setCompletionContext(sink, server_sock, NOTHING, "h3-server");
+        on_exit {
+            ctrl.cancel(server_sock);
+            h3op.abort();
+        }
+        ctrl.submit(<SocketPollOperationInfo>{
+            "sock": server_sock,
+            "spop": h3op,
+            "owner": "h3-server",
+            "to": -1s,
+        });
+
+        # Client 1 and Client 2 both connect within max_connections = 2
+        hash<auto> c1 = startQuicClient(ctrl, port, "c1");
+        on_exit closeQuicClient(ctrl, c1);
+        assertTrue(waitClientReady(c1), "client 1 connected within cap 2");
+
+        hash<auto> c2 = startQuicClient(ctrl, port, "c2");
+        on_exit closeQuicClient(ctrl, c2);
+        assertTrue(waitClientReady(c2), "client 2 connected within cap 2");
+
+        # Exchange a request on Client 1
+        exchangeRequest(ctrl, server_sock, h3op, sink, c1, "/first");
+
+        # Client 2 counts when the server has its request; the answer follows after Client 3
+        hash<auto> second = receiveRequest(ctrl, server_sock, h3op, sink, c2, "/second");
+
+        # Client 3 must be refused because 2 sessions are still open (even after read_op swap)
+        assertRegex("CONNECTION_REFUSED", getHttp3Error(port), "client 3 refused while 2 QUIC sessions are active");
+
+        # Existing Client 2 remains healthy after Client 3 was refused
+        answerRequest(ctrl, server_sock, c2, second);
+
+        # Close Client 1 so the server receives CONNECTION_CLOSE and frees its slot
+        closeQuicClient(ctrl, c1);
+
+        # Client 4 should now succeed once Client 1's close is processed by the server
+        hash<auto> c4 = startQuicClient(ctrl, port, "c4", 10s);
+        on_exit closeQuicClient(ctrl, c4);
+        assertTrue(waitClientReady(c4), "client 4 connected after client 1 closed");
+
+        exchangeRequest(ctrl, server_sock, h3op, sink, c4, "/fourth");
+    }
+
+    testSharedTcpAndQuicBudget() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_http_connection_limit_create() requires a library-debug build");
+        }
+
+        # Default (0) keeps QUIC effective max at 10,000 while counting TCP
+        HttpConnectionLimit unlimited = call_function("dbg_http_connection_limit_create", 0);
+        assertEq(0, unlimited.getMaxConnections());
+        assertEq(10000, unlimited.getEffectiveQuicMaxConnections());
+        assertEq(0, unlimited.getActiveCount());
+        {
+            *HttpConnectionSlot s = unlimited.tryAcquireTcp();
+            assertTrue(exists s);
+            assertTrue(s.isActive());
+            assertEq(1, unlimited.getActiveCount());
+        }
+        assertEq(0, unlimited.getActiveCount(), "slot destructor releases on scope exit");
+
+        # Negative value throws HTTP-CONNECTION-LIMIT-ERROR
+        assertThrows("HTTP-CONNECTION-LIMIT-ERROR", sub () {
+            call_function("dbg_http_connection_limit_create", -1);
+        });
+
+        # Shared cap of 2 between TCP and QUIC
+        HttpConnectionLimit lim = call_function("dbg_http_connection_limit_create", 2);
+        assertEq(2, lim.getMaxConnections());
+        assertEq(2, lim.getEffectiveQuicMaxConnections());
+
+        # Copy is forbidden on both limit and slot
+        assertThrows("COPY-ERROR", sub () {
+            lim.copy();
+        });
+
+        # Exception unwind releases slot automatically
+        try {
+            *HttpConnectionSlot s = lim.tryAcquireTcp();
+            assertEq(1, lim.getActiveCount());
+            assertThrows("COPY-ERROR", sub () {
+                s.copy();
+            });
+            throw "UNWIND-TEST", "simulated constructor failure";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNWIND-TEST", ex.err);
+        }
+        assertEq(0, lim.getActiveCount(), "slot released on exception unwind");
+
+        # Refusal rate-limit check: first call returns 0 (should log), immediate next calls return -1 (suppressed)
+        assertEq(0, lim.recordRefusal());
+        assertEq(-1, lim.recordRefusal());
+        assertEq(-1, lim.recordRefusal());
+
+        # Now attach shared counter to an Http3ServerPollOperation and share cap 2 with a held TCP slot
+        AsyncSocketIo::AsyncSocketIoController ctrl(True);
+        ctrl.start();
+        on_exit ctrl.stop();
+
+        Socket server_sock = makeServerUdpSocket();
+        on_exit server_sock.close();
+        int port = server_sock.getSocketInfo().port;
+
+        TestH3CompletionSink sink();
+        Http3ServerPollOperation h3op(server_sock, 5s, False, 0);
+        h3op.setCompletionContext(sink, server_sock, NOTHING, "h3-server");
+        lim.attachToHttp3Server(h3op);
+        on_exit {
+            ctrl.cancel(server_sock);
+            h3op.abort();
+        }
+        ctrl.submit(<SocketPollOperationInfo>{
+            "sock": server_sock,
+            "spop": h3op,
+            "owner": "h3-server",
+            "to": -1s,
+        });
+
+        # Hold 1 TCP slot out of the shared cap of 2
+        *HttpConnectionSlot tcp_slot = lim.tryAcquireTcp();
+        assertTrue(exists tcp_slot);
+        assertEq(1, lim.getActiveCount());
+        assertEq(0, lim.getQuicActiveCount());
+
+        # QUIC client 1 takes the 2nd shared slot
+        hash<auto> q1 = startQuicClient(ctrl, port, "shared-q1");
+        on_exit closeQuicClient(ctrl, q1);
+        assertTrue(waitClientReady(q1), "QUIC client 1 took second shared slot");
+        # the server has completed the handshake, with which the connection counts, when it answers a request
+        exchangeRequest(ctrl, server_sock, h3op, sink, q1, "/shared-1");
+        assertEq(2, lim.getActiveCount());
+        assertEq(1, lim.getQuicActiveCount());
+
+        # TCP is now refused because QUIC holds the 2nd slot
+        assertNothing(lim.tryAcquireTcp(), "TCP refused when shared cap 2 is full");
+
+        # QUIC client 2 is also refused because TCP + QUIC == 2
+        assertRegex("CONNECTION_REFUSED", getHttp3Error(port), "QUIC client 2 refused when shared cap 2 is full");
+        assertEq(2, lim.getActiveCount());
+        assertEq(1, lim.getQuicActiveCount());
+
+        # Release the TCP slot (verify idempotent double release)
+        assertTrue(tcp_slot.release());
+        assertFalse(tcp_slot.release());
+        assertFalse(tcp_slot.isActive());
+        assertEq(1, lim.getActiveCount());
+        assertEq(1, lim.getQuicActiveCount());
+
+        # QUIC client 3 now succeeds using the slot freed by TCP
+        hash<auto> q3 = startQuicClient(ctrl, port, "shared-q3", 10s);
+        on_exit closeQuicClient(ctrl, q3);
+        assertTrue(waitClientReady(q3), "QUIC client 3 connected after TCP slot released");
+        exchangeRequest(ctrl, server_sock, h3op, sink, q3, "/shared-3");
+        assertEq(2, lim.getActiveCount());
+        assertEq(2, lim.getQuicActiveCount());
+
+        # Abort server and close clients -> all slots returned to 0
+        closeQuicClient(ctrl, q1);
+        closeQuicClient(ctrl, q3);
+        ctrl.cancel(server_sock);
+        h3op.abort();
+        assertEq(0, lim.getActiveCount(), "all shared slots returned to 0 after abort");
+        assertEq(0, lim.getQuicActiveCount(), "all QUIC slots returned to 0 after abort");
+    }
+}

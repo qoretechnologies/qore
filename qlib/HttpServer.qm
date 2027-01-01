@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.37
+%requires(reexport) HttpServerUtil >= 1.38
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.28
+%requires HttpServerAsyncIo >= 1.29
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.47";
+    version = "1.48";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -609,6 +609,18 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_48 HttpServer 1.48
+    - added @ref HttpServer::HttpServerOptionInfo::max_connections "HttpServerOptionInfo::max_connections" and
+      @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to bound the
+      number of open connections of a listener across HTTP/1.x, HTTP/2, WebSocket, SSE, and HTTP/3 (QUIC)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+    - @ref HttpServer::HttpServer::getListenerInfo() "getListenerInfo()",
+      @ref HttpServer::HttpServer::getListenerInfoName() "getListenerInfoName()",
+      @ref HttpServer::HttpServer::getListeners() "getListeners()", and
+      @ref HttpServer::HttpListener::getInfo() "HttpListener::getInfo()" now include \c active_connections and
+      \c max_connections (reporting the effective QUIC session limit for QUIC listeners)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
 
     @section http1_47 HttpServer 1.47
     - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
@@ -1773,6 +1785,31 @@ public hashdecl HttpServerOptionInfo {
     */
     *int max_connection_handler_threads;
 
+    #! Server-wide default maximum number of open connections per listener across all protocols
+    /** Applies to listeners whose @ref HttpListenerOptionInfo::max_connections is not set (@ref nothing).
+
+        - \c 0 (or not set, the default): no limit for HTTP/1.x and HTTP/2 connections, while HTTP/3 (QUIC) keeps its
+          own maximum of 10,000 concurrent sessions independent of TCP connections
+        - \c > \c 0: one combined limit governing all protocols served by each listener (HTTP/1.x, HTTP/2, WebSocket,
+          SSE, and a paired HTTP/3 QUIC listener created with \c enable_h3), raising or lowering the HTTP/3 session
+          limit accordingly
+        - \c < \c 0: raises \c HTTP-SERVER-INIT-ERROR when the server is created
+
+        When the limit is reached:
+        - TCP connections (plain HTTP/1.x, TLS, HTTP/2, WebSocket) are closed immediately with no HTTP 503 response
+        - HTTP/3 (QUIC) connections are closed with \c CONNECTION_REFUSED when their handshake is complete, from which
+          on they count for the limit
+
+        At most one warning is logged per listener per 60-second interval, reporting the count of refusals suppressed
+        since the previous warning.  Individual listeners can override this default via
+        @ref HttpListenerOptionInfo::max_connections (including setting \c 0 to disable a server-wide cap).
+
+        @throw HTTP-SERVER-INIT-ERROR the value is negative
+
+        @since HttpServer 1.48
+    */
+    *int max_connections;
+
     #! Maximum number of requests that wait for a handler thread if \c max_handler_threads is set
     /** Not set (the default): 16 for each handler thread, at least 1024; 0: no limit.  Without a maximum number of
         handler threads no request waits, and this option has no effect.
@@ -2411,6 +2448,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! Enable automatic HTTP/3 (QUIC) listener creation
         bool enable_h3 = True;
 
+        #! Server-wide default maximum number of open connections per listener (0 = unlimited for TCP, 10000 for QUIC)
+        int max_connections = 0;
+
         #! Default max-age for Alt-Svc header (seconds)
         int alt_svc_max_age = 3600;
 
@@ -2444,6 +2484,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     private:internal {
         #! starts the thread of stopNoWait() for code that runs in a sandbox
         static Priv::StopThreads server_stops(\HttpServer::serverStopThread());
+
+        #! Shared connection counters handed from addListenerIntern() to paired addQuicListenerIntern() calls, keyed by tid
+        hash<string, HttpConnectionLimit> pending_paired_conn_limit;
 
         #! The global async I/O controller, kept for the stop
         /** A server that is released only when the program ends, after the variables of the modules (when a module that
@@ -3732,6 +3775,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             "request_body_min_rate_window": opts.request_body_min_rate_window,
             "request_body_timeout": opts.request_body_timeout,
             "max_connection_handler_threads": opts.max_connection_handler_threads,
+            "max_connections": opts.max_connections,
             # the listener's handlers and its setting for the handlers of the server: given before the listener
             # receives a request (qore#7690)
             "handler_info": opts.handler_info,
@@ -3750,6 +3794,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         http_listener.setServerCalls(HttpServer::getListenerServerCalls());
         # its requests share the QUIC socket of its sessions: their handlers get a socket of their own (qore#6953)
         http_listener.setQuicListener();
+        # Paired QUIC listeners with max_connections > 0 share the TCP listener's connection counter;
+        # when max_connections == 0 (or standalone QUIC), QUIC gets its own independent counter (10,000 cap)
+        *HttpConnectionLimit conn_limit;
+        {
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            conn_limit = remove pending_paired_conn_limit{string(gettid())};
+        }
+        if (!conn_limit) {
+            conn_limit = HttpConnectionLimit::create(opts.max_connections ?? max_connections);
+        }
+        http_listener.setConnectionLimit(conn_limit);
         # Increment listener counter; decremented by HttpListener::listenerStopped()
         # when the listener is stopped/deleted (on_error handles setup failures)
         # pinned for the scope: see @ref httpserver_lock_pin
@@ -3788,6 +3844,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Register with the async I/O controller
         if (!asyncIo) {
             throw "HTTP3-ERROR", "async I/O controller not initialized";
+        }
+        *hash<auto> loan_calls = HttpServer::dispatchLoanCallsFor(self);
+        if (loan_calls.register_conn_limit) {
+            loan_calls.register_conn_limit(udp_sock, conn_limit);
+        }
+        on_error if (loan_calls.unregister_conn_limit) {
+            loan_calls.unregister_conn_limit(udp_sock);
         }
         asyncIo.addQuicListener(udp_sock, asyncTarget, opts.cert, opts.key, http_listener,
             opts.ssl_verify_flags, opts.ssl_accept_all_certs, opts.get_remote_certs,
@@ -3876,6 +3939,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
+        - \c active_connections: the live count of open connections on the listener (shared across TCP and a paired
+          QUIC listener when \c max_connections > 0; counted independently when \c 0)
+        - \c max_connections: the maximum number of open connections allowed on the listener (\c 0 for unlimited on TCP
+          listeners, or the effective QUIC session limit such as \c 10000 when unset on QUIC listeners)
 
         @throw INVALID-LISTENER-ERROR invalid listener ID
      */
@@ -3911,6 +3978,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
+        - \c active_connections: the live count of open connections on the listener (shared across TCP and a paired
+          QUIC listener when \c max_connections > 0; counted independently when \c 0)
+        - \c max_connections: the maximum number of open connections allowed on the listener (\c 0 for unlimited on TCP
+          listeners, or the effective QUIC session limit such as \c 10000 when unset on QUIC listeners)
 
         @throw INVALID-LISTENER-ERROR invalid listener name or bind ID
      */
@@ -8558,6 +8629,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if ((opts.max_header_size ?? 0) < 0) {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("max_header_size (%d) must not be negative", opts.max_header_size);
         }
+        if (exists opts.max_connections && opts.max_connections < 0) {
+            throw "HTTP-SERVER-INIT-ERROR", sprintf("option \"max_connections\" must not be negative; got %d",
+                opts.max_connections);
+        }
+        max_connections = opts.max_connections ?? 0;
         max_decoded_body_size = opts.max_decoded_body_size ?? 0;
         enable_h3 = opts.enable_h3 ?? True;
         alt_svc_max_age = opts.alt_svc_max_age ?? 3600;
@@ -9001,6 +9077,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the requests read from the sockets accepted from the listener give their fields as the server's option
             # says (qore#6851)
             l.setHttpFieldsAtTopLevel(http_fields_at_top_level);
+            int eff_max_connections = info.max_connections ?? max_connections;
+            HttpConnectionLimit conn_limit = HttpConnectionLimit::create(eff_max_connections);
+            l.setConnectionLimit(conn_limit);
             l.setServerStopWaitGroup(c_pin);
             l.setStopCodeThreads(stop_code_threads);
 
@@ -9080,6 +9159,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         "request_body_timeout": info.request_body_timeout,
                         # and the same limit of the handler threads of a connection
                         "max_connection_handler_threads": info.max_connection_handler_threads,
+                        # and the same connection limit option
+                        "max_connections": info.max_connections,
                         # and the same client certificate options (qore#7261)
                         "get_remote_certs": info.get_remote_certs,
                         "ssl_verify_flags": info.ssl_verify_flags,
@@ -9101,7 +9182,17 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         quic_opts.additional_info = info.additional_info;
                     }
                     # the public method, which a subclass can override; the caller's network domain was checked
-                    hash<auto> quic_info = addQuicListener(quic_opts, linfo.port);
+                    string tid_key = string(gettid());
+                    if (eff_max_connections > 0) {
+                        pending_paired_conn_limit{tid_key} = conn_limit;
+                    }
+                    hash<auto> quic_info;
+                    {
+                        on_exit if (eff_max_connections > 0) {
+                            remove pending_paired_conn_limit{tid_key};
+                        }
+                        quic_info = addQuicListener(quic_opts, linfo.port);
+                    }
                     quic_port_map{id} = quic_info.port;
                     quic_alt_svc_max_age{id} = quic_info.alt_svc_max_age;
                     quic_listener_map{id} = quic_info.id;
@@ -9221,6 +9312,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # Done AFTER QUIC + Alt-Svc setup so the first TCP response already
             # carries the Alt-Svc header (see comment above).
             try {
+                *hash<auto> loan_calls = HttpServer::dispatchLoanCallsFor(self);
+                if (loan_calls.register_conn_limit) {
+                    loan_calls.register_conn_limit(l, conn_limit);
+                }
+                on_error if (loan_calls.unregister_conn_limit) {
+                    loan_calls.unregister_conn_limit(l);
+                }
                 asyncIo.addListener(l, asyncTarget, l.isSsl(), l.getSslCertificateObject(),
                     l.getSslPrivateKeyObject(), l.getHttpVersion(), l.getSslVerifyFlags(),
                     l.getSslAcceptAllCerts(), l.getGetRemoteCerts(), l.getMaxRequestBodySize(), l);
@@ -13573,6 +13671,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"max_connection_handler_threads\" must "
                 "not be negative; got %d", info.max_connection_handler_threads);
         }
+        if (exists info.max_connections && info.max_connections < 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"max_connections\" must not be negative; "
+                "got %d", info.max_connections);
+        }
     }
 
     #! Applies the listener's bound, minimum send rate and warning log to an HTTP/2 or HTTP/3 SSE stream that its
@@ -14032,6 +14134,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             the server's own header information of the request
         */
         bool quic;
+
+        #! Shared connection counter for this listener (and its paired QUIC listener, if any)
+        *HttpConnectionLimit conn_limit;
     }
 
     public {
@@ -15160,6 +15265,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return opts.key;
     }
 
+    #! Returns information about this listener
+    /** @return a hash with listener details including \c name, socket info keys, \c proto, \c id, \c bind,
+        \c get_remote_certs, \c ssl_verify_flags, \c ssl_accept_all_certs, \c active_connections (shared across TCP
+        and a paired QUIC listener when \c max_connections > 0; counted independently when \c 0), and
+        \c max_connections (\c 0 for unlimited on TCP listeners, or the effective QUIC session limit such as \c 10000
+        when unset on QUIC listeners)
+    */
     hash<auto> getInfo() {
         return {
             "name": name,
@@ -15170,8 +15282,21 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             "get_remote_certs": get_remote_certs,
             "ssl_verify_flags": getSslVerifyModeList(),
             "ssl_accept_all_certs": ssl_accept_all_certs,
+            "active_connections": conn_limit ? conn_limit.getActiveCount() : 0,
+            "max_connections": conn_limit
+                ? (quic ? conn_limit.getEffectiveQuicMaxConnections() : conn_limit.getMaxConnections())
+                : (opts.max_connections ?? 0),
          };
     }
+
+    #! @cond nodoc
+    # only called by the server that creates the listener: attaches the shared connection counter once
+    final setConnectionLimit(HttpConnectionLimit lim) {
+        if (!conn_limit) {
+            conn_limit = lim;
+        }
+    }
+    #! @endcond
 
     private setupSslIntern() {
         if (!opts.key) {
