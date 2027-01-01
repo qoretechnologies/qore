@@ -907,7 +907,7 @@ public hashdecl DataProviderActionInfo inherits DataProviderActionBaseInfo {
 
         @see @ref DataProviderActionCatalog::resolveActionOptions() for code that is given an action
 
-        @since %DataProvider 3.79
+        @since %DataProvider 3.80
     */
     *code get_options;
 
@@ -1342,7 +1342,7 @@ class DataProviderBatchState {
 
     @anchor dataprovider_deferred_options
     An action whose options are expensive to build registers a \c get_options callback in place of \c options (since
-    %DataProvider 3.79).  Everything said here about \c get_output_type holds for it as well, with these differences:
+    %DataProvider 3.80).  Everything said here about \c get_output_type holds for it as well, with these differences:
     - every getter that builds output types builds the options of the same actions, always before the output type; if
       the options cannot be built, the output type of the action is not attempted
     - the getters with \c resolve_output_type set to @ref False, checkAppActionOptions(), getTypeForActionOptions()
@@ -8695,7 +8695,7 @@ if (SandboxManager::isRestricted()) {
         <b>The options of an action can be not known yet:</b> an action with \c get_options has no \c options, which does
         not mean that it takes none.  A reader of the options gives the action to resolveActionOptions() first, or reads
         the actions with getActions(), which builds only the options with \a resolve_output_type @ref False (since
-        %DataProvider 3.79; see @ref dataprovider_deferred_options).
+        %DataProvider 3.80; see @ref dataprovider_deferred_options).
 
         @param app the exact data-provider application identifier
         @return currently registered actions, or @ref nothing when none are registered
@@ -10095,7 +10095,7 @@ if (SandboxManager::isRestricted()) {
         @throw ACTION-ERROR the options are deferred, no such action is registered, and the caller is not trusted code
         @throw ACTION-OUTPUT-TYPE-ERROR the options cannot be built
 
-        @since %DataProvider 3.79
+        @since %DataProvider 3.80
     */
     static hash<DataProviderActionInfo> resolveActionOptions(hash<DataProviderActionInfo> action) {
         *code get_options = action.get_options;

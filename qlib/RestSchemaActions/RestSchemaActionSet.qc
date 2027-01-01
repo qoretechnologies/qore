@@ -167,7 +167,7 @@ public hashdecl RestSchemaActionSetOptionInfo {
 
         @see setEagerResponseTypes()
 
-        @since RestSchemaActions 1.20
+        @since RestSchemaActions 1.21
     */
     bool lazy_request_types = False;
 }
@@ -198,7 +198,7 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             - @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
             - @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types"
 
-            @since RestSchemaActions 1.20
+            @since RestSchemaActions 1.21
         */
         const LazyTypes = <RestSchemaActionSetOptionInfo>{
             "lazy_response_types": True,
@@ -428,7 +428,7 @@ if (RestSchemaActionSet::getConstructionCount() <= before) {
     #! Returns @ref True if the set builds request types and options on first use
     /** @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
 
-        @since RestSchemaActions 1.20
+        @since RestSchemaActions 1.21
     */
     bool hasLazyRequestTypes() {
         return lazy_request_types;
@@ -437,7 +437,7 @@ if (RestSchemaActionSet::getConstructionCount() <= before) {
     #! Makes the action sets constructed afterwards build all their types at construction
     /** Overrides @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types" and
         @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types" (since
-        RestSchemaActions 1.20) for every set constructed in the process while it is set, so that a test suite can
+        RestSchemaActions 1.21) for every set constructed in the process while it is set, so that a test suite can
         validate every manifest at load or compare the types built at construction with those built on first use.
 
         @param eager @ref True to build all types at construction, @ref False to honor each set's options

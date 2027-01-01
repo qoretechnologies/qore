@@ -676,7 +676,7 @@ bool sub is_reader_failure(auto err) {
 
     @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
 
-    @since RestSchemaActions 1.20
+    @since RestSchemaActions 1.21
 */
 public hashdecl RestSchemaRequestValues {
     #! The flattened request type with the overlay applied; @ref nothing if the action takes no input
@@ -737,7 +737,7 @@ public hashdecl RestSchemaRequestValues {
 /** The action checks them when it has its options, at construction or on first use; see
     @ref RestSchemaActions::RestSchemaActionOperation::checkDeclarations() "checkDeclarations()"
 
-    @since RestSchemaActions 1.20
+    @since RestSchemaActions 1.21
 */
 public hashdecl RestSchemaActionDeclarationInfo {
     #! The reference data that the action lists

@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) ExaRestClient
-%requires(reexport) RestSchemaActions >= 1.20
+%requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires RestClientIo
 

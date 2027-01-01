@@ -145,7 +145,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         @since
         - RestSchemaActions 1.0 the \a lazy_response parameter
-        - RestSchemaActions 1.20 the \a lazy_request and \a declarations parameters
+        - RestSchemaActions 1.21 the \a lazy_request and \a declarations parameters
     */
     constructor(AbstractRestSchemaValidator schema, hash<RestSchemaActionInfo> info,
             *hash<RestSchemaHostSourceInfo> host_source, *bool lazy_response, *bool lazy_request,
@@ -337,14 +337,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     /** The result does not change once the type is built, so an action definition generated from the operation is the
         same before and after.  An operation without parameters, body and host source has nothing to defer.
 
-        @since RestSchemaActions 1.20
+        @since RestSchemaActions 1.21
     */
     bool isRequestTypeDeferred() {
         return request_deferred;
     }
 
     #! Returns @ref True if the request type is still to be built
-    /** @since RestSchemaActions 1.20
+    /** @since RestSchemaActions 1.21
     */
     bool isRequestTypePending() {
         return request_pending;
@@ -568,7 +568,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @throw REST-SCHEMA-ACTION-ERROR a declaration names an option that the action does not have, or gives an
         option a value that its schema rejects
 
-        @since RestSchemaActions 1.20
+        @since RestSchemaActions 1.21
     */
     checkDeclarations() {
         if (!declarations) {

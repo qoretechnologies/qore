@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) AssemblyAiRestClient >= 1.7
-%requires(reexport) RestSchemaActions >= 1.20
+%requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3
 
 module AssemblyAiDataProvider {

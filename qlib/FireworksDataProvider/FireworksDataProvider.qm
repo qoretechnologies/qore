@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) FireworksRestClient
 %requires RestClientIo
-%requires RestSchemaActions >= 1.20
+%requires RestSchemaActions >= 1.21
 
 module FireworksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

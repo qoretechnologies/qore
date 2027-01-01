@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.79
+%requires(reexport) DataProvider >= 3.80
 %requires(reexport) RestSchemaDataProvider >= 2.15
 %requires(reexport) OpenApi3 >= 1.25
 %requires(reexport) RestClient >= 2.32
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.20";
+    version = "1.21";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -505,11 +505,13 @@ module RestSchemaActions {
 
 /** @page restschemaactionsrelnotes Release Notes
 
-    @section restschemaactionsv1_20 RestSchemaActions v1.20
+    @section restschemaactionsv1_21 RestSchemaActions v1.21
     - added @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types" and
       @ref RestSchemaActions::RestSchemaActionSet::LazyTypes "RestSchemaActionSet::LazyTypes": a set can build the
       request type and the options of each action when they are first needed
       (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
+
+    @section restschemaactionsv1_20 RestSchemaActions v1.20
     - behaviour change: a comparison with a missing value is unknown in a search of a record table, as in SQL and as in
       its updates and deletes, so that such a record fits neither the comparison nor its negation; a field that a
       record does not have is a missing value and no error (see @ref restschemarecordfilter_types and

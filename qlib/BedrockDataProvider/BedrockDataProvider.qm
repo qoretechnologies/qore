@@ -29,7 +29,7 @@
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
 %requires RestClientIo >= 1.42
-%requires RestSchemaActions >= 1.20
+%requires RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires json
 %requires Logger >= 1.12

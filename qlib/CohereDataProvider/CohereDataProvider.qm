@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) CohereRestClient
 %requires RestClientIo
-%requires RestSchemaActions >= 1.20
+%requires RestSchemaActions >= 1.21
 %requires OpenApi3
 
 module CohereDataProvider {

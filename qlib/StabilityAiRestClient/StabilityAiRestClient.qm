@@ -32,7 +32,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreMediaUtils >= 1.1
 %requires json
-%requires(reexport) RestSchemaActions >= 1.20
+%requires(reexport) RestSchemaActions >= 1.21
 
 module StabilityAiRestClient {
     version = "1.4";
