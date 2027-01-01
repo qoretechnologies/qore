@@ -559,6 +559,14 @@ public:
             ExceptionSink* xsink, bool pin_for_path = false)
             : QoreScopedEvalHolder(exp, qore_mutation_operand_has_own_scope(lvalue, assignment), xsink,
                 pin_for_path ? &lvalue : nullptr) {
+        // for a compound assignment to a variable whose type holds no reference (ex: int, float, bool), the operand
+        // is evaluated in the enclosing statement's temp scope, so its own temporary value is held until the end of
+        // the statement, as the operands of binary operators are (QoreOperandEvalHolder) and as the other execution
+        // modes hold it (qore#10035); scalar operands have needs_deref == false and skip this check
+        if (!assignment && needs_deref && xsink && v.needsRef()
+                && !qore_mutation_operand_has_own_scope(lvalue, false) && !*xsink) [[unlikely]] {
+            QoreStatementTempScope::holdReceiver(exp, *this, xsink);
+        }
     }
 };
 

@@ -39,8 +39,10 @@ QoreString& QorePostDecrementOperatorNode::op_str = QorePostDecrementOperatorNod
 int QorePostDecrementOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     int err = parseInitIntern("-- (post-decrement)", parse_context);
 
-    // version for local var
-    if ((parse_context.typeInfo == bigIntTypeInfo || parse_context.typeInfo == softBigIntTypeInfo)) {
+    // version for an int lvalue; an inferred type (ParseNode::hasInferredType()) is no fact about the lvalue's value,
+    // which decides at runtime
+    if ((parse_context.typeInfo == bigIntTypeInfo || parse_context.typeInfo == softBigIntTypeInfo)
+            && !valueHasInferredType(exp)) {
         val = makeSpecialization<QoreIntPostDecrementOperatorNode>();
         if (val.hasNode()) {
             auto* parse_node = dynamic_cast<ParseNode*>(val.getInternalNode());

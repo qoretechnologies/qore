@@ -930,6 +930,12 @@ public:
     //! hot path.  Same safety argument as shared_aot_argv.
     std::unordered_map<const QoreClass*, LocalVar*> shared_aot_self;
 
+    //! The names of the modules that were compiled into the executable whose Program this is; empty for others
+    /** Set before the declarations of the executable are read and before any code of the Program runs, and never
+        changed after that, so it is read without a lock.
+    */
+    std::unordered_set<std::string> contained_aot_modules;
+
     //! AOT modules merged into this Program and eligible for deferred init.
     /** Runtime access is protected by the global AOT module-state lock; Program
         teardown clears the sets after all Program threads have terminated. */
@@ -2471,6 +2477,13 @@ public:
         that entering a Program without handlers takes no lock.
     */
     std::atomic<QoreThreadEntryHandlers*> thread_entry_handlers{nullptr};
+
+    //! true while thread entry handlers are set or if the Program had them when it was deleted (qore#9709)
+    /** Cleared only when handlers are explicitly cleared with setThreadEntryHandler(NOTHING, NOTHING) while the
+        Program is alive; kept across destruction so a call reference created by a Program that had handlers still
+        takes the gated creator-entry path and fails with PROGRAM-ERROR after deletion.
+    */
+    std::atomic<bool> had_thread_entry_handlers{false};
 
     //! the Program object that reports thr_init and the thread entry and exit handlers to the garbage collector
     /** Held with a weak reference and changed only under tlock; nullptr for a Program without a Program object, and
@@ -8294,10 +8307,11 @@ public:
     DLLLOCAL bool setThreadInit(const ResolvedCallReferenceNode* n_thr_init, ExceptionSink* xsink);
 
     //! sets, replaces or clears (both arguments null) the thread entry and exit handlers
-    /** @return true if the Program had handlers before
+    /** @param for_delete true when called during Program destruction (preserves had_thread_entry_handlers; qore#9709)
+        @return true if the Program had handlers before
     */
     DLLLOCAL bool setThreadEntryHandler(const ResolvedCallReferenceNode* on_enter,
-            const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink);
+            const ResolvedCallReferenceNode* on_exit, ExceptionSink* xsink, bool for_delete = false);
 
     //! sets the Program object that reports the Program's user code to the garbage collector
     /** Called once the object holds the Program as its private data.  See scan_holder.
@@ -8331,6 +8345,11 @@ public:
     //! returns true if the Program has thread entry and exit handlers
     DLLLOCAL bool hasThreadEntryHandlers() const {
         return thread_entry_handlers.load(std::memory_order_relaxed);
+    }
+
+    //! returns true if the Program has thread entry handlers or had them when it was deleted (qore#9709)
+    DLLLOCAL bool hasOrHadThreadEntryHandlers() const {
+        return had_thread_entry_handlers.load(std::memory_order_relaxed);
     }
 
     //! returns a reference to the thread entry and exit handlers, or nullptr if there are none
@@ -9142,6 +9161,10 @@ public:
 
     DLLLOCAL static bool hasThreadEntryHandlers(const QoreProgram& pgm) {
         return pgm.priv->hasThreadEntryHandlers();
+    }
+
+    DLLLOCAL static bool hasOrHadThreadEntryHandlers(const QoreProgram& pgm) {
+        return pgm.priv->hasOrHadThreadEntryHandlers();
     }
 
     DLLLOCAL static QoreThreadEntryHandlers* refThreadEntryHandlers(const QoreProgram& pgm) {

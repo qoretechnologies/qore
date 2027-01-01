@@ -2337,11 +2337,14 @@ bool ConstantList::onlyOthersToInit() const {
     bool others = false;
     for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
         const ConstantEntry* ce = (cnemap.begin() + idx)->second;
-        if (ce->hasDelayedInit() && !ce->inDelayedInit()) {
-            if (!ce->declaredByOther(pgm_id)) {
-                return false;
-            }
+        if (!ce->hasDelayedInit()) {
+            continue;
+        }
+        // also if this thread runs its initializer: the other Program can have more to initialize in the class
+        if (ce->declaredByOther(pgm_id)) {
             others = true;
+        } else if (!ce->inDelayedInit()) {
+            return false;
         }
     }
     return others;
@@ -2354,8 +2357,7 @@ int ConstantList::parseCommitRuntimeInit() {
     }
     int err = 0;
     const qore_program_id_t pgm_id = constant_commit_pgm_id();
-    // Initialize only constants beyond the high water mark to avoid double evaluation
-    // while allowing new constants added in REPL sessions (AOT mode) to be initialized
+    // Only the constants from the high water mark on: a later parse of the Program adds others
     //
     // The constants to initialize are listed first, each with a reference, as an initializer can change this list: a
     // module that it loads adds constants, which the module's commit has initialized; and with PO_ALLOW_REPARSE it can
@@ -2368,15 +2370,26 @@ int ConstantList::parseCommitRuntimeInit() {
             }
         }
     } entries;
-    for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
+    const size_t end = cnemap.size();
+    size_t mark = end;
+    for (size_t idx = runtime_init_hwm; idx < end; ++idx) {
         ConstantEntry* ce = (cnemap.begin() + idx)->second;
+        // a constant of code that an initializer has parsed and that is not committed yet: the commit of that code
+        // starts with it
+        if (!ce->init && mark == end) {
+            mark = idx;
+        }
         // an initializer that this thread runs has parsed the code that is committed now; the initializer of a constant
         // of another Program is run by its first read
-        if (ce->hasDelayedInit() && !ce->inDelayedInit() && !ce->declaredByOther(pgm_id)) {
+        if (ce->hasDelayedInit() && !ce->inDelayedInit() && !ce->declaredByOther(pgm_id) && !ce->commit_init_done) {
             entries.l.emplace_back(idx, ce);
             ce->ref();
         }
     }
+    // set before the initializers run: a rollback in one of them can remove constants and lowers the mark for each one
+    // before it, and those that an initializer adds come after it; if a C++ exception leaves the loop, the
+    // constants that are left are initialized by their first read
+    runtime_init_hwm = mark;
     for (auto& [idx, ce] : entries.l) {
         // an entry that was removed is not initialized; the others can have moved if one was removed
         if (idx >= cnemap.size() || (cnemap.begin() + idx)->second != ce) {
@@ -2391,11 +2404,11 @@ int ConstantList::parseCommitRuntimeInit() {
         //printd(5, "ConstantList::parseInit() this: %p '%s' (class: %p '%s' ns: %p '%s')\n", this, ce->getName(),
         //  ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
         //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
+        ce->commit_init_done = true;
         if (ce->parseCommitRuntimeInit() && !err) {
             err = -1;
         }
     }
-    runtime_init_hwm = cnemap.size();
     return err;
 }
 

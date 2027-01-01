@@ -640,8 +640,19 @@ void QoreClassList::parseCommit() {
 }
 
 void QoreClassList::parseCommitRuntimeInit(ExceptionSink* xsink) {
+    // the classes are listed first, by name, as an initializer can change this map (see
+    // QoreNamespaceList::parseCommitRuntimeInit())
+    std::vector<std::string> l;
     for (auto& i : hm) {
-        qore_class_private::parseCommitRuntimeInit(*(i.second.cls), xsink);
+        if (qore_class_private::needsParseCommitRuntimeInit(*(i.second.cls))) {
+            l.push_back(i.first);
+        }
+    }
+    for (const std::string& name : l) {
+        hm_qc_t::iterator i = hm.find(name.c_str());
+        if (i != hm.end()) {
+            qore_class_private::parseCommitRuntimeInit(*(i->second.cls), xsink);
+        }
     }
 }
 

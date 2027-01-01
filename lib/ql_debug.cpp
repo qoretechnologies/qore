@@ -166,6 +166,7 @@
 #include "qore/intern/FileStreamIo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
@@ -2193,6 +2194,39 @@ public:
     }
 };
 #endif
+
+//! Resolves a class or a function as the compiled code of an executable does for a module compiled into it
+/** The Program stands for that of the executable: the module's name is added to the names of the modules compiled into
+    it.
+
+    @return the path of the class, or, with \a function, "function" if the class path is that of a namespace with this
+    function; NOTHING if there is no such declaration
+*/
+static QoreValue f_dbg_aot_contained_module_lookup(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    HARD_QORE_VALUE_OBJ_DATA(pgm, QoreProgram, params, 0, CID_PROGRAM, "Program", "dbg_aot_contained_module_lookup",
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the string values can be inline short strings (issue #7038)
+    QoreStringDataHelper module(get_param_value(params, 1));
+    QoreStringDataHelper path(get_param_value(params, 2));
+    QoreStringDataHelper function(get_param_value(params, 3));
+    qore_program_private::get(**pgm)->contained_aot_modules.insert(module.c_str());
+    // the form that qore_aot_encode_class_ref() writes
+    std::string ref = std::string("@qore-module:") + module.c_str() + "\n" + path.c_str();
+    if (function) {
+        return qore_aot_resolve_function_entry_for_static_call_fallback(*pgm, nullptr, ref.c_str(), function.c_str())
+            ? QoreValue(new QoreStringNode("function")) : QoreValue();
+    }
+    const QoreClass* qc = qore_aot_resolve_class_ref(*pgm, ref.c_str());
+    return qc ? QoreValue(new QoreStringNode(qc->getPath())) : QoreValue();
+#else
+    return QoreValue();
+#endif
+}
 
 //! Applies qore_aot_select_module_class() to the class of a module's Program and a class of the consumer (qore#7858)
 /** The consumer's class is a new wrapper of the module's class that shares its private data (as the jni module gives
@@ -44834,6 +44868,101 @@ static QoreValue f_dbg_dsp_idle_ctrl(const QoreListNode* params, RuntimeConfig& 
 }
 #endif
 
+//! Debug-only: the answers of the decisions about the code that makes a builtin call, for this call (qore#9709)
+/** The decisions that look at the thread's current Program, its chain of Program contexts, its stack frames and its
+    provenance frames, in one hash, so that calls made in different ways can be compared
+*/
+static QoreHashNode* dbg_caller_decisions(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    auto pgm_id = [](const QoreProgram* p) -> int64 {
+        return p ? static_cast<int64>(p->getProgramId()) : -1;
+    };
+    // true if the check raises an exception, which is not passed on
+    auto refused = [](const std::function<void(ExceptionSink*)>& check) -> bool {
+        ExceptionSink check_xsink;
+        check(&check_xsink);
+        const bool rv = static_cast<bool>(check_xsink);
+        check_xsink.clear();
+        return rv;
+    };
+    h->setKeyValue("caller_program", pgm_id(qore_get_caller_program()), xsink);
+    qore_program_id_t caller_id;
+    h->setKeyValue("caller_program_id", qore_get_caller_program_id(caller_id) ? -1 : static_cast<int64>(caller_id),
+        xsink);
+    h->setKeyValue("caller_program_domain", new QoreStringNode(qore_caller_program_isolation_domain()), xsink);
+    h->setKeyValue("caller_domain", new QoreStringNode(qore_caller_isolation_domain()), xsink);
+    h->setKeyValue("raw_sql_refused", refused([] (ExceptionSink* xs) { qore_check_caller_raw_sql_intern(xs); }), xsink);
+    h->setKeyValue("sql_names_refused", refused([] (ExceptionSink* xs) {
+        SimpleRefHolder<QoreStringNode> table(new QoreStringNode("a b"));
+        qore_check_caller_sql_names_intern(*table, nullptr, xs);
+    }), xsink);
+    h->setKeyValue("foreign_code_program", pgm_id(qore_foreign_calling_code_program()), xsink);
+    h->setKeyValue("calling_class_restricted", qore_calling_class_is_restricted(), xsink);
+    h->setKeyValue("scope_creator_restricted", qore_scope_creator_is_restricted(), xsink);
+    h->setKeyValue("builtin_caller_sandboxed", qore_builtin_caller_is_sandboxed(), xsink);
+    h->setKeyValue("builtin_caller_restricted", qore_builtin_caller_is_restricted(), xsink);
+    h->setKeyValue("builtin_caller_library", qore_builtin_caller_is_library_code(), xsink);
+    QoreProgram* site = qore_get_builtin_call_site_program();
+    h->setKeyValue("call_site_program", pgm_id(site), xsink);
+    h->setKeyValue("calling_code_untrusted", qore_calling_code_is_untrusted(), xsink);
+    h->setKeyValue("calling_code_untrusted_besides", qore_calling_code_is_untrusted_besides(site), xsink);
+    h->setKeyValue("calling_code_sandboxed", qore_calling_code_is_sandboxed(), xsink);
+    h->setKeyValue("calling_code_restricted", qore_calling_code_is_restricted(), xsink);
+    h->setKeyValue("own_or_host_call", site ? qore_program_own_or_host_call(site) : false, xsink);
+    h->setKeyValue("unrestricted_code_makes_call", qore_unrestricted_code_makes_call(), xsink);
+    h->setKeyValue("cancel_scope_program", static_cast<int64>(qore_dbg_cancel_scope_code_program_id()), xsink);
+    h->setKeyValue("caller_restricted", qore_caller_is_restricted(), xsink);
+    // the sandboxed Program whose code is found first; none if only a sandbox that governs the code is known
+    h->setKeyValue("sandboxed_code_program",
+        qore_caller_is_sandboxed(&caller_id) && caller_id ? static_cast<int64>(caller_id) : -1, xsink);
+    // the application that module code called here would run for
+    caller_id = runtime_get_sandboxed_call_app_id(qore_get_thread_data(), getProgram());
+    h->setKeyValue("module_call_program", caller_id && caller_id != QORE_NO_PROGRAM_ID
+        ? static_cast<int64>(caller_id) : -1, xsink);
+    h->setKeyValue("caller_untrusted", qore_caller_is_untrusted(), xsink);
+    h->setKeyValue("external_info_restricted", qore_provenance_restricts_external_info(), xsink);
+    h->setKeyValue("in_lent_state_method", qore_dbg_in_lent_state_method(), xsink);
+    // what work that is handed on here takes along
+    h->setKeyValue("work_has_lent_to_restrictions", qore_dbg_work_has_lent_to_restrictions(), xsink);
+    h->setKeyValue("work_lacks_debugger", qore_dbg_work_lacks_debugger(), xsink);
+    h->setKeyValue("current_program", pgm_id(getProgram()), xsink);
+    return h.release();
+}
+
+//! Debug-only: the answers for a call of a function
+static QoreValue f_dbg_caller_decisions(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_caller_decisions(xsink);
+}
+
+//! the private data of a DbgCallerDecisions object
+class DLLLOCAL DbgCallerDecisionsPriv : public AbstractPrivateData {
+};
+
+static qore_classid_t dbg_caller_decisions_class_id = 0;
+
+static void f_dbg_caller_decisions_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    self->setPrivate(dbg_caller_decisions_class_id, new DbgCallerDecisionsPriv);
+}
+
+//! Debug-only: the answers for a call of a method of an object
+static QoreValue f_dbg_caller_decisions_m(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_caller_decisions(xsink);
+}
+
+//! makes DbgCallerDecisions, whose methods dbgCallerDecisions() and dbgCallerDecisionsStatic() return the hash of
+//! dbg_caller_decisions()
+static QoreClass* dbg_make_caller_decisions_class() {
+    QoreClass* qc = new QoreClass("DbgCallerDecisions", "::Qore::DbgCallerDecisions");
+    dbg_caller_decisions_class_id = qc->getID();
+    qc->addConstructor(f_dbg_caller_decisions_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT);
+    qc->addMethod("dbgCallerDecisions", f_dbg_caller_decisions_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qc->addStaticMethod("dbgCallerDecisionsStatic", f_dbg_caller_decisions, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        hashTypeInfo);
+    return qc;
+}
+
 // --- code flag oracle (debug builds only) ---
 
 /* The functions below exist so that the parser's code-flag diagnostics can be tested against every
@@ -48948,12 +49077,14 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
         // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613), v58 (AOT7), v59 (AOT8) and v64, whose closure records
-        // have the flags but no parse options: it is refused by its version, before a record is read
+        // records have no implicit-arguments bit, qore#8613), v58 (AOT7), v59 (AOT8), v64, whose closure
+        // records have the flags but no parse options, and v66, which has no names of the contained modules: they are
+        // refused by their version, before a record is read
         for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
-                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION, QORE_AOT_LOOP_LIST_SOURCE_VERSION}) {
+                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION, QORE_AOT_LOOP_LIST_SOURCE_VERSION,
+                QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION}) {
             static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION
-                && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                && QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
@@ -58144,7 +58275,7 @@ FastReleaseHold& fast_release_hold = fast_release_hold_storage.value;
 //! release of an object of the armed class, and disarms itself
 void dbg_hold_fast_release_hook(RObject* o) {
     FastReleaseHold& h = fast_release_hold;
-    const char* name = o->getName();
+    const char* name = o->dbgHookName();
     Counter* held_c;
     Counter* release_c;
     {
@@ -58185,7 +58316,7 @@ void dbg_hold_fast_release_hook(RObject* o) {
     where a scan that commits a set with the object waits for it (RSetHelper::waitHazards()).  The hold is taken once;
     the test must make it fire, as it keeps its Counters and stays armed until then.
 
-    @param cls the class name of the object
+    @param cls the class name of the object, or the name of a closure-bound variable
     @param held decremented once the release is held
     @param release the release goes on when this Counter reaches zero
 
@@ -58278,7 +58409,7 @@ std::vector<ScanRootHold>& scan_walked_holds = scan_walked_holds_storage.value;
 
 //! holds the pass if its root matches a hold armed in \a holds; the hold is used once
 void dbg_run_scan_hold(std::vector<ScanRootHold>& holds, RObject& root) {
-    const char* name = root.getName();
+    const char* name = root.dbgHookName();
     if (!name) {
         return;
     }
@@ -58556,7 +58687,7 @@ static QoreValue f_dbg_hold_program_take_over(const QoreListNode* params, Runtim
     collides with it; tests use this to make scans collide deterministically.  Each call arms one hold, which is used
     once.
 
-    @param cls the class name of the root
+    @param cls the class name of the root, or its name if it is a closure-bound variable
     @param held decremented once the pass holds its root
     @param release the pass goes on when this Counter reaches zero
 */
@@ -58575,7 +58706,7 @@ static QoreValue f_dbg_hold_scan(const QoreListNode* params, RuntimeConfig& rc, 
     container can give up a value meanwhile, and tests use this to make that deterministic.  Each call arms one hold,
     which is used once.
 
-    @param cls the class name of the root
+    @param cls the class name of the root, or its name if it is a closure-bound variable
     @param held decremented once the pass has walked the graph
     @param release the pass goes on when this Counter reaches zero
 */
@@ -58817,7 +58948,7 @@ static QoreValue f_dbg_closure_var_handle(const QoreListNode* params, RuntimeCon
     }
     const cvar_map_t& cmap = f.get<const QoreClosureBase>()->getMap();
     for (const auto& i : cmap) {
-        if (!strcmp(i.first->getName(), name->c_str())) {
+        if (i.second->dbg_name == name->c_str()) {
             ClosureVarValue* cvv = i.second;
             uintptr_t h = reinterpret_cast<uintptr_t>(cvv);
             assert(!(h & DBG_CLOSURE_VAR_HANDLE));
@@ -59799,30 +59930,46 @@ static QoreValue f_dbg_weak_reference_reads(const QoreListNode* params, RuntimeC
 }
 
 //! returns the count of the weak references that designate the list or hash of the weak reference in the first entry
-//! of a list, given as it is held, and the marks of its designation through a variable (QoreWeakSourceWord, qore#9615)
+//! of a list, given as it is held, or the list or hash that a reference leads to, and the marks of its designation
+//! through a variable (QoreWeakSourceWord, qore#9615)
 /** The count includes the weak reference in \a holder and the count that a weak assignment in progress holds
     (QoreWeakSourceHold); a test reads it after its weak assignments have completed to check that each of them
     released the count that it held.
 
-    @param holder a list whose first entry is a weak reference to a list or a hash
+    @param holder a list whose first entry is a weak reference to a list or a hash, or a reference to a list or a hash,
+    which is not copied, as the value of an expression can be
 
-    @return a hash: \c count: the count; \c designated, \c copied, \c window: the marks
+    @return a hash: \c count: the count; \c designated, \c copied, \c window, \c pinned: the marks; \c registered: true
+    if the container is part of a registered graph (qore_container_is_registered())
 
-    @throw DBG-ARGUMENT-ERROR the first entry is not a weak reference to a list or a hash
+    @throw DBG-ARGUMENT-ERROR the first entry is not a weak reference to a list or a hash, or the reference does not
+    lead to one or to a weak reference to one
     @throw DEBUG-ERROR the build is not a debug build
 */
 static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
-    const QoreListNode* holder = get_hard_value_param(params, 0).get<const QoreListNode>();
-    QoreValue v = holder->retrieveEntry(0);
+    QoreValue holder = get_param_value(params, 0);
+    // holds the lock of the lvalue until the marks have been read
+    QoreTypeSafeReferenceHelper ref(xsink);
+    QoreValue v;
+    if (holder.getType() == NT_REFERENCE) {
+        if (ref.set(holder.get<const ReferenceNode>())) {
+            return QoreValue();
+        }
+        v = ref.getValue();
+    } else {
+        v = holder.get<const QoreListNode>()->retrieveEntry(0);
+    }
     const AbstractQoreNode* n;
     if (v.getType() == NT_WEAKREF_LIST) {
         n = v.get<const WeakListReferenceNode>()->borrow();
     } else if (v.getType() == NT_WEAKREF_HASH) {
         n = v.get<const WeakHashReferenceNode>()->borrow();
+    } else if (holder.getType() == NT_REFERENCE && (v.getType() == NT_LIST || v.getType() == NT_HASH)) {
+        n = v.getInternalNode();
     } else {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "the first entry is a value of type '%s', not a weak reference to "
-            "a list or a hash", v.getFullTypeName());
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is of type '%s', not a weak reference to a list or a "
+            "hash, or a reference to one of them", v.getFullTypeName());
         return QoreValue();
     }
     unsigned word = qore_dbg_weak_source_word(n);
@@ -59831,9 +59978,26 @@ static QoreValue f_dbg_weak_source_word(const QoreListNode* params, RuntimeConfi
     rv->setKeyValue("designated", static_cast<bool>(word & QoreWeakSourceWord::Designated), xsink);
     rv->setKeyValue("copied", static_cast<bool>(word & QoreWeakSourceWord::Copied), xsink);
     rv->setKeyValue("window", static_cast<bool>(word & QoreWeakSourceWord::Window), xsink);
+    rv->setKeyValue("pinned", static_cast<bool>(word & QoreWeakSourceWord::Pinned), xsink);
+    rv->setKeyValue("registered", qore_container_is_registered(n), xsink);
     return rv.release();
 #else
     xsink->raiseException("DEBUG-ERROR", "dbg_weak_source_word() is available in debug builds only");
+    return QoreValue();
+#endif
+}
+
+//! dbg_weak_behind_opaque() - returns true if a list or a hash that was the target of a weak reference has come to lie
+//! behind an opaque reference in this process
+/** The walks that look for such containers then leave no container out; see qore_weak_behind_opaque.
+
+    @throw DEBUG-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_weak_behind_opaque(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_weak_behind_opaque.load();
+#else
+    xsink->raiseException("DEBUG-ERROR", "dbg_weak_behind_opaque() is available in debug builds only");
     return QoreValue();
 #endif
 }
@@ -60173,12 +60337,12 @@ void dbg_deref_wait_notify_hook(const char* name) {
 }
 }
 
-//! decrements a Counter when a thread next waits for other threads' dereferences of an object of the given class
+//! decrements a Counter when a thread next waits for other threads' dereferences of an object or variable
 /** The notification is made once, in RObject::derefDone(), when a dereference that deletes the object, or that
     handed its deletion off, starts waiting for the dereferences of the object that other threads still have in
     progress; tests use it to know that a thread has reached that wait.
 
-    @param name the name of the object's class
+    @param name the name of the object's class, or of the closure-bound variable
     @param waiting decremented once a thread starts waiting
 
     @throw DBG-ARGUMENT-ERROR a notification is already armed
@@ -67445,7 +67609,7 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_closure_creation(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
-    // -9 makes a step of the creation of a reference or of a typed container by a JIT/AOT runtime helper fail instead
+    // -9 makes a step of value creation by a JIT/AOT runtime helper fail instead
     // (qore#8958)
     if (min_size == -9) {
         qore_dbg_fail_rt_helper_creation(get_param_value(params, 0).getAsBigInt());
@@ -70511,6 +70675,9 @@ static QoreValue f_dbg_buffer_string_storage_builds(const QoreListNode*, Runtime
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
+    // in no functional domain: restricted code must be able to call them, and they only give IDs and names of domains
+    qns.addBuiltinVariant("dbg_caller_decisions", f_dbg_caller_decisions, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    qns.addSystemClass(dbg_make_caller_decisions_class());
     qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
         QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
@@ -70737,6 +70904,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_constant_inherited_assimilate_test", f_dbg_constant_inherited_assimilate_test,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_aot_contained_module_lookup", f_dbg_aot_contained_module_lookup, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo, QORE_PARAM_NO_ARG, "path",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "function");
     qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
         QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");
@@ -72481,6 +72652,10 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
     qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "holder");
+    qns.addBuiltinVariant("dbg_weak_source_word", f_dbg_weak_source_word, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, referenceTypeInfo, QORE_PARAM_NO_ARG, "holder");
+    qns.addBuiltinVariant("dbg_weak_behind_opaque", f_dbg_weak_behind_opaque, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo);
     qns.addBuiltinVariant("dbg_hash_access_during_release", f_dbg_hash_access_during_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "access", boolTypeInfo,
         QORE_PARAM_NO_ARG, "deep");

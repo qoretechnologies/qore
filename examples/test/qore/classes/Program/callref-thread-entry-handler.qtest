@@ -1,0 +1,1337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - cross-Program call reference thread entry handlers and ThreadPool dispatch
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class CallRefThreadEntryHandlerTest
+
+public class ForeignBase {
+    public {
+        static Mutex lck();
+        static list<hash<auto>> calls = ();
+        static *code held;
+        static int released = 0;
+        static int recursed = 0;
+    }
+
+    static reset() {
+        AutoLock al(lck);
+        calls = ();
+    }
+
+    static list<hash<auto>> getCalls() {
+        AutoLock al(lck);
+        return calls;
+    }
+
+    static hash<auto> record(string tag, *bool do_throw) {
+        *hash<ImmediateCallerInfo> ic = SandboxManager::getImmediateCaller();
+        hash<auto> info = {
+            "tag": tag,
+            "restricted": SandboxManager::isRestricted(),
+            "caller_pgm_id": ic ? ic.program_id : NOTHING,
+            "caller_restricted": ic ? ic.restricted : NOTHING,
+            "tid": gettid(),
+        };
+        {
+            AutoLock al(lck);
+            push calls, info;
+        }
+        if (do_throw) {
+            throw "FOREIGN-BOOM", tag;
+        }
+        return info;
+    }
+
+    hash<auto> inheritedMethod(string tag, *bool do_throw) {
+        return ForeignBase::record("inherited:" + tag, do_throw);
+    }
+
+    hash<auto> callIt(code cb, string tag) {
+        return cb(tag);
+    }
+
+    #! notes a reference and calls it later
+    static bool hold(code c) {
+        held = c;
+        return True;
+    }
+
+    static hash<auto> callHeld(string tag) {
+        *code c = held;
+        return c(tag);
+    }
+
+    static release() {
+        ++released;
+    }
+
+    #! calls the reference to itself until the stack limit
+    static int recurse(code c, int n) {
+        ++recursed;
+        return c(c, n + 1) + 1;
+    }
+
+    #! has points where a cancelled thread stops
+    static string loop() {
+        int i = 0;
+        while (i < 3) {
+            ++i;
+        }
+        return "done";
+    }
+
+    static hash<auto> staticMethod(string tag, *bool do_throw) {
+        return ForeignBase::record("static:" + tag, do_throw);
+    }
+}
+
+#! calls a reference in a method of its own
+public class Forwarder {
+    *hash<auto> forward(code c, string tag) {
+        return c(tag);
+    }
+}
+
+#! has the number of the calls of a method with an argument
+public class Counted {
+    public {
+        static int calls = 0;
+    }
+
+    auto get(auto v) {
+        ++calls;
+        return v;
+    }
+}
+
+#! changes a Program in a method that is called through a reference of this Program
+public class Changer {
+    private {
+        *Program pgm;
+        string how;
+    }
+
+    constructor(Program pgm, string how) {
+        self.pgm = pgm;
+        self.how = how;
+    }
+
+    string change() {
+        switch (how) {
+            case "delete":
+                if (pgm) {
+                    delete pgm;
+                }
+                break;
+            case "clear":
+                pgm.setThreadEntryHandler(NOTHING, NOTHING);
+                break;
+            case "sandbox":
+                if (!pgm.getSandboxManager()) {
+                    pgm.setSandboxManager(new SandboxManager());
+                }
+                break;
+        }
+        return "changed";
+    }
+}
+
+class CallRefThreadEntryHandlerTest inherits QUnit::Test {
+    private {
+        Mutex log_lck();
+        list<string> events = ();
+        int seq = 0;
+        bool fail_enter = False;
+        int exit_blocks = 0;
+    }
+
+    constructor() : Test("CallRefThreadEntryHandlerTest", "1.0", \ARGV) {
+        addTestCase("foreign method refs run entry/exit handlers across all call paths", \allCallPathsTest());
+        addTestCase("exceptions, nesting, and late-installed handlers", \exceptionsAndNestingTest());
+        addTestCase("passed on and outliving creator (gated vs ungated)", \lifetimeAndGateTest());
+        addTestCase("security: getImmediateCaller, isRestricted, sandbox registration, no escalation", \securityTest());
+        addTestCase("caller arguments evaluated in caller Program before entering creator Program",
+            \callerArgEvaluationTest());
+        addTestCase("the call changes the creating Program", \creatorChangesTest());
+        addTestCase("the entry handler deletes the object of the reference", \deletedObjectTest());
+        addTestCase("a second reference of the creating Program in the call", \secondReferenceTest());
+        addTestCase("a destructor of the creating Program calls its reference", \destructorTest());
+        addTestCase("exceptions of the handlers", \handlerExceptionsTest());
+        addTestCase("a target that calls the Program of the caller", \callbackOrderTest());
+        addTestCase("a call while the creating Program is parsed", \parseTest());
+        addTestCase("calls in a cleanup section of a cancelled thread", \deferredCancelTest());
+        addTestCase("handlers installed and removed while a loop calls", \changedHandlersTest());
+        addTestCase("an argument of the call changes the creating Program", \argumentChangesTest());
+        addTestCase("another thread changes the handlers during calls", \concurrentHandlersTest());
+        addTestCase("handlers near the stack limit", \stackLimitTest());
+        addTestCase("exit blocks at the stack limit", \stackLimitExitBlockTest());
+        addTestCase("thread initialization code", \threadInitTest());
+        addTestCase("calls from code with the parse options of the creating Program", \sameOptionsTest());
+        set_return_value(main());
+    }
+
+    private resetEvents() {
+        AutoLock al(log_lck);
+        events = ();
+        seq = 0;
+        fail_enter = False;
+    }
+
+    private list<string> getEvents() {
+        AutoLock al(log_lck);
+        return events;
+    }
+
+    private installHandlers(Program p, string label) {
+        p.setThreadEntryHandler(
+            int sub () {
+                int id;
+                {
+                    AutoLock al(log_lck);
+                    if (fail_enter) {
+                        push events, label + ":enter-fail";
+                        throw "ENTER-FAILED", label;
+                    }
+                    id = ++seq;
+                    push events, sprintf("%s:enter:%d", label, id);
+                }
+                return id;
+            },
+            sub (auto tok) {
+                AutoLock al(log_lck);
+                push events, sprintf("%s:exit:%y", label, tok);
+            }
+        );
+    }
+
+    private Program makeChild(int po = PO_NEW_STYLE) {
+        Program p(po);
+        p.parse("
+%modern
+class ChildSub inherits ForeignBase {
+    hash<auto> ownMethod(string tag) {
+        return ForeignBase::record('own:' + tag);
+    }
+    hash<auto> nestedCall(code cb, string tag) {
+        return cb(tag);
+    }
+}
+our ChildSub held_obj();
+code sub make_inherited_ref() {
+    return \\held_obj.inheritedMethod();
+}
+code sub make_inherited_ref_for(ForeignBase o) {
+    return \\o.inheritedMethod();
+}
+code sub make_static_ref() {
+    return \\ForeignBase::staticMethod();
+}
+code sub make_own_ref() {
+    return \\held_obj.ownMethod();
+}
+code sub make_obj_get_call_ref() {
+    return held_obj.getCallReference('inheritedMethod');
+}
+code sub make_closure() {
+    return hash<auto> sub (string tag, *bool do_throw) {
+        return held_obj.inheritedMethod(tag, do_throw);
+    };
+}
+code sub make_nested_ref() {
+    return \\held_obj.callIt();
+}
+code sub make_change_ref(Changer c) {
+    return \\c.change();
+}
+code sub make_get_ref(Counted o) {
+    return \\o.get();
+}
+code sub make_forward_ref(Forwarder o) {
+    return \\o.forward();
+}
+code sub make_forward_closure(Forwarder o) {
+    return *hash<auto> sub (code c, string tag) { return o.forward(c, tag); };
+}
+code sub make_static_closure() {
+    return hash<auto> sub (string tag) { return ForeignBase::staticMethod(tag); };
+}
+code sub make_nested(code c) {
+    return sub (string tag) {
+        c(tag, True);
+    };
+}
+hash<auto> sub call_with(code cb, code arg, string tag) {
+    return cb(arg, tag);
+}
+hash<auto> sub call_inside(code cb, string tag) {
+    return cb(tag);
+}
+hash<auto> sub run_via_child_pool(code cb, string tag) {
+    ThreadPool tp(1, 0, 1);
+    Queue q();
+    tp.submit(sub () {
+        try {
+            q.push({'val': cb(tag)});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({'err': ex.err, 'desc': ex.desc});
+        }
+    });
+    hash<auto> r = q.get(30s);
+    tp.stopWait();
+    if (r.err) {
+        throw r.err, r.desc;
+    }
+    return r.val;
+}
+", "child");
+        p.run();
+        return p;
+    }
+
+    private allCallPathsTest() {
+        Program child = makeChild();
+        installHandlers(child, "C");
+        code inh_ref = child.callFunction("make_inherited_ref");
+        code stat_ref = child.callFunction("make_static_ref");
+        code own_ref = child.callFunction("make_own_ref");
+        code obj_gcr = child.callFunction("make_obj_get_call_ref");
+        code lent_ref = child.getCallReference("ForeignBase::staticMethod");
+        code clos_ref = child.callFunction("make_closure");
+
+        # 1. Direct call, call_function(), <callref>::exec()
+        foreach hash<auto> item in (
+            {"name": "inherited", "cb": inh_ref},
+            {"name": "static", "cb": stat_ref},
+            {"name": "own", "cb": own_ref},
+            {"name": "obj_gcr", "cb": obj_gcr},
+            {"name": "lent", "cb": lent_ref},
+            {"name": "closure", "cb": clos_ref},
+        ) {
+            resetEvents();
+            item.cb("direct");
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " direct");
+
+            resetEvents();
+            call_function(item.cb, "call_function");
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " call_function");
+
+            resetEvents();
+            item.cb.exec("exec");
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " exec");
+
+            # 2. background thread from host
+            resetEvents();
+            Queue q();
+            background sub () {
+                item.cb("bg");
+                q.push(True);
+            }();
+            assertTrue(q.get(30s));
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " background");
+
+            # 3. Host ThreadPool
+            resetEvents();
+            ThreadPool tp(1, 0, 1);
+            tp.submit(sub () {
+                item.cb("host-tp");
+                q.push(True);
+            });
+            assertTrue(q.get(30s));
+            tp.stopWait();
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " host ThreadPool");
+
+            # 4. C++ callback (map)
+            resetEvents();
+            map item.cb($1), ("cpp-cb",);
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), item.name + " C++ map callback");
+        }
+
+        # 5. Child ThreadPool calling inherited/static ref
+        resetEvents();
+        child.callFunction("run_via_child_pool", inh_ref, "child-tp");
+        list<string> evs = getEvents();
+        # outer callFunction enters C (1), child ThreadPool worker enters C (2) and exits (2), outer exits (1)
+        assertEq(4, evs.size(), "child ThreadPool enters and exits cleanly");
+        assertTrue(inlist("C:enter:1", evs) && inlist("C:exit:1", evs));
+        assertTrue(inlist("C:enter:2", evs) && inlist("C:exit:2", evs));
+    }
+
+    private exceptionsAndNestingTest() {
+        Program child = makeChild();
+        # Create refs BEFORE installing handlers (gate is read at call time!)
+        code inh_ref = child.callFunction("make_inherited_ref");
+        code stat_ref = child.callFunction("make_static_ref");
+
+        # Before handlers installed: no handler runs
+        resetEvents();
+        inh_ref("before-handlers");
+        assertEq((), getEvents());
+
+        # Install handlers AFTER ref creation
+        installHandlers(child, "C");
+
+        # Now handlers run!
+        resetEvents();
+        inh_ref("after-handlers");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+
+        resetEvents();
+        stat_ref("after-handlers-static");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+
+        # Target throws -> on_enter and on_exit still run exactly once
+        foreach code cb in ((inh_ref, stat_ref)) {
+            resetEvents();
+            assertThrows("FOREIGN-BOOM", sub () { cb("throw-case", True); });
+            assertEq(("C:enter:1", "C:exit:1"), getEvents());
+        }
+
+        # on_enter throws -> target does NOT run, on_exit does NOT run
+        foreach code cb in ((inh_ref, stat_ref)) {
+            resetEvents();
+            ForeignBase::reset();
+            fail_enter = True;
+            assertThrows("ENTER-FAILED", sub () { cb("enter-fails"); });
+            assertEq(("C:enter-fail",), getEvents());
+            assertEq(0, ForeignBase::getCalls().size());
+        }
+
+        # Nested call within the child Program does NOT enter again
+        resetEvents();
+        child.callFunction("call_inside", inh_ref, "nested-same-pgm");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+
+        resetEvents();
+        child.callFunction("call_inside", stat_ref, "nested-same-pgm-static");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+    }
+
+    private lifetimeAndGateTest() {
+        # 1. Passed on through an intermediate Program still enters creator
+        Program child = makeChild();
+        installHandlers(child, "C");
+        code inh_ref = child.callFunction("make_inherited_ref");
+        Program mid(PO_NEW_STYLE);
+        mid.parse("%modern\ncode sub pass_on(code cb) { return cb; }\n", "mid");
+        code passed = mid.callFunction("pass_on", inh_ref);
+        resetEvents();
+        passed("passed-on");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+
+        # 2. Gated creator (had handlers) deleted -> PROGRAM-ERROR
+        ForeignBase host_obj();
+        code host_inh_ref = child.callFunction("make_inherited_ref_for", host_obj);
+        delete child;
+        ForeignBase::reset();
+        assertThrows("PROGRAM-ERROR", sub () { host_inh_ref("after-delete-gated"); });
+        assertEq(0, ForeignBase::getCalls().size());
+
+        # 3. Unrestricted creator WITHOUT handlers deleted -> foreign method ref still works!
+        Program ungated = makeChild();
+        code ungated_inh = ungated.callFunction("make_inherited_ref_for", host_obj);
+        code ungated_stat = ungated.callFunction("make_static_ref");
+        delete ungated;
+        hash<auto> r1 = ungated_inh("ungated-after-del");
+        assertEq("inherited:ungated-after-del", r1.tag);
+        hash<auto> r2 = ungated_stat("ungated-static-after-del");
+        assertEq("static:ungated-static-after-del", r2.tag);
+
+        # 4. Handlers installed then explicitly cleared before delete -> no longer gated
+        Program cleared = makeChild();
+        installHandlers(cleared, "CL");
+        code cleared_ref = cleared.callFunction("make_static_ref");
+        cleared.setThreadEntryHandler(NOTHING, NOTHING);
+        delete cleared;
+        hash<auto> r3 = cleared_ref("cleared-after-del");
+        assertEq("static:cleared-after-del", r3.tag);
+    }
+
+    private securityTest() {
+        # 1. Restricted Program (with sandbox, NO entry handlers) creates foreign method ref
+        SandboxManager sm();
+        Program restricted(PO_NEW_STYLE);
+        restricted.setSandboxManager(sm);
+        restricted.parse("
+%modern
+class RestrictedSub inherits ForeignBase {}
+our RestrictedSub held_r();
+code sub make_inh() { return \\held_r.inheritedMethod(); }
+code sub make_inh_for(ForeignBase o) { return \\o.inheritedMethod(); }
+code sub make_stat() { return \\ForeignBase::staticMethod(); }
+hash<auto> sub call_cb(code cb, string tag) { return cb(tag); }
+", "restricted");
+        restricted.run();
+        int rid = restricted.getProgramId();
+
+        code r_inh = restricted.callFunction("make_inh");
+        code r_stat = restricted.callFunction("make_stat");
+
+        # Host calls restricted creator's ref -> the callee is restricted, and its immediate caller is the restricted
+        # creator, as for a closure of it
+        hash<auto> res_inh = r_inh("from-host-inh");
+        assertTrue(res_inh.restricted);
+        assertEq(rid, res_inh.caller_pgm_id);
+        assertTrue(res_inh.caller_restricted);
+
+        hash<auto> res_stat = r_stat("from-host-stat");
+        assertTrue(res_stat.restricted);
+        assertEq(rid, res_stat.caller_pgm_id);
+        assertTrue(res_stat.caller_restricted);
+
+        # 2. Host ref passed to restricted Program and called there: keeps restricted context (no escalation!)
+        code host_stat = \ForeignBase::staticMethod();
+        hash<auto> res_host_in_r = restricted.callFunction("call_cb", host_stat, "host-ref-in-r");
+        assertTrue(res_host_in_r.restricted, "host ref called by restricted code stays restricted");
+        assertEq(rid, res_host_in_r.caller_pgm_id, "immediate caller is still restricted Program");
+
+        # 3. Sandbox registration: Program::getCallReference() on a sandboxed Program is refused
+        code lent_restricted_ref = restricted.getCallReference("ForeignBase::staticMethod");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            SandboxManager::checkProcessWideRegistrationOf("test", lent_restricted_ref);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            SandboxManager::checkProcessWideRegistrationOf("test", r_stat);
+        });
+        # Host-created ref to host code remains allowed
+        SandboxManager::checkProcessWideRegistrationOf("test", host_stat);
+
+        # 4. Governed (trusted) sandbox calling SandboxManager::callDetached(): host call ref stays allowed
+        #    and does not bind to the detached sandboxed Program even if handlers are later installed
+        SandboxManager gov_sm();
+        gov_sm.setUncontrolledApiPolicy(True);
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(gov_sm);
+        governed.parse("
+%modern
+code sub make_detached_host_ref() {
+    return SandboxManager::callDetached(code sub () {
+        return \\ForeignBase::staticMethod();
+    });
+}
+", "governed");
+        governed.run();
+        code detached_ref = governed.callFunction("make_detached_host_ref");
+        SandboxManager::checkProcessWideRegistrationOf("test", detached_ref);
+        installHandlers(governed, "G");
+        resetEvents();
+        hash<auto> dr = detached_ref("detached-call");
+        assertEq("static:detached-call", dr.tag);
+        assertEq((), getEvents(), "detached host ref does not enter governed Program's handlers");
+
+        # 5. Restricted creator without handlers deleted -> its references are refused, as its closures are
+        ForeignBase host_obj2();
+        code r_host_inh = restricted.callFunction("make_inh_for", host_obj2);
+        delete restricted;
+        assertThrows("PROGRAM-ERROR", r_host_inh, "deleted-restricted-inh");
+        assertThrows("PROGRAM-ERROR", r_stat, "deleted-restricted-stat");
+    }
+
+    #! the target deletes the creating Program, removes its handlers or gives it a sandbox while the reference is called
+    private creatorChangesTest() {
+        foreach string how in (("delete", "clear", "sandbox")) {
+            Program child = makeChild();
+            installHandlers(child, "C");
+            Changer changer(child, how);
+            code c = child.callFunction("make_change_ref", changer);
+            resetEvents();
+            assertEq("changed", c(), how);
+            # the exit belongs to the entry, whatever happened between them
+            assertEq(("C:enter:1", "C:exit:1"), getEvents(), how);
+            if (how == "delete") {
+                remove child;
+                assertThrows("PROGRAM-ERROR", sub () { c(); });
+                assertEq(("C:enter:1", "C:exit:1"), getEvents(), how + ", second call");
+            } else {
+                assertEq("changed", c(), how + ", second call");
+            }
+        }
+    }
+
+    #! the object is looked at again after the entry handler, whatever the reference and the arguments are
+    private deletedObjectTest() {
+        foreach string how in ("direct", "list", "named", "variable", "pinned") {
+            Program child = makeChild();
+            Counted o();
+            code c = child.callFunction("make_get_ref", o);
+            Counted::calls = 0;
+            bool do_delete = False;
+            child.setThreadEntryHandler(int sub () {
+                if (do_delete) {
+                    delete o;
+                }
+                return 1;
+            }, sub (auto token) {});
+            code call = auto sub () {
+                switch (how) {
+                    case "direct": return c(1);
+                    case "list": return call_function_args(c, (1,));
+                    case "named": return c(v: 1);
+                    case "variable": {
+                        int i = 1;
+                        return c(i);
+                    }
+                    case "pinned": return c(get_one());
+                }
+            };
+            assertEq(1, call(), how);
+            assertEq(1, Counted::calls, how);
+            do_delete = True;
+            assertThrows("OBJECT-ALREADY-DELETED", call);
+            assertEq(1, Counted::calls, how + ": the method is not called");
+        }
+
+        # the entry handler deletes the Program that has the class of the object: the call is refused as a direct call
+        # of the method is, although the method is the host's
+        Program owner(PO_NEW_STYLE);
+        owner.parse("class OwnedCounted inherits Counted {} object sub get_object() { return new OwnedCounted(); }",
+            "owner");
+        Counted owned = owner.callFunction("get_object");
+        Program child = makeChild();
+        code c = child.callFunction("make_get_ref", owned);
+        bool do_delete = False;
+        child.setThreadEntryHandler(int sub () {
+            if (do_delete) {
+                delete owner;
+            }
+            return 1;
+        }, sub (auto token) {});
+        Counted::calls = 0;
+        assertEq(1, c(1));
+        do_delete = True;
+        assertThrows("PROGRAM-ERROR", c, 1);
+        assertThrows("PROGRAM-ERROR", auto sub () { return owned.get(1); });
+        assertEq(1, Counted::calls, "the method of an object of a deleted Program is not called");
+    }
+
+    private static int get_one() {
+        return 1;
+    }
+
+    #! the host's method that a reference leads to calls another reference of the same Program
+    private secondReferenceTest() {
+        hash<string, hash<auto>> results;
+        foreach bool sandboxed in ((False, True)) {
+            foreach bool handlers in ((False, True)) {
+                Program child = makeChild();
+                if (sandboxed) {
+                    child.setSandboxManager(new SandboxManager());
+                }
+                if (handlers) {
+                    installHandlers(child, "C");
+                }
+                Forwarder o();
+                hash<auto> h;
+                foreach string kind in ("closure", "ref") {
+                    code forward = child.callFunction("make_forward_" + kind, o);
+                    code second = child.callFunction("make_static_" + kind);
+                    resetEvents();
+                    h = forward(second, "second");
+                    # the host's method is outside of the Program, which the second reference enters again
+                    assertEq(handlers ? ("C:enter:1", "C:enter:2", "C:exit:2", "C:exit:1") : (), getEvents(), kind);
+                    assertEq("static:second", h.tag, kind);
+                    assertEq(sandboxed, h.restricted, kind);
+                }
+                # no answer but the caller's ID, which each Program has its own of, depends on the handlers
+                h.own_caller = h.caller_pgm_id == child.getProgramId();
+                remove h.caller_pgm_id;
+                string key = sprintf("%y", sandboxed);
+                if (handlers) {
+                    assertEq(results{key}, h, "sandboxed: " + key);
+                } else {
+                    results{key} = h;
+                }
+            }
+        }
+    }
+
+    #! a destructor that runs while the creating Program is deleted calls a reference as it calls a closure
+    private destructorTest() {
+        foreach bool handlers in ((False, True)) {
+            foreach bool through_host in ((False, True)) {
+                hash<string, hash<auto>> results;
+                foreach string target in ("make_closure", "make_ref") {
+                    Program child(PO_NEW_STYLE);
+                    child.parse("
+%modern
+class Caller {
+    private {
+        code c;
+        *Forwarder forwarder;
+        Queue q;
+    }
+    constructor(code c, *Forwarder forwarder, Queue q) {
+        self.c = c;
+        self.forwarder = forwarder;
+        self.q = q;
+    }
+    destructor() {
+        try {
+            q.push({'tag': (forwarder ? forwarder.forward(c, 'dtor') : c('dtor')).tag});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({'err': ex.err});
+        }
+    }
+}
+our *Caller caller;
+code sub make_closure() {
+    return hash<auto> sub (string tag) { return ForeignBase::staticMethod(tag); };
+}
+code sub make_ref() {
+    return \\ForeignBase::staticMethod();
+}
+sub init(string target, *Forwarder forwarder, Queue q) {
+    caller = new Caller(call_function(target), forwarder, q);
+}
+", "child");
+                    child.run();
+                    Queue q();
+                    child.callFunction("init", target, through_host ? new Forwarder() : NOTHING, q);
+                    if (handlers) {
+                        installHandlers(child, "C");
+                    }
+                    resetEvents();
+                    delete child;
+                    assertEq(1, q.size(), target);
+                    results{target} = {"result": q.get(), "events": getEvents()};
+                }
+                string label = sprintf("handlers: %y, through the host: %y", handlers, through_host);
+                assertEq(results.make_closure, results.make_ref, label);
+                assertEq("static:dtor", results.make_closure.result.tag, label);
+            }
+        }
+    }
+
+    #! an exception of the exit handler, with and without one of the target
+    private handlerExceptionsTest() {
+        Program child = makeChild();
+        code c = child.callFunction("make_static_ref");
+        child.setThreadEntryHandler(int sub () { return 1; }, sub (auto token) { throw "EXIT-FAILED", "exit"; });
+        assertThrows("EXIT-FAILED", sub () { c("ok"); });
+        try {
+            c("target fails", True);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            # both exceptions are given
+            list<string> errs = ();
+            *hash<ExceptionInfo> i = ex;
+            while (i) {
+                push errs, i.err;
+                i = i.next;
+            }
+            assertEq(("EXIT-FAILED", "FOREIGN-BOOM"), sort(errs));
+        }
+        # the thread is as before: the next entry of the Program runs the entry handler again
+        installHandlers(child, "C");
+        resetEvents();
+        c("after");
+        assertEq(("C:enter:1", "C:exit:1"), getEvents());
+
+        # an exception passes two references of different Programs, each of which exits once
+        Program outer = makeChild();
+        installHandlers(outer, "O");
+        code nested = outer.callFunction("make_nested", c);
+        resetEvents();
+        assertThrows("FOREIGN-BOOM", sub () { nested("x"); });
+        assertEq(("O:enter:1", "C:enter:2", "C:exit:2", "O:exit:1"), getEvents());
+    }
+
+    #! handlers that the creating Program gets and loses while a loop calls its reference count from the next call on
+    private changedHandlersTest() {
+        Program child = makeChild();
+        code c = child.callFunction("make_static_ref");
+        resetEvents();
+        int before;
+        int during;
+        for (int i = 0; i < 400; ++i) {
+            if (i == 300) {
+                before = getEvents().size();
+                installHandlers(child, "C");
+            } else if (i == 350) {
+                during = getEvents().size();
+                child.setThreadEntryHandler(NOTHING, NOTHING);
+            }
+            c("loop");
+        }
+        assertEq(0, before);
+        assertEq(100, during, "50 calls, each with an entry and an exit");
+        assertEq(100, getEvents().size(), "after the handlers were removed");
+    }
+
+    #! what an argument of the call does to the creating Program counts for this call, as for one of a closure
+    private argumentChangesTest() {
+        foreach string change in ("sets handlers", "removes handlers", "sets a sandbox") {
+            hash<auto> results;
+            foreach string target in ("make_closure", "make_static_ref", "make_method_ref") {
+                Program child(PO_NEW_STYLE);
+                child.parse("
+%modern
+code sub make_closure() {
+    return hash<auto> sub (string tag) { return ForeignBase::staticMethod(tag); };
+}
+code sub make_static_ref() {
+    return \\ForeignBase::staticMethod();
+}
+code sub make_method_ref(ForeignBase o) {
+    return \\o.inheritedMethod();
+}
+", "child");
+                ForeignBase o();
+                code c = target == "make_method_ref" ? child.callFunction(target, o) : child.callFunction(target);
+                if (change == "removes handlers") {
+                    installHandlers(child, "C");
+                }
+                code argument = string sub () {
+                    switch (change) {
+                        case "sets handlers":
+                            installHandlers(child, "C");
+                            break;
+                        case "removes handlers":
+                            child.setThreadEntryHandler(NOTHING, NOTHING);
+                            break;
+                        case "sets a sandbox":
+                            child.setSandboxManager(new SandboxManager());
+                            break;
+                    }
+                    return "x";
+                };
+                resetEvents();
+                hash<auto> info = c(argument());
+                results{target} = {"restricted": info.restricted, "events": getEvents()};
+            }
+            hash<auto> expected = {
+                "restricted": change == "sets a sandbox",
+                "events": change == "sets handlers" ? ("C:enter:1", "C:exit:1") : (),
+            };
+            foreach hash<auto> i in (results.pairIterator()) {
+                assertEq(expected, i.value, change + ": " + i.key);
+            }
+        }
+    }
+
+    #! handlers that another thread sets and removes: each call runs both handlers or none
+    private concurrentHandlersTest() {
+        Program child = makeChild();
+        code c = child.callFunction("make_static_ref");
+        Mutex count_lck();
+        int entered = 0;
+        int exited = 0;
+        code enter = int sub () {
+            AutoLock al(count_lck);
+            return ++entered;
+        };
+        code exit = sub (auto token) {
+            AutoLock al(count_lck);
+            ++exited;
+        };
+        Counter started(1);
+        Counter ended(1);
+        bool stop = False;
+        background sub () {
+            on_exit ended.dec();
+            started.dec();
+            while (!stop) {
+                child.setThreadEntryHandler(enter, exit);
+                child.setThreadEntryHandler(NOTHING, NOTHING);
+            }
+        }();
+        started.waitForZero();
+        {
+            on_exit {
+                stop = True;
+                ended.waitForZero();
+            }
+            for (int i = 0; i < 3000; ++i) {
+                if (c("loop").tag != "static:loop") {
+                    fail("wrong result");
+                }
+            }
+        }
+        assertEq(entered, exited);
+        # the last call has the handlers that are set now
+        child.setThreadEntryHandler(enter, exit);
+        entered = exited = 0;
+        c("after");
+        assertEq((1, 1), (entered, exited));
+    }
+
+    #! the thread initialization code runs after the entry handler in a thread's first entry, as for a closure
+    private threadInitTest() {
+        foreach string target in ("make_closure", "make_inherited_ref") {
+            Program child = makeChild();
+            code c = child.callFunction(target);
+            installHandlers(child, "child");
+            int inits = 0;
+            bool fail_init = False;
+            child.setThreadInit(sub () {
+                ++inits;
+                {
+                    AutoLock al(log_lck);
+                    push events, "child:init";
+                }
+                if (fail_init) {
+                    throw "INIT-FAILED";
+                }
+            });
+            resetEvents();
+            code run = sub (Queue q) {
+                string err = "none";
+                try {
+                    c("init");
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                q.push(err);
+            };
+            Queue q();
+            thread_join(background sub () { run(q); run(q); }());
+            assertEq("none", q.get(), target);
+            assertEq("none", q.get(), target);
+            assertEq(("child:enter:1", "child:init", "child:exit:1", "child:enter:2", "child:exit:2"), getEvents(),
+                target);
+
+            # the target is not called if the entry handler or the initialization code fails
+            resetEvents();
+            ForeignBase::reset();
+            fail_enter = True;
+            thread_join(background sub () { run(q); }());
+            assertEq("ENTER-FAILED", q.get(), target);
+            assertEq(("child:enter-fail",), getEvents(), target);
+            fail_enter = False;
+            fail_init = True;
+            resetEvents();
+            thread_join(background sub () { run(q); }());
+            assertEq("INIT-FAILED", q.get(), target);
+            assertEq(("child:enter:1", "child:init", "child:exit:1"), getEvents(), target);
+            assertEq((), ForeignBase::getCalls(), target);
+            assertEq(2, inits, target);
+        }
+    }
+
+    #! recursion through a reference until the stack limit: each entry has its exit, wherever the limit is reached
+    private stackLimitTest() {
+        foreach string target in ("make_closure", "make_ref") {
+            Program child(PO_NEW_STYLE);
+            child.parse("
+%modern
+code sub make_closure() {
+    return int sub (code c, int n) { return ForeignBase::recurse(c, n); };
+}
+code sub make_ref() {
+    return \\ForeignBase::recurse();
+}
+", "child");
+            code c = child.callFunction(target);
+            int entered = 0;
+            int exited = 0;
+            child.setThreadEntryHandler(int sub () { return ++entered; }, sub (auto token) { ++exited; });
+            list<int> unbalanced = ();
+            int limits = 0;
+            # the depth at the first call moves the place where the limit is reached
+            for (int depth = 0; depth < 200; ++depth) {
+                entered = exited = 0;
+                try {
+                    startDeep(depth, c);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                        ++limits;
+                    }
+                }
+                if (!entered || entered != exited) {
+                    push unbalanced, depth;
+                }
+            }
+            assertEq(200, limits, target);
+            assertEq((), unbalanced, target);
+
+            # an exit handler that needs more of the stack than the entry handler
+            foreach *code on_enter in ((sub () { ++entered; }, NOTHING)) {
+                child.setThreadEntryHandler(on_enter, sub (auto token) { exited += deeper(1); });
+                unbalanced = ();
+                for (int depth = 0; depth < 50; ++depth) {
+                    entered = exited = 0;
+                    ForeignBase::recursed = 0;
+                    try {
+                        startDeep(depth, c);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("STACK-LIMIT-EXCEEDED", ex.err, target);
+                    }
+                    # without an entry handler: one more if the target itself reached the limit
+                    if (!ForeignBase::recursed || (on_enter ? entered != exited : exited < ForeignBase::recursed)) {
+                        push unbalanced, depth;
+                    }
+                }
+                assertEq((), unbalanced, target + ": deeper exit handler" + (on_enter ? "" : " only"));
+            }
+
+            # without an entry handler, each call of the target has its exit handler, too
+            if (target == "make_ref") {
+                child.setThreadEntryHandler(NOTHING, sub (auto token) { ++exited; });
+                unbalanced = ();
+                limits = 0;
+                for (int depth = 0; depth < 200; ++depth) {
+                    exited = 0;
+                    ForeignBase::recursed = 0;
+                    try {
+                        startDeep(depth, c);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "STACK-LIMIT-EXCEEDED") {
+                            ++limits;
+                        }
+                    }
+                    # one more if the target itself reached the limit
+                    if (!ForeignBase::recursed || exited < ForeignBase::recursed) {
+                        push unbalanced, depth;
+                    }
+                }
+                assertEq(200, limits, target);
+                assertEq((), unbalanced, target + ": exit handler only");
+            }
+        }
+    }
+
+    #! returns 1 after the given number of nested calls
+    private int deeper(int calls) {
+        return calls ? deeper(calls - 1) : 1;
+    }
+
+    private int startDeep(int depth, code c) {
+        return depth ? startDeep(depth - 1, c) + 1 : c(c, 0);
+    }
+
+    #! an exit block that runs because of the stack limit can call a reference whose creating Program has handlers
+    /** Such a block has only a fixed part of the stack for all its calls, so a call may not require all of it
+    */
+    private stackLimitExitBlockTest() {
+        foreach string target in ("make_closure", "make_ref") {
+            Program child(PO_NEW_STYLE);
+            child.parse("
+%modern
+code sub make_closure() {
+    return sub () { ForeignBase::release(); };
+}
+code sub make_ref() {
+    return \\ForeignBase::release();
+}
+", "child");
+            code release = child.callFunction(target);
+            int entered = 0;
+            int exited = 0;
+            child.setThreadEntryHandler(int sub () { return ++entered; }, sub (auto token) { ++exited; });
+            # the largest depth at which the exit block is still registered
+            int lo = 0;
+            int hi = 1000000;
+            while (lo < hi) {
+                int depth = (lo + hi + 1) / 2;
+                if (releasesAt(depth, release).taken) {
+                    lo = depth;
+                } else {
+                    hi = depth - 1;
+                }
+            }
+            assertGt(400, lo, target);
+            list<int> lost = ();
+            list<int> unbalanced = ();
+            int limits = 0;
+            int not_registered = 0;
+            for (int i = 0; i < 400; ++i) {
+                entered = exited = 0;
+                hash<auto> h = releasesAt(lo - i, release);
+                if (h.limit) {
+                    ++limits;
+                }
+                # the block may not be registered any more at the largest depth, as the use of the stack varies a little
+                # between two calls: then there is nothing to release
+                if (h.taken != h.released) {
+                    push lost, i;
+                }
+                if (!h.taken) {
+                    ++not_registered;
+                    continue;
+                }
+                if (entered != 1 || exited != 1) {
+                    push unbalanced, i;
+                }
+            }
+            assertEq(400, limits, target);
+            assertLe(2, not_registered, target + ": the exit block is registered");
+            assertEq((), lost, target + ": every exit block released what it took");
+            assertEq((), unbalanced, target + ": every entry has its exit");
+        }
+    }
+
+    #! calls a method that releases in its exit block at the given depth and then exceeds the stack limit
+    private hash<auto> releasesAt(int depth, code release) {
+        exit_blocks = 0;
+        ForeignBase::released = 0;
+        bool limit;
+        try {
+            goDown(depth, release);
+        } catch (hash<ExceptionInfo> ex) {
+            limit = ex.err == "STACK-LIMIT-EXCEEDED";
+        }
+        return {"taken": exit_blocks, "released": ForeignBase::released, "limit": limit};
+    }
+
+    private int goDown(int depth, code release) {
+        return depth ? goDown(depth - 1, release) + 1 : takeAndExceed(release);
+    }
+
+    private int takeAndExceed(code release) {
+        ++exit_blocks;
+        on_exit release();
+        return exceed(0) + 1;
+    }
+
+    private int exceed(int n) {
+        return exceed(n + 1) + 1;
+    }
+
+    #! compiled code calls a reference without the generic call only if its creating Program need not be entered
+    /** The creating Program has the parse options of the calling code, so that nothing else prevents the direct call
+    */
+    private sameOptionsTest() {
+        Program child(get_parse_options());
+        child.parse("
+code sub make_function() { return \\ForeignBase::staticMethod(); }
+code sub make_method(object o) { return \\o.get(); }
+", "same options");
+        assertEq(get_parse_options(), child.getParseOptions());
+        installHandlers(child, "C");
+        Counted o();
+        hash<string, code> refs = {
+            "static method": child.callFunction("make_function"),
+            "method": child.callFunction("make_method", o),
+        };
+        foreach hash<auto> i in (refs.pairIterator()) {
+            code c = i.value;
+            resetEvents();
+            for (int j = 0; j < 400; ++j) {
+                c("loop");
+            }
+            assertEq(800, getEvents().size(), i.key + ": 400 calls, each with an entry and an exit");
+        }
+    }
+
+    #! the calling Program is entered again by a target that calls it, inside the entry of the creating Program
+    private callbackOrderTest() {
+        Program child = makeChild();
+        Program caller = makeChild();
+        installHandlers(child, "C");
+        installHandlers(caller, "A");
+        code own = caller.callFunction("make_own_ref");
+        code nested = child.callFunction("make_nested_ref");
+        resetEvents();
+        caller.callFunction("call_with", nested, own, "tag");
+        assertEq(("A:enter:1", "C:enter:2", "A:enter:3", "A:exit:3", "C:exit:2", "A:exit:1"), getEvents());
+    }
+
+    #! a call in the initialization of a constant is treated as that of a closure of the Program
+    private parseTest() {
+        foreach string source in ("\\ForeignBase::staticMethod()",
+                "auto sub (string tag) { return ForeignBase::staticMethod(tag); }") {
+            Program p(PO_NEW_STYLE);
+            installHandlers(p, "P");
+            resetEvents();
+            p.parse("%modern\nconst Held = ForeignBase::hold(" + source + ");\n"
+                "const Tag = ForeignBase::callHeld(\"parse\").tag;\nauto sub get() { return (Held, Tag); }", "parsed");
+            assertEq((True, "static:parse"), p.callFunction("get"), source);
+            # the Program is entered to initialize the constants, by the call of the host's method, and by get()
+            assertEq(("P:enter:1", "P:enter:2", "P:exit:2", "P:exit:1", "P:enter:3", "P:exit:3"), getEvents(), source);
+            resetEvents();
+            ForeignBase::callHeld("after");
+            assertEq(("P:enter:1", "P:exit:1"), getEvents(), source);
+            ForeignBase::held = NOTHING;
+        }
+    }
+
+    #! restricted code never runs with cancellation deferred, also in the target of a reference that it created
+    private deferredCancelTest() {
+        foreach bool sandboxed in ((False, True)) {
+            Program p(PO_NEW_STYLE);
+            if (sandboxed) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            p.parse("%modern\ncode sub get_ref() { return \\ForeignBase::loop(); }\n"
+                "code sub get_closure() {\n"
+                "    return string sub () { int i = 0; while (i < 3) { ++i; } return \"done\"; };\n}",
+                "deferred");
+            string expected = sandboxed ? "THREAD-CANCELLED" : "done";
+            foreach string name in ("get_ref", "get_closure") {
+                assertEq(("done", expected, "done", expected, "done", "end"),
+                    callDeferred(p.callFunction(name)), sprintf("%s, sandboxed: %y", name, sandboxed));
+            }
+        }
+    }
+
+    #! calls \a c twice in a cleanup section of a cancelled thread, and code of the host before, between and after
+    private list<string> callDeferred(code c) {
+        Queue q();
+        Queue go();
+        background sub () {
+            try {
+                defer_thread_cancel(sub () {
+                    q.push(gettid());
+                    go.get(30s);
+                    foreach code f in ((\ForeignBase::loop(), c, \ForeignBase::loop(), c, \ForeignBase::loop())) {
+                        try {
+                            q.push(f());
+                        } catch (hash<ExceptionInfo> ex) {
+                            q.push(ex.err);
+                        }
+                    }
+                });
+                q.push("end");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push("end: " + ex.err);
+            }
+        }();
+        cancel_thread(q.get(30s));
+        go.push(True);
+        list<string> rv = ();
+        do {
+            rv += q.get(30s);
+        } while (rv.last() !~ /^end/);
+        return rv;
+    }
+
+    callerArgEvaluationTest() {
+        # Verify that arguments (local vars, captured vars, expressions, lists, member calls, reference args)
+        # are evaluated in the CALLER's Program before entering the creating Program, both in AST and in a
+        # host closure in default/tiered mode (which executes in AST for its first 99 calls)
+        foreach string kind in (("handler", "restricted")) {
+            Program child(PO_NEW_STYLE);
+            if (kind == "restricted") {
+                SandboxManager sm();
+                child.setSandboxManager(sm);
+            } else {
+                installHandlers(child, "ARG");
+            }
+            child.parse("
+%modern
+public class ArgHelper {
+    public {
+        static ArgHelper inst;
+    }
+    static auto echo(auto v) {
+        return v;
+    }
+    static int bump(reference<int> r) {
+        r += 10;
+        return r;
+    }
+    auto echoInst(auto v) {
+        return v;
+    }
+    int bumpInst(reference<int> r) {
+        r += 10;
+        return r;
+    }
+}
+auto sub own_echo(auto v) {
+    return v;
+}
+int sub own_bump(reference<int> r) {
+    r += 10;
+    return r;
+}
+code sub make_stat_echo() { return \\ArgHelper::echo(); }
+code sub make_stat_bump() { return \\ArgHelper::bump(); }
+code sub make_inst_echo() {
+    if (!ArgHelper::inst) { ArgHelper::inst = new ArgHelper(); }
+    return \\ArgHelper::inst.echoInst();
+}
+code sub make_inst_bump() {
+    if (!ArgHelper::inst) { ArgHelper::inst = new ArgHelper(); }
+    return \\ArgHelper::inst.bumpInst();
+}
+code sub make_builtin() { return \\string(); }
+", "arg-eval-" + kind);
+            child.run();
+
+            list<hash<auto>> echo_refs = (
+                {"name": "static", "fn": child.callFunction("make_stat_echo")},
+                {"name": "instance", "fn": child.callFunction("make_inst_echo")},
+                {"name": "own", "fn": child.getCallReference("own_echo")},
+            );
+            code builtin_ref = child.callFunction("make_builtin");
+            list<hash<auto>> bump_refs = (
+                {"name": "static", "fn": child.callFunction("make_stat_bump")},
+                {"name": "instance", "fn": child.callFunction("make_inst_bump")},
+                {"name": "own", "fn": child.getCallReference("own_bump")},
+            );
+
+            # Captured variable in caller scope (must arrive with its actual value, never NOTHING!)
+            int captured = 42;
+            code check_in_closure = sub (code c, string label) {
+                int y = 7;
+                assertEq(7, c(y), label + ": local var");
+                assertEq(8, c(++y), label + ": expression ++y");
+                assertEq(8, y, label + ": y incremented in caller");
+                assertEq((8, 1), c((y, 1)), label + ": list arg");
+                assertEq(42, c(captured), label + ": captured var value");
+                hash<string, code> h = {"c": c};
+                assertEq(8, h.c(y), label + ": member call h.c(y)");
+                assertEq(42, h.c(captured), label + ": member call h.c(captured)");
+                list<auto> mapped = map c($1 + y), (1, 2);
+                assertEq((9, 10), mapped, label + ": map expression");
+            };
+
+            foreach hash<auto> entry in (echo_refs) {
+                code c = entry.fn;
+                string label = kind + ":" + entry.name;
+                # Direct call in host method
+                int y = 5;
+                assertEq(5, c(y), label + " direct: local var");
+                assertEq(6, c(++y), label + " direct: ++y");
+                assertEq((6, 1), c((y, 1)), label + " direct: list");
+                assertEq(42, c(captured), label + " direct: captured");
+                hash<string, code> h = {"c": c};
+                assertEq(6, h.c(y), label + " direct: member call");
+                # Inside host closure (exercises AST even under default/tiered mode for first 99 calls)
+                check_in_closure(c, label + " closure");
+            }
+
+            # Builtin function ref (string()) with local & captured vars, direct and in closure
+            int bval = 123;
+            assertEq("123", builtin_ref(bval), kind + ":builtin direct local");
+            assertEq("42", builtin_ref(captured), kind + ":builtin direct captured");
+            code check_builtin_closure = sub (int i) {
+                int ly = i;
+                assertEq(string(i), builtin_ref(ly), kind + ":builtin closure local");
+                assertEq("42", builtin_ref(captured), kind + ":builtin closure captured");
+            };
+            check_builtin_closure(99);
+
+            # Reference argument written back (must not assert in ThreadClosureVariableStack::find()!)
+            foreach hash<auto> entry in (bump_refs) {
+                code cb = entry.fn;
+                string label = kind + ":" + entry.name + ":ref";
+                int rv = 3;
+                assertEq(13, cb(\rv), label + " direct return");
+                assertEq(13, rv, label + " direct write-back");
+                code check_ref_closure = sub () {
+                    int cv = 20;
+                    assertEq(30, cb(\cv), label + " closure return");
+                    assertEq(30, cv, label + " closure write-back");
+                };
+                check_ref_closure();
+            }
+
+            # 120 calls through a host closure (crosses the 100-call AST -> IR/JIT tier boundary!)
+            code stat_echo = child.callFunction("make_stat_echo");
+            code tiered_cb = auto sub (int i) {
+                int ly = i;
+                return stat_echo(ly);
+            };
+            for (int i = 0; i < 120; ++i) {
+                assertEq(i, tiered_cb(i), sprintf("%s tiered closure call %d", kind, i));
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+typed code in map, converted: list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
+typed code in map, converted, twin: list<int>:integer list<int>:integer hash<string, int>:integer hash<string, int>:integer
+typed code in map, refused: list<string>:string list<string>:string hash<string, string>:string hash<string, string>:string
+typed code in map, refused, twin: list<string>:string list<string>:string hash<string, string>:string hash<string, string>:string
+typed code in map, refused object, map: stored2 ~1 ~2 end
+typed code in map, refused object, map with select: stored2 ~1 ~2 end
+typed code in map, refused object, hash map: stored2 ~1 ~2 end
+typed code in map, refused object, hash map with select: stored2 ~1 ~2 end

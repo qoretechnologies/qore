@@ -192,15 +192,15 @@ check_site(\"host-arg-named\", host, ac(a: CallSiteProbe::report()));
 check_site(\"host-arg-module-closure\", host, mc(CallSiteProbe::report()));
 code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
 check_site(\"host-arg-in-closure\", host, hc());
-# the host's call of a tenant's reference to a builtin method or static method is not the host's call
+# a tenant's reference to a builtin method or static method is the code of the tenant's Program (qore#9709)
 code bmr = tenant.callFunction(\"mk_bmr\", probe);
-check_site(\"host-tenant-method-ref\", -1, bmr());
+check_site(\"host-tenant-method-ref\", tenant_id, bmr());
 bmr = tenant.callFunction(\"mk_bmr_own\");
-check_site(\"host-tenant-own-method-ref\", -1, bmr());
+check_site(\"host-tenant-own-method-ref\", tenant_id, bmr());
 code bsr = tenant.callFunction(\"mk_bsr\");
-check_site(\"host-tenant-static-ref\", -1, bsr());
+check_site(\"host-tenant-static-ref\", tenant_id, bsr());
 code hbsr = hash<auto> sub () { return bsr(); };
-check_site(\"host-tenant-static-ref-in-closure\", -1, hbsr());
+check_site(\"host-tenant-static-ref-in-closure\", tenant_id, hbsr());
 # the host's call of a tenant's reference to code that the tenant inherits from the host is not the host's call
 code hsm = tenant.callFunction(\"mk_hsm\");
 check_site(\"host-tenant-inherited-static-ref\", -1, hsm());

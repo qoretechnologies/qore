@@ -108,6 +108,10 @@ class T {
     each thread will have its own copy of the variable. In effect, declaring a top-level local variable actually
     creates a global thread-local variable.
 
+    For a loop in a compiled script, declare temporary values inside the loop's enclosing block or function when
+    only that code needs them.  The compiler can keep those values in registers.  A top-level local variable
+    remains accessible to other functions in the program, so each update must be visible to them.
+
     The following code gives an example of declaring a global thread-local variable by declaring it at the top-level:
 
     @code{.py}

@@ -1,0 +1,44 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# declarations outside of a namespace with the names of builtin ones that aot-root-names.q uses
+
+%modern
+
+module AotRootNames {
+    version = "1.0";
+    desc = "declarations with the names of builtin ones";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+}
+
+#! has the name of a builtin class
+public class Mutex {
+    public {
+        static string text = "module static";
+        const C = "module const";
+    }
+
+    string name() {
+        return "module Mutex";
+    }
+
+    static string sname() {
+        return "module static method";
+    }
+}
+
+#! has the name of a builtin hashdecl
+public hashdecl DirStatInfo {
+    string own = "module DirStatInfo";
+}
+
+public namespace AotRootNames {
+    #! returns the values as the code of the module reads them
+    public list<string> sub get_module_values() {
+        ::Mutex m();
+        hash<::DirStatInfo> h();
+        return (m.name(), ::Mutex::sname(), ::Mutex::text, ::Mutex::C, h.own);
+    }
+}

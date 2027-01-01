@@ -2984,7 +2984,8 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
 #ifdef DEBUG
             // the invariant of the parse-time variant commitment (see QoreFunction::parseFindVariant())
             {
-                bool runtime_state = dbg_runtime_chosen_variant;
+                // a type that depends on a narrowed type is no fact about the argument either
+                bool runtime_state = dbg_runtime_chosen_variant || func->dbg_variant_may_change;
                 for (size_t i = 0, e = tmp.size(); i < e && !runtime_state; ++i) {
                     QoreValue a = tmp->retrieveEntry(i);
                     // a deleted object, or a list or hash freed under a weak reference, is no value for a type

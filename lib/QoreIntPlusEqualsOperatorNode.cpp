@@ -30,6 +30,21 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreIRInterpreter.h"
+
+// documented in QoreIRInterpreter.h
+QoreValue qore_int_plus_equals_lvalue(LValueHelper& v, const QoreValue& right) {
+    // issue #3157: if the lvalue is a timeout, then convert any date/time value as if it were a timeout too
+    // Note: timeout type stores its value as an int (milliseconds), so this specialized int += is used
+    if (right.getType() == NT_DATE && QoreTypeInfo::equal(v.getTypeInfo(), timeoutTypeInfo)) {
+        int64 ms = right.get<const DateTimeNode>()->getRelativeMilliseconds();
+        // do plus-equals with milliseconds
+        return v.plusEqualsBigInt(ms, "<+= operator>");
+    }
+
+    // a char is added as its one-character string is (qore_plus_equals_int_operand())
+    return v.plusEqualsBigInt(qore_plus_equals_int_operand(right), "<+= operator>");
+}
 
 QoreValue QoreIntPlusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
@@ -41,14 +56,5 @@ QoreValue QoreIntPlusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSi
     if (*xsink)
         return QoreValue();
 
-    // issue #3157: if the lvalue is a timeout, then convert any date/time value as if it were a timeout too
-    // Note: timeout type stores its value as an int (milliseconds), so this specialized int += is used
-    if (rh->getType() == NT_DATE && QoreTypeInfo::equal(v.getTypeInfo(), timeoutTypeInfo)) {
-        int64 ms = rh->get<const DateTimeNode>()->getRelativeMilliseconds();
-        // do plus-equals with milliseconds
-        return v.plusEqualsBigInt(ms, "<+= operator>");
-    }
-
-    // a char is added as its one-character string is (qore_plus_equals_int_operand())
-    return v.plusEqualsBigInt(qore_plus_equals_int_operand(*rh), "<+= operator>");
+    return qore_int_plus_equals_lvalue(v, *rh);
 }

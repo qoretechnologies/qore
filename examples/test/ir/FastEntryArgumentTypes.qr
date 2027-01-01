@@ -65,10 +65,18 @@ string sub m_nested(string a) { return m_concat(a, "-"); }
 string sub m_number(int v) { return v.toString(); }
 string sub m_part(string a, string b, int n) { return (a + b).substr(n); }
 
-# not here yet: the functions and the class that the cases listed before "member" below need; they follow with the change
-# of the declared types
+# functions that return their argument in a container, whose element the caller can read directly
+list<*hash<string, int>> sub e_list(*hash<string, int> v) { return (v,); }
+hash<string, *hash<string, int>> sub e_hash(*hash<string, int> v) { return {"k": v}; }
+list<*list<int>> sub e_ints(*list<int> v) { return (v,); }
 string sub f_int_values(hash<string, int> v) { return v.a.type(); }
 string sub f_int_list(list<int> v) { return v[0].type(); }
+
+final class Element {
+    static list<*hash<string, int>> wrap(*hash<string, int> v) { return (v,); }
+}
+
+sub set_value(reference<auto> r, auto v) { r = v; }
 
 # objects whose methods give an argument: the class of the object decides which method runs
 final class Receiver {
@@ -205,7 +213,13 @@ final class Overloaded {
     static string make(string v) { return v; }
 }
 
-# not here yet: the function for the case "element-closure", which follows with the change of the declared types
+string sub closure_element(hash<auto> v) {
+    hash<auto> h = {"a": 1};
+    set_value(\h, v);
+    code wrap = list<*hash<string, int>> sub (*hash<string, int> v) { return (v,); };
+    auto e = wrap(h)[0];
+    return e.a.type();
+}
 
 list<int> sub c_list(Source s, int b) { return m_list(s.get_plain_int(), b); }
 hash<string, int> sub c_hash(Source s, int b) { return m_make(s.get_plain_int(), b); }
@@ -349,9 +363,6 @@ class Source {
                 *int i = 7;
                 return f_int_hash(i, get_hash());
             }
-            # NOT TESTED HERE YET: these cases follow with the change of the declared types: "replaced-hash",
-            # "replaced-list", "element-of-list", "element-of-hash", "element-of-ints", "element-static", "element-size"
-            # and "element-closure"
             case "member": {
                 set(get_hash());
                 return f_hash(member);
@@ -361,6 +372,47 @@ class Source {
                 return f_hash(get());
             }
             case "checked-return": return f_hash(checked());
+            # a local hash or list with elements of any type that is replaced through a reference
+            case "replaced-hash": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                return f_int_values(h);
+            }
+            case "replaced-list": {
+                list<auto> l = (1, 2);
+                set_value(\l, get_values());
+                return f_int_list(l);
+            }
+            case "element-of-list": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = e_list(h)[0];
+                return v.a.type();
+            }
+            case "element-of-hash": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = e_hash(h).k;
+                return v.a.type();
+            }
+            case "element-of-ints": {
+                list<auto> l = (1, 2);
+                set_value(\l, get_values());
+                auto v = e_ints(l)[0];
+                return v[0].type();
+            }
+            case "element-static": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                auto v = Element::wrap(h)[0];
+                return v.a.type();
+            }
+            case "element-size": {
+                hash<auto> h = {"a": 1};
+                set_value(\h, get_entries());
+                return e_list(h).size().type();
+            }
+            case "element-closure": return closure_element(get_entries());
             # results of methods of an object whose class is not known when the code is compiled
             case "receiver": return f_hash(get_receiver().give());
             case "receiver-int": return f_plain_int(get_receiver().number());
@@ -831,7 +883,30 @@ class Source {
                 rv += " " + f_value_int(a + 1);
                 return rv;
             }
-            # not here yet: "guarded-referenced", which follows with the change of the declared types
+            case "guarded-referenced": {
+                int a = 7;
+                reference<int> r = \a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                }
+                r = 9;
+                rv += " " + f_value_int(a + 1);
+                return rv;
+            }
+            # an argument that is read through a reference is bound: the target type of the reference is no fact about
+            # the value
+            case "guarded-dereferenced": {
+                int a = 7;
+                reference<int> r = \a;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(r + 1);
+                }
+                a = 9;
+                rv += " " + f_value_int(r + 1);
+                return rv;
+            }
             case "guarded-string": {
                 int a = 7;
                 string rv;
@@ -1210,8 +1285,9 @@ const Cases = ("hash", "point", "list", "item", "string", "int", "plain-hash", "
     "plain-string", "plain-int", "soft", "own-method", "own-method-plain", "static-method", "default-argument",
     "other-object", "closure", "result-member", "typed-code", "call-reference", "conditional", "auto-local",
     "auto-local-result-member", "auto-local-closure", "optional-for-int",
-    # eight cases follow with the change of the declared types: "replaced-*" and "element-*", see Source::call()
     "optional-int-and-hash", "member", "getter", "checked-return",
+    "replaced-hash", "replaced-list", "element-of-list", "element-of-hash", "element-of-ints", "element-static",
+    "element-size", "element-closure",
     "receiver", "receiver-int", "receiver-string", "receiver-list", "receiver-chain", "receiver-final-method",
     "receiver-inherited-method", "receiver-own-method", "receiver-code",
     "receiver-conditional", "composed-list", "composed-hash", "merged-text", "merged-list", "merged-hash",
@@ -1237,9 +1313,9 @@ const KnownCases = ("known-local", "known-plain-local", "known-literal", "bound-
     "known-computed-merged-limits", "guarded-two-variables", "guarded-unassigned",
     "guarded-float-unassigned", "guarded-operators", "guarded-division-float", "guarded-compound",
     "guarded-soft", "guarded-optional", "guarded-union", "guarded-auto", "guarded-call", "guarded-element",
-    "guarded-loop-variable", "guarded-captured", "guarded-string", "guarded-number",
-    "guarded-values", "guarded-strings", "guarded-given-strings", "guarded-optional-values", "guarded-missing",
-    "guarded-nodes", "guarded-second-missing", "guarded-later-raises", "guarded-changed-later",
+    "guarded-loop-variable", "guarded-captured", "guarded-referenced", "guarded-dereferenced", "guarded-string",
+    "guarded-number", "guarded-values", "guarded-strings", "guarded-given-strings", "guarded-optional-values",
+    "guarded-missing", "guarded-nodes", "guarded-second-missing", "guarded-later-raises", "guarded-changed-later",
     "guarded-changed-later-bound", "guarded-methods", "guarded-methods-missing", "guarded-handled");
 
 sub show(Given g, string name) {

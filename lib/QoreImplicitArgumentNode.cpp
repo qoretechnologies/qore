@@ -46,6 +46,9 @@ QoreImplicitArgumentNode::~QoreImplicitArgumentNode() {
 int QoreImplicitArgumentNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     parse_note_implicit_arg_use();
     parse_context.typeInfo = getTypeInfo();
+    if (parse_context.typeInfo && ParseImplicitArgTypeHelper::isNarrowed()) {
+        ParseNarrowedTypeScope::note(ParseImplicitArgTypeHelper::isInferred());
+    }
     parse_context.analysis.clear();
     parse_context.markExpressionNeverThrows();
     if (parse_context.typeInfo) {

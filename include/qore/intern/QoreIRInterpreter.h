@@ -64,9 +64,9 @@ class QoreIRInterpreter {
 public:
     static QoreValue evalComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
             ExceptionSink* xsink);
-    //! Evaluates a plugin comparison (QoreIROpcode::EqPlugin...GePlugin)
+    //! Evaluates a plugin comparison (QoreIROpcode::EqPlugin...GePlugin and EqReferenceInt...NeReferenceBool)
     /** dispatches to the plugin operation for such a value, as the AST operator does, and evaluates the comparison
-        otherwise (qore#5911)
+        otherwise (qore#5911), for a reference's target type with the values converted to it
     */
     static QoreValue evalPluginComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
             ExceptionSink* xsink);
@@ -287,6 +287,32 @@ QORE_INTERN_ALWAYS_INLINE void qore_rt_apply_lvalue_incdec(LValueHelper& lvh, bo
         }
     }
 }
+
+//! Applies ++ or -- as integer arithmetic to an lvalue, whatever value it holds
+/** As the int forms of the operators do in the AST interpreter (ex: QoreIntPreIncrementOperatorNode::evalImpl()).
+    Out of line, as only an lvalue whose int type is that of a reference needs it.
+
+    @param lvh the lvalue
+    @param op LVUnaryOp::PreIncInt, PreDecInt, PostIncInt or PostDecInt
+
+    @return the value of the operation: the new value, or the old value as an int for a post operator
+*/
+DLLLOCAL int64 qore_rt_apply_lvalue_int_incdec(LValueHelper& lvh, LVUnaryOp op);
+
+//! Applies += as integer arithmetic to an lvalue, whatever value it holds
+/** It is the operation of QoreIntPlusEqualsOperatorNode, for the AST interpreter and for compiled code
+
+    @return the new value of the lvalue, or no value if an exception was raised
+*/
+DLLLOCAL QoreValue qore_int_plus_equals_lvalue(LValueHelper& v, const QoreValue& right);
+
+//! Applies -= as integer arithmetic to an lvalue, whatever value it holds
+/** It is the operation of QoreIntMinusEqualsOperatorNode, for the AST interpreter and for compiled code; a date
+    operand gives the result of the binary operator, see qore_int_lvalue_minus_date()
+
+    @return the new value of the lvalue, holding a reference, or no value if an exception was raised
+*/
+DLLLOCAL QoreValue qore_int_minus_equals_lvalue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink);
 
 //! Returns true if the lvalue type is an int type (int, *int, softint), but not timeout
 DLLLOCAL bool qore_is_int_lvalue_type(const QoreTypeInfo* ti);

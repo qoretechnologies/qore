@@ -42,6 +42,13 @@
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
+bool qore_object_call_variant_may_change(const QoreValue& expr, const QoreMethod* method, bool pseudo) {
+    if (expr.hasNode() || !method || pseudo) {
+        return qore_call_variant_may_change(expr);
+    }
+    return !qore_method_private::get(*method)->getFunction()->hasSingleCallVariant();
+}
+
 void QoreHashCallRefHelper::findDesignated(const AbstractQoreNode* op, const char* name) {
     QoreWeakReadGuard guard(qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(op))->weak_holders);
     ref = check_call_ref(op, name);

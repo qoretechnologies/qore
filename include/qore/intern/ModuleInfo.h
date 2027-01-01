@@ -224,6 +224,13 @@ public:
     */
     name_vec_t reqmod;
 
+    //! the modules that the module cannot be loaded without: those of \c %%requires directives, not of \c %%try-module
+    /** For a user module that is loaded from its source, the modules of its directives; for one that is compiled, those
+        of its main file that are not reexported, as its image does not record how the others were requested; for a
+        binary module, the dependencies that it declares.  See QoreAOT::compile()
+    */
+    std::set<std::string> mandatory_reqmod;
+
     // for binary modules
     DLLLOCAL QoreAbstractModule(const char* cwd, const char* fn, const char* n, const char* d,
             const char* v, const char* a, const char* u, const QoreString& l, unsigned load_opt) :

@@ -38,7 +38,7 @@ class AOTModuleRestrictedFallbackTest inherits QUnit::Test {
         string libqore_dir;
 
         #! holds the modules and the driver script
-        TmpDir tmp("qore-aot-module-restricted-fallback-");
+        TmpDir tmp("qore-aot-module+restricted-fallback-");
 
         #! the module directory with the AOT module and the source it was compiled from
         string both_dir;
@@ -392,7 +392,7 @@ try {
                 string warning_regex = sprintf("binary module '%s/RestrictedBg\\.qmod' for feature 'RestrictedBg' "
                     "failed to load; loading source module '%s/RestrictedBg\\.qm' instead: %s: AOT module "
                     "'RestrictedBg' \\(.*\\) uses functionality that the parse options of the Program loading it do "
-                    "not allow", aot_dir, src_dir, RefusalErr);
+                    "not allow", regex_escape(aot_dir), regex_escape(src_dir), RefusalErr);
                 if (i.value) {
                     # the warning is returned to the caller, and nothing is written to stderr
                     list<string> returned = lines(r.out, "returned");

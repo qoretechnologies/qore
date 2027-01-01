@@ -51,6 +51,7 @@ auto sub thr() {
     return q.get(60000);
 }
 code sub ref() { return \\RsaB::app(); }
+code sub closure() { return int sub () { return RsaB::app(); }; }
 auto sub call_cb(code c) { return c(); }
 ";
 
@@ -150,6 +151,9 @@ hash<string, list<code>> sub cases(Program hp) {
             auto sub () { return Function::forName(hp, "via_b").call(); }),
         "helper-ref": (auto sub () { code r = hp.callFunction("ref"); return r(); },
             auto sub () { code r = Function::forName(hp, "ref").call(); return r(); }),
+        # the same as helper-ref: a reference and a closure run for the sandboxed Program that created them (qore#9709)
+        "helper-closure": (auto sub () { code r = hp.callFunction("closure"); return r(); },
+            auto sub () { code r = Function::forName(hp, "closure").call(); return r(); }),
         "helper-thread": (auto sub () { return hp.callFunction("thr"); },
             auto sub () { return Function::forName(hp, "thr").call(); }),
     };

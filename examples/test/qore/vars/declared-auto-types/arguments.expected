@@ -1,0 +1,4 @@
+loop, list: integer RUNTIME-OVERLOAD-ERROR
+loop, list, twin: integer RUNTIME-OVERLOAD-ERROR
+loop, hash: integer RUNTIME-OVERLOAD-ERROR
+loop, hash, twin: integer RUNTIME-OVERLOAD-ERROR

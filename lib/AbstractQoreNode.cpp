@@ -1365,6 +1365,13 @@ bool needs_scan(const AbstractQoreNode* n) {
 }
 
 std::atomic<bool> qore_weak_ever_pinned{false};
+std::atomic<bool> qore_weak_behind_opaque{false};
+
+void qore_weak_set_behind_opaque() noexcept {
+    if (!qore_weak_behind_opaque.load(std::memory_order_relaxed)) {
+        qore_weak_behind_opaque.store(true, std::memory_order_seq_cst);
+    }
+}
 
 //! sets qore_weak_ever_pinned: before the container is pinned, so that a thread that sees a pinned container sees the
 //! flag, and before a weak assignment reads the reference count of its container, so that a reader that finds the flag
@@ -1469,6 +1476,32 @@ bool qore_weak_source_hold(const AbstractQoreNode* n) {
     return QoreWeakSourceWord::hold(weak_source_word(n));
 }
 
+void qore_weak_source_unhold(const AbstractQoreNode* n) {
+    QoreWeakSourceWord::release(weak_source_word(n));
+    assert(qore_weak_container_holders.load(std::memory_order_relaxed));
+    qore_weak_container_holders.fetch_sub(1, std::memory_order_relaxed);
+}
+
+//! returns true if a weak reference that exists designates the list or hash \a n
+static bool weak_source_designated(const AbstractQoreNode* n) {
+    return n->getType() == NT_LIST ? qore_list_private::weakDesignated(*static_cast<const QoreListNode*>(n))
+        : qore_hash_private::weakDesignated(*static_cast<const QoreHashNode*>(n));
+}
+
+bool qore_weak_source_hold_counted(const AbstractQoreNode* n) {
+    // without a write for a container that no weak reference designates
+    if (!weak_source_designated(n)) {
+        return false;
+    }
+    qore_weak_source_hold(n);
+    // read again, as the last weak reference can have been released before the count was raised
+    if (weak_source_designated(n)) {
+        return true;
+    }
+    qore_weak_source_unhold(n);
+    return false;
+}
+
 bool qore_weak_source_open(const AbstractQoreNode* n) {
     return QoreWeakSourceWord::open(weak_source_word(n));
 }
@@ -1519,12 +1552,13 @@ QoreValue qore_weak_share_copy(QoreValue v, ExceptionSink* xsink) {
     return v.get<const QoreHashNode>()->copy();
 }
 
-QoreValue qore_weak_source_container(const QoreValue& v) {
+QoreValue qore_weak_source_container(const QoreValue& v, QoreWeakSourceHold& hold) {
     AbstractQoreNode* copy;
     switch (v.getType()) {
         case NT_LIST: {
             const QoreListNode* l = v.get<const QoreListNode>();
-            if (qore_list_private::isPinned(*l)) {
+            // designated now, not only pinned by an earlier weak reference (qore#9670)
+            if (qore_list_private::isPinned(*l) && hold.takeCounted(l)) {
                 return v.refSelf();
             }
             copy = l->realCopy();
@@ -1532,7 +1566,7 @@ QoreValue qore_weak_source_container(const QoreValue& v) {
         }
         case NT_HASH: {
             const QoreHashNode* h = v.get<const QoreHashNode>();
-            if (qore_hash_private::isPinned(*h)) {
+            if (qore_hash_private::isPinned(*h) && hold.takeCounted(h)) {
                 return v.refSelf();
             }
             copy = h->realCopy();
@@ -1718,15 +1752,17 @@ void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
 // true if a list or a hash of \a v (without the targets of weak references and the contents of objects) is designated
 // by a weak reference
 // \a prune: skips the contents of a container that does not need a scan: a designated container needs one, and every
-// container on the path to it counts it (qore_weak_target_pin()), so there is none below it
+// container on the path to it counts it (qore_weak_target_pin()), so there is none below it.  A container behind an
+// opaque reference is not counted: nothing is skipped once one of those was pinned (qore_weak_behind_opaque)
 // \a visited: if given, counts the containers of all walks of one operation, and the walk stops with true and an
 // exception in \a xsink when the thread is cancelled or a limit has passed: true means that a container was found only
 // if \a xsink has no exception, so the caller tests it before it uses the result
+// \a max_entries: true is returned also if the containers searched have more entries than this
 static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, ExceptionSink* xsink = nullptr,
-        size_t* visited = nullptr) {
+        size_t* visited = nullptr, size_t max_entries = std::numeric_limits<size_t>::max()) {
     assert(!visited || xsink);
-    // for a value that is only read (\a prune), a container that was ever pinned too: it can be designated again while
-    // it is read, whatever holds it (qore_stable_view_needs_copy(), qore#9670)
+    // for a value that is only read (\a prune), a container that was ever pinned too, as for every view that must not
+    // change (qore_stable_view_needs_copy(), qore#9670)
     auto found = [prune](const AbstractQoreNode* n) {
         return prune ? qore_weak_target_is_pinned(n) || qore_weak_designated_container(n)
             : qore_weak_designated_container(n);
@@ -1735,12 +1771,26 @@ static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, E
     if (t != NT_LIST && t != NT_HASH) {
         return false;
     }
+    const bool skip = prune && qore_weak_prune_by_scan_count();
     const AbstractQoreNode* root = v.getInternalNode();
     if (found(root)) {
         return true;
     }
-    if (prune && !needs_scan(root)) {
+    if (skip && !needs_scan(root)) {
         return false;
+    }
+    // returns true if the entries of the container are more than those left
+    auto too_many = [&max_entries](const AbstractQoreNode* n) {
+        const size_t size = n->getType() == NT_LIST ? static_cast<const QoreListNode*>(n)->size()
+            : static_cast<const QoreHashNode*>(n)->size();
+        if (size > max_entries) {
+            return true;
+        }
+        max_entries -= size;
+        return false;
+    };
+    if (too_many(root)) {
+        return true;
     }
     SmallContainerGraphWalk<> walk;
     walk.pushChildren(root);
@@ -1762,12 +1812,26 @@ static bool qore_weak_graph_designated(const QoreValue& v, bool prune = false, E
         if (found(n)) {
             return true;
         }
-        if (prune && !needs_scan(n)) {
+        if (skip && !needs_scan(n)) {
             continue;
+        }
+        if (too_many(n)) {
+            return true;
         }
         walk.pushChildren(n);
     }
     return false;
+}
+
+void qore_weak_find_behind_opaque(const QoreValue& v, size_t max_entries) noexcept {
+    try {
+        if (!qore_weak_graph_designated(v, true, nullptr, nullptr, max_entries)) {
+            return;
+        }
+    } catch (const std::bad_alloc&) {
+        // not known: the walks then leave nothing out
+    }
+    qore_weak_set_behind_opaque();
 }
 
 //! the state of one qore_weak_detach_value() walk
@@ -2055,7 +2119,8 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
     }
     const AbstractQoreNode* n = v.getInternalNode();
     // see qore_weak_graph_designated()
-    if (st.read && st.internal.empty() && !needs_scan(n) && !qore_weak_designated_container(n)) {
+    if (st.read && st.internal.empty() && qore_weak_prune_by_scan_count() && !needs_scan(n)
+            && !qore_weak_designated_container(n)) {
         return v.refSelf();
     }
     // the walk runs with the write lock of the registered graph held: it stops when the thread is cancelled, a

@@ -180,10 +180,11 @@ bool qore_ir_method_call_may_run_override(const QoreMethod* method, const Abstra
     return !qc || !qc->isFinal();
 }
 
-void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
-        const AbstractQoreFunctionVariant* variant, const QoreMethod* method) {
+void QoreIRBuilder::setCallResultOwnership(QoreIRValue value, const AbstractQoreFunctionVariant* variant,
+        const QoreValue& expr, const QoreMethod* method) {
     // the declared return type of a method does not bind an override, which can return any value (qore#8037)
-    const QoreTypeInfo* type_info = variant && !(method && qore_ir_method_call_may_run_override(method, variant))
+    const QoreTypeInfo* type_info = variant && !qore_call_variant_may_change(expr)
+            && !(method && qore_ir_method_call_may_run_override(method, variant))
         ? variant->getReturnTypeInfo() : nullptr;
     const QoreTypeInfo* value_type = type_info ? qore_get_value_type(type_info) : nullptr;
     QoreIRValueFacts facts;
@@ -1388,6 +1389,10 @@ QoreIRBackgroundInstruction* QoreIRBuilder::createBackground(QoreIRBackgroundKin
     return inst;
 }
 
+std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> qore_ir_make_local(const char* name, const QoreTypeInfo* ti) {
+    return std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter>(new LocalVar(name, ti));
+}
+
 void QoreIROwnedLocalVarDeleter::operator()(LocalVar* lv) const {
     delete lv;
 }
@@ -1426,7 +1431,7 @@ QoreIRCallDirectInstruction* QoreIRBuilder::createCallDirect(const QoreFunction*
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, expr);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     // Self-recursion must compare the exact resolved variant. Overloads in
@@ -1445,7 +1450,7 @@ QoreIRCallMethodDirectInstruction* QoreIRBuilder::createCallMethodDirect(const Q
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant, method);
+    setCallResultOwnership(inst->result, variant, expr, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;
@@ -1460,7 +1465,7 @@ QoreIRInvokeMethodDirectInstruction* QoreIRBuilder::createInvokeMethodDirect(con
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant, method);
+    setCallResultOwnership(inst->result, variant, expr, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;
@@ -1473,7 +1478,7 @@ QoreIRCallStaticDirectInstruction* QoreIRBuilder::createCallStaticDirect(const Q
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, expr);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;

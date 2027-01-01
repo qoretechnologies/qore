@@ -1,0 +1,56 @@
+%modern
+%ifdef QoreDebug
+int sub push_int(int n, int seed) {
+    list<int> values = ();
+    dbg_fail_allocation(n, 1);
+    for (int i = 0; i < 128; ++i) {
+        push values, seed;
+    }
+    return values.size();
+}
+int sub push_bool(int n, bool seed) {
+    list<bool> values = ();
+    dbg_fail_allocation(n, 1);
+    for (int i = 0; i < 128; ++i) {
+        push values, seed;
+    }
+    return values.size();
+}
+int sub push_float(int n, float seed) {
+    list<float> values = ();
+    dbg_fail_allocation(n, 1);
+    for (int i = 0; i < 128; ++i) {
+        push values, seed;
+    }
+    return values.size();
+}
+int sub to_hash(int n, list<string> source) {
+    dbg_fail_allocation(n, -9);
+    return (map {$1: 1}, source).size();
+}
+int sub filtered(int n, list<string> source) {
+    dbg_fail_allocation(n, -9);
+    return (select source, $1 != "").size();
+}
+sub probe(string name, code body, int n, auto arg) {
+    try {
+        int result = body(n, arg);
+        dbg_fail_allocation(0, 1);
+        dbg_fail_allocation(0, -9);
+        printf("%s=%d\n", name, result);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        dbg_fail_allocation(0, -9);
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+foreach int n in ((0, 1, 0)) {
+    list<string> source = ("one", "two", "three");
+    probe("to_hash", \to_hash(), n, source);
+    probe("filtered", \filtered(), n, source);
+    printf("source=%y\n", source);
+    probe("push_int", \push_int(), n, 123456);
+    probe("push_bool", \push_bool(), n, True);
+    probe("push_float", \push_float(), n, 1.5);
+}
+%endif

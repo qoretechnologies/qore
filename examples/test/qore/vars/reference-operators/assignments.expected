@@ -1,0 +1,34 @@
+r += 1: integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:2.0 integer:2.0 integer:1.0 integer:1.0 integer:1.0 integer:1.0
+r += 1, twin: integer:4.0 integer:4.0 float:4.5 float:4.5 number:4.5 number:4.5 integer:1.0 integer:1.0
+r -= 1: integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:0.0 integer:0.0 integer:-1.0 integer:-1.0 integer:-1.0 integer:-1.0
+r -= 1, twin: integer:2.0 integer:2.0 float:2.5 float:2.5 number:2.5 number:2.5 integer:-1.0 integer:-1.0
+++r: integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:2.0 integer:2.0 integer:1.0 integer:1.0 integer:1.0 integer:1.0
+++r, twin: integer:4.0 integer:4.0 float:4.5 float:4.5 number:4.5 number:4.5 integer:1.0 integer:1.0
+r++: integer:3.0 integer:4.0 integer:3.0 integer:4.0 integer:3.0 integer:4.0 integer:3.0 integer:4.0 integer:1.0 integer:2.0 integer:0.0 integer:1.0 integer:0.0 integer:1.0
+r++, twin: integer:3.0 integer:4.0 float:3.5 float:4.5 number:3.5 number:4.5 integer:0.0 integer:1.0
+--r: integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:0.0 integer:0.0 integer:-1.0 integer:-1.0 integer:-1.0 integer:-1.0
+--r, twin: integer:2.0 integer:2.0 float:2.5 float:2.5 number:2.5 number:2.5 integer:-1.0 integer:-1.0
+r--: integer:3.0 integer:2.0 integer:3.0 integer:2.0 integer:3.0 integer:2.0 integer:3.0 integer:2.0 integer:1.0 integer:0.0 integer:0.0 integer:-1.0 integer:0.0 integer:-1.0
+r--, twin: integer:3.0 integer:2.0 float:3.5 float:2.5 number:3.5 number:2.5 integer:0.0 integer:-1.0
+r += 1.5: integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:2.0 integer:2.0 integer:1.0 integer:1.0 integer:1.0 integer:1.0
+r += 1.5, twin: integer:4.0 integer:4.0 float:5.0 float:5.0 number:5.0 number:5.0 float:1.5 float:1.5
+r -= 1.5: integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:2.0 integer:0.0 integer:0.0 integer:-1.0 integer:-1.0 integer:-1.0 integer:-1.0
+r -= 1.5, twin: integer:2.0 integer:2.0 float:2.0 float:2.0 number:2.0 number:2.0 float:-1.5 float:-1.5
+r += "5": integer:8.0 integer:8.0 integer:8.0 integer:8.0 integer:8.0 integer:8.0 integer:8.0 integer:8.0 integer:6.0 integer:6.0 integer:5.0 integer:5.0 integer:5.0 integer:5.0
+r += True: integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:4.0 integer:2.0 integer:2.0 integer:1.0 integer:1.0 integer:1.0 integer:1.0
++= on a string: integer:6.0 integer:6.0
++= on a string, twin: string:51.0 string:51.0
+statements: integer:4.0 integer:6.0 integer:3.0 integer:4.0 integer:6.0 integer:3.0 integer:4.0 integer:6.0 integer:3.0
+statements, twin: integer:4.0 integer:6.0 integer:3.0 float:4.5 float:6.5 float:3.5 number:4.5 number:6.5 number:3.5
+local variable: integer:4.0 integer:5.0
+local variable, twin: float:4.5 float:5.5
+int x = (r += 1): integer:15.0 integer:6.0 integer:15.0 integer:6.0
+int x = (r += 1), twin: integer:15.0 integer:6.0 RUNTIME-TYPE-ERROR float:4.5
+return ++r: integer:4.0 integer:4.0 integer:4.0 integer:4.0
+return ++r, twin: integer:4.0 integer:4.0 RUNTIME-TYPE-ERROR float:4.5
+r = r + 1, *= and /=: float:4.5 float:7.0 float:1.5 float:1.5
+r = r + 1, *= and /=, twin: float:4.5 float:7.0 float:1.5 float:1.5
+*int without a value: integer:1.0 integer:5.0 integer:1.0 integer:1.0
+int without a value: integer:1.0 integer:5.0 integer:1.0 integer:1.0 integer:5.0 integer:1.0
+union<int, float>: integer:2.0 integer:2.0 integer:3.0 integer:3.0
+union<int, float>, twin: float:1.5 float:2.0 float:3.5 float:3.5

@@ -124,6 +124,12 @@ struct qore_list_private {
     //! the type of the container; holds a reference to a mortal derived type (issue #6419)
     QoreTypeRefSlot complexTypeInfo;
     QoreContainerWeakRefs weakRefs;
+    //! the number of weak references that exist and designate the list, without the counts that weak assignments hold
+    //! before they have decided or made theirs (QoreWeakSourceHold), which weak_holders has too (qore#9670)
+    /** Raised after weak_holders and released before it, so that it is never more than that.  The answer lasts only for
+        a thread that holds a count in weak_holders (qore_weak_source_hold_counted())
+    */
+    std::atomic<unsigned> weak_designations{0};
 #ifndef NDEBUG
     //! the number of lvalue helpers changing the container through a weak reference that it is designated by, which
     //! its other owners share (qore#7297): the assertions of uniqueness of its changes accept it then
@@ -152,6 +158,9 @@ struct qore_list_private {
     //! true if the weak holders of the list hold one reference of their own since its free started (see
     //! QoreContainerWeakRefs); not in the bit field, as lockWeak() reads it while the free writes the bit field
     bool weak_hold = false;
+    //! true for the evaluated arguments of a call that has not taken them yet, which it can take over although it gets
+    //! a constant list (see QoreCallArgsOffer; qore#9709); not in the bit field, as only the calling thread uses it
+    bool args_offered = false;
 
     DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false), implicit_argv(false) {
 #ifdef DEBUG
@@ -1964,6 +1973,24 @@ public:
         return off;
     }
 
+    //! the byte offset of length in the private data of a list, which the inline size of a list in compiled code reads
+    //! (QoreValueLayout::list_length_offset)
+    DLLLOCAL static size_t lengthOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->length) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
+    //! the byte offset of entry (the address of the values) in the private data of a list, which the inline element
+    //! read of compiled code reads (QoreValueLayout::list_entry_offset)
+    DLLLOCAL static size_t entryOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->entry) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
     //! the offsets of the private data in the node and of weak_holders in it, for the inline weak share test of JIT and
     //! AOT code (QoreValueLayout, qore#7342)
     DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
@@ -1986,9 +2013,17 @@ public:
     DLLLOCAL static void weakHolder(const QoreListNode& c, int dt) {
         if (dt > 0) {
             QoreWeakSourceWord::add(c.priv->weak_holders);
+            c.priv->weak_designations.fetch_add(1, std::memory_order_release);
         } else {
+            assert(c.priv->weak_designations.load(std::memory_order_relaxed));
+            c.priv->weak_designations.fetch_sub(1, std::memory_order_relaxed);
             QoreWeakSourceWord::release(c.priv->weak_holders);
         }
+    }
+
+    //! returns true if a weak reference that exists designates the list; the caller holds a count in weak_holders
+    DLLLOCAL static bool weakDesignated(const QoreListNode& c) {
+        return c.priv->weak_designations.load(std::memory_order_acquire);
     }
 
     //! returns the weak_holders word of the list, for the designation of a weak assignment (QoreWeakSourceWord,

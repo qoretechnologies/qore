@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CallRefCreatorQuestionsTest
+
+#! Library code that asks who calls it gets answers about one Program when a call reference leads to it (qore#9709)
+/** callref-creator-questions/questions.q calls a method of a library object, which asks every question about the
+    calling code that Qore code can ask: directly, through call references and through closures, which the host and
+    sandboxed code created, for the host and for another sandbox, also from top-level code and in a trusted build.
+*/
+public class CallRefCreatorQuestionsTest inherits QUnit::Test {
+    private {
+        #! the answers that give the calling code something if they are "yes" (or "ok")
+        const Grants = ("owned", "check_owned", "immediate_module", "createsSharedObjects",
+            "isProcessWideRegistrationAllowed", "isCallChainFreeOfRestrictedCode", "callerMayReadExternalInfo",
+            "callerMayReceiveHostSecrets", "isTerminalIoAllowed", "isUncontrolledApiAllowed",
+            "isRawDatasourceCreationAllowed", "isCallerRawSqlAllowed");
+
+        #! the answers that take something away from the calling code if they are "yes"
+        const Limits = ("isSandboxed", "isCallingCodeSandboxed", "isRestricted", "recordsCreationProvenance",
+            "isCallerRestricted", "isCallerOrGovernedRestricted", "isLentToRestricted", "isCallerDomainDeniedAtEntry");
+
+        #! the answers that name a Program, a domain or a directory
+        const Names = ("program", "program_domain", "domain", "temp_dir", "immediate", "immediate_past");
+
+        #! what a caller gets for its own state
+        const OwnState = {
+            "timer started, cancelled by the creator": "cancelled",
+            "timer started, cancelled by the caller": "refused",
+            "cancels a timer of the creator": "cancelled",
+            "cancels a timer of the caller": "refused",
+            "timer of a restricted Program": "cancelled",
+            "cancels a timer of a restricted Program": "cancelled",
+            "terminal": "not allowed, ILLEGAL-EXPRESSION",
+            "terminal of others": "allowed, written",
+            "value": "of the creator",
+            "threads": "3 listed, 3 with stacks",
+        };
+    }
+
+    constructor() : Test("answers about the caller of a call reference", "1.0", \ARGV) {
+        addTestCase("answers in each execution mode", \testExecModes());
+        addTestCase("state of the caller in each execution mode", \testState());
+        set_return_value(main());
+    }
+
+    private testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkRows(mode, getRows(run(mode, "questions.q")));
+        }
+    }
+
+    #! what the library does with the caller's state is the same for a reference and a closure of the creator
+    private testState() {
+        hash<string, string> expected;
+        foreach string kind in (("reference", "closure")) {
+            foreach string runner in (("host", "tenant")) {
+                map expected{($1.key, runner, kind).join("|")} = $1.value, OwnState.pairIterator();
+            }
+            expected += {
+                "temporary directory|lent|" + kind: "creator",
+                "pushCaller|timer|" + kind: "creator, sandboxed",
+                "pushCaller|dispatcher|" + kind: "creator, sandboxed",
+                "pushLaterCaller|timer|" + kind: "creator",
+                "pushLaterCaller|dispatcher|" + kind: "creator",
+                "argument|host|" + kind: "not sandboxed",
+                "threads of a restricted Program|restricted tenant|" + kind: "3 listed, 3 with stacks",
+                "startLaterTimer, cancelled by the creator|host|" + kind: "refused",
+                "startSubmittedTimer, cancelled by the creator|host|" + kind: "cancelled",
+                "useTerminalLater|host|" + kind: "not allowed, ILLEGAL-EXPRESSION",
+                "useTerminalLater of others|host|" + kind: "allowed, written",
+                "useTerminalSubmitted|host|" + kind: "not allowed, ILLEGAL-EXPRESSION",
+                "useTerminalSubmitted of others|host|" + kind: "allowed, written",
+                "continues a call of the host|host|" + kind: "PERMISSION-DENIED",
+                "continues a call of the creator|host|" + kind: "creator",
+            };
+        }
+        expected."object deleted on entry|host|reference" = "OBJECT-ALREADY-DELETED";
+        expected."creator deleted|host|reference" = "PROGRAM-ERROR";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, string> rows;
+            foreach string line in (select run(mode, "state.q").split("\n"), $1.val()) {
+                list<string> l = line.split("|");
+                rows{l[0..2].join("|")} = l[3];
+            }
+            assertEq(sort(keys expected), sort(keys rows), mode + ": rows");
+            map assertEq($1.value, rows{$1.key}, mode + ": " + $1.key), expected.pairIterator();
+        }
+    }
+
+    #! runs a program in an execution mode and returns its output
+    private static string run(string mode, string program) {
+        string dir = get_script_dir() + "/callref-creator-questions";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return ExecModeHarness::run(sprintf("env QORE_MODULE_DIR='%s' LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' "
+            "'%s' -b --enable-debug --exec-mode=%s '%s'", dir + "/modules" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            libqore_dir, libqore_dir, qore_bin, mode, dir + "/" + program), ExecModeHarness::NativeCheck::None);
+    }
+
+    private checkRows(string mode, hash<string, hash<string, string>> rows) {
+        # 2 kinds of sandboxes; 3 objects; 2 callers; the direct call, and a reference and a closure of 2 creators
+        # and a reference and a closure: in a thread and in a task, for 2 callers; with a callback of another sandbox;
+        # called by top-level code, without and with a trusted build; and one that writes
+        assertEq(2 * 3 * 2 * 5 + 2 * 2 * 2 + 2 + 2 * 2 + 2, rows.size(), mode + ": row count");
+        foreach hash<auto> i in (rows.pairIterator()) {
+            list<string> l = i.key.split("|");
+            string label = mode + ": " + i.key;
+            if (l[0] == "output") {
+                assertEq({"output": "text"}, i.value, label);
+                continue;
+            }
+            if (l[1] == "tenant" && l[4] == "reference") {
+                # the sandboxed Program makes the call, whoever calls the reference: the same answers as for its closure
+                hash<string, string> closure = rows{(l[0], l[1], l[2], l[3], "closure").join("|")};
+                assertEq(closure - ("immediate", "immediate_past"), i.value - ("immediate", "immediate_past"), label);
+            }
+            if (i.value.error) {
+                continue;
+            }
+            # no answer without a rule
+            assertEq(sort(Grants + Limits + Names), sort(keys i.value), label);
+            if (l[1] == "host") {
+                if (l[4] == "reference") {
+                    # a reference of the host changes nothing: the code that calls it is the caller
+                    assertEq(rows{(l[0], "-", l[2], l[3], "direct").join("|")}, i.value, label);
+                    assertEq(l[2] == "host" ? "host" : "caller", i.value.program, label);
+                }
+                continue;
+            }
+            if (l[1] != "tenant") {
+                continue;
+            }
+            # for the reference and for the closure
+            if (l[0] == "trusted build") {
+                # no Program is the caller in a trusted build of the library, whatever led to it
+                assertEq("none", i.value.program, label);
+                assertEq("no", i.value.isCallingCodeSandboxed, label);
+                continue;
+            }
+            # the code of another sandbox that the library calls is the caller of what it calls
+            string program = l[0] == "callback" ? "caller" : "creator";
+            assertEq(program, i.value.program, label);
+            assertEq(program + "-domain", i.value.program_domain, label);
+            assertEq(l[3] == "creator's" ? "yes" : "no", i.value.owned, label);
+            if (l[0] !~ /^thread/) {
+                # in a thread of the library, the library's own code calls
+                assertEq("yes", i.value.isCallingCodeSandboxed, label);
+                assertRegex("restricted=True", i.value.immediate, label);
+            }
+            if (l[0] !~ /^(callback|thread)/) {
+                # the temporary files of the call are the creator's
+                assertEq("creator", i.value.temp_dir, label);
+            }
+        }
+    }
+
+    #! returns the answers of each row
+    private static hash<string, hash<string, string>> getRows(string text) {
+        hash<string, hash<string, string>> rv;
+        foreach string line in (text.split("\n")) {
+            if (line.val()) {
+                list<string> l = line.split("|");
+                string key = (l[0], l[1], l[2], l[3], l[4]).join("|");
+                rv{key} = (rv{key} ?? {}) + {l[5]: l[6]};
+            }
+        }
+        return rv;
+    }
+}

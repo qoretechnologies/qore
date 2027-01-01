@@ -132,6 +132,8 @@ protected:
     */
     const name_vec_t* runtime_arg_names = nullptr;
     bool has_explicit_type_args = false;
+    //! see variantMayChange()
+    bool variant_may_change = false;
     //! true if the call can bind named arguments at run time (set by the call node before parseArgsVariant())
     bool allow_runtime_arg_names = false;
     //! true for a call of a method that the class does not have, of the name of a member that can hold code: a
@@ -181,7 +183,8 @@ public:
         parsed_arg_type_info(old.parsed_arg_type_info),
         explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
         runtime_arg_names(old.runtime_arg_names),
-        has_explicit_type_args(old.has_explicit_type_args) {
+        has_explicit_type_args(old.has_explicit_type_args),
+        variant_may_change(old.variant_may_change) {
 #ifdef DEBUG
         dbgFailCopy();
 #endif
@@ -208,7 +211,8 @@ public:
             parsed_arg_type_info(old.parsed_arg_type_info),
             explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
             runtime_arg_names(old.runtime_arg_names),
-            has_explicit_type_args(old.has_explicit_type_args) {
+            has_explicit_type_args(old.has_explicit_type_args),
+            variant_may_change(old.variant_may_change) {
 #ifdef DEBUG
         dbgFailCopy();
 #endif
@@ -282,7 +286,7 @@ public:
     DLLLOCAL void setCallArgEvalMap(std::vector<size_t>&& source_to_param, size_t result_size);
 
     //! initializes the arguments of the call, which are then in the call's argument list, with their types in
-    //! getParsedArgTypeInfo(); parseFindCallVariant() finds the variant of the call
+    //! parseGetArgTypeInfo(); parseFindCallVariant() finds the variant of the call
     DLLLOCAL int parseInitCallArgs(QoreParseContext& parse_context, QoreParseCallArgs& call_args);
 
     //! finds the variant of the call of \a func for the arguments that parseInitCallArgs() initialized, and sets the
@@ -305,9 +309,30 @@ public:
         return receiver_type_info;
     }
 
-    DLLLOCAL const type_vec_t& getParsedArgTypeInfo() const {
+    //! Returns true if a call can run another variant than getVariant(), as an argument's type is no fact
+    /** The parser found the variant with the type of an argument that depends on a narrowed type (see
+        ParseNode::hasNarrowedType()), and the function has more than one variant: the call takes the parser's variant
+        first, and when that does not accept the value that the argument has then, it finds another one.  So nothing
+        about the result of the call follows from the variant, such as its return type
+    */
+    DLLLOCAL bool variantMayChange() const {
+        return variant_may_change;
+    }
+
+    //! Returns the types that the parser gave the arguments, by which it found the variant
+    /** They are no facts about the values of the arguments: see qore_get_call_arg_value_type()
+    */
+    DLLLOCAL const type_vec_t& parseGetArgTypeInfo() const {
         return parsed_arg_type_info;
     }
+
+    //! Returns true if the type of the call is the declared return type of its variant, whatever its arguments are
+    /** not the case for a return type that names type parameters, which the arguments can give, nor for a call that
+        can run another variant (see variantMayChange())
+
+        @param ti the type that parse initialization gave the call
+    */
+    DLLLOCAL bool parseTypeIsDeclaredReturnType(const QoreTypeInfo* ti) const;
 
     DLLLOCAL const QoreTypeParamInstantiation* getTypeParamInstantiation() const {
         return type_param_instantiation.empty() ? nullptr : &type_param_instantiation;
@@ -385,6 +410,29 @@ public:
     DLLLOCAL int resolveExplicitTypeArgs(const QoreProgramLocation* loc);
 };
 
+//! Returns the parse-time type of an argument of a call as a fact about its value
+/** This is the type that the parser gave the argument, unless it depends on a narrowed type (see
+    ParseNode::hasNarrowedType()): then the value can have any type when the call is made, and the type is auto.  Code
+    that makes a call without checking or converting its arguments must use this function
+
+    @param arg_types the types that the parser gave the arguments (FunctionCallBase::parseGetArgTypeInfo())
+    @param parse_args the arguments of the call before parse initialization, if any
+    @param args the arguments of the call after parse initialization, if any
+    @param i the index of the argument
+*/
+DLLLOCAL const QoreTypeInfo* qore_get_call_arg_value_type(const type_vec_t& arg_types,
+        const QoreParseListNode* parse_args, const QoreListNode* args, size_t i);
+
+//! Returns true if a call of the function with the given arguments can run another variant than the parser found
+/** see FunctionCallBase::variantMayChange()
+
+    @param func the function called; nullptr if it is not known
+    @param parse_args the arguments of the call before parse initialization, if any
+    @param args the arguments of the call after parse initialization, if any
+*/
+DLLLOCAL bool qore_call_args_may_change_variant(const QoreFunction* func, const QoreParseListNode* parse_args,
+        const QoreListNode* args);
+
 class AbstractFunctionCallNode : public ParseNode, public FunctionCallBase {
 protected:
     // set to true if the arg list is a temporary list and can be destroyed when evaluating
@@ -426,6 +474,11 @@ protected:
     }
 
 public:
+    //! see FunctionCallBase::parseTypeIsDeclaredReturnType()
+    DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
+        return !parseTypeIsDeclaredReturnType(ti);
+    }
+
     DLLLOCAL AbstractFunctionCallNode(const QoreProgramLocation* loc, qore_type_t t, QoreParseListNode* n_args,
             bool needs_eval = true) : ParseNode(loc, t, needs_eval), FunctionCallBase(n_args) {
     }

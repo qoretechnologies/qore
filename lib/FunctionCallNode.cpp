@@ -658,14 +658,17 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
                         static_cast<const ResolvedCallReferenceNode*>(code->getInternalNode());
                     if (tmp_args) {
                         ReferenceHolder<QoreListNode> args_copy(xsink);
-                        return qore_call_ref_invoke_named(ref, getEvalTmpArgs(args_copy), *runtime_arg_names,
-                            policy, xsink);
+                        QoreListNode* call_args = getEvalTmpArgs(args_copy);
+                        // the code takes the values over, as a method that is called with them does
+                        QoreCallArgsOffer offer(call_args);
+                        return qore_call_ref_invoke_named(ref, call_args, *runtime_arg_names, policy, xsink);
                     }
                     // the object is checked again after the arguments (issue #6056)
                     QoreListNodeEvalOptionalRefHolder call_args(xsink);
                     if (evalArgsCheckObject(o, c_str, ctx, call_args, xsink)) {
                         return QoreValue();
                     }
+                    QoreCallArgsOffer offer(call_args);
                     return qore_call_ref_invoke_named(ref, *call_args, *runtime_arg_names, policy, xsink);
                 }
             }
@@ -723,6 +726,45 @@ int AbstractMethodCallNode::evalArgsCheckObject(QoreObject* o, const char* c_str
         return -1;
     }
     return 0;
+}
+
+const QoreTypeInfo* qore_get_call_arg_value_type(const type_vec_t& arg_types, const QoreParseListNode* parse_args,
+        const QoreListNode* args, size_t i) {
+    assert(i < arg_types.size());
+    if ((parse_args && i < parse_args->size() && ParseNode::valueHasNarrowedType(parse_args->get(i)))
+            || (args && i < args->size() && ParseNode::valueHasNarrowedType(args->retrieveEntry(i)))) {
+        return autoTypeInfo;
+    }
+    return arg_types[i];
+}
+
+// documented in FunctionCallNode.h
+bool qore_call_args_may_change_variant(const QoreFunction* func, const QoreParseListNode* parse_args,
+        const QoreListNode* args) {
+    // inherited variants count too
+    if (func && func->hasSingleCallVariant()) {
+        return false;
+    }
+    if (parse_args) {
+        for (size_t i = 0, e = parse_args->size(); i < e; ++i) {
+            if (ParseNode::valueHasNarrowedType(parse_args->get(i))) {
+                return true;
+            }
+        }
+    }
+    if (args) {
+        for (size_t i = 0, e = args->size(); i < e; ++i) {
+            if (ParseNode::valueHasNarrowedType(args->retrieveEntry(i))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool FunctionCallBase::parseTypeIsDeclaredReturnType(const QoreTypeInfo* ti) const {
+    return variant && !variant_may_change && QoreTypeInfo::hasType(ti) && ti == variant->parseGetReturnTypeInfo()
+        && !qore_type_contains_type_parameter(ti);
 }
 
 const QoreTypeInfo* FunctionCallBase::getCallReturnTypeInfo(QoreFunction* func) const {
@@ -1371,6 +1413,12 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     class_ctx, receiver_type_info)) {
             variant = candidate;
         }
+        variant_may_change = variant && qore_call_args_may_change_variant(func, parse_args, args);
+#ifdef DEBUG
+        if (variant_may_change) {
+            func->dbg_variant_may_change = true;
+        }
+#endif
         if (out_call_flags) {
             *out_call_flags = call_flags;
         }
@@ -3085,10 +3133,11 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                             "arguments", scope->ostr);
                         return -1;
                     }
-                    const char* function_path = deferred_source_function_path.empty()
-                        ? scope->ostr : deferred_source_function_path.c_str();
+                    const std::string function_name = qore_aot_get_deferred_source_function_name(scope->ostr,
+                        deferred_source_function_path);
                     if (QoreProgram* pgm = parse_context.pgm ? parse_context.pgm : getProgram()) {
-                        qore_aot_record_source_parse_call_import(pgm, loc, function_path, false);
+                        qore_aot_record_source_parse_call_import(pgm, loc, deferred_source_function_path.c_str(),
+                            false);
                     }
 
                     const FunctionEntry* call_function_fe = qore_root_ns_private::parseResolveFunctionEntry(loc,
@@ -3098,7 +3147,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     QoreParseListNode* dynamic_args = new QoreParseListNode(loc);
-                    dynamic_args->add(new QoreStringNode(function_path), loc);
+                    dynamic_args->add(new QoreStringNode(function_name), loc);
                     QoreParseListNode* old_args = takeParseArgs();
                     if (old_args) {
                         dynamic_args->appendFrom(old_args);
@@ -3106,7 +3155,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     FunctionCallNode* dynamic_call = qore_make_function_call(getSemanticPolicy(), loc, call_function_fe, dynamic_args);
-                    dynamic_call->setAOTDeferredSourceFunction(function_path);
+                    dynamic_call->setAOTDeferredSourceFunction(function_name.c_str());
                     val = dynamic_call;
                     delete scope;
                     scope = nullptr;

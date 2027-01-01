@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 3.0
+
+%modern
+
+module LoadedByPath {
+    version = "1.0";
+    desc = "code of a sandboxed Program that loads it by path, for callref-creator-decisions.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public code sub loaded_reference(object o) {
+    return \o.dbgCallerDecisions();
+}
+
+public code sub loaded_closure(object o) {
+    return hash<auto> sub () { return o.dbgCallerDecisions(); };
+}

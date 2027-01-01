@@ -4746,6 +4746,14 @@ protected:
     bool all_priv : 1;                   // all variants are private
     //! the inheritance list has a method of a generic class; see hasGenericClassAncestor()
     bool has_generic_class_ancestor = false;
+#ifdef DEBUG
+public:
+    //! true if the parser chose a variant of the function for a call with a type that is no fact about the argument
+    //! (FunctionCallBase::variantMayChange()): the call can run another variant, whatever its arguments are
+    std::atomic<bool> dbg_variant_may_change{false};
+
+protected:
+#endif
 
     const QoreTypeInfo* nn_uniqueReturnType = nullptr;
 

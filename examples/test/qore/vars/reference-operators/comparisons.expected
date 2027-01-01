@@ -1,0 +1,42 @@
+r / 2: integer:1.00 integer:1.00 integer:1.00 integer:0.00 integer:0.00 integer:0.00
+r / 2, twin: float:1.75 number:1.75
+6 / r: integer:2.00 integer:2.00 integer:2.00 integer:6.00 DIVISION-BY-ZERO DIVISION-BY-ZERO
+6 / r, twin: float:1.71 number:1.71
+r == 3: bool:1.00 bool:1.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00
+r == 3, twin: bool:0.00 bool:0.00
+3 == r: bool:1.00 bool:1.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00
+3 == r, twin: bool:0.00 bool:0.00
+r != 3: bool:0.00 bool:0.00 bool:0.00 bool:1.00 bool:1.00 bool:1.00
+r != 3, twin: bool:1.00 bool:1.00
+r == 0: bool:0.00 bool:0.00 bool:0.00 bool:0.00 bool:1.00 bool:1.00
+r == 0, twin: bool:0.00 bool:0.00
+3 < r: bool:0.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+3 < r, twin: bool:1.00 bool:1.00
+r <= 3: bool:1.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+r <= 3, twin: bool:0.00 bool:0.00
+r > 3: bool:0.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+r > 3, twin: bool:1.00 bool:1.00
+3 >= r: bool:1.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+3 >= r, twin: bool:0.00 bool:0.00
+r == 3.0: bool:0.00 bool:0.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00
+r == 3.0, twin: bool:0.00 bool:0.00
+float: r / 2: float:1.50 float:1.75 float:1.50 float:0.50 float:0.00 float:0.00
+float: 7 / r: float:2.33 float:2.00 float:2.33 float:7.00 DIVISION-BY-ZERO DIVISION-BY-ZERO
+float: r == 3: bool:1.00 bool:0.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00
+float: r != 3.0: bool:0.00 bool:1.00 bool:0.00 bool:1.00 bool:1.00 bool:1.00
+float: r < 3.5: bool:1.00 bool:0.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+float: r <= 3.0: bool:1.00 bool:0.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+float: 3.0 < r: bool:0.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+float: r >= 3.5: bool:0.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+bool: r == True: bool:1.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+bool: r == True, twin: bool:0.00 bool:0.00
+bool: r == False: bool:0.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+bool: r == False, twin: bool:0.00 bool:1.00
+bool: True != r: bool:0.00 bool:1.00 bool:1.00 bool:1.00 bool:1.00
+bool: True != r, twin: bool:1.00 bool:1.00
+(r + 1) == 4: bool:1.00 bool:1.00 bool:0.00 bool:0.00 bool:0.00 bool:0.00
+conditions: integer:11.00 integer:11.00 integer:11.00 integer:10.00 integer:10.00 integer:10.00
+switch: integer:3.00 integer:3.00 integer:3.00 integer:0.00 integer:0.00 integer:0.00
+(r + 1) == 4, twin: bool:0.00 bool:0.00
+conditions, twin: integer:320.00 integer:320.00
+switch, twin: integer:4.00 integer:4.00

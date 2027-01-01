@@ -104,6 +104,7 @@ class TopLevelFrameTest inherits QUnit::Test {
             "top: 42",
         ) + ParamCallLines + ParamCallLines + (
             "ptop: 44",
+            "loop top: 45",
             "ctop: call frame 2: " + TopLevelVars,
             "ctop: call frame 3: {}",
         ) + (map sprintf($1, "debugger frame"), FrameLines) + (
@@ -134,6 +135,7 @@ class TopLevelFrameTest inherits QUnit::Test {
             "aot set frame 0: AOT-FRAME-ERROR",
             "aot frame 1: AOT-FRAME-ERROR",
             "aot top: 1",
+            "loop top: 4",
             "ctop: call frame 2: " + TopLevelVars,
             "ctop: call frame 3: {}",
         ) + (map sprintf($1, "debugger frame"), FrameLines) + (

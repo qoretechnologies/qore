@@ -527,6 +527,24 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::PinMemberCallTarget, "PinMemberCallTarget"        , true , false, false,  2, "Pin the member that a direct call of a member holding code calls, before the arguments are evaluated", true , true , "QoreDotEvalOperatorNode", true , false, false, false, true  }, // 453
     { QoreIROpcode::IteratorElementType, "IteratorElementType"            , false, true , false,  1, "Read the element type of a live iterator", true , false, "QoreStreamingOperatorNode", true , false, false, false, false }, // 454
     { QoreIROpcode::ReleaseIndexReceiver, "ReleaseIndexReceiver"        , false, false, false,  1, "Release an unobservable index receiver", true , true , "ParseNode", false, false, false, false, false }, // 455
+    { QoreIROpcode::EqReferenceInt, "EqReferenceInt", false, false, false, 2,
+        "== in the int form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 456
+    { QoreIROpcode::EqReferenceFloat, "EqReferenceFloat", false, false, false, 2,
+        "== in the float form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 457
+    { QoreIROpcode::EqReferenceBool, "EqReferenceBool", false, false, false, 2,
+        "== in the bool form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 458
+    { QoreIROpcode::NeReferenceInt, "NeReferenceInt", false, false, false, 2,
+        "!= in the int form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 459
+    { QoreIROpcode::NeReferenceFloat, "NeReferenceFloat", false, false, false, 2,
+        "!= in the float form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 460
+    { QoreIROpcode::NeReferenceBool, "NeReferenceBool", false, false, false, 2,
+        "!= in the bool form of a reference's target type", false, true, "ParseNode", true, false, true, false,
+        true }, // 461
 };
 
 //! Returns true if row i of OPCODE_REGISTRY is the opcode with value i, for every row

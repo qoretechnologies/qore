@@ -1061,9 +1061,9 @@ DLLLOCAL bool qore_ir_nothing_return_needs_filter(const QoreTypeInfo* return_typ
 DLLLOCAL bool qore_ir_type_may_hold_object(const QoreTypeInfo* ti, int depth = 0);
 
 //! Returns true if assigning a variable of the type can release a value that can be or hold an object
-/** As qore_ir_type_may_hold_object(), except that for a reference, the type that it refers to decides: a write through
-    a reference replaces the value of the variable that it refers to, while releasing the reference itself releases
-    no object.
+/** As qore_ir_type_may_hold_object(), except for a reference, which counts as one that can: a write through it
+    replaces the value that it names, and its target type is no fact about this value, as the value can be an element
+    of a list or of a hash whose type the parser took from a narrowed type (see ParseNode::hasNarrowedType()).
     @param ti the declared type of the variable; nullptr means any type
 */
 DLLLOCAL bool qore_ir_lvalue_type_may_hold_object(const QoreTypeInfo* ti);

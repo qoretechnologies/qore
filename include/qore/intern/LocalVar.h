@@ -46,6 +46,7 @@
 #include <atomic>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 // defined inline in "qore/intern/QoreTypeInfo.h"
@@ -425,6 +426,10 @@ public:
         registration, and a writer reads it again with the lock held, so a write that the walk did not see is checked.
     */
     std::atomic_bool registered{false};
+#ifdef DEBUG
+    //! the variable's own copy of its name, for the debug hooks that select a variable by name; see getName()
+    std::string dbg_name;
+#endif
 
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, QoreValue& nval, bool assign,
             bool n_read_only = false) : ClosureVarValue(n_id, varTypeInfo,
@@ -434,7 +439,12 @@ public:
     //! The LocalVar already records the reference target; do not look it up again for every invocation.
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, const QoreTypeInfo* refTypeInfo,
             QoreValue& nval, bool assign, bool n_read_only) : VarValueBase(n_id, varTypeInfo), RObject(references),
-            typeInfo(varTypeInfo), refTypeInfo(refTypeInfo), references(1), read_only(n_read_only) {
+            typeInfo(varTypeInfo), refTypeInfo(refTypeInfo), references(1), read_only(n_read_only)
+#ifdef DEBUG
+            // copied before the value is taken: if the copy fails, the value stays the caller's
+            , dbg_name(n_id ? n_id : "")
+#endif
+            {
         //printd(5, "ClosureVarValue::ClosureVarValue() this: %p refs: 0 -> 1 val: %s\n", this, val.getTypeName());
         val.setClosure();
 
@@ -814,10 +824,20 @@ public:
         value_collected.store(true, std::memory_order_release);
     }
 
-    // returns the name of the object
+    //! returns the one name under which the collector reports all closure-bound variables
+    /** The collector does not keep the names of variables.  The text has no space, as the columns of the scan
+        statistics file are separated by spaces, and cannot be the name of a class.
+    */
     DLLLOCAL virtual const char* getName() const override {
-        return id;
+        return "<closure-variable>";
     }
+
+#ifdef DEBUG
+    //! returns the variable's own copy of its name; see RObject::dbgHookName()
+    DLLLOCAL virtual const char* dbgHookName() const override {
+        return dbg_name.c_str();
+    }
+#endif
 };
 
 //! The outcome of looking up a local variable's value on the current thread; see LocalVar::tryGetLValue()
@@ -858,6 +878,8 @@ DLLLOCAL bool parse_in_deferred_expression();
 //! Returns the deferred depth of a local variable declared in the code being parsed; see LocalVar::getDeclDeferredDepth()
 DLLLOCAL int parse_get_decl_deferred_depth();
 
+class ParseContinueStateHelper;
+
 //! Enters a parse scope that counts in parse_get_deferred_depth() while it is in scope
 /** The continue statements parsed in the scope belong to no do statement around it; see ParseContinueStateHelper
 */
@@ -872,7 +894,7 @@ public:
 private:
     bool old_in_expression;
     //! the do statement whose body is parsed around the scope
-    class ParseContinueStateHelper* old_continue_state;
+    ParseContinueStateHelper* old_continue_state;
 };
 
 //! Parses a statement block: the local variables declared in it are created anew each time it runs, and the effects of
@@ -1105,7 +1127,8 @@ public:
 
     //! Records that the variable is assigned with the weak (:=) or the opaque (@=) assignment operator
     /** Such a variable can hold a weak or an opaque reference, which a read gives as its target, but which an operator
-        that changes the variable (+=, ++, ...) sees as it is held, as the AST interpreter's lvalue does.  IR lowering
+        that changes the variable (+=, ++, ...) sees as it is held, as the AST interpreter's lvalue does.  (The storage
+        of the variable, QoreLValue, holds the target of an opaque reference as an ordinary value.)  IR lowering
         therefore changes such a variable through its lvalue; the parse of an assignment anywhere in the code records
         it, so lowering knows it before it lowers the code that changes the variable.
     */
@@ -1305,6 +1328,32 @@ public:
             raiseNotInstantiated(xsink);
         }
         return rv;
+    }
+
+    //! Returns the current thread's plain scalar slot for one native store (qore#10440)
+    /** A fixed slot holds the scalar itself. No reference, node ownership, conversion or lock can be involved.
+        Resolve it anew on each access so that calls, debugging and unwinding observe every completed store.
+    */
+    DLLLOCAL QoreLValueGeneric* tryScalarSlot(const QoreValue& store) const {
+        if ((typeInfo != bigIntTypeInfo && typeInfo != floatTypeInfo && typeInfo != boolTypeInfo)
+                || closure_use || read_only || is_self || name == "self" || refTypeInfo) {
+            return nullptr;
+        }
+        LocalVarValue* slot = get_var();
+        if (!slot || slot->finalized || slot->block_cleared || slot->frame_boundary || slot->hidden) {
+            return nullptr;
+        }
+        QoreLValueGeneric& v = slot->val;
+        if (!v.fixed_type || !v.assigned || v.static_assignment || v.is_closure) {
+            return nullptr;
+        }
+        if (typeInfo == bigIntTypeInfo) {
+            return v.type == QV_Int && QoreValue::fitsInline(v.v.i) && store.isInt() ? &v : nullptr;
+        }
+        if (typeInfo == floatTypeInfo) {
+            return v.type == QV_Float && store.isFloat() ? &v : nullptr;
+        }
+        return v.type == QV_Bool && store.isBool() ? &v : nullptr;
     }
 
     //! Returns the variable's value on the current thread if it has one

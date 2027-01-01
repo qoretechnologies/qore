@@ -13,7 +13,7 @@
 %requires ../ExecModeHarness.qm
 %exec-class IRNativeIntListPushTest
 
-/*  An exact int pushed to a fresh list<int> in place is appended by qore_rt_list_push_int_in_place_unchecked_v1() in
+/*  An exact int pushed to a fresh list<int> in place is appended by qore_rt_list_push_int_in_place_unchecked_v2() in
     native code (#5578 port of ee546336e7).  The fixture's results must equal the AST interpreter's in ir, jit and
     tiered mode and in qcc executables, with and without the specialization
     (QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH), for full-width ints, snapshots, aliases (copy-on-write), enums and
@@ -84,11 +84,11 @@ class IRNativeIntListPushTest inherits QUnit::Test {
                 string ir = run((qcc, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_LLVM_IR=1 ");
                 bool enabled = prefix !~ /QORE_DISABLE_IR_NATIVE/;
-                assertEq(enabled, regex(ir, "(?:call|invoke) i64 @qore_rt_list_push_int_in_place_unchecked_v1"),
+                assertEq(enabled, regex(ir, "(?:call|invoke) i64 @qore_rt_list_push_int_in_place_unchecked_v2"),
                     prefix + level + ": the native int helper is selected only with the specialization enabled");
                 if (enabled) {
                     # an image reaches the runtime identity check on a runtime without the helper
-                    assertRegex("declare extern_weak i64 @qore_rt_list_push_int_in_place_unchecked_v1", ir,
+                    assertRegex("declare extern_weak i64 @qore_rt_list_push_int_in_place_unchecked_v2", ir,
                         prefix + level + ": the helper is referenced weakly");
                     # and pushes with the generic in-place helper on such a runtime
                     assertRegex("list_push_int_generic[0-9]*:", ir,

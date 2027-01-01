@@ -110,7 +110,7 @@ QoreVarInfo* qore_find_static_var_by_path(QoreProgram& pgm, const std::string& f
 
     qore_program_private* pp = qore_program_private::get(pgm);
     const qore_ns_private* found_ns = nullptr;
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*pp->RootNS, class_path.c_str(), found_ns);
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         return nullptr;
     }
@@ -147,22 +147,27 @@ static int resolve_runtime_static_lvalue_path(LValueHelper& lvh, const std::stri
     }
 
     qore_program_private* pp = qore_program_private::get(*pgm);
-    const qore_ns_private* found_ns = nullptr;
-    if (Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, full_name.c_str(), found_ns)) {
-        if (const_cast<Var*>(var)->getLValue(lvh, false)) {
+    const ConstantEntry* ce = nullptr;
+    Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, full_name.c_str(), ce);
+    if (ce) {
+        lvh.vl.xsink->raiseException("CONSTANT-ERROR", "cannot assign to constant '%s'", full_name.c_str());
+        return -1;
+    }
+    if (var) {
+        if (var->getLValue(lvh, false)) {
             lvh.clearPtr();
             return -1;
         }
         return 0;
     }
 
-    found_ns = nullptr;
+    const qore_ns_private* found_ns = nullptr;
     if (qore_root_ns_private::runtimeFindNamespaceConstant(*pp->RootNS, full_name.c_str(), found_ns)) {
         lvh.vl.xsink->raiseException("CONSTANT-ERROR", "cannot assign to constant '%s'", full_name.c_str());
         return -1;
     }
 
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*pp->RootNS, class_path.c_str(), found_ns);
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(*pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         // a class that is private to its module is not present in the namespace of the program running the
         // module's code, so it can only be reached through the static resolved when the module's AOT image was
@@ -2465,6 +2470,7 @@ void LValueHelper::leaveWeakWriteForWait() {
         finishVivified();
         vivified.clear();
     }
+    noteBehindOpaque();
     if (path_has_weak_step && (val || qv)) {
         if ((cold_flags & ColdRegisteredPath) && !unchanged_lvalue && read_access == RA_NONE) {
             markRegisteredPathValue();
@@ -2481,7 +2487,17 @@ void LValueHelper::leaveWeakWriteForWait() {
     releaseWeakWriteLocked();
 }
 
+void LValueHelper::noteBehindOpaqueIntern() noexcept {
+    // not getValue(), which makes a node for a large integer that the lvalue stores natively (qore#6094)
+    const AbstractQoreNode* n = getInternalNode();
+    if (n && (n->getType() == NT_LIST || n->getType() == NT_HASH)) {
+        qore_weak_note_behind_opaque(QoreValue(const_cast<AbstractQoreNode*>(n)), BehindOpaqueEntries);
+    }
+}
+
 LValueHelper::~LValueHelper() {
+    noteBehindOpaque();
+
     // a write whose value was rejected must not leave behind the entries created to reach its target, as a rejected
     // assignment does not (see assign()): a compound assignment can store a default value in a new entry and then
     // fail to convert it, and navigation can fail after creating the entries leading to a target it cannot reach,
@@ -2885,12 +2901,9 @@ bool LValueHelper::finishWeakSourceRead(QoreValue& res) {
         }
     }
     // a list or a hash that the path holds is held weakly while the target is resolved, as the source of a weak
-    // assignment that an lvalue holds is; one that the read made, which only the operand holds once the read's value
-    // is released, is the statement's own (qore#7405)
-    qore_type_t t = res.getType();
-    if ((t == NT_HASH || t == NT_LIST) && !res.getInternalNode()->is_unique()) {
-        res = qore_weak_assignment_source(res, xsink);
-    }
+    // assignment that an lvalue holds is, or copied if no weak reference designates it; one that the read made, which
+    // only the operand holds once the read's value is released, is the statement's own (qore#7405)
+    res = qore_weak_assignment_source_read(res, xsink);
     return true;
 }
 
@@ -3283,6 +3296,7 @@ int LValueHelper::ensureUniqueSlow(const QoreValue& current, const char* desc) {
     }
     // an opaque reference
     assert(current.isOpaque());
+    path_has_opaque_step = true;
     ensureUniqueNode();
     return 0;
 }
@@ -4029,6 +4043,13 @@ void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n) {
 #endif
 
 QoreWeakSourceHold LValueHelper::pinWeakSource() {
+    // the source of a weak assignment is resolved as for a write (WeakSourceAccess, setWeakSourceResolution()): a path
+    // that is only read does not record its opaque references (see ensureUniqueImpl())
+    assert(!(read_only_resolution | read_value_only));
+    // the container is pinned behind an opaque reference: known before it is pinned
+    if (path_has_opaque_step || getValue().isOpaque()) [[unlikely]] {
+        qore_weak_set_behind_opaque();
+    }
     // a pinned list or hash of a registered graph that the path reached through the copy of its parent (see
     // WeakRegisteredWrite) is held by the original and by that copy only: it is the container that a weak reference to
     // it designates, and making it unique here would copy it into the copy of its parent, which the commit discards
@@ -6110,7 +6131,7 @@ bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
         return false;
     }
     // a weak reference reads and changes the container without a reference that the count shows, with the lock of
-    // these changes only, and a pinned one can be designated again without the object's lock: such a container is
+    // these changes only, and a pinned one is treated as one (qore_stable_view_needs_copy()): such a container is
     // changed in a copy, whose contents it gets under that lock (restoreOwnerContainers(), qore#9670)
     if (qore_weak_designated_container(n) || qore_weak_target_is_pinned(n)) {
         return false;
@@ -6984,6 +7005,9 @@ const lvalue_ref* LValueHelper::startReferenceLValue(const ReferenceNode* ref) {
             [[unlikely]] {
         return nullptr;
     }
+    // the path starts anew at the lvalue of the reference: what is changed there is not behind an opaque reference that
+    // the path to the reference crossed
+    path_has_opaque_step = false;
     const lvalue_ref* r = lvalue_ref::get(ref);
     if (!lvid_set) {
         lvid_set = new lvid_set_t;
@@ -7454,18 +7478,20 @@ bool qore_try_read_unique_weak_path(const LVPathStep* steps, size_t size, QoreVa
         return false;
     }
     // the container that the weak reference designates is pinned, and the lvalue helper writes the change of its state
-    // up the path (qore#7318): a container that is not pinned yet takes the path of the helper; one that is is held
-    // weakly while the target is resolved, as by the helper (qore#7405)
-    bool pinned = v.getType() == NT_HASH
-        ? qore_hash_private::isPinned(*v.get<const QoreHashNode>())
-        : qore_list_private::isPinned(*v.get<const QoreListNode>());
-    if (!pinned) {
+    // up the path (qore#7318): a container that no weak reference designates now takes the path of the helper, which
+    // decides on it under the locks of the path (pinWeakSource()), also if it was pinned before: another thread can
+    // have taken a reference since the test above, and reads it without a guard (qore#9670); one that is designated
+    // is held weakly while the target is resolved, as by the helper (qore#7405)
+    // released after the count
+    ValueHolder strong(v, xsink);
+    QoreWeakSourceHold hold;
+    if (!hold.takeCounted(v.getInternalNode())) {
         // another thread can have released the member of an object that held the container meanwhile: an exception
         // that its release raises ends the read, without a value
-        v.discard(xsink);
+        strong.release().discard(xsink);
         return static_cast<bool>(*xsink);
     }
-    result = qore_weak_assignment_source(v, xsink);
+    result = qore_weak_assignment_source_borrowed(v, xsink);
     return true;
 }
 
@@ -8143,30 +8169,17 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
 #endif
 }
 
-bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode) {
-    assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
+bool qore_make_opaque_value(QoreValue& val) {
     switch (val.getType()) {
-        case NT_OBJECT: {
-            QoreObject* o = val.get<QoreObject>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakReferenceNode(o))
-                : QoreValue::makeOpaqueObject(o);
+        case NT_OBJECT:
+            val = QoreValue::makeOpaqueObject(val.get<QoreObject>());
             return true;
-        }
-        case NT_HASH: {
-            QoreHashNode* h = val.get<QoreHashNode>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakHashReferenceNode(h))
-                : QoreValue::makeOpaqueHash(h);
+        case NT_HASH:
+            val = QoreValue::makeOpaqueHash(val.get<QoreHashNode>());
             return true;
-        }
-        case NT_LIST: {
-            QoreListNode* l = val.get<QoreListNode>();
-            val = mode == AssignmentMode::Weak
-                ? QoreValue(new WeakListReferenceNode(l))
-                : QoreValue::makeOpaqueList(l);
+        case NT_LIST:
+            val = QoreValue::makeOpaqueList(val.get<QoreListNode>());
             return true;
-        }
         default:
             return false;
     }
@@ -8935,7 +8948,9 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     // n no longer holds the value once it is saved, so that a failure that follows does not keep it
                     // again
                     saveTempRef(n);
-                    QoreValue target = qore_weak_source_container(old);
+                    // held until the weak reference is made
+                    QoreWeakSourceHold hold;
+                    QoreValue target = qore_weak_source_container(old, hold);
                     saveTemp(target);
                     n = target.getType() == NT_HASH
                         ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>(), weak_source_sandbox_made))
@@ -11880,7 +11895,7 @@ void ClosureVarValue::revokeFrameReference(ExceptionSink* xsink) {
 #ifdef DEBUG
         // tests hold the thread here; see qore_dbg_closure_var_release_hook
         if (qore_dbg_closure_var_release_hook_t hook = qore_dbg_closure_var_release_hook.load()) {
-            hook(getName());
+            hook(dbg_name.c_str());
         }
 #endif
         obj->deref(xsink);
@@ -12055,7 +12070,7 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
             // this dereference has taken its count and has a decision to make; tests hold it here, so that another
             // thread decides first
             if (qore_dbg_closure_var_decide_hook_t hook = qore_dbg_closure_var_decide_hook.load()) {
-                hook(getName());
+                hook(dbg_name.c_str());
             }
 #endif
             // set once this dereference has rescanned; see RSet::keepNeedsRescan()
@@ -12149,7 +12164,7 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
                 // the collection is decided and claimed; tests hold this thread here, so that another thread takes a
                 // reference to the variable meanwhile
                 if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collect_decided_hook.load()) {
-                    hook(getName());
+                    hook(dbg_name.c_str());
                 }
 #endif
                 // a reference taken since the decision (a call of a closure that captured the variable, made through
@@ -12173,12 +12188,12 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
 #ifdef DEBUG
                 if (!abandoned) {
                     if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collect_hook.load()) {
-                        hook(getName());
+                        hook(dbg_name.c_str());
                     }
                     // the value has been taken and is not released yet; tests hold this thread here, so that another
                     // thread reads a closure that captured the variable meanwhile
                     if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collected_hook.load()) {
-                        hook(getName());
+                        hook(dbg_name.c_str());
                     }
                 }
 #endif

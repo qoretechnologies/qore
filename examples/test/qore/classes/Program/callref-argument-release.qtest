@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class CallRefArgumentReleaseTest
+
+#! the events of one call, in order
+our list<string> events;
+
+#! called by the Programs of the test
+public sub note(string event) {
+    push events, event;
+}
+
+#! A call reference that another Program created gives its temporary arguments to the parameters
+/** The code that makes the call keeps no hold on an argument that it passes as a temporary value: when the called code
+    assigns another value to the parameter, the argument is destroyed at once, before the called code goes on, as in a
+    call within one Program.  The Program that created the reference can take a part in the call (it has a sandbox or a
+    thread entry handler) or none, and the calling code can have default or compatibility semantics
+*/
+class CallRefArgumentReleaseTest inherits QUnit::Test {
+    private {
+        #! the code that creates the references; each callee writes its parameter
+        const CreatorSource = "
+sub write(auto k, *string tag) {
+    k = NOTHING;
+    note(\"after \" + tag);
+}
+class C {
+    m(auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    }
+    static s(auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    }
+}
+class D inherits C {
+}
+our C obj = new C();
+our D derived = new D();
+class M {
+    public {
+        code cb = sub (auto k, *string tag) {
+            k = NOTHING;
+            note(\"after \" + tag);
+        };
+    }
+}
+our M holder = new M();
+class R {
+    public {
+        code cb = \\write();
+    }
+}
+our R ref_holder = new R();
+our hash<auto> h = {\"m\": \\write()};
+code sub ref_function() { return \\write(); }
+code sub ref_method() { return \\obj.m(); }
+code sub ref_inherited() { return \\derived.m(); }
+code sub ref_static() { return \\C::s(); }
+code sub ref_member() { return \\h.m(); }
+code sub ref_object_member() { return \\holder.cb(); }
+code sub ref_object_member_ref() { return \\ref_holder.cb(); }
+code sub ref_closure() {
+    return sub (auto k, *string tag) {
+        k = NOTHING;
+        note(\"after \" + tag);
+    };
+}
+";
+        #! the code that calls them with a temporary argument
+        const CallerSource = "
+class T {
+    private { string n; }
+    constructor(string n) { self.n = n; }
+    destructor() { note(\"destroyed \" + n); }
+}
+sub positional(code c, string tag) { c(new T(tag), tag); }
+sub named(code c, string tag) { c(tag: tag, k: new T(tag)); }
+sub by_function(code c, string tag) { call_function(c, new T(tag), tag); }
+sub by_function_args(code c, string tag) { call_function_args(c, (new T(tag), tag)); }
+sub held_args(code c, string tag) {
+    list<auto> args = (new T(tag), tag);
+    call_function_args(c, args);
+    note(\"held \" + tag);
+    remove args;
+}
+sub held(code c, string tag) {
+    T t(tag);
+    c(t, tag);
+    note(\"held \" + tag);
+}
+";
+        const Shapes = ("function", "method", "inherited", "static", "member", "object_member",
+            "object_member_ref", "closure");
+        const Creators = ("plain", "sandboxed", "sandboxed first", "thread handler");
+    }
+
+    constructor() : QUnit::Test("CallRefArgumentRelease", "1.0", \ARGV) {
+        foreach string creator in (Creators) {
+            # only %modern code runs in the IR interpreter, the JIT and tiered execution
+            addTestCase("creator: " + creator + ", modern code", \releaseTest(), (creator, PO_MODERN, PO_MODERN));
+            addTestCase("creator: " + creator + ", caller with default semantics", \releaseTest(),
+                (creator, PO_NEW_STYLE, PO_NEW_STYLE));
+            addTestCase("creator: " + creator + ", caller with compatibility semantics", \releaseTest(),
+                (creator, PO_NEW_STYLE, PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL));
+        }
+        addTestCase("one Program, modern code", \localTest(), PO_MODERN);
+        addTestCase("one Program, default semantics", \localTest(), PO_NEW_STYLE);
+        addTestCase("one Program, compatibility semantics", \localTest(), PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL);
+        set_return_value(main());
+    }
+
+    #! the calls that one Program makes with its own code: a function by its name, a code member, a sandboxed callback
+    localTest(int po) {
+        Program p = newProgram(po, CreatorSource + CallerSource + "
+sub by_name(string tag) { call_function(\"write\", new T(tag), tag); }
+sub by_name_args(string tag) { call_function_args(\"write\", (new T(tag), tag)); }
+sub member(string tag) { holder.cb(new T(tag), tag); }
+sub member_named(string tag) { holder.cb(tag: tag, k: new T(tag)); }
+sub member_ref_named(string tag) { ref_holder.cb(tag: tag, k: new T(tag)); }
+sub hash_member(code c, string tag) {
+    hash<auto> h = {\"cb\": c};
+    h.cb(new T(tag), tag);
+}
+", "local");
+        foreach string call in (("by_name", "by_name_args", "member", "member_named", "member_ref_named")) {
+            events = ();
+            p.callFunction(call, call);
+            assertEq(("destroyed " + call, "after " + call), events, call);
+        }
+        # a callback that is bound to the context in which it was given
+        foreach string shape in (("function", "closure")) {
+            code bound = SandboxManager::bindCall(p.callFunction("ref_" + shape));
+            foreach string call in (("positional", "named", "by_function", "by_function_args", "hash_member")) {
+                string tag = "bound " + shape + "/" + call;
+                events = ();
+                p.callFunction(call, bound, tag);
+                assertEq(("destroyed " + tag, "after " + tag), events, tag);
+            }
+        }
+    }
+
+    private Program newProgram(int po, string source, string label) {
+        Program p(po | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_GLOBAL_VARS);
+        p.parse(source, label);
+        p.run();
+        return p;
+    }
+
+    releaseTest(string kind, int creator_po, int caller_po) {
+        Program creator = newProgram(creator_po, CreatorSource, "creator");
+        Program caller = newProgram(caller_po, CallerSource, "caller");
+        if (kind == "sandboxed first") {
+            # the references are created in the sandbox, which is recorded with each of them
+            creator.setSandboxManager(new SandboxManager());
+        }
+        list<hash<auto>> refs = map (<auto>{"shape": $1, "ref": creator.callFunction("ref_" + $1)}), Shapes;
+        int entries = 0;
+        switch (kind) {
+            case "sandboxed":
+                creator.setSandboxManager(new SandboxManager());
+                break;
+            case "thread handler":
+                creator.setThreadEntryHandler(sub () { ++entries; });
+                break;
+        }
+
+        foreach hash<auto> r in (refs) {
+            list<string> calls = ("positional", "by_function", "by_function_args");
+            # a call of a code member of an object takes no names
+            if (r.shape !~ /^object_member/) {
+                calls += "named";
+            }
+            foreach string call in (calls) {
+                string tag = r.shape + "/" + call;
+                events = ();
+                caller.callFunction(call, r.ref, tag);
+                assertEq(("destroyed " + tag, "after " + tag), events, tag);
+            }
+            # a value that the caller holds stays
+            foreach string call in (("held", "held_args")) {
+                string tag = r.shape + "/" + call;
+                events = ();
+                caller.callFunction(call, r.ref, tag);
+                assertEq(("after " + tag, "held " + tag, "destroyed " + tag), events, tag);
+            }
+        }
+
+        if (kind == "thread handler") {
+            assertGt(0, entries, "the creating Program has a thread entry handler that runs");
+        }
+    }
+}

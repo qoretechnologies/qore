@@ -122,6 +122,29 @@ string sub autoHash() {
     return "auto-hash:" + h.size();
 }
 
+hash<string, int> sub filledHash() {
+    hash<string, int> rv = {};
+    for (int i = 0; i < N; ++i) {
+        rv{"k" + i} = i;
+    }
+    return rv;
+}
+
+# keys removed from a hash that an untyped variable holds, also in a try block (qore#9642)
+string sub autoHashRemove() {
+    auto h = filledHash();
+    auto t = filledHash();
+    for (int i = 1; i < N; ++i) {
+        h -= "k" + i;
+        try {
+            t -= "k" + i;
+        } catch (hash<ExceptionInfo> ex) {
+            return "auto-hash-remove: " + ex.err;
+        }
+    }
+    return sprintf("auto-hash-remove:%d/%d/%d/%d", h.size(), t.size(), h.k0, t.k0);
+}
+
 string sub binaries() {
     binary b = binary();
     auto a = binary();
@@ -271,6 +294,29 @@ string sub topLevelListsFromFunction() {
     return rv;
 }
 
+# top-level lists with declared types that a function pushes to, also in a try block (qore#9642)
+list<int> top_pil = ();
+list<string> top_psl = ();
+list<int> top_ptl = ();
+
+string sub topLevelPushesFromFunction() {
+    for (int i = 0; i < N; ++i) {
+        push top_pil, i;
+        push top_psl, "ab";
+        try {
+            push top_ptl, i;
+        } catch (hash<ExceptionInfo> ex) {
+            return "top-pushes-from-function: " + ex.err;
+        }
+    }
+    string rv = sprintf("top-pushes-from-function:%d/%d/%d/%d/%s/%d", top_pil.size(), top_psl.size(), top_ptl.size(),
+        top_pil[-1], top_psl[-1], top_ptl[-1]);
+    top_pil = ();
+    top_psl = ();
+    top_ptl = ();
+    return rv;
+}
+
 # The size reads of top-level lists with non-scalar elements must not make every change copy the list
 # (qore#9053). Keep aliases of nonempty lists: only the first change needs to copy each one.
 list<hash<auto>> top_hashes = ();
@@ -307,6 +353,7 @@ sub run() {
     printf("%s\n", autoString());
     printf("%s\n", autoList());
     printf("%s\n", autoHash());
+    printf("%s\n", autoHashRemove());
     printf("%s\n", binaries());
     printf("%s\n", typedContainers());
     printf("%s\n", autoParam(""));
@@ -320,6 +367,7 @@ sub run() {
     printf("%s\n", aliases());
     printf("%s\n", topLevelFromFunction());
     printf("%s\n", topLevelListsFromFunction());
+    printf("%s\n", topLevelPushesFromFunction());
     printf("%s\n", topLevelNestedLists());
 }
 

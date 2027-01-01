@@ -79,7 +79,8 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         tenant_b.parse(code, "tenant-b");
         tenant_b_ref = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
         tenant_b_ref.setSandboxManager(sm_b);
-        tenant_b_ref.parse("%modern\ncode sub ref(object o) { return \\o.capture(); }", "tenant-b-ref");
+        tenant_b_ref.parse("%modern\ncode sub ref(object o) { return \\o.capture(); }\n"
+            "code sub closure(object o) { return int sub () { return o.capture(); }; }", "tenant-b-ref");
         root_name = sprintf("sbx-root-7507-%d-%d", getpid(), now_us().getEpochSeconds());
         root = realpath(dir.path) + DirSep + root_name;
         mkdir(root);
@@ -347,10 +348,10 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         assertThrows(DeniedErr, \sb_capture_nested_check_read(), (hb, ha, secret, False));
     }
 
-    #! a capture made in a call that tenant B's code set up and tenant A's code makes has the provenance of tenant B
+    #! a capture made by the call of a call reference has the sandbox of the code that created the reference
     /** The call reference to the trusted Capturer::capture() method is created at run time by tenant B's code, so
-        calling it from tenant A's code runs the capture with tenant B's provenance: getPolicyManagerRef() combines
-        tenant A's policy with tenant B's, and the capture differs from one that tenant A makes directly.
+        calling it from tenant A's code runs the capture for tenant B, as a call of tenant B's closure does (qore#9709):
+        the capture has tenant B's policy, and differs from one that tenant A makes directly.
     */
     testProvenance() {
         # the method reference does not keep the object alive
@@ -359,9 +360,13 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         int h = tenant_a.callFunction("call", ref);
         handles += h;
         assertTrue(sb_capture_has_policy(h));
-        assertThrows(DeniedErr, \sb_capture_check_read(), (h, secret), "tenant A's policy");
-        assertThrows(DeniedErr, \sb_capture_check_read(), (h, other), "the policy of tenant B's provenance");
+        assertThrows(DeniedErr, \sb_capture_check_read(), (h, other), "tenant B's policy");
+        sb_capture_check_read(h, secret);
         sb_capture_check_read(h, pub);
+        code closure = tenant_b_ref.callFunction("closure", capturer);
+        int hc = tenant_a.callFunction("call", closure);
+        handles += hc;
+        assertTrue(sb_capture_same(h, hc), "the reference and the closure give the same sandbox");
         int ha = captureA();
         assertFalse(sb_capture_same(h, ha), "the provenance makes the sandbox different");
         sb_capture_check_read(ha, other);

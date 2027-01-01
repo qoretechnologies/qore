@@ -97,7 +97,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 455,
+static_assert(QORE_IR_MAX_OPCODE == 461,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -880,6 +880,28 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_hash_key_access_t
         : qore_rt_hash_key_access(bits, key, xsink));
 }
 
+//! evaluates == or != in the form of a reference's target type for values that no buffer or plugin operation takes, as
+//! QoreLogicalEqualsOperatorNode::evalScalarsCommon() does
+static QoreValue evalReferenceComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right) {
+    bool equal;
+    switch (op) {
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::NeReferenceInt:
+            equal = left.getAsBigInt() == right.getAsBigInt();
+            break;
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::NeReferenceFloat:
+            equal = left.getAsFloat() == right.getAsFloat();
+            break;
+        default:
+            // compiled code always has the default boolean conversion
+            assert(op == QoreIROpcode::EqReferenceBool || op == QoreIROpcode::NeReferenceBool);
+            equal = LexicalSemanticPolicy::getAsBoolDefault(left) == LexicalSemanticPolicy::getAsBoolDefault(right);
+            break;
+    }
+    return QoreValue(equal == (op <= QoreIROpcode::EqReferenceBool));
+}
+
 QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink) {
     // the AST operator applies a buffer operation first, then a plugin operation (qore#5911); the types are those
@@ -891,8 +913,14 @@ QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreVal
                 || right_type == NT_OBJECT || right_type == NT_PLUGIN_VALUE)) {
         const char* operation_name;
         switch (op) {
-            case QoreIROpcode::EqPlugin: operation_name = "eq"; break;
-            case QoreIROpcode::NePlugin: operation_name = "ne"; break;
+            case QoreIROpcode::EqPlugin:
+            case QoreIROpcode::EqReferenceInt:
+            case QoreIROpcode::EqReferenceFloat:
+            case QoreIROpcode::EqReferenceBool: operation_name = "eq"; break;
+            case QoreIROpcode::NePlugin:
+            case QoreIROpcode::NeReferenceInt:
+            case QoreIROpcode::NeReferenceFloat:
+            case QoreIROpcode::NeReferenceBool: operation_name = "ne"; break;
             case QoreIROpcode::LtPlugin: operation_name = "lt"; break;
             case QoreIROpcode::LePlugin: operation_name = "le"; break;
             case QoreIROpcode::GtPlugin: operation_name = "gt"; break;
@@ -907,6 +935,13 @@ QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreVal
         if (matched || (xsink && *xsink)) {
             return result;
         }
+    }
+    if (qore_ir_is_reference_comparison_opcode(op)) {
+        if (left_type == NT_BUFFER || right_type == NT_BUFFER) {
+            return qore_buffer_binary_op(left, right, op <= QoreIROpcode::EqReferenceBool
+                ? QoreBufferBinaryOperation::Equal : QoreBufferBinaryOperation::NotEqual, xsink);
+        }
+        return evalReferenceComparison(op, left, right);
     }
     return evalComparison(qore_ir_plugin_comparison_base_opcode(op), left, right, xsink);
 }
@@ -4962,22 +4997,26 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
     const QoreMethod* method = nullptr;
     const QoreClass* qc = nullptr;
     const char* name = nullptr;
+    bool variant_may_change = false;
     switch (inst->opcode) {
         case QoreIROpcode::CallDirect: {
             const auto* call = static_cast<const QoreIRCallDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             name = call->func ? call->func->getName() : nullptr;
             break;
         }
         case QoreIROpcode::CallStaticDirect: {
             const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             name = call->method ? call->method->getName() : nullptr;
             break;
         }
         case QoreIROpcode::CallMethodDirect: {
             const auto* call = static_cast<const QoreIRCallMethodDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             method = call->method;
             qc = call->qc;
             break;
@@ -4985,6 +5024,7 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
         case QoreIROpcode::InvokeMethodDirect: {
             const auto* call = static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             method = call->method;
             qc = call->qc;
             break;
@@ -4995,6 +5035,7 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
                 return false;
             }
             variant = call->variant;
+            variant_may_change = qore_object_call_variant_may_change(call->expr, call->method, false);
             method = call->method;
             qc = call->qc;
             if (!method) {
@@ -5013,6 +5054,10 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
         }
         default:
             return false;
+    }
+    // another variant than the parser found can take an argument over
+    if (variant_may_change) {
+        return false;
     }
     if (!variant) {
         // a call whose variant is resolved when it is made (an argument of an unknown type) calls the single
@@ -10080,6 +10125,13 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             goto resolved_call;
         }
     } else {
+        // an inlined call has no other variant to run if the arguments do not match the one that the parser found
+        if (variant && qore_object_call_variant_may_change(inst->expr, method, false)
+                && qore_method_private::get(*method)->getFunction()->getSinglePositionalMethodVariant(nargs)
+                    != variant) {
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
+            return false;
+        }
         complete_resolved_call = false;
     }
 
@@ -11273,6 +11325,12 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::LePlugin:
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
         case QoreIROpcode::CmpInt:
         case QoreIROpcode::CmpFloat:
         case QoreIROpcode::CmpString:
@@ -24521,6 +24579,12 @@ load_local_done:
             case QoreIROpcode::LePlugin:
             case QoreIROpcode::GtPlugin:
             case QoreIROpcode::GePlugin:
+            case QoreIROpcode::EqReferenceInt:
+            case QoreIROpcode::EqReferenceFloat:
+            case QoreIROpcode::EqReferenceBool:
+            case QoreIROpcode::NeReferenceInt:
+            case QoreIROpcode::NeReferenceFloat:
+            case QoreIROpcode::NeReferenceBool:
             case QoreIROpcode::CmpInt:
             case QoreIROpcode::CmpFloat:
             case QoreIROpcode::CmpString:
@@ -25163,8 +25227,11 @@ load_local_done:
                     }
                 }
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
-                // list is not dereferenced once it is linked into the graph, as with the AST interpreter
-                bool consume = consumeLValueOperand(path_inst->operands[0], rhs);
+                // list is not dereferenced once it is linked into the graph, as with the AST interpreter; other
+                // compound assignments (ex: *=) do not move their operand into the lvalue, so native code and the IR
+                // interpreter only consume for AddAssign (qore#10035)
+                bool consume = path_inst->compound_op == LVCompoundOp::AddAssign
+                    && consumeLValueOperand(path_inst->operands[0], rhs);
                 ValueHolder rhs_holder(consume ? rhs : rhs.refSelf(), xsink);
                 QoreValue res;
                 // Scope the LValueHelper so it releases the object lock
@@ -25674,6 +25741,12 @@ load_local_done:
                                 break;
                             case LVUnaryOp::PostDec:
                                 qore_rt_apply_lvalue_incdec<LVUnaryOp::PostDec>(lvh, path_inst->ref_rv, res);
+                                break;
+                            case LVUnaryOp::PreIncInt:
+                            case LVUnaryOp::PreDecInt:
+                            case LVUnaryOp::PostIncInt:
+                            case LVUnaryOp::PostDecInt:
+                                res = qore_rt_apply_lvalue_int_incdec(lvh, path_inst->unary_op);
                                 break;
                             case LVUnaryOp::EnsureUnique: {
                                 // the container of a variable that a weak reference is taken of (qore#5756); a weak
@@ -29959,6 +30032,17 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::GtPlugin:
         case QoreIROpcode::GePlugin:
             return evalPluginComparison(op, left, right, xsink);
+        case QoreIROpcode::EqReferenceInt:
+        case QoreIROpcode::EqReferenceFloat:
+        case QoreIROpcode::EqReferenceBool:
+        case QoreIROpcode::NeReferenceInt:
+        case QoreIROpcode::NeReferenceFloat:
+        case QoreIROpcode::NeReferenceBool:
+            // a buffer and a plugin value are nodes: two inline values are compared as scalars
+            if (!left.isPointer() && !right.isPointer()) [[likely]] {
+                return evalReferenceComparison(op, left, right);
+            }
+            return evalPluginComparison(op, left, right, xsink);
         case QoreIROpcode::HashDerefDynamic: {
             // Dynamic hash/object dereference — mirrors QoreHashObjectDereferenceOperatorNode::evalImpl
             qore_type_t bt = left.getType();
@@ -30541,11 +30625,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         } else {
             // an or-nothing lvalue (*T) with no value takes the default value of T for an operand with a value
             const QoreTypeInfo* plain_default_ti = get_compound_default_type(typeInfo);
-            if (has_compound_default_value(typeInfo)) {
-                if (assign(QoreTypeInfo::getDefaultQoreValue(typeInfo), "<lvalue for += operator>")) {
-                    return QoreValue();
+            auto defer_default_base = [](const QoreTypeInfo* dti) -> qore_type_t {
+                qore_type_t bt = QoreTypeInfo::getBaseType(dti);
+                // strings are left out because of append-in-place (qore#5665, qore#5710), keeping "" consistent
+                // across ast, ir, jit and qcc
+                if (bt == NT_INT || bt == NT_FLOAT || bt == NT_NUMBER || bt == NT_DATE) {
+                    return bt;
                 }
-                vtype = v.getType();
+                return NT_NOTHING;
+            };
+            if (has_compound_default_value(typeInfo)) {
+                qore_type_t bt = defer_default_base(typeInfo);
+                if (bt != NT_NOTHING) {
+                    // defer assigning the default until the operation succeeds so a failing += (ex: INVALID-DATE)
+                    // leaves an unassigned lvalue at NOTHING (qore#10035)
+                    vtype = bt;
+                } else {
+                    if (assign(QoreTypeInfo::getDefaultQoreValue(typeInfo), "<lvalue for += operator>")) {
+                        return QoreValue();
+                    }
+                    vtype = v.getType();
+                }
             } else if (is_compound_container_type(typeInfo, NT_LIST)) {
                 if (assign(new QoreListNode(QoreTypeInfo::getReturnComplexListOrNothing(typeInfo)),
                         "<lvalue for += operator>")) {
@@ -30557,10 +30657,15 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 // or no value (qore#9670)
                 return v.getReferencedValue();
             } else if (plain_default_ti != typeInfo) {
-                if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
-                    return QoreValue();
+                qore_type_t bt = defer_default_base(plain_default_ti);
+                if (bt != NT_NOTHING) {
+                    vtype = bt;
+                } else {
+                    if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
+                        return QoreValue();
+                    }
+                    vtype = v.getType();
                 }
-                vtype = v.getType();
             } else if (is_compound_container_type(typeInfo, NT_HASH)) {
                 if (assign(new QoreHashNode(QoreTypeInfo::getReturnComplexHashOrNothing(typeInfo)),
                         "<lvalue for += operator>")) {
@@ -30798,14 +30903,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     } else if (vtype == NT_DATE) {
         // a char is added as its one-character string is
         const QoreValue operand = right.isChar() ? qore_plus_equals_replace_char(right_holder) : right;
-        if (!operand.isNullOrNothing()) {
+        ValueHolder default_lhs(xsink);
+        const DateTimeNode* lhs_date;
+        if (v.getType() == NT_DATE) {
+            lhs_date = v.getValue().get<DateTimeNode>();
+        } else {
+            const QoreTypeInfo* default_ti = get_compound_default_type(v.getTypeInfo());
+            default_lhs = QoreTypeInfo::getDefaultQoreValue(default_ti);
+            lhs_date = default_lhs->getType() == NT_DATE ? default_lhs->get<DateTimeNode>() : ZeroDate;
+        }
+        if (operand.isNullOrNothing()) {
+            if (v.getType() != NT_DATE) {
+                assign(default_lhs.release(), "<lvalue for += operator>");
+            }
+        } else {
             // the value added is converted to a relative date, and a result out of range raises INVALID-DATE
             // (qore#6103)
             DateTime date(true);
             if (qore_compound_date_operand(date, operand, timeout_rhs, xsink)) {
                 return QoreValue();
             }
-            DateTimeNode* sum = v.getValue().get<DateTimeNode>()->add(date, xsink);
+            DateTimeNode* sum = lhs_date->add(date, xsink);
             if (!sum) {
                 return QoreValue();
             }
@@ -31093,10 +31211,10 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             if (is_compound_container_type(typeInfo, NT_HASH)) {
                 return QoreValue();
             } else if (has_compound_default_value(default_ti)) {
-                if (v.assign(QoreTypeInfo::getDefaultQoreValue(default_ti))) {
-                    return QoreValue();
-                }
-                vtype = v.getType();
+                // do not assign the default value before the operation succeeds: a type error (ex: int u; u -= date)
+                // or INVALID-DATE must leave an unassigned lvalue at NOTHING, as QoreIntMinusEqualsOperatorNode does
+                // (qore#10035)
+                vtype = QoreTypeInfo::getBaseType(default_ti);
             } else {
                 if (right.getType() == NT_FLOAT) {
                     v.assign(-right.getAsFloat());
@@ -31165,9 +31283,19 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             return v.minusEqualsBigInt(ms, "<-= operator>");
         }
         // Regular date arithmetic; a result out of range raises INVALID-DATE (qore#6103)
+        // Use the lvalue type's own default value (ex: zero duration for date<relative>, ZeroDate for date<absolute>)
+        // without pre-assigning it so a failing -= leaves an unassigned lvalue at NOTHING (qore#10035)
+        ValueHolder default_lhs(xsink);
+        const DateTimeNode* lhs_date;
+        if (v.getType() == NT_DATE) {
+            lhs_date = v.getValue().get<DateTimeNode>();
+        } else {
+            const QoreTypeInfo* default_ti = get_compound_default_type(v.getTypeInfo());
+            default_lhs = QoreTypeInfo::getDefaultQoreValue(default_ti);
+            lhs_date = default_lhs->getType() == NT_DATE ? default_lhs->get<DateTimeNode>() : ZeroDate;
+        }
         if (right.getType() == NT_DATE) {
-            DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(*right.get<const DateTimeNode>(),
-                xsink);
+            DateTimeNode* diff = lhs_date->subtractBy(*right.get<const DateTimeNode>(), xsink);
             if (!diff) {
                 return QoreValue();
             }
@@ -31178,7 +31306,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             if (qore_compound_date_operand(date, right, timeout_rhs, xsink)) {
                 return QoreValue();
             }
-            DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(date, xsink);
+            DateTimeNode* diff = lhs_date->subtractBy(date, xsink);
             if (!diff) {
                 return QoreValue();
             }

@@ -1,0 +1,11 @@
+list: 3
+optional list: 3
+optional list, no value: none
+optional hash: 3
+optional hash, no value: none
+soft list: 3
+soft list, no value: 0
+optional soft list: 3
+optional soft list, no value: none
+list of lists: 10
+list of optional: 3

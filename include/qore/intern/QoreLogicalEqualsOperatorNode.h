@@ -88,6 +88,11 @@ public:
         return NT_NOTHING;
     }
 
+    //! returns true if parse initialization specialized the comparison to bool
+    DLLLOCAL bool hasBoolSpecialization() const {
+        return pfunc == &QoreLogicalEqualsOperatorNode::boolSoftEqual;
+    }
+
     DLLLOCAL static bool softEqual(const QoreValue& l, const QoreValue& r, ExceptionSink *xsink);
     DLLLOCAL static bool softEqualLexical(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);

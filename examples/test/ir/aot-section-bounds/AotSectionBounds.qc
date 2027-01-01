@@ -68,8 +68,9 @@ class AotSectionBoundsBase inherits QUnit::Test {
         const EnumsSection = 5;
         const TypedefsSection = 6;
         const FuncSourcesSection = 13;
-        #! the required sections that are cut in half: CLASSES, HASHDECLS, ENUMS, FUNCTIONS, METHODS
-        const RequiredSections = (3, 4, 5, 9, 10);
+        const ContainedModulesSection = 36;
+        #! the required sections that are cut in half: CLASSES, HASHDECLS, ENUMS, FUNCTIONS, METHODS, CONTAINED_MODULES
+        const RequiredSections = (3, 4, 5, 9, 10, ContainedModulesSection);
         #! the sections whose first record starts with its name reference, after the count: CLASSES, HASHDECLS,
         #! ENUMS, TYPEDEFS, CONSTANTS
         const NamedSections = (3, 4, 5, 6, 7);
@@ -497,6 +498,19 @@ class AotSectionBoundsBase inherits QUnit::Test {
         foreach int type in (RequiredSections) {
             hash<AotSection> sec = section(type);
             cases{sprintf("section %d cut in half", type)} = {"data": patch32(qmod, sec.size_pos, sec.size / 2)};
+        }
+        # the list of the contained modules is never taken for an empty one when it is missing: the directory entry gets
+        # a section type that no reader looks for
+        {
+            hash<AotSection> contained = section(ContainedModulesSection);
+            cases."no section with the contained modules" = {
+                "data": patch8(qmod, contained.size_pos - 7, 0xff),
+                "err": "has no CONTAINED_MODULES section",
+            };
+            cases."a count of contained modules without names" = {
+                "data": patch32(qmod, contained.data_pos, 1),
+                "err": "CONTAINED_MODULES count 1 exceeds section capacity",
+            };
         }
         # a name reference to an empty string of the pool: its last byte, the terminator, which every pool has; the
         # reference of another string can give one too, depending on the strings of the pool, which depend on the

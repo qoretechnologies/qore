@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTLiteralParamFastEntry.qtest: calls that give a list or hash literal, whose elements are evaluated, to
+# a parameter of a list or hash type; one line per case: the case, "=", the result of the call, and the number of calls
+# that bound parameters on the local variable stack (dbg_aot_stack_bound_calls(), debug builds) in the rounds after the
+# first ones.  The type of the value of such a literal follows from its elements: a literal of the parse-time type
+# list<auto> gives a list<int> here
+
+%modern
+
+const Rounds = 50;
+
+# the elements of the literals: a call of a function without parameters binds none; the same holds for the call of the
+# function of a case in run()
+auto sub elem1() { return 1; }
+auto sub elem2() { return 2; }
+int sub num1() { return 3; }
+int sub num2() { return 4; }
+*int sub no_value() { return NOTHING; }
+
+# the callee never reaches its parameter
+int sub unused_list(list<auto> l) { return 1; }
+int sub unused_hash(hash<auto> h) { return 2; }
+int sub unused_plain_list(list l) { return 3; }
+int sub unused_plain_hash(hash h) { return 4; }
+
+# the callee only reads its parameter
+int sub list_size(list<auto> l) { return l.size(); }
+string sub list_index_type(list<auto> l) { auto x = l[0]; return x.fullType(); }
+string sub list_show_second(list<auto> l) { return sprintf("%y", l[1]); }
+int sub list_foreach_sum(list<auto> l) { int s = 0; foreach int i in (l) { s += i; } return s; }
+int sub hash_key(hash<auto> h) { return h.a; }
+int sub hash_exists(hash<auto> h) { return exists h.a ? 1 : 0; }
+int sub hash_keys(hash<auto> h) { return (keys h).size(); }
+
+# the parameter has a plain type, which the entry of the callee gives the value
+string sub plain_list_type(list l) { return l.fullType(); }
+string sub plain_hash_type(hash h) { return h.fullType(); }
+int sub plain_list_sum(list l) { int s = 0; foreach int i in (l) { s += i; } return s; }
+
+# the callee writes, copies or passes on its parameter, or the parameter does not take a narrower container as it is
+int sub list_append(list<auto> l) { l += 1; return l.size(); }
+int sub hash_write(hash<auto> h) { h.z = 1; return h.size(); }
+int sub plain_list_append(list l) { l += 1; return l.size(); }
+int sub plain_hash_write(hash h) { h.z = 1; return h.size(); }
+int sub list_copy(list<auto> l) { list<auto> c = l; return c.size(); }
+int sub list_pass(list<auto> l) { return list_size(l); }
+string sub no_narrow_list(list<auto!> l) { return l.fullType(); }
+string sub no_narrow_hash(hash<auto!> h) { return h.fullType(); }
+
+# one parameter is read and one is written
+int sub read_and_write(list<auto> r, list<auto> w) { w += 1; return r.size() + w.size(); }
+
+# notes when the objects of a literal are released
+our string Log = "";
+class Noted {
+    destructor() { Log += "released;"; }
+}
+auto sub no_elem() { throw "ELEMENT-ERROR", "no element"; }
+int sub note_end(list<auto> l) { on_exit Log += "end;"; return l.size(); }
+int sub note_raise(list<auto> l) { if (l.size()) { throw "CALLEE-ERROR", "raised"; } return 0; }
+
+# a hash that the call must refuse: no value
+*hash<auto> sub no_hash() { return NOTHING; }
+
+# other kinds of callees
+class Taker {
+    int size(list<auto> l) { return l.size(); }
+    static int static_size(list<auto> l) { return l.size(); }
+}
+
+# the cases: the call is made from the function of the case
+int sub c_unused_list() { return unused_list((elem1(), elem2())); }
+int sub c_unused_hash() { return unused_hash({"a": elem1()}); }
+int sub c_unused_plain_list() { return unused_plain_list((elem1(), elem2())); }
+int sub c_unused_plain_hash() { return unused_plain_hash({"a": elem1()}); }
+int sub c_list_size() { return list_size((elem1(), elem2())); }
+int sub c_list_size_int() { return list_size((num1(), num2())); }
+int sub c_list_size_no_value() { return list_size((elem1(), no_value())); }
+string sub c_list_index_type() { return list_index_type((elem1(), elem2())); }
+string sub c_list_no_value() { return list_show_second((elem1(), no_value())); }
+int sub c_list_foreach_sum() { return list_foreach_sum((elem1(), elem2(), num1())); }
+int sub c_hash_key() { return hash_key({"a": elem1(), "b": elem2()}); }
+int sub c_hash_key_int() { return hash_key({"a": num1()}); }
+int sub c_hash_exists() { return hash_exists({"a": elem1()}); }
+int sub c_hash_no_value() { return hash_exists({"a": no_value()}); }
+int sub c_hash_keys() { return hash_keys({"a": elem1(), "b": no_value()}); }
+string sub c_plain_list_type() { return plain_list_type((elem1(), elem2())); }
+string sub c_plain_list_type_int() { return plain_list_type((num1(), num2())); }
+string sub c_plain_hash_type() { return plain_hash_type({"a": elem1()}); }
+int sub c_plain_list_sum() { return plain_list_sum((elem1(), elem2())); }
+int sub c_list_append() { return list_append((elem1(), elem2())); }
+int sub c_hash_write() { return hash_write({"a": elem1()}); }
+int sub c_plain_list_append() { return plain_list_append((elem1(), elem2())); }
+int sub c_plain_hash_write() { return plain_hash_write({"a": elem1()}); }
+int sub c_list_copy() { return list_copy((elem1(), elem2())); }
+int sub c_list_pass() { return list_pass((elem1(), elem2())); }
+string sub c_no_narrow_list() { return no_narrow_list((elem1(), elem2())); }
+string sub c_no_narrow_hash() { return no_narrow_hash({"a": elem1()}); }
+int sub c_read_and_write() { return read_and_write((elem1(), elem2()), (elem1(), elem2())); }
+string sub c_release_order() {
+    Log = "";
+    int n = note_end((new Noted(), elem1()));
+    Log += "back;";
+    return Log + n;
+}
+string sub c_callee_raises() {
+    Log = "";
+    try {
+        note_raise((new Noted(), elem1()));
+    } catch (hash<ExceptionInfo> ex) {
+        Log += ex.err;
+    }
+    return Log;
+}
+string sub c_element_raises() {
+    Log = "";
+    try {
+        list_size((new Noted(), no_elem()));
+    } catch (hash<ExceptionInfo> ex) {
+        Log += ex.err;
+    }
+    return Log;
+}
+string sub c_no_hash() {
+    try {
+        return "taken: " + hash_exists(no_hash());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the argument is a hash literal or no value; the call is in a function without a handler, as compiled code makes a call
+# with an argument that can be NOTHING directly, after a check of its value, only outside a try block
+int sub call_chosen_hash(bool literal) { return hash_exists(literal ? {"a": elem1()} : no_hash()); }
+string sub chosen_hash(bool literal) {
+    try {
+        return "taken: " + call_chosen_hash(literal);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub c_chosen_hash() { return chosen_hash(True) + ", " + chosen_hash(False); }
+int sub c_method() { Taker t(); return t.size((elem1(), elem2())); }
+int sub c_static_method() { return Taker::static_size((elem1(), elem2())); }
+int sub c_closure() { code c = int sub (list<auto> l) { return l.size(); }; return c((elem1(), elem2())); }
+int sub c_call_reference() { code c = \list_size(); return c((elem1(), elem2())); }
+
+# the first rounds compile the calls; the rounds after them are counted
+sub run(string name, code body) {
+    auto result;
+    for (int i = 0; i < 10; ++i) {
+        result = body();
+    }
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
+    for (int i = 0; i < Rounds; ++i) {
+        result = body();
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
+}
+
+sub main() {
+    run("unused_list", \c_unused_list());
+    run("unused_hash", \c_unused_hash());
+    run("unused_plain_list", \c_unused_plain_list());
+    run("unused_plain_hash", \c_unused_plain_hash());
+    run("list_size", \c_list_size());
+    run("list_size_int", \c_list_size_int());
+    run("list_size_no_value", \c_list_size_no_value());
+    run("list_index_type", \c_list_index_type());
+    run("list_no_value", \c_list_no_value());
+    run("list_foreach_sum", \c_list_foreach_sum());
+    run("hash_key", \c_hash_key());
+    run("hash_key_int", \c_hash_key_int());
+    run("hash_exists", \c_hash_exists());
+    run("hash_no_value", \c_hash_no_value());
+    run("hash_keys", \c_hash_keys());
+    run("plain_list_type", \c_plain_list_type());
+    run("plain_list_type_int", \c_plain_list_type_int());
+    run("plain_hash_type", \c_plain_hash_type());
+    run("plain_list_sum", \c_plain_list_sum());
+    run("list_append", \c_list_append());
+    run("hash_write", \c_hash_write());
+    run("plain_list_append", \c_plain_list_append());
+    run("plain_hash_write", \c_plain_hash_write());
+    run("list_copy", \c_list_copy());
+    run("list_pass", \c_list_pass());
+    run("no_narrow_list", \c_no_narrow_list());
+    run("no_narrow_hash", \c_no_narrow_hash());
+    run("read_and_write", \c_read_and_write());
+    run("release_order", \c_release_order());
+    run("callee_raises", \c_callee_raises());
+    run("element_raises", \c_element_raises());
+    run("no_hash", \c_no_hash());
+    run("chosen_hash", \c_chosen_hash());
+    run("method", \c_method());
+    run("static_method", \c_static_method());
+    run("closure", \c_closure());
+    run("call_reference", \c_call_reference());
+}
+
+main();

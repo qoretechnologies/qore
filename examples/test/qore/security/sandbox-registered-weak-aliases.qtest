@@ -97,8 +97,18 @@ our *HostRec rec;
 #! a value of the host that the host registers on its own
 our *HostBox registered_box;
 
+#! weak references that the host keeps: a value of a call is designated as it is only while another weak reference
+#! designates it (qore#9670)
+our hash<auto> pins;
+
+#! the marks of the list or hash that the reference leads to, which is not copied; nothing in a release build
+*hash<auto> sub source_word(reference<auto> v) {
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_weak_source_word", \v) : NOTHING;
+}
+
 #! makes the closures of a test: \a registered: the holder is registered
 sub make_closures(bool registered = True) {
+    pins = {};
     hash<auto> hcap = {"a": 1, "sub": {"x": 1, "y": "s"}};
     # a variable whose type needs no scan of its values
     hash<string, int> ncap = {"a": 1};
@@ -109,6 +119,7 @@ sub make_closures(bool registered = True) {
         "get": hash<auto> sub () { return hcap; },
         "nget": hash<string, int> sub () { return ncap; },
         "lget": list<auto> sub () { return lcap; },
+        "word": *hash<auto> sub () { return source_word(\hcap); },
         "cap": auto sub () { return cap; },
         "other": auto sub () { return other; },
         # the host passes references to the variables to code of the tenant
@@ -116,10 +127,11 @@ sub make_closures(bool registered = True) {
         "cgive": sub (code cb) { cb(\cap); },
         "ngive": sub (code cb) { cb(\ncap); },
         "lgive": sub (code cb) { cb(\lcap); },
-        # weak source reads of the host, which pin the containers
-        "pin": sub () { hash<auto> w := hcap; },
-        "lpin": sub () { list<auto> w := lcap; },
-        "npin": sub () { hash<string, int> w := ncap; },
+        # weak references of the host, which pin the containers as long as they exist
+        "pin": sub () { pins.h := hcap; },
+        "lpin": sub () { pins.l := lcap; },
+        "npin": sub () { pins.n := ncap; },
+        "cpin": sub () { pins.c := cap; },
         # the host writes through weak aliases
         "alias_write": sub (string k, auto x) { hash<auto> w := hcap; w{k} = x; },
         "nested_alias_write": sub (string k, auto x) { hash<auto> w := hcap; hash<auto> w2 := w.sub; w2{k} = x; },
@@ -484,11 +496,13 @@ string sub pair_own_object() {
         assertRefused(p.callFunction("ref_alias", "give", "data"), "data");
         assertRegex("through a weak reference", p.callFunction("ref_alias", "give", "data"), "the refusal");
         # a pinned container is returned by the getter: an alias of it is refused too
+        fn.pin();
         assertRefused(p.callFunction("getter_alias", "host_get", "obj"), "getter object");
         assertRefused(p.callFunction("getter_alias", "host_get", "data"), "getter data");
         # the list
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_push", "obj"), "push");
         assertEq((1, "s"), fn.lget(), "push: the list is unchanged");
+        fn.lpin();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias_push", "host_lget", "data"),
             "getter push");
         assertEq((1, "s"), fn.lget(), "getter push: the list is unchanged");
@@ -499,6 +513,8 @@ string sub pair_own_object() {
         # graph is marked): the hash that the variable holds then is marked as before, an alias of it is refused
         fn.alias_write("hk", 1);
         assertEq(1, fn{"get"}().hk);
+        assertMarked(fn.word(), "the hash after a host write");
+        fn.pin();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "obj"),
             "getter object after a host write");
         assertFalse(fn{"get"}().hasKey("gI"), "the hash is unchanged by the tenant");
@@ -509,6 +525,7 @@ string sub pair_own_object() {
         Program p = tenant(NOTHING, False);
         assertRefused(p.callFunction("ref_alias", "give", "obj"), "object");
         assertRefused(p.callFunction("ref_alias", "give", "data"), "data");
+        fn.pin();
         assertRefused(p.callFunction("getter_alias", "host_get", "obj"), "getter object");
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_push", "obj"), "push");
         assertEq((1, "s"), fn.lget(), "push: the list is unchanged");
@@ -536,6 +553,7 @@ string sub pair_own_object() {
                 False)}) {
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("ref_alias_noscan"), c.label);
             assertEq({"a": 1}, fn.nget(), c.label + ": the hash is unchanged");
+            fn.npin();
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias", "host_nget", "data"),
                 c.label + ": getter");
             assertEq({"a": 1}, fn.nget(), c.label + ": getter: the hash is unchanged");
@@ -618,6 +636,7 @@ string sub pair_own_object() {
         assertTrue(fn.lget()[2] == c);
         assertTrue(SandboxManager::isRegisteredObject(c));
         # a governed change that would drop the host's object is still refused through the variable
+        fn.pin();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "data"),
             "governed after");
         assertTrue(fn{"get"}().k == b);
@@ -799,7 +818,8 @@ string sub pair_own_object() {
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("member_alias", "data"),
                 c.label + ": data");
             assertFalse(rec.hv.hasKey("k"), c.label + ": the hash is unchanged");
-            # the container is pinned now: the getter returns it
+            # the container is pinned: the getter returns it
+            hash<auto> hw := rec.hv;
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias", "host_rec_hv", "obj"),
                 c.label + ": getter");
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias_push", "host_rec_lv",
@@ -814,6 +834,8 @@ string sub pair_own_object() {
         assertEq(5, rec.hv.d);
         # the direct write made its change on a copy of the member's pinned hash: the copy is marked as the original
         # is, so an alias of it is refused (qore#8936)
+        assertMarked(source_word(\rec.hv), "the copy of the member's hash");
+        hash<auto> hw := rec.hv;
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_hv", "obj"),
             "the copy of the member's hash stays marked");
         assertFalse(rec.hv.hasKey("gI"), "the copy is unchanged by the alias");
@@ -959,9 +981,10 @@ string sub pair_own_object() {
                 assertEq("ok", c.p.callFunction("store_keep", how, "obj"), c.label + ": " + how);
                 assertEq({"t": 1}, fn.cap(), c.label + ": " + how + ": the variable's hash is unchanged");
             }
-            # through an alias of the getter, after the tenant dropped its own
+            # through an alias of the getter, after the tenant dropped its own: the hash is no longer designated, so the
+            # getter gives the tenant a copy, which ends with the statement
             make_closures();
-            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj", False),
+            assertRegex("^error: HASH-ERROR", c.p.callFunction("store_then_alias", "obj", False),
                 c.label + ": getter");
             assertEq({"t": 1}, fn.cap(), c.label + ": getter: the variable's hash is unchanged");
             # builtin code gets a copy of a hash that was the target of a weak reference (qore#9670), so the variable
@@ -977,13 +1000,14 @@ string sub pair_own_object() {
         Program p = tenant();
         assertEq("ok", p.callFunction("store_keep", "member", "obj"), "member");
         assertEq({"t": 1}, rec.x, "member: the hash is unchanged");
-        # the host stores a hash of its own that a weak reference pinned: a tenant's alias of it from the getter is
-        # refused
+        # the host stores a hash of its own that a weak reference pinned, and pins it in the variable: a tenant's alias
+        # of it from the getter is refused
         make_closures();
         hash<auto!> h = {"t": 1};
         sub () { hash<auto!> hw := h; }();
         fn.assign(h);
         remove h;
+        fn.cpin();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("cap_alias", "data"), "host store");
         assertEq({"t": 1}, fn.cap(), "host store: the variable's hash is unchanged");
         # a host alias of it writes it by the host's rule: the change is made in place and marked
@@ -1727,6 +1751,13 @@ string sub pair_own_object() {
         }
     }
 
+    #! the container is marked as part of a registered graph before the test designates it, which would mark it, too
+    private assertMarked(*hash<auto> word, string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(word.registered, label + ": the mark");
+        }
+    }
+
     cowCopyMarkedTest() {
         # a container of a registered graph that a weak reference designates, shared through an opaque reference and
         # copied by a write of the host, stays marked as part of the graph: a tenant's write through an alias of the
@@ -1739,6 +1770,9 @@ string sub pair_own_object() {
         # the host's write copies the shared hash (s holds it too)
         rec.hv.sub.y = 2;
         assertEq({"x": 1}, s, "the other holder is unchanged");
+        assertMarked(source_word(\rec.hv.sub), "the copy");
+        # the copy is pinned too, so that the getter gives the tenant the copy itself
+        hash<auto> wc := rec.hv.sub;
         Program p = tenant();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_sub", "obj"),
             "the alias of the copy is refused");

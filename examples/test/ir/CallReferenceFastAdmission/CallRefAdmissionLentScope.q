@@ -271,16 +271,13 @@ if (!report) {
 }
 
 # sandboxed later, cross-Program: the class Maker of Program A, which restricts nothing and which no sandbox governs
-# when it makes the reference (so the reference records no sandbox provenance, and the restrictions of its creator are
-# those of the calling code), makes a reference to a method of a shared object of Program B; then the host restricts A
-# from the file system, which sets the lent-domain gate of Maker, and gives A a sandbox that restricts its code, which
-# makes Maker restricted code (qore_class_private::isRestrictedCode() reads it from A when a frame is judged); B, whose
-# code calls the reference, restricts nothing.  The change is made in every mode, also by the AST interpreter: the rule
-# of shared objects refuses only a change by restricted code (qore_caller_is_restricted_for_shared_objects()), which
-# finds no restricted Program, sandbox or provenance on the thread's stack and judges the class of the code that makes
-# the change (SharedCache) and its Program (B), not the class context that the generic call path substitutes for the
-# call (Maker's), whose frame only the check of an update scope reads after it; the calls take the generic call path, as
-# Maker's lent-domain gate is set
+# when it makes the reference (so the reference records no sandbox provenance), makes a reference to a method of a
+# shared object of Program B; then the host restricts A from the file system, which sets the lent-domain gate of Maker,
+# and gives A a sandbox that restricts its code, which makes Maker restricted code
+# (qore_class_private::isRestrictedCode() reads it from A when a frame is judged); B, whose code calls the reference,
+# restricts nothing.  The change is refused in every mode, as in "scope": the call of the reference is an entry of A,
+# whose sandbox applies to it although A got it after it made the reference (qore#9709); the calls take the generic call
+# path, as Maker's lent-domain gate is set
 {
     Program a(PO_NEW_STYLE);
     a.parse(MakerSource, "maker");

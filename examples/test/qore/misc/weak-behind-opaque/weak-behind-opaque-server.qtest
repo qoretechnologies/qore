@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class WeakBehindOpaqueServerTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! An HTTP server does not make a process with weak references search all containers
+/** HttpServer holds the information on each connection behind an opaque reference (\@=); none of it is the target of a
+    weak reference, so that the search for such targets goes on leaving out the containers that hold no objects.
+*/
+class WeakBehindOpaqueServerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("weak references in a process with an HTTP server", "1.0", \ARGV) {
+        addTestCase("open connections", \connectionTest());
+        set_return_value(main());
+    }
+
+    connectionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_weak_behind_opaque() needs a library with debugging");
+        }
+        list<auto!> before = ({"a": (1, 2)},);
+        auto w := before[0].a;
+        assertFalse(call_function("dbg_weak_behind_opaque"), "before the server is started");
+
+        Logger logger("weak-behind-opaque", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+
+        list<HTTPClient> clients = map new HTTPClient({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "timeout": 60s,
+        }), xrange(0, 3);
+        on_exit map $1.disconnect(), clients;
+        # each connection stays open for its second request
+        for (int i = 0; i < 2; ++i) {
+            foreach HTTPClient client in (clients) {
+                assertEq("ok", client.get("/"));
+            }
+        }
+        # a weak reference that is made while the connections are open
+        hash<auto!> h = {"l": (3, 4)};
+        auto w1 := h.l;
+        foreach HTTPClient client in (clients) {
+            assertEq("ok", client.get("/"));
+        }
+        w[0] = 5;
+        w1[0] = 6;
+        assertEq(({"a": (5, 2)},), before);
+        assertEq({"l": (6, 4)}, h);
+        map assertTrue($1.isConnected(), "the connection is open"), clients;
+        assertFalse(call_function("dbg_weak_behind_opaque"), "with open connections");
+    }
+}

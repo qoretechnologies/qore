@@ -4862,7 +4862,8 @@ c();               # the host's user name: a closure that the host's code handed
       %Program; a builtin in an argument expression of a call of such a closure or reference to user code (with no
       builtin variant) is the calling code's call in every execution mode, also when the call enters the calling
       code's own %Program (a default argument value of the called code then gives \c nullptr), and a call of a
-      reference to a builtin method or static method that such code made is judged as a whole
+      reference to a builtin method or static method that such code made is judged as a whole, unless the %Program that
+      created the reference is sandboxed: the call is then its code
     - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
       unless the sandbox of the code that started the expression does not govern that %Program
     - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the

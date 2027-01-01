@@ -1020,7 +1020,7 @@ string sub check_published(bool shared) {
             assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": o}); }));
         }
         # a weak reference taken from an expression to a hash that a member holds and that an earlier weak reference
-        # pinned: no lvalue of the member is bound, so only the weak holder raises the generation (qore#8992)
+        # pinned: no lvalue of the member is bound (qore#8992)
         {
             Holder h();
             hash<auto> hv = {};
@@ -1035,15 +1035,13 @@ string sub check_published(bool shared) {
             }
             SandboxManager::shareObject(h, False);
             SandboxManager::checkPublishedObjects({"e": h});
-            # Holder::get() returns the member's hash: the weak reference designates it (it is pinned), not a copy
+            # Holder::get() returns the member's hash, which no weak reference designates now: the weak reference
+            # designates a copy, which ends with the statement, so that the member cannot be changed through it after
+            # the check (qore#9670)
             hash<auto> w := h.get();
-            w.b = new Holder();
-            # precondition: the write went into the member's own hash
-            assertTrue(h.v.b instanceof Holder);
-            # head: the weak holder raised the generation, so h is walked and its new Holder refuses the value;
-            # MB3: h keeps a valid mark, is a leaf, and the check passes ("OK")
-            assertRegex("object of class 'Holder'.*not frozen",
-                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+            assertEq("HASH-ERROR", err(sub () { w.b = new Holder(); }));
+            assertEq({"a": 1}, h.v);
+            SandboxManager::checkPublishedObjects({"e": h});
         }
         # a reference that a member's list holds: the variable that it designates can be assigned later, which raises
         # no generation, so the check that followed it marks nothing (qore#8992)
