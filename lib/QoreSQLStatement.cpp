@@ -269,9 +269,9 @@ bool QoreSQLStatement::dropInheritedData() {
         data = priv->data;
         if (data) {
             priv->data = nullptr;
+            endResult();
             status = STMT_IDLE;
             // the statement that the child prepares has the values that are bound to this one
-            rebind_after_describe = bind_args || placeholder_args || value_args;
             validp = false;
             priv->ds = nullptr;
         }
@@ -285,11 +285,11 @@ bool QoreSQLStatement::dropInheritedData() {
     return true;
 }
 
-// binds again the values that were bound to the statement before a describe() closed it, in the order that the
-// driver applied them: bind() sets every position, and the placeholders and values set positions of their own
+// binds the values that are bound to the statement to the driver's statement that was just prepared, in the order that
+// the driver applied them: bind() sets every position, and the placeholders and values set positions of their own
 // (issue #6690)
-int QoreSQLStatement::rebindAfterDescribe(ExceptionSink* xsink) {
-    if (!rebind_after_describe) {
+int QoreSQLStatement::rebindIntern(ExceptionSink* xsink) {
+    if (!hasBoundValues()) {
         return 0;
     }
     const qore_dbi_private* drv = qore_dbi_private::get(*priv->ds->getDriver());
@@ -311,7 +311,6 @@ int QoreSQLStatement::rebindAfterDescribe(ExceptionSink* xsink) {
         closeIntern(xsink, true);
         return -1;
     }
-    rebind_after_describe = false;
     rebound = true;
     return 0;
 }
@@ -344,8 +343,7 @@ int QoreSQLStatement::startExecution(ExceptionSink* xsink) {
     output_ready = false;
     if (!rebound && (getNumValues() < given_values
         || (placeholder_args ? placeholder_args->size() : 0) < given_placeholders)) {
-        // the statement is prepared and bound again as after a describe() that closed it (issue #6690)
-        if (closeIntern(xsink, true) || *xsink || prepareIntern(xsink) || rebindAfterDescribe(xsink)) {
+        if (closeIntern(xsink, true) || *xsink || prepareIntern(xsink) || rebindIntern(xsink)) {
             return -1;
         }
     }
@@ -369,6 +367,13 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
         return -1;
     }
 
+    // a method that reads a result does not execute the statement a second time; a description executes nothing
+    if (stat > STMT_PREPARED && status < STMT_EXECED && result_ended && strcmp(action, "describe")) {
+        xsink->raiseException("SQLSTATEMENT-ERROR", "SQLStatement::%s() called, but the statement has no result: the "
+            "transaction in which it was executed has ended; execute it again first", action);
+        return -1;
+    }
+
     if (stat != status) {
         if (stat == STMT_IDLE)
             return closeIntern(xsink);
@@ -383,8 +388,8 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
             if (status == STMT_IDLE && str.strlen()) {
                 if (prepareIntern(xsink))
                     return -1;
-                // a statement closed by a describe() before is described with its values (issue #6690)
-                if (rebindAfterDescribe(xsink)) {
+                // the statement is described with the values bound to it (issue #6690)
+                if (rebindIntern(xsink)) {
                     return -1;
                 }
             }
@@ -403,9 +408,9 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
             if (prepareIntern(xsink))
                 return -1;
 
-            // describe() closed the statement after describing it: the values that were bound to it are bound again
-            // (issue #6690)
-            if (rebindAfterDescribe(xsink)) {
+            // the statement was closed by a describe() or at the end of a transaction: the values bound to it are bound
+            // again (issue #6690)
+            if (rebindIntern(xsink)) {
                 return -1;
             }
 
@@ -421,7 +426,7 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
             if (closeIntern(xsink, true)) {
                 return -1;
             }
-            return prepareIntern(xsink) || rebindAfterDescribe(xsink) ? -1 : 0;
+            return prepareIntern(xsink) || rebindIntern(xsink) ? -1 : 0;
         }
 
         if ((stat == STMT_EXECED || stat == STMT_DEFINED) && status == STMT_PREPARED) {
@@ -488,15 +493,14 @@ void QoreSQLStatement::transactionDone(bool clear, bool close, ExceptionSink* xs
     // called by the thread that holds the connection, which is the thread that uses the statement; driver data of a
     // connection that an ancestor of this process opened is given up without calling the driver
     if (dropInheritedData()) {
-        if (close) {
-            discardBoundValues(xsink);
-        }
         return;
     }
     if (priv->data) {
         assert(priv->ds);
-        // if "close" is set, then we delete the statement's local data
+        // if "close" is set, then we delete the driver's data; the values bound to the statement are kept, and are
+        // bound again when it is prepared again
         if (close) {
+            endResult();
             qore_dbi_private::get(*priv->ds->getDriver())->stmt_close(this, xsink);
             assert(!priv->data);
             status = STMT_IDLE;
@@ -508,11 +512,6 @@ void QoreSQLStatement::transactionDone(bool clear, bool close, ExceptionSink* xs
             qore_dbi_private::get(*priv->ds->getDriver())->stmt_free(this, xsink);
         }
     }
-    // a statement closed at the end of the transaction is prepared again without the values bound to it, also if a
-    // describe() closed it before (issue #6690)
-    if (close) {
-        discardBoundValues(xsink);
-    }
     // if "clear" is set, then we clear the datasource; another thread reads it with the statement's lock held
     if (clear && priv->ds) {
         AutoLocker al(stmt_lock);
@@ -521,7 +520,6 @@ void QoreSQLStatement::transactionDone(bool clear, bool close, ExceptionSink* xs
 }
 
 void QoreSQLStatement::discardBoundValues(ExceptionSink* xsink) {
-    rebind_after_describe = false;
     if (bind_args) {
         bind_args->deref(xsink);
         bind_args = nullptr;
@@ -554,12 +552,9 @@ int QoreSQLStatement::startBindAll(DBActionHelper& dba, const char* action, Exce
 }
 
 int QoreSQLStatement::closeIntern(ExceptionSink* xsink, bool keep_values) {
-    // the values bound to the statement are kept to bind them again only after a describe() that closes the statement
-    // or a failure to bind them again; otherwise the statement is prepared again without them (issue #6690)
-    if (keep_values) {
-        rebind_after_describe = bind_args || placeholder_args || value_args;
-    } else {
+    if (!keep_values) {
         discardBoundValues(xsink);
+        result_ended = false;
     }
 
     // driver data of a connection that an ancestor of this process opened is given up without calling the driver
@@ -582,6 +577,7 @@ int QoreSQLStatement::prepareArgs(bool n_raw, const QoreString& n_str, const Qor
     // that a failure below cannot leave them to be bound to the new statement
     discardBoundValues(xsink);
     bind_failed = 0;
+    result_ended = false;
 
     if (prepare_args) {
         prepare_args->deref(xsink);
@@ -610,8 +606,8 @@ int QoreSQLStatement::prepareIntern(ExceptionSink* xsink) {
         data_generation.store(qore_fork_get_generation(), std::memory_order_release);
     }
     else
-        // the values to bind again after a describe() are kept for the next try (issue #6690)
-        closeIntern(xsink, rebind_after_describe);
+        // the values are kept for the next try (issue #6690)
+        closeIntern(xsink, true);
     return rc;
 }
 
@@ -663,7 +659,7 @@ int QoreSQLStatement::bind(const QoreListNode& l, ExceptionSink* xsink) {
     int rc = bindIntern(STMT_BIND_ALL, l, [&] (const qore_dbi_private& drv) {
         return drv.stmt_bind(this, l, xsink);
     }, xsink);
-    // the values are kept to bind them again if describe() closes the statement (issue #6690); bind() sets every
+    // the values are kept to bind them again when the statement is prepared again (issue #6690); bind() sets every
     // position, so the values given to bindPlaceholders() and bindValues() before are replaced
     if (!rc) {
         storeBindArgs(l, xsink);
@@ -690,7 +686,7 @@ int QoreSQLStatement::bindPlaceholders(const QoreListNode& l, ExceptionSink* xsi
     int rc = bindIntern(STMT_BIND_PLACEHOLDERS, l, [&] (const qore_dbi_private& drv) {
         return drv.stmt_bind_placeholders(this, l, xsink);
     }, xsink);
-    // the values are kept to bind them again if describe() closes the statement (issue #6690)
+    // the values are kept to bind them again when the statement is prepared again (issue #6690)
     if (!rc) {
         if (placeholder_args) {
             placeholder_args->deref(xsink);
@@ -712,7 +708,7 @@ int QoreSQLStatement::bindValues(const QoreListNode& l, ExceptionSink* xsink) {
     int rc = bindIntern(STMT_BIND_VALUES, l, [&] (const qore_dbi_private& drv) {
         return drv.stmt_bind_values(this, l, xsink);
     }, xsink);
-    // the values are kept to bind them again if describe() closes the statement (issue #6690)
+    // the values are kept to bind them again when the statement is prepared again (issue #6690)
     if (!rc) {
         if (value_args) {
             value_args->deref(xsink);
@@ -850,6 +846,7 @@ int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
         // a driver can return 0 with an error raised
         output_ready = !*xsink;
         result_lost = false;
+        result_ended = false;
     }
 
     //printd(5, "QoreSQLStatement::execIntern() this: %p ds: %p: %s\n", this, priv->ds, str.getBuffer());
@@ -1059,7 +1056,7 @@ int QoreSQLStatement::close(ExceptionSink* xsink) {
         }
         // the statement's lock is held here
         bind_failed = 0;
-        rebind_after_describe = false;
+        result_ended = false;
         old_bind = bind_args;
         bind_args = nullptr;
         old_placeholders = placeholder_args;
@@ -1070,7 +1067,10 @@ int QoreSQLStatement::close(ExceptionSink* xsink) {
     }
 
     bind_failed = 0;
-    return closeIntern(xsink);
+    int rc = closeIntern(xsink);
+    // also if data of the parent process was dropped
+    result_ended = false;
+    return rc;
 }
 
 int QoreSQLStatement::commit(ExceptionSink* xsink) {
@@ -1088,7 +1088,9 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
       return -1;
    }
 
-   int rc = closeIntern(xsink);
+   // the values stay bound to the statement
+   endResult();
+   int rc = closeIntern(xsink, true);
    if (qore_ds_private::get(*priv->ds)->hasLostTransaction()) {
       // the driver connected again: the transaction goes on there without the work that was lost
       qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
@@ -1117,7 +1119,9 @@ int QoreSQLStatement::rollback(ExceptionSink* xsink) {
       return -1;
    }
 
-   int rc = closeIntern(xsink);
+   // the values stay bound to the statement
+   endResult();
+   int rc = closeIntern(xsink, true);
    rc = qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
    //printd(5, "QoreSQLStatement::rollback() this: %p ds: %p rc: %d\n", this, priv->ds, rc);
    return rc;

@@ -1716,6 +1716,18 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to an @ref Qore::SQL::SQLStatement "SQLStatement" are kept until
+    @ref Qore::SQL::SQLStatement::close() "SQLStatement::close()", another bind or
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"; after the end of a transaction they are bound
+    again.  An object among the values lives as long; see @ref sqlstatement_bound_values "How Long Values Stay Bound".
+
+    @par Reading a Result Does Not Execute a Statement Again
+    After a commit or a rollback, the methods of @ref Qore::SQL::SQLStatement "SQLStatement" that read a result raise
+    \c SQLSTATEMENT-ERROR if the statement was executed in the transaction that ended.  Call
+    @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" in each transaction, and read the result before its end;
+    see @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par A Statement Whose Bind Failed Is Not Executed
     After an error of a bind, also of placeholder specifications alone, an
     @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it is bound again; see

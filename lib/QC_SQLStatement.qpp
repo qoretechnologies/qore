@@ -73,6 +73,23 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
       <tt>CREATE INDEX CONCURRENTLY</tt> and <tt>DROP INDEX CONCURRENTLY</tt>, for example) need a datasource with
       autocommit enabled
 
+    @anchor sqlstatement_bound_values
+    @par How Long Values Stay Bound
+    Values and placeholder specifications given to a bind method, SQLStatement::exec() or SQLStatement::execArgs() stay
+    bound to the statement until SQLStatement::close(), the preparation of another text, or another bind of the same
+    positions.  After a commit or a rollback they are bound again when the statement is used next, also if a
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" gives it another connection; output buffers are made anew.  The
+    statement holds a reference to the values so long: an object among them is not destroyed at the end of the
+    transaction.
+
+    @anchor sqlstatement_ended_result
+    @par A Result Ends With Its Transaction
+    A method that reads a result, such as SQLStatement::next(), SQLStatement::fetchRows(), SQLStatement::getOutput() or
+    SQLStatement::affectedRows(), executes a statement that was prepared or bound and has not been executed yet.  It
+    never executes a statement a second time: after the end of the transaction in which the statement was executed, it
+    raises \c SQLSTATEMENT-ERROR until the statement is executed with SQLStatement::exec() or SQLStatement::execArgs(),
+    bound or prepared again, or closed.  Therefore read the result before the commit or rollback.
+
     @anchor sqlstatement_failed_bind
     @par A Bind That Fails
     @parblock

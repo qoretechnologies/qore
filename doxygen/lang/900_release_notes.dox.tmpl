@@ -100,6 +100,12 @@
     If the connection is lost in a transaction, later calls of the thread raise \c DATASOURCE-TRANSACTION-LOST until it
     calls \c rollback(); then repeat the whole transaction. See @ref porting_3_0_sql "Databases and SQL".
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to a statement are kept until \c close(), another bind or \c prepare(); after the end of a
+    transaction they are bound again. See @ref sqlstatement_bound_values "How Long Values Stay Bound". A method that
+    reads a result after the end of its transaction raises an error; execute the statement again first. See
+    @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par CSV Data Follows RFC 4180
     @ref csvutilintro "CsvUtil" doubles quotes to escape them and reads a backslash as an ordinary character. Set the
     \c quote_escape option to a backslash for files in the earlier format. See
