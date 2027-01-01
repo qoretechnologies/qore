@@ -42,7 +42,7 @@
     The declaration is pushed and popped through the object's own Qore-level API rather than through
     a C++ downcast, so that user subclasses of AbstractDatasource work with this class as well.
 */
-class QoreSqlMutationDeclaration : public AbstractPrivateData {
+class QoreSqlMutationDeclaration : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     //! \a id is the identity of the entry that the declaration pushed on a builtin datasource or pool, 0 if not
     //! known (an object of a class that does not push it with the builtin method); \a tid is the thread that pushed it
@@ -56,6 +56,11 @@ public:
         \c SQL-MUTATION-DECLARATION-ERROR is raised as well
     */
     DLLLOCAL void doDestructor(ExceptionSink* xsink);
+
+    //! Does the same as the destructor for an object that ends without it, for example as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        doDestructor(xsink);
+    }
 
 protected:
     DLLLOCAL virtual ~QoreSqlMutationDeclaration() {

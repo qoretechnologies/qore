@@ -877,4 +877,14 @@ static inline int qore_pollable_server_guard(const QoreObject* obj, AbstractPoll
 DLLLOCAL int qore_socket_get_data_body_node(const QoreValue& body, ValueHolder& holder, const AbstractQoreNode*& node,
         ExceptionSink* xsink, const char* ex_name);
 
+//! Ends the use of the socket by a Socket object that is deleted: called once for each object, with no lock held
+/** The destructor of the Socket class calls it, or KeyList::releaseWithoutDestructor() for an object whose destructor is
+    not run.  The socket is invalidated and closed with its last object
+
+    @param self the object
+    @param s its private data; the caller holds the reference of the object, which this function does not release
+    @param xsink for the exceptions raised by the release of values
+*/
+DLLLOCAL void qore_socket_object_ended(QoreObject* self, QoreSocketObject* s, ExceptionSink* xsink);
+
 #endif // _QORE_CLASS_QORESOCKET_H

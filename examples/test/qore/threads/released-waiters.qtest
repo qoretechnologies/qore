@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReleasedWaitersTest
+
+#! A thread that waits on an object is woken when the object ends, also if its destructor is not run
+/** The probes (released-waiters/probes.q) delete an object of each class that threads wait on while a thread is blocked
+    in a call: an object that was made, one whose constructor or copy() failed and that other code kept, and one whose
+    destructor could not be called.  The waiting call raises the same exception each time.  Then two threads wait for
+    one lock: both are woken if it is released and deleted before the first one has run, and the second one gets it if
+    the first one is cancelled when the release has woken it.  The program ends itself with an error if a thread is not
+    woken.
+*/
+class ReleasedWaitersTest inherits QUnit::Test {
+    public {
+        #! the exception of each class, if its objects can be derived from and copied, and if deleting one raises it
+        const Classes = (
+            ("Counter", "COUNTER-ERROR", True, True),
+            ("Semaphore", "SEMAPHORE-ERROR", True, True),
+            ("WaitGroup", "WAITGROUP-ERROR", True, True),
+            ("WaitGroup with a timeout", "WAITGROUP-ERROR", True, True),
+            ("Mutex", "LOCK-ERROR", True, True),
+            ("RWLock writer", "LOCK-ERROR", True, True),
+            ("RWLock reader", "LOCK-ERROR", True, True),
+            ("Gate", "LOCK-ERROR", True, True),
+            ("Queue reader", "QUEUE-ERROR", True, True),
+            ("Queue writer", "QUEUE-ERROR", True, True),
+            ("Channel receiver", "CHANNEL-ERROR", True, False),
+            ("Channel sender", "CHANNEL-ERROR", True, False),
+            ("Future", "FUTURE-ERROR", False, False),
+            # the thread waits on the Future: the deletion of the Promise itself raises nothing
+            ("Promise", "PROMISE-ERROR", True, False, False),
+        );
+
+        #! two threads that wait for the same object, and if it is a lock
+        const Pairs = (
+            ("Mutex", True),
+            ("Gate", True),
+            ("RWLock writers", True),
+            ("RWLock readers", True),
+            ("RWLock reader and writer", True),
+            ("Semaphore", False),
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string file = get_script_dir() + DirSep + "released-waiters" + DirSep + "probes.q";
+    }
+
+    constructor() : QUnit::Test("ReleasedWaiters", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    private list<string> getExpected() {
+        list<string> l = ();
+        foreach list<auto> c in (Classes) {
+            string name = c[0];
+            string err = c[1];
+            # what the deletion raises itself
+            string raised = c[4] ?? True ? err : "";
+            l += sprintf("%s, deleted: %s / %s", name, raised, err);
+            l += sprintf("%s, destructor refused: DBG-DESTRUCTOR-REFUSED%s / %s", name, raised ? "," + raised : "",
+                err);
+            if (c[2]) {
+                l += sprintf("%s, constructor failed: %s / %s", name, raised, err);
+            }
+            if (c[3]) {
+                l += sprintf("%s, copy failed: %s / %s", name, err, err);
+                l += sprintf("%s, the original: %s / %s", name, err, err);
+            }
+        }
+        foreach list<auto> c in (Pairs) {
+            if (c[1]) {
+                l += sprintf("%s, released and deleted: LOCK-ERROR,LOCK-ERROR", c[0]);
+            }
+            l += sprintf("%s, the woken thread cancelled: THREAD-CANCELLED,no exception", c[0]);
+        }
+        l += "AutoLock, destructor refused: DBG-DESTRUCTOR-REFUSED / free";
+        return l;
+    }
+
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library: it reports when a thread is blocked");
+        }
+        list<string> expected = getExpected();
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, file));
+            list<string> l = trim(out).split("\n");
+            assertEq(expected.size(), l.size(), mode + ": lines");
+            for (int i = 0; i < expected.size(); ++i) {
+                assertEq(expected[i], l[i], sprintf("%s: %s", mode, expected[i].split(":")[0]));
+            }
+        }
+    }
+}

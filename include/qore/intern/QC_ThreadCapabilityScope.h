@@ -41,7 +41,7 @@ DLLLOCAL extern QoreClass* QC_THREADCAPABILITYSCOPE;
 DLLLOCAL QoreClass* initThreadCapabilityScopeClass(QoreNamespace& ns);
 
 //! The private data of a ThreadCapabilityScope object: the scope it entered (see design/thread-capability-scope.md)
-class QoreThreadCapabilityScope : public AbstractPrivateData {
+class QoreThreadCapabilityScope : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreThreadCapabilityScope(size_t level, uint64_t gen) : level(level), gen(gen) {
     }
@@ -49,6 +49,11 @@ public:
     //! leaves the scope if it is still open in the current thread
     DLLLOCAL void leave(ExceptionSink* xsink) {
         thread_pop_capability_scope(level, gen, xsink);
+    }
+
+    //! Does the same as the destructor for an object that ends without it, for example as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        leave(xsink);
     }
 
 private:

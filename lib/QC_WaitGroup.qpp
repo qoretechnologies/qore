@@ -135,7 +135,7 @@ WaitGroup::constructor() {
 }
 
 //! Destroys the WaitGroup object
-/** Note that it is a programming error to delete this object while other threads are blocked on it; in this case an exception is thrown in the deleting thread.
+/** Note that it is a programming error to delete this object while other threads are blocked on it; in this case an exception is thrown in the deleting thread, and in each thread blocked on this object when it is deleted.
 
     @throw WAITGROUP-ERROR Object deleted while other threads blocked on it
  */

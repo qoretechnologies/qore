@@ -4,7 +4,7 @@
  
   Qore Programming Language
  
-  Copyright (C) 2003 - 2023 David Nichols
+  Copyright (C) 2003 - 2026 David Nichols
  
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -41,7 +41,7 @@ DLLLOCAL extern QoreClass* QC_AUTOLOCK;
 
 DLLLOCAL QoreClass *initAutoLockClass(QoreNamespace& ns);
 
-class QoreAutoLock : public AbstractPrivateData {
+class QoreAutoLock : public AbstractPrivateData, public AbstractDestructorPrivateData {
    SmartMutex *m;
 
 public:
@@ -55,7 +55,7 @@ public:
    }
 
    using AbstractPrivateData::deref;
-   DLLLOCAL virtual void deref(class ExceptionSink *xsink) {
+   DLLLOCAL virtual void deref(class ExceptionSink *xsink) override {
       if (ROdereference()) {
 	 m->deref(xsink);
 	 delete this;
@@ -65,6 +65,11 @@ public:
    DLLLOCAL virtual void destructor(class ExceptionSink *xsink) {
       if (m->owns_lock())
 	 m->release(xsink);
+   }
+
+   //! Does the same as the destructor for an object that ends without it, for example as its constructor failed
+   DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+      destructor(xsink);
    }
    
    DLLLOCAL int lock(class ExceptionSink *xsink) {

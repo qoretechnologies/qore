@@ -75,13 +75,20 @@ public:
 
     DLLLOCAL ~VLock() {
         //printd(5, "VLock::~VLock() this=%p\n", this);
+        purge();
         assert(begin() == end());
     }
 
+    //! Adds a lock that the thread has taken; called only by the thread itself, as are pop() and find()
     DLLLOCAL void push(AbstractSmartLock* g);
     DLLLOCAL int pop(AbstractSmartLock* asl);
-    DLLLOCAL void del();
-    DLLLOCAL AbstractSmartLock* find(AbstractSmartLock* g) const;
+    DLLLOCAL AbstractSmartLock* find(AbstractSmartLock* g);
+
+    //! Removes a lock that is deleted while the thread holds it; called with the lock's internal mutex held
+    /** The list belongs to its thread, which can be changing it for another lock: a lock that another thread deletes is
+        noted, and the thread removes it before it uses its list again.  No memory is allocated
+    */
+    DLLLOCAL void removeDeleted(AbstractSmartLock* g);
 
     // for blocking smart locks with deadlock detection
     DLLLOCAL int waitOn(AbstractSmartLock* asl, VLock* vl, ExceptionSink* xsink, int timeout_ms = 0);
@@ -108,6 +115,9 @@ public:
     //! Makes the object one of a thread of this process; for the forking thread in a child process of fork()
     DLLLOCAL void renewAfterFork() {
         fork_generation = qore_fork_get_generation();
+        // another thread of the parent can have been in removeDeleted()
+        deleted_lck.reinitAfterFork();
+        has_deleted.store(!deleted.empty(), std::memory_order_relaxed);
     }
 
     //! Raises the error of a lock that a thread that does not exist in this process holds
@@ -158,7 +168,8 @@ public:
     DLLLOCAL void show(class VLock* nvl) const;
 
     //! returns the number of locks that the list of the thread has
-    DLLLOCAL size_t dbgSize() const {
+    DLLLOCAL size_t dbgSize() {
+        purge();
         return size();
     }
 #endif
@@ -175,6 +186,24 @@ private:
     //! while set, lock waits on this thread are cancellation points that name this operation; only the owning
     //! thread reads or writes it
     const char* cancel_op = nullptr;
+
+    //! true if there are locks in \a deleted: all that a thread reads for each lock that it takes or releases
+    std::atomic<bool> has_deleted{false};
+    //! guards \a deleted; a leaf lock
+    QoreThreadLock deleted_lck;
+    //! the locks in the list that other threads have deleted; always has room for all locks that the list has room for
+    abstract_lock_list_t deleted;
+    //! the number of locks that both lists have room for
+    size_t room = 0;
+
+    //! Removes the locks that other threads have deleted from the list
+    DLLLOCAL void purge() {
+        if (has_deleted.load(std::memory_order_acquire)) [[unlikely]] {
+            purgeIntern();
+        }
+    }
+
+    DLLLOCAL void purgeIntern();
 
     //! waits for a lock: the shared part of the waitOn() variants
     DLLLOCAL int waitIntern(QoreCondition& cond, AbstractSmartLock* asl, ExceptionSink* xsink, int timeout_ms);
@@ -245,10 +274,23 @@ public:
     //! Returns the number of threads of this process that wait on the condition with the lock; takes the internal mutex
     DLLLOCAL int getConditionWaiting(QoreCondition* cond) const;
 
+    //! The work of AbstractSmartLock::destructor(); a second call finds nothing left to do
+    DLLLOCAL void destroy(ExceptionSink* xsink);
+
 #ifdef DEBUG
+    //! Releases the lock that the current thread holds and does the work of its destructor in one hold of the internal
+    //! mutex, which this call takes: no thread that the release woke runs in between
+    DLLLOCAL void dbgReleaseAndDestroy(ExceptionSink* xsink);
+
     //! Makes the lock look as if the thread that holds the internal mutex were changing it; see QoreDbgHalfChanged
     DLLLOCAL void dbgHalfChange(QoreDbgHalfChanged& state) const;
 #endif
+
+    //! Wakes the next waiting thread if the lock is free; called in the lock by a thread that gives up its wait
+    /** The release of the lock can have woken this thread, whose wait then ended with an exception: no other thread
+        would be woken.  The thread must not be counted as waiting any more
+    */
+    DLLLOCAL void passSignalOn();
 
     //! Returns true if the holder has the TID of the current thread, but is a thread that does not exist here
     /** Only the signal thread has the same TID (0) in each process

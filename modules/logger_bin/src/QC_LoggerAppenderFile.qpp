@@ -141,8 +141,11 @@ LoggerAppenderFile::copy() {
             "the file system");
         return;
     }
+    // keeps what the members of the copy hold until the copy has its private data, as other code that has the copy
+    // already can delete it, and its members with it, at any time
+    QoreLoggerAppenderCopyState state(xsink);
     ReferenceHolder<QoreLoggerAppenderFile> na(new QoreLoggerAppenderFile(xsink, self, *a), xsink);
-    if (*xsink || na->copyState(*a, xsink)) {
+    if (*xsink || na->copyState(*a, state, xsink)) {
         return;
     }
     self->setPrivate(CID_LOGGERAPPENDERFILE, na.release());

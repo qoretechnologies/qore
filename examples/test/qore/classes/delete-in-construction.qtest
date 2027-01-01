@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class DeleteInConstructionTest
+
+#! runs when an object is published in a constructor or in copy()
+our *code on_publish;
+
+#! gives the object to other code before the builtin base classes that follow are constructed or copied
+class Publisher {
+    constructor() {
+        if (on_publish) {
+            on_publish(self);
+        }
+    }
+
+    copy() {
+        if (on_publish) {
+            on_publish(self);
+        }
+    }
+
+    use() {
+    }
+}
+
+#! has private data from before the object is published, and gets more afterwards
+class Between inherits Counter, Publisher, Queue {
+}
+
+#! gets private data with a virtual entry for its abstract base class
+class LateMutex inherits Publisher, Mutex {
+}
+
+#! gets private data that holds a thread of its own
+class LatePool inherits Publisher, ThreadPool {
+}
+
+#! gets private data that a thread can wait on
+class LateSocket inherits Publisher, Socket {
+}
+
+#! gets a Program that is connected to the object, which reports the Program's code to the garbage collector
+class LateProgram inherits Publisher, Program {
+}
+
+#! gets private data that hands its values over to members of the object
+class LateEvent inherits Publisher, LoggerEvent {
+    constructor(int i) : LoggerEvent("test", "category", LoggerLevel::getLevel("INFO"), "message %d", (i,)) {
+    }
+}
+
+#! has a member that holds the reference to its queue
+class LateAppenderQueue inherits Publisher, LoggerAppenderQueue {
+}
+
+#! has a member that holds the reference to its layout, also in a copy
+class LateAppender inherits Publisher, LoggerAppenderWithLayout {
+    constructor() : LoggerAppenderWithLayout(new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+#! has members for its level and its appenders
+class LateLogger inherits Publisher, Logger {
+    constructor() : Logger("late", LoggerLevel::getLevel("INFO")) {
+    }
+}
+
+#! tests objects that are deleted while they are constructed or copied
+public class DeleteInConstructionTest inherits QUnit::Test {
+    private {
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("delete in construction", "1.0") {
+        addTestCase("deleted before the next constructor", \testBefore());
+        addTestCase("deleted while a constructor runs", \testConstructor());
+        addTestCase("deleted while a copy method runs", \testCopy());
+        addTestCase("published and used", \testUsed());
+        set_return_value(main());
+    }
+
+    #! runs \a run; each object published meanwhile is given to \a c
+    private usePublished(code c, code run) {
+        on_publish = c;
+        on_exit {
+            remove on_publish;
+        }
+        run();
+    }
+
+    #! waits for a Counter to reach zero; fails the test if it does not
+    private waitFor(Counter c, string what) {
+        if (c.waitForZero(Timeout)) {
+            throw "TIMEOUT", sprintf("timed out waiting for %s", what);
+        }
+    }
+
+    #! deletes the object that \a create publishes before and after the object gets its next private data
+    /** with and without another reference to the object: the creating thread or this method has the last one
+    */
+    private deleteHeld(string name, code create) {
+        foreach bool after in ((False, True)) {
+            map deleteHeld(name, create, after, $1), (False, True);
+        }
+    }
+
+    private deleteHeld(string name, code create, bool after, bool keep) {
+        string label = sprintf("%s (%s, %s it got its private data)", name, keep ? "kept" : "not kept",
+            after ? "after" : "before");
+        Counter held(1);
+        Counter release(1);
+        Counter deleted(1);
+        *string err;
+        *Publisher kept;
+        usePublished(sub (object obj) {
+            if (keep) {
+                kept = obj;
+            }
+            # a hook of debug builds only: called by name, after checkDebug()
+            call_function("dbg_hold_object_private_data", obj, held, release, after);
+            background sub () {
+                on_exit {
+                    # the creating thread goes on also if the deletion fails
+                    release.dec();
+                    deleted.dec();
+                }
+                try {
+                    waitFor(held, label + " to get its private data");
+                    delete obj;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err + ": " + ex.desc;
+                }
+            }();
+        }, create);
+        waitFor(deleted, label + " to be deleted");
+        assertNothing(err, label + ": deleted by the other thread");
+        assertEq(0, held.getCount(), label + ": held");
+        if (keep) {
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { kept.use(); }, NOTHING, label);
+        }
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that holds a construction is only in debug builds");
+        }
+    }
+
+    #! no constructor or copy method runs with an object that is already deleted
+    testBefore() {
+        Between b();
+        LateMutex m();
+        usePublished(sub (object obj) { delete obj; }, sub () {
+            assertThrows("OBJECT-ALREADY-DELETED", "Queue::constructor", sub () { new Between(); });
+            assertThrows("OBJECT-ALREADY-DELETED", "Mutex::constructor", sub () { new LateMutex(); });
+            assertThrows("OBJECT-ALREADY-DELETED", "Queue::copy", sub () { b.copy(); });
+            assertThrows("OBJECT-ALREADY-DELETED", "Mutex::copy", sub () { m.copy(); });
+        });
+    }
+
+    #! the object is deleted while the builtin constructor runs
+    testConstructor() {
+        checkDebug();
+        deleteHeld("Between", sub () { new Between(); });
+        deleteHeld("LateMutex", sub () { new LateMutex(); });
+        deleteHeld("LatePool", sub () { new LatePool(); });
+        deleteHeld("LateSocket", sub () { new LateSocket(); });
+        deleteHeld("LateProgram", sub () { new LateProgram(); });
+        deleteHeld("LateEvent", sub () { new LateEvent(1); });
+        deleteHeld("LateAppenderQueue", sub () { new LateAppenderQueue(); });
+        deleteHeld("LateAppender", sub () { new LateAppender(); });
+        deleteHeld("LateLogger", sub () { new LateLogger(); });
+    }
+
+    testCopy() {
+        checkDebug();
+        Between b();
+        b.push("value");
+        LateMutex m();
+        deleteHeld("copy of Between", sub () { b.copy(); });
+        deleteHeld("copy of LateMutex", sub () { m.copy(); });
+        LateAppender a();
+        deleteHeld("copy of LateAppender", sub () { a.copy(); });
+        assertEq("LoggerLayoutPattern", a.getLayout().className());
+        # the originals are not changed
+        assertEq(1, b.size());
+        assertEq("value", b.get(1s));
+        m.lock();
+        m.unlock();
+    }
+
+    #! an object that is published and kept is complete after its construction
+    testUsed() {
+        list<object> kept = ();
+        usePublished(sub (object obj) { kept += obj; }, sub () {
+            Between b();
+            b.push(1);
+            b.inc();
+            assertEq(1, b.getCount());
+            assertEq(1, kept[0].size());
+            Between c = b.copy();
+            assertEq(1, c.size());
+            assertEq(1, b.get(1s));
+            assertEq(1, c.get(1s));
+            LateMutex m();
+            m.lock();
+            assertEq(-1, kept[2].trylock());
+            m.unlock();
+        });
+        assertEq(3, kept.size());
+
+        # what is connected to the object works
+        usePublished(sub (object obj) { kept += obj; }, sub () {
+            LateProgram p();
+            p.parse("int sub f() { return 1; }", "test");
+            assertEq(1, kept[3].callFunction("f"));
+            LateEvent e(5);
+            assertEq("message 5", kept[4].getMessage());
+            assertEq("INFO", e.getLevel().getStr());
+        });
+    }
+}

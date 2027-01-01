@@ -34,6 +34,7 @@
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreObjectPrivateData.h"
 
 //! The RWLock class implements a read-write thread lock
 /** @par Overview
@@ -88,7 +89,7 @@ RWLock rwl();
     @endcode
  */
 RWLock::constructor() {
-    self->setPrivate(CID_RWLOCK, new RWLock);
+    self->setPrivate(CID_RWLOCK, new QoreObjectPrivateData<RWLock>);
 }
 
 //! Destroys the RWLock object
@@ -114,7 +115,7 @@ RWLock new_rwl = rwl.copy();
     @endcode
  */
 RWLock::copy() {
-    self->setPrivate(CID_RWLOCK, new RWLock);
+    self->setPrivate(CID_RWLOCK, new QoreObjectPrivateData<RWLock>);
 }
 
 //! Acquires the read lock; blocks if the write lock is already acquired by another thread

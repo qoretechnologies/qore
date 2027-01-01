@@ -62,6 +62,7 @@ int SmartMutex::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeo
         int rc =  nvl->waitOn((AbstractSmartLock *)this, vl, xsink, wait_ms);
         waiting--;
         if (rc) {
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
         }
     }

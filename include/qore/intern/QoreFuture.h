@@ -81,13 +81,26 @@ struct QoreFutureStoreValues {
 //! Shared implementation for Future and Promise (internal only)
 class qore_future_private : public QoreReferenceCounter {
 public:
+    //! The private data of a Future object: wakes the waiting threads also if the destructor of the object is not run
+    /** QoreFuture is a type of the public API and keeps its layout; see AbstractDestructorPrivateData
+    */
+    class ObjectFuture final : public QoreFuture, public AbstractDestructorPrivateData {
+    public:
+        DLLLOCAL explicit ObjectFuture(qore_future_private* p) : QoreFuture(p) {
+        }
+
+        DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+            destructor(xsink);
+        }
+    };
+
     enum State {
         PENDING,
         RESOLVED,
         REJECTED,
     };
 
-    DLLLOCAL qore_future_private() : state(PENDING), waiting(0), future_retrieved(false) {
+    DLLLOCAL qore_future_private() : state(PENDING), waiting(0), future_retrieved(false), future_destroyed(false) {
     }
 
     DLLLOCAL ~qore_future_private() {
@@ -262,10 +275,16 @@ public:
         }
     }
 
-    //! Called from Future destructor: wake waiting threads with error
+    //! Called from Future destructor: wake waiting threads with error; a later call of get() does not wait
     DLLLOCAL void futureDestroyed(ExceptionSink* xsink) {
         AutoLocker al(&lock);
-        if (waiting > 0) {
+        // a second call finds nothing left to do
+        if (future_destroyed) {
+            return;
+        }
+        future_destroyed = true;
+        // a thread that waits gets a result that is there already, also if it has not run since
+        if (waiting > 0 && state == PENDING) {
             xsink->raiseException("FUTURE-ERROR",
                 "Future deleted while %d thread%s blocked on it",
                 waiting, waiting == 1 ? " is" : "s are");
@@ -275,6 +294,14 @@ public:
             cond.broadcast();
         }
     }
+
+#ifdef DEBUG
+    //! Counts \a n waiting threads, as a thread that was woken and has not run yet still is; for tests
+    DLLLOCAL void dbgCountWaiter(int n) {
+        AutoLocker al(&lock);
+        waiting += n;
+    }
+#endif
 
     //! Mark that the future object has been retrieved
     DLLLOCAL bool markFutureRetrieved() {
@@ -328,6 +355,8 @@ private:
     State state;
     int waiting;
     bool future_retrieved;
+    //! the Future object was deleted; see futureDestroyed()
+    bool future_destroyed;
     //! the Future object that hands this state out (a transient reference), or nullptr (qore#6948)
     QoreObject* future_obj = nullptr;
     //! the Promise object whose private data holds this state (a transient reference), or nullptr (qore#6948)

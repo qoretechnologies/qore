@@ -39,7 +39,7 @@ DLLLOCAL extern QoreClass* QC_AUTOSEMAPHORE;
 
 DLLLOCAL QoreClass* initAutoSemaphoreClass(QoreNamespace& ns);
 
-class QoreAutoSemaphore : public AbstractPrivateData {
+class QoreAutoSemaphore : public AbstractPrivateData, public AbstractDestructorPrivateData {
     QoreSemaphore* sem;
     bool acquired;
 
@@ -48,7 +48,7 @@ public:
     }
 
     using AbstractPrivateData::deref;
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             sem->deref(xsink);
             delete this;
@@ -60,6 +60,11 @@ public:
             sem->release(1, xsink);
             acquired = false;
         }
+    }
+
+    //! Does the same as the destructor for an object that ends without it, for example as its constructor failed
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
     }
 
     DLLLOCAL void release(ExceptionSink* xsink) {

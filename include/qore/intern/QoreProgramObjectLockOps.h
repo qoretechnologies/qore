@@ -362,7 +362,10 @@ public:
         unlockForForkImpl(b);
     }
 
-    // internal use only - for internal counters
+    //! waits until the count is 0; internal use only, for internal counters
+    /** The wait also ends if QoreCounter::destructor() is called; the caller cannot tell the two apart, as there is no
+        exception here
+    */
     DLLLOCAL static void waitForZeroImpl(QoreCounter* b);
     DLLLOCAL void waitForZero() {
         waitForZeroImpl(b);

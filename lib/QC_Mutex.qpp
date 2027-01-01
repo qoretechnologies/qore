@@ -33,6 +33,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QC_Mutex.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
+#include "qore/intern/QoreObjectPrivateData.h"
 
 //! A class providing an implementation for a simple thread lock
 /** @par Overview
@@ -81,7 +82,7 @@ Mutex mutex();
     @endcode
  */
 Mutex::constructor() {
-    self->setPrivate(CID_MUTEX, new SmartMutex);
+    self->setPrivate(CID_MUTEX, new QoreObjectPrivateData<SmartMutex>);
 }
 
 //! Destroys the object
@@ -106,7 +107,7 @@ Mutex nm = m.copy();
     @endcode
 */
 Mutex::copy() {
-    self->setPrivate(CID_MUTEX, new SmartMutex);
+    self->setPrivate(CID_MUTEX, new QoreObjectPrivateData<SmartMutex>);
 }
 
 //! Locks the Mutex object; blocks if the lock is already held

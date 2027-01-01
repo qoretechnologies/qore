@@ -28025,6 +28025,43 @@ static void ut_future_get_blocking_timeout(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "cleanup succeeds");
 }
 
+#ifdef DEBUG
+//! The deletion of a Future object rejects only a state that has no result, and ends also a get() that comes later
+static void ut_future_deleted(UnitTestCounters& c) {
+    {
+        // a thread that waits was woken for the value, and has not run since
+        ExceptionSink xsink;
+        SimpleRefHolder<qore_future_private> f(new qore_future_private);
+        f->dbgCountWaiter(1);
+        f->set(QoreValue((int64)42), &xsink);
+        f->futureDestroyed(&xsink);
+        f->dbgCountWaiter(-1);
+        UT_ASSERT(c, !xsink, "the deletion of a Future with a result raises no exception for a thread that has it");
+        QoreValue v = f->get(60000, &xsink);
+        UT_ASSERT(c, !xsink, "the thread gets the result, and no exception");
+        UT_ASSERT_EQ(c, (int64)42, v.getAsBigInt(), "the result that was set before the deletion");
+        xsink.clear();
+    }
+    {
+        // a thread has called get(), and is not counted yet
+        ExceptionSink xsink;
+        SimpleRefHolder<qore_future_private> f(new qore_future_private);
+        f->futureDestroyed(&xsink);
+        UT_ASSERT(c, !xsink, "the deletion of a Future that no thread waits for raises no exception");
+        // the time only guards against a hang
+        QoreValue v = f->get(60000, &xsink);
+        UT_ASSERT(c, xsink.isException() && v.isNothing(), "a wait after the deletion ends with an exception");
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        UT_ASSERT(c, err && !strcmp(err->c_str(), "FUTURE-ERROR"), "the exception is FUTURE-ERROR");
+        xsink.clear();
+        // the Promise can still be used
+        f->set(QoreValue((int64)1), &xsink);
+        UT_ASSERT(c, !xsink, "a value can still be set");
+        xsink.clear();
+    }
+}
+#endif
+
 static void ut_future_get_blocking_error(UnitTestCounters& c) {
     ExceptionSink xsink;
     ReferenceHolder<QorePromise> promise(new QorePromise(), &xsink);
@@ -42720,6 +42757,18 @@ static QoreValue f_dbg_held_lock_count(const QoreListNode* params, RuntimeConfig
     return static_cast<int64>(getVLock()->dbgSize());
 }
 
+//! Debug-only: does the work of the destructor of a Counter, whose object stays
+/** This is what a copy of the object sees that another thread deletes at that moment
+*/
+static QoreValue f_dbg_destroy_counter(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<Counter> c(static_cast<Counter*>(obj->getReferencedPrivateData(CID_COUNTER, xsink)), xsink);
+    if (!*xsink) {
+        c->destructor(xsink);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: calls \a call while another thread holds the internal mutex of a lock or a queue (qore#9941)
 /** The other thread is inside the mutex that a \c Mutex, an \c RWLock, a \c Gate or a \c Queue holds for a few
     instructions in each of its methods, until \a call has returned; \a call must not use the object itself, but a child
@@ -52765,6 +52814,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_future_get_blocking_resolved(c);
     ut_future_get_blocking_timeout(c);
     ut_future_get_blocking_error(c);
+#ifdef DEBUG
+    ut_future_deleted(c);
+#endif
     ut_promise_action_execute_then_get(c);
     ut_promise_action_execute_error(c);
     ut_promise_notifier_action_lifetime(c);
@@ -57437,6 +57489,48 @@ static QoreValue f_dbg_cancel_in_cancellable_wait(const QoreListNode* params, Ru
         get_param_value(params, 2).getAsBigInt());
 }
 
+//! Debug-only: releases a lock that the thread holds and does the work of its destructor, in one step
+/** A thread that the release woke cannot run in between, which it does in this order only by chance otherwise; the
+    object is deleted by the caller afterwards
+*/
+static QoreValue f_dbg_release_and_destroy_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    // a Gate has its private data under its own class only
+    ReferenceHolder<AbstractSmartLock> asl(static_cast<AbstractSmartLock*>(obj->getReferencedPrivateData(
+        obj->getClass(CID_GATE) ? CID_GATE : CID_ABSTRACTSMARTLOCK, xsink)), xsink);
+    if (!*xsink) {
+        qore_smart_lock_ops(*asl).dbgReleaseAndDestroy(xsink);
+    }
+    return QoreValue();
+}
+
+//! the threads of dbg_cancel_first_woken(), or -1; the first one whose wait ends takes both
+static std::atomic<int> dbg_woken_tid[2] = {-1, -1};
+
+static void dbg_cancel_woken_hook() {
+    int tid = q_gettid();
+    if (dbg_woken_tid[0].load() != tid && dbg_woken_tid[1].load() != tid) {
+        return;
+    }
+    // called with the mutex of the wait held, which the other thread needs to get here
+    dbg_woken_tid[0] = -1;
+    dbg_woken_tid[1] = -1;
+    qore_cond_wait_woken_hook = nullptr;
+    qore_cancel_thread(tid, "woken wait test");
+}
+
+//! Debug-only: the first of two threads that wait with the same lock is cancelled when its wait has ended
+/** The request comes when the thread has been woken, and before it looks at the state that it waited for: this is the
+    order in which nobody else is woken for what the wake-up was about
+*/
+static QoreValue f_dbg_cancel_first_woken(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    for (int i = 0; i < 2; ++i) {
+        dbg_woken_tid[i] = static_cast<int>(get_param_value(params, i).getAsBigInt());
+    }
+    qore_cond_wait_woken_hook = dbg_cancel_woken_hook;
+    return QoreValue();
+}
+
 static QoreValue f_dbg_wait_for_cancellable_wait(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return q_wait_for_cancellable_wait(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
@@ -58244,7 +58338,7 @@ bool dbg_arm_scan_hold(std::vector<ScanRootHold>& holds, const QoreListNode* par
 }
 
 namespace {
-//! an armed hold of dbg_hold_object_cleanup()
+//! an armed hold of dbg_hold_object_cleanup() or dbg_hold_object_private_data()
 struct ObjectCleanupHold {
     // compared only, never dereferenced: the hold is armed with a reference that the test keeps
     const QoreObject* obj;
@@ -58260,18 +58354,28 @@ std::mutex& object_cleanup_hold_lock = object_cleanup_hold_lock_storage.value;
 static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_cleanup_holds_storage;
 std::vector<ObjectCleanupHold>& object_cleanup_holds = object_cleanup_holds_storage.value;
 
-//! runs in the cleanup of a deleted object once its private data is freed; holds it if a hold is armed for the object
-void dbg_object_cleanup_hold_hook(QoreObject& obj) {
+//! the holds of dbg_hold_object_private_data(), guarded by object_cleanup_hold_lock
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_private_data_holds_storage;
+std::vector<ObjectCleanupHold>& object_private_data_holds = object_private_data_holds_storage.value;
+
+//! the same for the holds after the object got the private data
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<ObjectCleanupHold>> object_private_data_set_holds_storage;
+std::vector<ObjectCleanupHold>& object_private_data_set_holds = object_private_data_set_holds_storage.value;
+
+//! holds the calling thread if a hold is armed in \a holds for the object; the hold is used once
+void dbg_run_object_hold(std::vector<ObjectCleanupHold>& holds, const QoreObject& obj) {
     ExceptionSink xsink;
     ReferenceHolder<Counter> held(&xsink);
     ReferenceHolder<Counter> release(&xsink);
     {
         std::lock_guard<std::mutex> l(object_cleanup_hold_lock);
-        for (auto i = object_cleanup_holds.begin(), e = object_cleanup_holds.end(); i != e; ++i) {
+        for (auto i = holds.begin(), e = holds.end(); i != e; ++i) {
             if (i->obj == &obj) {
                 held = i->held;
                 release = i->release;
-                object_cleanup_holds.erase(i);
+                holds.erase(i);
                 break;
             }
         }
@@ -58283,6 +58387,42 @@ void dbg_object_cleanup_hold_hook(QoreObject& obj) {
     if (!xsink) {
         release->waitForZero(&xsink);
     }
+}
+
+//! runs in the cleanup of a deleted object once its private data is freed; holds it if a hold is armed for the object
+void dbg_object_cleanup_hold_hook(QoreObject& obj) {
+    dbg_run_object_hold(object_cleanup_holds, obj);
+}
+
+//! runs before an object is given private data; holds the thread if a hold is armed for the object
+void dbg_object_private_data_hold_hook(QoreObject& obj) {
+    dbg_run_object_hold(object_private_data_holds, obj);
+}
+
+//! runs when an object was given private data; holds the thread if a hold is armed for the object
+void dbg_object_private_data_set_hold_hook(QoreObject& obj) {
+    dbg_run_object_hold(object_private_data_set_holds, obj);
+}
+
+//! arms a hold in \a holds from the arguments of dbg_hold_object_cleanup() or dbg_hold_object_private_data()
+/** @return true if an exception was raised
+*/
+bool dbg_arm_object_hold(std::vector<ObjectCleanupHold>& holds, const QoreListNode* params, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return true;
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return true;
+    }
+    std::lock_guard<std::mutex> l(object_cleanup_hold_lock);
+    holds.push_back({obj, *held, *release});
+    // the armed hold owns the references now
+    held.release();
+    release.release();
+    return false;
 }
 }
 
@@ -58297,24 +58437,35 @@ void dbg_object_cleanup_hold_hook(QoreObject& obj) {
     @param release the cleanup goes on when this Counter reaches zero
 */
 static QoreValue f_dbg_hold_object_cleanup(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
-    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
-    if (*xsink) {
+    if (!dbg_arm_object_hold(object_cleanup_holds, params, xsink)) {
+        // the hook stays installed; it does nothing while no hold is armed
+        qore_object_private::dbg_cleanup_hook.store(dbg_object_cleanup_hold_hook, std::memory_order_release);
+    }
+    return QoreValue();
+}
+
+//! holds the thread that gives an object private data the next time, before or after the object gets it
+/** The thread waits until \a release reaches zero; tests use this to delete an object from another thread while the
+    constructor or the copy method of a builtin base class runs.  The hold is used once; the caller makes sure that the
+    object gets private data after the call (the hold matches the object by its address).
+
+    @param obj the object
+    @param held decremented once the thread is held
+    @param release the thread goes on when this Counter reaches zero
+    @param after if true, the thread is held when the object has the private data, otherwise before
+*/
+static QoreValue f_dbg_hold_object_private_data(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (get_param_value(params, 3).getAsBool()) {
+        if (!dbg_arm_object_hold(object_private_data_set_holds, params, xsink)) {
+            qore_object_private::dbg_private_set_hook.store(dbg_object_private_data_set_hold_hook,
+                std::memory_order_release);
+        }
         return QoreValue();
     }
-    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
-    if (*xsink) {
-        return QoreValue();
+    if (!dbg_arm_object_hold(object_private_data_holds, params, xsink)) {
+        // the hook stays installed; it does nothing while no hold is armed
+        qore_object_private::dbg_set_private_hook.store(dbg_object_private_data_hold_hook, std::memory_order_release);
     }
-    {
-        std::lock_guard<std::mutex> l(object_cleanup_hold_lock);
-        object_cleanup_holds.push_back({obj, *held, *release});
-        // the armed hold owns the references now
-        held.release();
-        release.release();
-    }
-    // the hook stays installed; it does nothing while no hold is armed
-    qore_object_private::dbg_cleanup_hook.store(dbg_object_cleanup_hold_hook, std::memory_order_release);
     return QoreValue();
 }
 
@@ -72118,6 +72269,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_cancel_in_cancellable_wait", f_dbg_cancel_in_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", stringTypeInfo,
         QORE_PARAM_NO_ARG, "reason", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_and_destroy_lock", f_dbg_release_and_destroy_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "lock");
+    qns.addBuiltinVariant("dbg_cancel_first_woken", f_dbg_cancel_first_woken, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid1", bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid2");
     qns.addBuiltinVariant("dbg_wait_for_cancellable_wait", f_dbg_wait_for_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
@@ -72169,6 +72324,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_hold_object_cleanup", f_dbg_hold_object_cleanup, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_hold_object_private_data", f_dbg_hold_object_private_data, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", QC_COUNTER->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "after");
     qns.addBuiltinVariant("dbg_hold_program_take_over", f_dbg_hold_program_take_over, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "obj", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "phase", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
@@ -72870,6 +73029,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_parse_start_gate", f_dbg_release_parse_start_gate, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_destroy_counter", f_dbg_destroy_counter, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "counter");
     qns.addBuiltinVariant("dbg_held_lock_count", f_dbg_held_lock_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_call_while_internal_lock_held", f_dbg_call_while_internal_lock_held, QCF_NO_FLAGS,

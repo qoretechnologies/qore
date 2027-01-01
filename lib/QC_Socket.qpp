@@ -2818,6 +2818,35 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     return -1;
 }
 
+void qore_socket_object_ended(QoreObject* self, QoreSocketObject* s, ExceptionSink* xsink) {
+    // the private data can be shared by the connection socket of a server and its alias (qore#7338): it is
+    // invalidated with its last object; while the alias exists, the private data holds a reference to the
+    // connection socket, which is released with the alias
+    my_socket_priv* priv = my_socket_priv::getPriv(*s);
+    QoreObject* owner_ref = nullptr;
+    bool last;
+    {
+        AutoLocker al(priv->m);
+        if (priv->server_owned.load(std::memory_order_acquire) == self) {
+            priv->server_owned.store(nullptr, std::memory_order_release);
+        }
+        if (priv->server_alias == self) {
+            priv->server_alias = nullptr;
+            owner_ref = priv->server_owner_ref;
+            priv->server_owner_ref = nullptr;
+        }
+        assert(priv->obj_count > 0);
+        last = !--priv->obj_count;
+    }
+    if (last) {
+        s->invalidate(xsink);
+    }
+    // released outside the lock: the connection socket's destructor takes it
+    if (owner_ref) {
+        owner_ref->deref(xsink);
+    }
+}
+
 //! The Socket class allows %Qore programs safe access to network sockets
 /** @note This class is not available with the @ref PO_NO_NETWORK parse option.
 
@@ -2996,32 +3025,7 @@ Socket::copy() {
 /**
 */
 Socket::destructor() {
-    // the private data can be shared by the connection socket of a server and its alias (qore#7338): it is
-    // invalidated with its last object; while the alias exists, the private data holds a reference to the
-    // connection socket, which is released with the alias
-    my_socket_priv* priv = my_socket_priv::getPriv(*s);
-    QoreObject* owner_ref = nullptr;
-    bool last;
-    {
-        AutoLocker al(priv->m);
-        if (priv->server_owned.load(std::memory_order_acquire) == self) {
-            priv->server_owned.store(nullptr, std::memory_order_release);
-        }
-        if (priv->server_alias == self) {
-            priv->server_alias = nullptr;
-            owner_ref = priv->server_owner_ref;
-            priv->server_owner_ref = nullptr;
-        }
-        assert(priv->obj_count > 0);
-        last = !--priv->obj_count;
-    }
-    if (last) {
-        s->invalidate(xsink);
-    }
-    // released outside the lock: the connection socket's destructor takes it
-    if (owner_ref) {
-        owner_ref->deref(xsink);
-    }
+    qore_socket_object_ended(self, s, xsink);
     s->deref(xsink);
 }
 

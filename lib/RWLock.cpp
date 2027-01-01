@@ -310,6 +310,8 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
     while (tid >= 0 || (tid == Lock_Unlocked && num_readers)) {
         int64 wait_ms = timeout_ms;
         if (deadline.active() && !(wait_ms = deadline.remainingMs())) {
+            // a release can have woken this thread, and readers have the lock now: others can wait for the same
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
         }
         ++waiting;
@@ -320,8 +322,10 @@ int RWLock::grabImpl(int mtid, VLock *nvl, ExceptionSink *xsink, int64 timeout_m
         else  // otherwise the read lock is grabbed, so send vmap (many threads own the lock)
             rc = nvl->waitOn((AbstractSmartLock *)this, vmap, xsink, wait_ms);
         --waiting;
-        if (rc)
+        if (rc) {
+            qore_smart_lock_ops(this).passSignalOn();
             return -1;
+        }
     }
     if (tid == Lock_Deleted) {
         xsink->raiseException("LOCK-ERROR", "The %s object has been deleted in another thread", getName());
@@ -361,14 +365,12 @@ void RWLock::destructorImpl(ExceptionSink *xsink) {
             i->first->broadcast();
     }
 
-    if (num_readers)
-        asl_cond.broadcast();
-
     num_readers = 0;
 
     // release all read locks, but do not remove from the thread resource list
-    for (vlock_map_t::iterator vi = vmap.begin(), ve = vmap.end(); vi != ve; ++vi)
-        vi->second->pop((AbstractSmartLock*)this);
+    for (vlock_map_t::iterator vi = vmap.begin(), ve = vmap.end(); vi != ve; ++vi) {
+        vi->second->removeDeleted(this);
+    }
 
     vmap.clear();
     tmap.clear();
@@ -544,8 +546,10 @@ int qore_rwlock_intern_ops::grab_read_lock_internImpl(RWLock* b, int mtid, VLock
             int rc;
             rc = nvl->waitOn((AbstractSmartLock *)b, &b->read, b->vl, xsink, wait_ms);
             --b->readRequests;
-            if (rc)
+            if (rc) {
+                qore_smart_lock_ops(b).passSignalOn();
                 return -1;
+            }
         } while (b->tid >= 0);
 
         if (b->tid == b->Lock_Deleted) {

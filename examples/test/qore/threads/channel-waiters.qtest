@@ -112,6 +112,7 @@ class ChannelWaitersTest inherits QUnit::Test {
         addTestCase("a wake-up does not end the wait for a readable channel", \testReadable());
         addTestCase("a wait for a readable channel passes the wake-up on", \testReadablePass());
         addTestCase("deletion with waiting senders", \testDelete());
+        addTestCase("deletion with one waiting sender", \testDeleteOneSender());
         addTestCase("the values left are released after the lock", \testDeleteValues());
         addTestCase("several receivers", \testReceivers());
         addTestCase("a buffered channel with several senders", \testBuffered());
@@ -398,6 +399,22 @@ class ChannelWaitersTest inherits QUnit::Test {
         }
         assertEq({"err": "CHANNEL-ERROR"}, first.get(), "the sender of the value in the slot");
         assertEq({"err": "CHANNEL-ERROR"}, second.get(), "the sender that waited for the slot");
+    }
+
+    testDeleteOneSender() {
+        needDebug();
+        # the only thread that waits is the sender whose value is in the slot
+        Channel ch();
+        ChannelCall sender = send(ch, "value");
+        assertThrows("CHANNEL-ERROR", "1 thread is blocked", sub () { delete ch; }, NOTHING, "the deletion");
+        assertEq({"err": "CHANNEL-ERROR"}, sender.get(), "the sender");
+
+        # no thread waits after the value was taken
+        Channel taken();
+        sender = send(taken, "value");
+        assertEq("value", taken.recv());
+        assertEq({"value": NOTHING}, sender.get(), "the sender has returned");
+        delete taken;
     }
 
     testDeleteValues() {

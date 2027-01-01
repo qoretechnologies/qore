@@ -801,6 +801,10 @@ bool QoreDataFrame::scanValues(QorePrivateDataScanner& scanner) {
 
 void setDataFramePrivate(QoreObject& obj, QoreDataFrame* df) {
     assert(df);
+    // a reference for this function: other code that has the object already can delete it at any time
+    ExceptionSink xsink;
+    df->ref();
+    ReferenceHolder<QoreDataFrame> ref(df, &xsink);
     obj.setPrivate(CID_DATAFRAME, df);
     df->attach(obj);
 }

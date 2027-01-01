@@ -101,7 +101,7 @@ public:
 };
 
 //! A typed channel for inter-thread communication with close semantics
-class QoreChannel : public AbstractPrivateData {
+class QoreChannel : public AbstractPrivateData, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL QoreChannel(int cap) : cap(cap), closed(false), deleted(false),
         send_waiting(0), recv_waiting(0) {
@@ -405,6 +405,11 @@ public:
         return buffer.empty();
     }
 
+    //! Does the same for an object whose destructor is not run (its constructor or its \c copy() failed, for example)
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        destructor(xsink);
+    }
+
     //! Called from destructor
     DLLLOCAL void destructor(ExceptionSink* xsink) {
         // released last, after the lock and when every waiter is told: the destructor of a value can wait for a thread
@@ -414,11 +419,13 @@ public:
         QoreConsumeNotifier cn;
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
-        if (send_waiting > 0 || recv_waiting > 0) {
-            xsink->raiseException("CHANNEL-ERROR",
-                "Channel deleted while %d thread%s blocked on it",
-                send_waiting + recv_waiting,
-                (send_waiting + recv_waiting) == 1 ? " is" : "s are");
+        // a second call finds nothing left to do
+        if (deleted) {
+            return;
+        }
+        if (int blocked = send_waiting + recv_waiting + (handoff_waiting ? 1 : 0)) {
+            xsink->raiseException("CHANNEL-ERROR", "Channel deleted while %d thread%s blocked on it", blocked,
+                blocked == 1 ? " is" : "s are");
         }
         deleted = true;
         closed = true;
@@ -634,6 +641,7 @@ private:
         QoreValue rv = unbuffered_value;
         unbuffered_value = QoreValue();
         unbuffered_has_value = false;
+        handoff_waiting = false;
         ++handoffs_completed;
         send_cond.broadcast();
         return rv;
@@ -758,6 +766,8 @@ private:
             }
             handoff = handoffs_completed;
             storeUnbufferedLocked(val);
+            // from here on, also before this sender waits: a deletion in between reports it too
+            handoff_waiting = true;
             wnh.addAll(external_waiters);
         }
 
@@ -770,7 +780,10 @@ private:
             int64 wait_ms = nextWaitMs(deadline, timeout_ms);
             // without the exception sink: whether the value was delivered is decided here, once and with the lock held,
             // and an exception means that it was not
-            int rc = wait_ms ? send_cond.waitWithInterrupt(&lck, wait_ms) : QORE_COND_RESULT_TIMEOUT;
+            int rc = QORE_COND_RESULT_TIMEOUT;
+            if (wait_ms) {
+                rc = send_cond.waitWithInterrupt(&lck, wait_ms);
+            }
             if (handoffs_completed != handoff || deleted) {
                 // a cancellation of a thread whose value was taken is raised at its next cancellation point
                 break;
@@ -784,6 +797,7 @@ private:
             assert(unbuffered_has_value);
             unbuffered_value = QoreValue();
             unbuffered_has_value = false;
+            handoff_waiting = false;
             // no other sender waits for a handoff now: all of them wait for the slot
             send_cond.signal();
             // nor a send case of channel_select(), which can hand its value to a receiver that waits: the wake-up of
@@ -818,6 +832,9 @@ private:
 
     // Unbuffered mode
     uint64_t handoffs_completed = 0;
+    //! the sender whose value is in the slot waits until it is taken (not counted in send_waiting, which is the number
+    //! of the senders that a free slot can wake up)
+    bool handoff_waiting = false;
     QoreValue unbuffered_value;
     bool unbuffered_has_value = false;
 

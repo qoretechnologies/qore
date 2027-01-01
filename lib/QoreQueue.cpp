@@ -121,6 +121,10 @@ void qore_queue_private::destructor(ExceptionSink* xsink) {
     // declared before the lock, so that the values are released after it
     NodeListRelease values(xsink);
     Locker al(*this);
+    // a second call finds nothing left to do, as the call at the last release after the destructor of the object
+    if (getLenIntern() == Queue_Deleted) {
+        return;
+    }
     if (unsigned rw = getReadWaitingIntern()) {
         xsink->raiseException("QUEUE-ERROR", "Queue deleted while there %s %d waiting thread%s for reading", rw == 1 ? "is" : "are", rw, rw == 1 ? "" : "s");
         read_cond.broadcast();

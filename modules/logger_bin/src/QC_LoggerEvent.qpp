@@ -93,6 +93,9 @@ LoggerEvent::constructor(object logger, LoggerLevel[QoreLoggerLevel] level, stri
     }
     QoreLoggerEvent* ev = new QoreLoggerEvent(logger, *category, obj_level, *level, message, msg_args, 0,
         location_info, nullptr, thread_id, time_stamp ? time_stamp : *ts, throwable);
+    // a reference for this constructor: other code that has the object already can delete it at any time
+    ev->ref();
+    ReferenceHolder<QoreLoggerEvent> ev_ref(ev, xsink);
     self->setPrivate(CID_LOGGEREVENT, ev);
     ev->bind(self, xsink);
 }
@@ -123,6 +126,9 @@ LoggerEvent::constructor(string fqcn, softstring category, LoggerLevel[QoreLogge
 
     QoreLoggerEvent* ev = new QoreLoggerEvent(fqcn->stringRefSelf(), category, obj_level, *level, message,
         msg_args, 0, location_info, nullptr, thread_id, time_stamp ? time_stamp : *ts, throwable);
+    // a reference for this constructor: other code that has the object already can delete it at any time
+    ev->ref();
+    ReferenceHolder<QoreLoggerEvent> ev_ref(ev, xsink);
     self->setPrivate(CID_LOGGEREVENT, ev);
     ev->bind(self, xsink);
 }

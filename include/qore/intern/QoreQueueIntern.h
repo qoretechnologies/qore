@@ -33,6 +33,9 @@
 
 #define _QORE_QOREQUEUEINTERN_H
 
+#include <qore/Qore.h>
+#include <qore/AbstractPrivateData.h>
+#include <qore/QoreQueue.h>
 #include "qore/intern/QoreConsumeHook.h"
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
@@ -522,6 +525,25 @@ public:
         for (QoreQueueNode* i = head; i; i = i->next) {
             vals.push_back(i->node.refSelf());
         }
+    }
+};
+
+//! The private data of a Queue object: wakes the waiting threads also if the destructor of the object is not run
+/** Queue is a type of the public API and keeps its layout, so what it does for an object whose destructor is not run
+    (its constructor or its \c copy() failed, for example) is here.
+
+    @see AbstractDestructorPrivateData
+*/
+class QoreObjectQueue final : public Queue, public AbstractDestructorPrivateData {
+public:
+    DLLLOCAL explicit QoreObjectQueue(int max = -1) : Queue(max) {
+    }
+
+    DLLLOCAL explicit QoreObjectQueue(const Queue& old) : Queue(old) {
+    }
+
+    DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+        qore_queue_private::destructor(*this, xsink);
     }
 };
 

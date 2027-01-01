@@ -51,7 +51,7 @@ public:
             const QoreStringNode* message, const QoreListNode* msg_args, size_t offset,
             const QoreHashNode* location_info, const QoreCallStackFramePids* location_pids, int tid,
             const DateTimeNode* now, const QoreHashNode* throwable)
-            : fqcn(new QoreStringNode(logger->getClassName())), logger(logger),
+            : fqcn(new QoreStringNode(logger->getClassName())), logger(logger), owns_logger(true),
             categoryName(categoryName ? categoryName->stringRefSelf() : nullptr),
             level(level ? level->objectRefSelf() : nullptr),
             lvl(l ? l->refSelf() : nullptr),
@@ -64,6 +64,7 @@ public:
             throwableInfo(throwable ? throwable->hashRefSelf() : nullptr) {
         assert(timeStamp);
         assert(logger);
+        logger->ref();
     }
 
     DLLLOCAL QoreLoggerEvent(QoreStringNode* fqcn, const QoreStringNode* categoryName, const QoreObject* level,
@@ -169,8 +170,10 @@ public:
 
     //! Binds the event to its LoggerEvent object
     /** Hands the references to the level, the arguments and the throwable over to the object's internal members,
-        where the garbage collector can follow them (see design/dgc.md, Pattern A); must be called right after the
-        private data is set in the object
+        where the garbage collector can follow them (see design/dgc.md, Pattern A), and the reference to the logger to
+        the logger internal member, which must be set.  Must be called after the private data is set in the object, by
+        a caller with a reference to the event: other code that has the object can delete it at any time.  If it is
+        deleted already, the event keeps its references.
 
         @return 0 for OK, -1 if an exception was raised
     */
@@ -226,7 +229,7 @@ protected:
 
     //! The logger, which the object's logger internal member holds while the object exists
     QoreObject* const logger = nullptr;
-    //! true once the object is deleted: the private data holds a reference to the logger; see destructor()
+    //! true if the private data holds a reference to the logger: before bind() and once the object is deleted
     bool owns_logger = false;
 
     //! The category (logger) name.
@@ -300,6 +303,8 @@ protected:
 
     //! True if the references to level, messageArgs and throwableInfo are held by the private data
     bool owns_refs = true;
+    //! True once the LoggerEvent object is deleted; changed with m0 held
+    bool object_deleted = false;
 
     //! unique id generator
     static Sequence& sequence;

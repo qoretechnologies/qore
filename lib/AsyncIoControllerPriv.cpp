@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include <qore/QoreSocketObject.h>
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/Http2Session.h"
@@ -7735,7 +7736,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
 
     // If no onComplete override and no shared queue, create a new result queue
     if (!has_qore_on_complete && !res.result_queue) {
-        res.result_queue = new Queue();
+        res.result_queue = new QoreObjectQueue();
         res.new_queue_obj = async_io_new_socket_poll_result_queue_object(res.result_queue);
         res.result_queue->ref();  // extra ref for PollInfo storage
         res.result_queue_obj = res.new_queue_obj;

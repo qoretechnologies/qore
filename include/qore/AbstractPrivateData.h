@@ -106,6 +106,11 @@ public:
         every deletion for a class set up with QoreClass::setReleasePrivateDataAfterDestructors(), which has no
         destructor.
 
+        Other code can delete an object while it is constructed or copied.  Private data that is given to it afterwards
+        is told by QoreObject::setPrivate(): the members were released with the object then, but the constructor still
+        holds what it gave to them.  A constructor that hands references over to members therefore keeps references of
+        its own until QoreObject::setPrivate() has returned.
+
         @param xsink for the exceptions of the values that are released; it has no exception at the start, also if the
         object is deleted because of one, whose place at the head of the chain it keeps
     */

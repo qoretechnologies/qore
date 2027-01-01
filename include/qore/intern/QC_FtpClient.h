@@ -46,7 +46,7 @@ DLLLOCAL QoreClass *initFtpClientClass(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_FtpResponseInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_FtpEntryInfo(QoreNamespace& ns);
 
-class QoreFtpClientClass : public AbstractPrivateData, public QoreFtpClient {
+class QoreFtpClientClass : public AbstractPrivateData, public QoreFtpClient, public AbstractDestructorPrivateData {
 public:
     DLLLOCAL inline QoreFtpClientClass() {}
 
@@ -58,6 +58,14 @@ public:
             qore_ftp_client_ops(this).cleanup(xsink);
             delete this;
         }
+    }
+
+    //! Disconnects the client; called by the destructor, or in its place if it is not run
+    DLLLOCAL void objectReleased(ExceptionSink* xsink) override {
+        // disconnect to clean up async control op and sockets
+        disconnect();
+        // have to clear callbacks before destroying
+        qore_ftp_client_ops(this).cleanup(xsink);
     }
 
     DLLLOCAL QoreStringNode* copyUrlPath() const;
