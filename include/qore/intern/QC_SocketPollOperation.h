@@ -47,6 +47,7 @@
 #include "qore/intern/QoreLastAttemptPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollOutput.h"
+#include "qore/intern/QorePollStepGate.h"
 
 #include <memory>
 
@@ -181,8 +182,16 @@ DLLLOCAL SocketUpgradeClientSslPollOperation* qore_http_client_ssl_upgrade(Excep
 */
 DLLLOCAL const std::type_info& qore_http_client_ssl_upgrade_type();
 
+//! Reads the body of an HTTP message: Socket::startPollReadHttpBody()
+/** The layout of the exported base class cannot change
+*/
+class QoreSocketReadHttpBodyPollOperation final : public SocketReadHttpBodyPollOperation, public QorePollStepGate {
+public:
+    using SocketReadHttpBodyPollOperation::SocketReadHttpBodyPollOperation;
+};
+
 //! Takes the data that has arrived on an HTTP/3 stream, or waits for it: Socket::startPollReadQuicStreamData()
-class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase {
+class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase, public QorePollStepGate {
 public:
     DLLLOCAL QoreSocketObjectQuicStreamDataPollOperation(QoreSocketObject* sock, int64_t session_id,
             int64_t stream_id)
@@ -2012,7 +2021,8 @@ private:
 
     @since %Qore 3.0
 */
-class SocketWriteOutputStreamPollOperation : public SocketPollOperationBase, public SocketPollOperationMembers {
+class SocketWriteOutputStreamPollOperation : public SocketPollOperationBase, public SocketPollOperationMembers,
+        public QorePollStepGate {
 public:
     DLLLOCAL SocketWriteOutputStreamPollOperation(ExceptionSink* xsink, QoreSocketObject* sock,
         OutputStream* output_stream, QoreObject* output_stream_obj, BinaryNode* data, int timeout_ms);

@@ -353,13 +353,14 @@ public:
         }
     }
 
-    //! Returns true when the inner op is a Qore object (not a C++ SocketPollOperationBase).
+    //! Returns true when the inner op is a Qore object (not a C++ SocketPollOperationBase), or needs it itself.
     /** Causes the async I/O controller to dispatch continuePoll() to a worker thread
         instead of running it on the I/O thread, preventing Qore evalMethod calls,
         blocking waits, and synchronous I/O on the I/O thread.
     */
     DLLLOCAL bool needsWorkerDispatch() const override {
-        return inner_base == nullptr;
+        // the inner operation can be a wrapper of an operation that is implemented in Qore
+        return !inner_base || inner_base->needsWorkerDispatch();
     }
 
     // the controller asks the operation that it was given: the renewal of the timeout is the inner operation's
@@ -664,7 +665,7 @@ bool DelegatingPollOperation::goalReached() {
 /** @return socket poll info for the next poll cycle, or @ref nothing if polling is complete
 */
 *hash<SocketPollInfo> DelegatingPollOperation::continuePoll() {
-    return poll->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(poll, xsink);
 }
 
 //! Aborts the operation

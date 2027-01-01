@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/intern/QorePollOutput.h"
+#include "qore/intern/QorePollStepGate.h"
 
 #include <cassert>
 #include <string>
@@ -84,7 +85,7 @@ enum class FtpCtrlPhase : int {
 
     @since %Qore 3.0
 */
-class FtpControlPollOperationPriv : public SocketPollOperationBase {
+class FtpControlPollOperationPriv : public SocketPollOperationBase, public QorePollStepGate {
 public:
     //! Creates the operation with a TCP connect already in progress
     /** @param self the QoreObject wrapping this private data
@@ -242,7 +243,7 @@ DLLLOCAL std::string qore_ftp_reply_text(const QoreString* reply);
     Follows the same pattern as HttpAcceptPollOperationPriv.
     @since %Qore 3.0
 */
-class FtpPortAcceptPollOperationPriv : public SocketPollOperationBase {
+class FtpPortAcceptPollOperationPriv : public SocketPollOperationBase, public QorePollStepGate {
 public:
     enum class AcceptState {
         ACCEPTING,      //!< Waiting for incoming TCP connection on data port

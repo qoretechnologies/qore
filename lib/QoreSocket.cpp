@@ -19585,11 +19585,87 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
         if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
             return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
         }
+        if (QorePollStepGate* gate = dynamic_cast<QorePollStepGate*>(op)) {
+            return qore_socket_poll_op_step(op, *gate, xsink, report.rejected, report.terminal);
+        }
         return op->continuePoll(xsink);
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "socket poll operation");
         return nullptr;
     }
+}
+
+QoreHashNode* qore_socket_poll_op_continue_from_code(SocketPollOperationBase* op, ExceptionSink* xsink) {
+    QorePollStepRefusalScope scope{QorePollStepRefusalReport()};
+    return qore_socket_poll_op_continue(op, xsink);
+}
+
+int QorePollStepGate::beginStep(ExceptionSink* xsink) {
+    int rc;
+    {
+        QorePollOutputLocker ol(this);
+        if (gate_abort_pending) {
+            rc = QORE_POLL_BEGIN_ENDED;
+        } else if (gate_step_active) {
+            rc = QORE_POLL_BEGIN_BUSY;
+        } else {
+            gate_step_active = true;
+            return 0;
+        }
+    }
+    if (rc == QORE_POLL_BEGIN_ENDED) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+    } else {
+        SocketAcceptPollSocketOperationBase::raiseStepActive(xsink);
+    }
+    return rc;
+}
+
+int QorePollStepGate::checkEnded(ExceptionSink* xsink) {
+    {
+        QorePollOutputLocker ol(this);
+        if (!gate_abort_pending) {
+            return 0;
+        }
+    }
+    SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+    return -1;
+}
+
+int QorePollStepGate::endStep(bool error) {
+    QorePollOutputLocker ol(this);
+    gate_step_active = false;
+    return gate_abort_pending ? QORE_POLL_STEP_ABORT : 0;
+}
+
+int QorePollStepGate::requestAbort() {
+    QorePollOutputLocker ol(this);
+    if (gate_abort_pending) {
+        return QORE_POLL_ABORT_COALESCED;
+    }
+    // no step begins before the abort has been made
+    gate_abort_pending = true;
+    return gate_step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
+}
+
+void QorePollStepGate::finishAbort() {
+    QorePollOutputLocker ol(this);
+    gate_abort_pending = false;
+}
+
+QorePollStepGate::Change::Change(QorePollStepGate& gate, SocketPollOperationBase& op, ExceptionSink* xsink)
+        : gate(gate), op(op), xsink(xsink), admitted(!gate.beginStep(xsink)) {
+}
+
+QorePollStepGate::Change::~Change() {
+    if (!admitted || gate.endStep(static_cast<bool>(*xsink)) != QORE_POLL_STEP_ABORT) {
+        return;
+    }
+    if (!*xsink) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+    }
+    op.abort(xsink);
+    gate.finishAbort();
 }
 
 void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
@@ -19616,6 +19692,8 @@ void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink
     } else if (SocketAcceptPollSocketOperationBase* accept_op
             = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
         qore_socket_poll_op_abort_intern(op, *accept_op, xsink);
+    } else if (QorePollStepGate* gate = dynamic_cast<QorePollStepGate*>(op)) {
+        qore_socket_poll_op_abort_intern(op, *gate, xsink);
     } else {
         op->abort(xsink);
     }

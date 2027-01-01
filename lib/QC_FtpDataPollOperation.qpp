@@ -920,7 +920,10 @@ bool FtpDataPollOperation::isDone() [flags=CONSTANT] {
 
 //! Continues the poll operation
 /** @return a SocketPollInfo hash if more I/O is needed, or NOTHING if the goal is reached
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation was aborted while the step ran
 */
 *hash<SocketPollInfo> FtpDataPollOperation::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }
