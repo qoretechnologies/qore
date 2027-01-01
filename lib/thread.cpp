@@ -11894,9 +11894,11 @@ int QoreCallReferenceCreatorEntry::enterHandlers(ExceptionSink* n_xsink) {
                 // first call, a cleanup or a critical section), so the exit handler does not pay again after its entry
                 // handler ran; they are the calls of the segment of the host's code that the switch begins
                 // (ThreadData::findHostSegment()), which the handler's calls into other Programs of the host share.
-                // Without a switch, the handlers make the calls of the code around them.  Each call of
-                // the reference pays one call at most, and gives at most two rests of the code of the host
-                // (QoreLimitCallState::HostRest), one for each handler
+                // Without a switch, the handlers make the calls of the code around them.  Each call of the reference
+                // pays one call at the entry, and gives at most two rests of the code of the host
+                // (QoreLimitCallState::HostRest), one for each handler, as a rule.  Where sandboxed code of another
+                // Program runs in a host Program, a handler's calls belong to the outer segment, and a call of the
+                // reference can cost three calls: more is paid then, never less
                 const bool switched = context.isCurrentSwitch(td);
                 if ((switched && context.getHostRestState() == ProgramThreadCountContextHelper::HostRestState::Own)
                         || !check_user_call_limits(td, &entry_xsink)) {

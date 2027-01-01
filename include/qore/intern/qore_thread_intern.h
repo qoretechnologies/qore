@@ -3859,6 +3859,11 @@ struct QoreLimitCallState {
     */
     std::shared_ptr<HostRest> unswitched_rest;
     //! the calls of a thread of sandboxed code that the starting thread took from what is left to this code
+    /** If the first call of the thread is of a call reference whose creating Program has thread entry handlers, the
+        call paid at the start goes to the entry of those handlers (QoreCallReferenceCreatorEntry::enterHandlers()),
+        also with only an exit handler; the target's own switch then pays again, and can be refused if the rest is used
+        up
+    */
     int paid_calls = 0;
     //! true in a continuation for whose caller a limit was pending: what is found in it gives that code no new calls
     /** \c outer_ctx does not say so if the caller has no context
