@@ -11724,6 +11724,16 @@ DLLLOCAL unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic
 */
 DLLEXPORT void qore_add_parse_exception_diagnostics(QoreProgram& pgm, ExceptionSink& xsink);
 
+//! returns true and sets \a mod_name if \a path ends in \c .qm, is readable, and contains a top-level \c module
+//! declaration; exported so the standalone interpreter (--diag-format=json, --code-frames) can check .qm files as
+//! modules without changing scripts or .qm files that have no module block
+DLLEXPORT bool qore_detect_module_file_name(const char* path, std::string& mod_name);
+
+//! parses a .qm file (and any sibling .qc/.ql files of a separated module) as a module in \a pgm without registering
+//! the module or running its \c init code; exported for --diag-format=json and --code-frames
+DLLEXPORT void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, const char* mod_name,
+    ExceptionSink* xsink, ExceptionSink* wsink, int warning_mask);
+
 //! Registers code that the library calls before it waits for threads to end; see Qore::register_exit_hook()
 /** @return the hook's ID, or -1 if an exception was raised: the code is sandboxed, or the hooks of the process have
     run already

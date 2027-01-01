@@ -10,6 +10,10 @@
     - @ref rethrow "rethrow" on an exception raised by a builtin function or method now keeps the original call site's
       location (\c file, \c line, \c endline, \c source, \c offset) instead of replacing it with the location of the
       \c rethrow statement.
+    - The parse-only diagnostic modes (<tt>\--diag-format=json</tt> and <tt>\--code-frames</tt>) now check <tt>.qm</tt>
+      files containing a <tt>module</tt> block as user modules (including sibling <tt>.qc</tt>/<tt>.ql</tt> files of a
+      separated module) without running module \c init code or emitting spurious \c MODULE-ONLY warnings (see
+      @ref cli_parse_diagnostics "Parse Diagnostics").
     - The parser accepts line breaks and comments inside the angle brackets of
       @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception

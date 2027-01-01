@@ -75,6 +75,7 @@
 #include "qore/intern/VarRefNode.h"
 #include "qore/intern/QC_Breakpoint.h"
 #include "qore/intern/ModuleInfo.h"
+#include "qore/intern/QoreDir.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -2261,8 +2262,226 @@ unsigned qore_render_parse_diagnostic_frames(QoreProgram& pgm, const char* sourc
 }
 
 unsigned qore_program_private::renderParseDiagnosticFrames(const char* source_text, FILE* os) const {
-    return qore_render_diagnostic_frames(diagnostics, [source_text] (const QoreDiagnostic&) { return source_text; },
-        os);
+    std::unordered_map<std::string, std::string> file_cache;
+    return qore_render_diagnostic_frames(diagnostics,
+        [source_text, &file_cache] (const QoreDiagnostic& d) -> const char* {
+        if (!d.file.empty()) {
+            auto it = file_cache.find(d.file);
+            if (it != file_cache.end()) {
+                return it->second.empty() ? source_text : it->second.c_str();
+            }
+            if (FILE* f = fopen(d.file.c_str(), "r")) {
+                std::string txt;
+                char buf[4096];
+                size_t n;
+                while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                    txt.append(buf, n);
+                }
+                fclose(f);
+                auto res = file_cache.emplace(d.file, std::move(txt));
+                return res.first->second.c_str();
+            }
+            file_cache.emplace(d.file, std::string());
+        }
+        return source_text;
+    }, os);
+}
+
+static bool qore_is_ident_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool qore_is_ident_char(char c) {
+    return qore_is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+static void qore_skip_ws_and_comments(const std::string& src, size_t& i) {
+    const size_t n = src.size();
+    while (i < n) {
+        char c = src[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+        } else if (c == '#') {
+            while (i < n && src[i] != '\n') {
+                ++i;
+            }
+        } else if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+                ++i;
+            }
+            i = (i + 1 < n) ? i + 2 : n;
+        } else {
+            break;
+        }
+    }
+}
+
+bool qore_detect_module_file_name(const char* path, std::string& mod_name) {
+    if (!path) {
+        return false;
+    }
+    const size_t plen = strlen(path);
+    if (plen <= 3 || strcmp(path + plen - 3, ".qm") != 0) {
+        return false;
+    }
+    FILE* f = fopen(path, "r");
+    if (!f) {
+        return false;
+    }
+    std::string src;
+    char buf[4096];
+    size_t r;
+    while ((r = fread(buf, 1, sizeof(buf), f)) > 0) {
+        src.append(buf, r);
+    }
+    fclose(f);
+
+    const size_t n = src.size();
+    size_t i = 0;
+    int brace_depth = 0;
+    while (i < n) {
+        char c = src[i];
+        if (c == '#') {
+            while (i < n && src[i] != '\n') {
+                ++i;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+                ++i;
+            }
+            i = (i + 1 < n) ? i + 2 : n;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            char q = c;
+            ++i;
+            while (i < n && src[i] != q) {
+                if (src[i] == '\\' && i + 1 < n) {
+                    i += 2;
+                } else {
+                    ++i;
+                }
+            }
+            if (i < n) {
+                ++i;
+            }
+            continue;
+        }
+        if (c == '{') {
+            ++brace_depth;
+            ++i;
+            continue;
+        }
+        if (c == '}') {
+            if (brace_depth > 0) {
+                --brace_depth;
+            }
+            ++i;
+            continue;
+        }
+        if (brace_depth == 0 && c == 'm' && i + 6 < n && memcmp(src.data() + i, "module", 6) == 0
+                && (i == 0 || !qore_is_ident_char(src[i - 1]))
+                && (src[i + 6] == ' ' || src[i + 6] == '\t' || src[i + 6] == '\r' || src[i + 6] == '\n')) {
+            size_t j = i + 6;
+            qore_skip_ws_and_comments(src, j);
+            if (j < n && qore_is_ident_start(src[j])) {
+                size_t name_start = j;
+                while (j < n && qore_is_ident_char(src[j])) {
+                    ++j;
+                }
+                std::string candidate(src, name_start, j - name_start);
+                qore_skip_ws_and_comments(src, j);
+                if (j < n && src[j] == '{') {
+                    mod_name = std::move(candidate);
+                    return true;
+                }
+            }
+            i += 6;
+            continue;
+        }
+        ++i;
+    }
+    return false;
+}
+
+void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, const char* mod_name,
+        ExceptionSink* xsink, ExceptionSink* wsink, int warning_mask) {
+    assert(path);
+    assert(mod_name);
+    assert(xsink);
+
+    pgm.setScriptPath(path);
+    if (qore_program_private::get(pgm)->applyModernSourceDefault(path, xsink)) {
+        return;
+    }
+
+    std::string main_source = QoreDir::get_file_content(path);
+    if (main_source.empty()) {
+        // verify the file is readable (empty file is fine; unreadable file raises an error)
+        FILE* f = fopen(path, "r");
+        if (!f) {
+            xsink->raiseErrnoException("PARSE-ERROR", errno, "cannot open '%s'", path);
+            return;
+        }
+        fclose(f);
+    }
+
+    // Parse inside QoreUserModuleDefContextHelper without registering or running init
+    {
+        QoreUserModuleDefContextHelper mod_ctx(mod_name, path, &pgm, *xsink, QMRL_LOCK);
+        if (*xsink) {
+            return;
+        }
+
+        pgm.setWarningMask(warning_mask);
+        qore_program_private::get(pgm)->parsePending(main_source, path, xsink, wsink, warning_mask);
+        int commit_warn_mask = qore_program_private::getModuleFileWarningMask(&pgm);
+
+        // If this is a separated module (ParentDir/ParentDir.qm), also parse sibling .qc/.ql files
+        if (!*xsink) {
+            std::string path_str(path);
+            size_t slash = path_str.find_last_of("/\\");
+            if (slash != std::string::npos) {
+                std::string dir_str = path_str.substr(0, slash);
+                std::string file_base = path_str.substr(slash + 1);
+                if (file_base.size() > 3 && file_base.compare(file_base.size() - 3, 3, ".qm") == 0) {
+                    std::string stem = file_base.substr(0, file_base.size() - 3);
+                    size_t parent_slash = dir_str.find_last_of("/\\");
+                    std::string dir_name = (parent_slash == std::string::npos)
+                        ? dir_str : dir_str.substr(parent_slash + 1);
+                    if (dir_name == stem) {
+                        QoreDir moduleDir(xsink, QCS_DEFAULT, dir_str.c_str());
+                        if (!*xsink) {
+                            ReferenceHolder<QoreListNode> fileList(moduleDir.listModuleSources(xsink), xsink);
+                            if (!*xsink && fileList && fileList->size() > 0) {
+                                int file_warn_mask = commit_warn_mask;
+                                for (size_t i = 0; i < fileList->size(); ++i) {
+                                    QoreStringValueHelper fname(fileList->retrieveEntry(i));
+                                    std::string fpath = dir_str + QORE_DIR_SEP_STR + fname->c_str();
+                                    std::string fcode = QoreDir::get_file_content(fpath);
+                                    qore_program_private::get(pgm)->parsePending(fcode, fpath.c_str(), xsink, wsink,
+                                        file_warn_mask);
+                                    if (*xsink) {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!*xsink) {
+            pgm.parseCommit(xsink, wsink, commit_warn_mask);
+        }
+
+        mod_ctx.close();
+    }
 }
 
 unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic>& diags,

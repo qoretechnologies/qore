@@ -360,6 +360,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode, as the checks are of which command-line options execute the program
         # - ColumnarTextEncoding (#10434): its checks run in child processes of the qore interpreter started without an
         #   execution mode, as a process sets its default encoding (--charset) only from its start
+        # - diag-module-cli: its checks run child processes of the qore interpreter started without an execution mode
+        #   in parse-only diagnostic modes
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
@@ -418,6 +420,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
                                  "examples/test/qore/diagnostics/diag-format-execution.qtest",
+                                 "examples/test/qore/diagnostics/diag-module-cli.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
                                  "examples/test/qore/threads/fork-child-async-io.qtest",

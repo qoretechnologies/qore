@@ -229,8 +229,11 @@ example.q:4: error: MISSING-RETURN: ...
     <tt>\--warnings-are-errors</tt> is set. Unhandled runtime exceptions retain their stack traces.
 
     To check a file without executing it, use <tt>\--code-frames</tt> or <tt>\--diag-format=json</tt>: the JSON and
-    code-frame modes parse the source, emit the diagnostics and exit before execution.
-    In those modes the exit status is \c 2 on a parse error and \c 0 on a clean parse or warnings alone.
+    code-frame modes parse the source, emit the diagnostics, and exit before execution. In those modes the exit status
+    is \c 2 on a parse error and \c 0 on a clean parse or warnings alone. A <tt>.qm</tt> file containing a
+    <tt>module</tt> block is checked as a user module (including sibling <tt>.qc</tt>/<tt>.ql</tt> files of a separated
+    module) without running its \c init code; <tt>.qm</tt> files without a <tt>module</tt> block and files with other
+    extensions are checked as scripts as before.
 
     |!Long Param|!Short|!Description
     |<tt>\--diag-format=</tt><em>fmt</em>|n/a|Select \c text (default) or \c legacy for reports on stderr, after which the program is executed if it was parsed successfully, or \c json to parse only and write a JSON array to stdout, without executing the program. An explicit format takes precedence over \c QORE_DIAG_FORMAT
