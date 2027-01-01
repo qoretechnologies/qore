@@ -2920,6 +2920,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderQueryPlanner::validateQuery() "DataProviderQueryPlanner" are checked via
       @ref DataProvider::AbstractDataProvider::getFieldReferencePathProblem() "getFieldReferencePathProblem()" on closed
       levels
+    - @ref DataProvider::TabularProfiler "TabularProfiler" recognizes a header row with years, week numbers, days or
+      dates, and reports the new finding \c header_row_uncertain with the candidates when another row can be the header
+      row as well; before, the first data row could be taken as the header row without notice (see
+      @ref tabular_profiler_header_uncertain "Uncertain Header Rows";
+      <a href="https://github.com/qoretechnologies/qore/issues/10482">issue 10482</a>)
 
     @section dataprovider_v3_76 DataProvider v3.76
     - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a
