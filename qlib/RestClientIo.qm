@@ -339,6 +339,7 @@ try {
     so within a minute of the last login (@ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh").  If
     this renewal fails, nothing is sent, and the calls with the option end with its error code for a minute, without
     another token request; the argument of these errors has only the \c status_code of the token server, if it answered.
+    The calls that were waiting for this renewal when it failed get its full error, as the call that made it does.
     A response whose \c WWW-Authenticate header names another error than \c invalid_token, such as
     \c insufficient_scope, does not lead to a renewal.
 

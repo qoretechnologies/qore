@@ -137,14 +137,17 @@ public class Http2ClientConnection inherits HttpClientConnection {
             *data body, Promise promise, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
         int sid;
+        # see http_client_is_submit_refused()
+        sent = True;
         try {
             sid = poll_op.submitRequest(method, path, headers, body, promise,
                 max_concurrent_streams);
         } catch (hash<ExceptionInfo> ex) {
-            sent = !http_client_is_submit_refused(ex, poll_op.getError());
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
             rethrow;
         }
-        sent = True;
         return sid;
     }
 
@@ -153,14 +156,17 @@ public class Http2ClientConnection inherits HttpClientConnection {
             *data body, Promise promise, EventNotifier notifier, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
         int sid;
+        # see http_client_is_submit_refused()
+        sent = True;
         try {
             sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
                 notifier, max_concurrent_streams);
         } catch (hash<ExceptionInfo> ex) {
-            sent = !http_client_is_submit_refused(ex, poll_op.getError());
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
             rethrow;
         }
-        sent = True;
         return sid;
     }
 
@@ -502,14 +508,17 @@ public class Http2ClientConnection inherits HttpClientConnection {
         log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
         int stream_id;
+        # see http_client_is_submit_refused()
+        sent = True;
         try {
             stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
                 max_concurrent_streams, streaming, notifier, sse_install_eligible);
         } catch (hash<ExceptionInfo> ex) {
-            sent = !http_client_is_submit_refused(ex, poll_op.getError());
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
             rethrow;
         }
-        sent = True;
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
@@ -554,14 +563,17 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
         int stream_id;
+        # see http_client_is_submit_refused()
+        sent = True;
         try {
             stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
                 max_concurrent_streams, notifier);
         } catch (hash<ExceptionInfo> ex) {
-            sent = !http_client_is_submit_refused(ex, poll_op.getError());
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
             rethrow;
         }
-        sent = True;
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);

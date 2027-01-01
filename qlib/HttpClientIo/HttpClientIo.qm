@@ -342,7 +342,9 @@ if (state == HttpClientConnectionState::Draining) {
       @ref HttpClientIo::HttpClientRequestOptions "HttpClientRequestOptions"), with which the request is sent at most
       once (<a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
     - an HTTP/2 or HTTP/3 request whose thread is stopped while it gives the request to the connection counts as sent,
-      as the connection can have it already
+      as the connection can have it already: with or without \c send_once, the \c send_state of this attempt is
+      \c "unknown" and no longer \c "nothing_sent" (see
+      @ref HttpClientIo::HttpClientAttemptInfo "HttpClientAttemptInfo")
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -1261,6 +1263,11 @@ public namespace HttpClientIo {
         thread can have given the request to the session: such an error does not show that nothing was sent.  The close
         of the socket is another case: \c SOCKET-CLOSED is raised only if the I/O thread has dropped the submit before
         its only step, in which the session takes the request.
+
+        The submits set their \a sent argument before the hand-over and take it back only if this function returns
+        @ref True, so that a request counts as sent also if this call is refused (by a limit of a sandbox, for example).
+        An error that is raised after the session took the request must therefore not have a code with one of the
+        prefixes below.
 
         @param ex the error of the submit
         @param recorded the error that the poll operation has recorded, if any: a submit on a closed connection raises
