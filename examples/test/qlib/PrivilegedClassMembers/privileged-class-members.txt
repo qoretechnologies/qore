@@ -629,6 +629,7 @@ SqlUtil::AbstractTable method selectDeleteOthersKeys(list<string> pkl, hash<stri
 SqlUtil::AbstractTable method selectIntern(*hash<auto> sh, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args)
 SqlUtil::AbstractTable method selectRowIntern(*hash<auto> sh, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args)
 SqlUtil::AbstractTable method selectRowsIntern(*hash<auto> sh, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args)
+SqlUtil::AbstractTable method setDatasourceImpl(object<::Qore::SQL::AbstractDatasource> nds)
 SqlUtil::AbstractTable method setForeignConstraintUnlocked(string cname, object<::SqlUtil::AbstractForeignConstraint> fk, *hash<auto> opt)
 SqlUtil::AbstractTable method setPrimaryKeyUnlocked(object<::SqlUtil::AbstractPrimaryKey> pk)
 SqlUtil::AbstractTable method setupPartitionStrategyUnlocked(hash<auto> strategy)
