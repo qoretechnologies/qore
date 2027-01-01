@@ -1077,8 +1077,9 @@ DLLLOCAL bool qore_ir_return_value_needs_conversion(const QoreTypeInfo* return_t
 DLLLOCAL bool qore_ir_nothing_return_needs_filter(const QoreTypeInfo* return_type);
 
 //! Returns true if a value of the type can be or hold an object (whose release runs its destructor)
-/** A type that needs no scan holds no object; the elements of a list and the values of a hash of a declared element
-    type are of that type.
+/** A type that needs no scan holds no object, except for the type of a call reference: one to a pseudo-method holds
+    its value, which can hold objects; the elements of a list and the values of a hash of a declared element type are
+    of that type.
     @param ti the type; nullptr means any type
     @param depth the nesting depth of the check (types nested more deeply count as possibly holding an object)
 */

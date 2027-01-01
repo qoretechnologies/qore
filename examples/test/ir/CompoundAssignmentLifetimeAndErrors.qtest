@@ -30,6 +30,10 @@ class Track {
     destructor() {
         Trace += sprintf("D%d;", id);
     }
+
+    int getId() {
+        return id;
+    }
 }
 
 class SideEffect {
@@ -72,6 +76,14 @@ Bomb sub mkBomb(int i = 1) {
     return new Bomb(i);
 }
 
+list<Track> sub mktl() {
+    return (new Track(1),);
+}
+
+hash<auto> sub mkth() {
+    return {"a": new Track(1)};
+}
+
 nothing sub sink(auto v) {}
 
 int sub mark(string m = "M") {
@@ -108,9 +120,38 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
             \testFunctionalOperatorsWithCompoundAssign());
         addTestCase("destructor exception timing in try for case (a) vs case (b)",
             \testDestructorExceptionInTry());
+        addTestCase("a call reference operand that holds its value is released at operator end",
+            \testCallReferenceOperands());
         addTestCase("only an operand that can hold an object has a release of its own in the IR",
             \testOperandReleaseInstructions());
         set_return_value(main());
+    }
+
+    #! a reference to a pseudo-method holds its value, a reference to a method of an object only a weak reference
+    /** The object of the latter is destroyed when the reference has been made, before the operator; both give the same
+        order
+    */
+    testCallReferenceOperands() {
+        for (int i = 0; i < 3; ++i) {
+            Trace = "";
+            auto v = 2;
+            sink((v *= \mktl().size()) + mark());
+            assertEq("D1;M;", Trace, "list, auto local *=");
+
+            Trace = "";
+            v = 2;
+            sink((v -= \mkth().size()) + mark());
+            assertEq("D1;M;", Trace, "hash, auto local -=");
+
+            Trace = "";
+            hash<auto> h = {"k": 2};
+            sink((h.k *= \mktl().size()) + mark());
+            assertEq("D1;M;", Trace, "list, hash element *=");
+
+            Trace = "";
+            sink((h.k -= \mkt().getId()) + mark());
+            assertEq("D1;M;", Trace, "object, hash element -=");
+        }
     }
 
     #! returns the number of release.owned.temp instructions in the IR of a script with the given code
@@ -151,6 +192,7 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
             "auto v = 2; v *= mk();",
             "hash<auto> h = {\"k\": 2}; h.k *= mk();",
             "auto v = 2; v *= any();",
+            "auto v = 2; v *= \\any().size();",
         ) {
             assertEq(1, countReleases(cls + code), code);
         }

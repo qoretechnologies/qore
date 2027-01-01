@@ -15803,7 +15803,8 @@ static size_t qore_ir_load_read_only_constant_containers(QoreIRFunction& func, s
 
 //! true if a type can hold an object, whose release can run a destructor (qore#6072)
 static bool qore_ir_release_type_may_hold_object(const QoreTypeInfo* ti, int depth = 0) {
-    if (!QoreTypeInfo::needsScan(ti)) {
+    // a call reference needs no scan, but one to a pseudo-method holds its value, such as the list in \f().size()
+    if (!QoreTypeInfo::needsScan(ti) && QoreTypeInfo::parseReturns(ti, NT_FUNCREF) == QTI_NOT_EQUAL) {
         return false;
     }
     if (depth >= 8) {
