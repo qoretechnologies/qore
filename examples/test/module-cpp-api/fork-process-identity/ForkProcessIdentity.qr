@@ -53,7 +53,7 @@ string sub check_connect(string host, int port) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
         sm.blockLocalhost();
-        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse(Source, "governed");
         p.setSandboxManager(sm);
         SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
@@ -113,7 +113,7 @@ string sub check_connect(string host, int port) {
         an empty directory.
     */
     private krb5() {
-        Program p();
+        Program p(PO_NEW_STYLE);
         p.loadModule("krb5");
         p.parse("
 nothing sub acquire() {
