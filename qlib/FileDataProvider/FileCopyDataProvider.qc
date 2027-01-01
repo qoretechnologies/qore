@@ -68,24 +68,31 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
 
         @return the response to the request
 
-        @throws SAME-DIR-ERROR If both paths point to the same file
+        @throws SAME-DIR-ERROR If both paths point to the same directory
+        @throws PATH-OVERLAP-ERROR If the target is in the source, or the source in the target that it would replace
+        (see @ref FsUtil::copy_path() "copy_path()")
+        @throws COPY-LOOP-ERROR If a symbolic link that is followed leads back to a directory that is being copied
         @throws DIR-STAT-ERROR If stat call for the source path fails
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set.
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
+        string given_source = req.source;
+        string given_target = req.target;
         if (isConfined()) {
-            checkPath(\req.source);
-            checkPath(\req.target);
+            checkPath(\req.source, new FileProviderKey());
+            checkPath(\req.target, new FileProviderKey());
         }
+        checkSource(req.source, given_source);
         checkReadOnly("copy");
         # everything read and written, also through the symbolic links that are followed, must be under the root
         # directory, also if the paths change after they were checked (qore#7821)
         # relative to the root directory for code restricted from external information (qore#7954)
         return {
-            "target": getResponsePath(runFsUtilConfined("copy_path",
-                (req.source, req.target, req.follow_symlinks, req.overwrite))),
+            "target": getResponseTarget(runFsUtilConfined("copy_path",
+                (req.source, req.target, req.follow_symlinks, req.overwrite), (given_source, given_target)),
+                req.target, given_target, req.source),
         };
     }
 

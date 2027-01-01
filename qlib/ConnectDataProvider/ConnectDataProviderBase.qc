@@ -82,6 +82,10 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
             "constructor_options": ConstructorOptions,
         };
 
+        #! The options of the client certificate and its private key
+        const ClientCertOptions = ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password");
+
         #! Constructor options
         const ConstructorOptions = {
             "url": <DataProviderOptionInfo>{
@@ -185,6 +189,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     */
     constructor(hash<ConnectDataProviderOptions> options) {
         m_opts = options;
+        env_proof = EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(m_opts));
         tryDiscover();
     }
 
@@ -194,6 +199,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
             throw "CONNECT-PROVIDER-ERROR", "'url' option is required";
         }
         m_opts = cast<hash<ConnectDataProviderOptions>>(options);
+        env_proof = EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(m_opts));
         tryDiscover();
     }
 
@@ -217,6 +223,9 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
             @ref sandbox_lent_ownership)
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
+
+        #! The permission to replace the environment variable references in the locations of the TLS files
+        transient *EnvReferenceProof env_proof;
     }
 
     #! Returns the options
@@ -233,9 +242,9 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
     */
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         if (m_service_map{name}) {
-            return new ConnectServiceDataProvider(name, m_opts, m_service_map{name});
+            return new ConnectServiceDataProvider(name, m_opts, m_service_map{name}, env_proof);
         }
-        return new ConnectServiceDataProvider(name, m_opts);
+        return new ConnectServiceDataProvider(name, m_opts, env_proof);
     }
 
     #! Returns known child provider names
@@ -318,13 +327,60 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         return rv;
     }
 
+    #! Returns the options of a client that a provider creates, with the files read whose locations have a reference
+    /** To be called while the permission to replace environment variable references is in force (see
+        @ref Util::EnvReferenceProof::grant() "EnvReferenceProof::grant()"): a client that is created for code
+        restricted from external information belongs to that code and gets no permission itself, so the client
+        certificate and its key are read here if their locations have a reference; getClientOptions() does the same for
+        the CA certificates.  Any other location is given to the client as it is
+
+        @param opts the options of the provider
+
+        @return the options as getClientOptions() gives them, with \c client_cert and \c client_pk in place of the
+        options of a client certificate whose location has a reference to an environment variable
+
+        @throw ENV-SUBSTITUTION-ERROR a location has a reference to an environment variable that is not replaced for the
+        calling code; see also getClientOptions() and
+        @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
+        "HttpConnection::getAsyncTlsManagerOptions()"
+
+        @since %ConnectDataProvider 1.9
+    */
+    static hash<Connect::ConnectClientOptions> getClientOptionsWithFiles(hash<ConnectDataProviderOptions> opts) {
+        hash<Connect::ConnectClientOptions> rv = getClientOptions(opts);
+        if (!(select (rv.ssl.ssl_cert_path, rv.ssl.ssl_key_path),
+            $1.typeCode() == NT_STRING && has_env_reference($1))) {
+            return rv;
+        }
+        hash<auto> cert = rv.ssl{ClientCertOptions};
+        hash<auto> tls = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(cert);
+        rv.ssl = rv.ssl - ClientCertOptions + tls{("client_cert", "client_pk")};
+        return rv;
+    }
+
+    #! Returns the locations of the TLS files in the options of a provider
+    /** A provider creates its clients when they are used, also for sandboxed code that it was lent to; so it takes the
+        permission to replace the environment variable references in these locations when it is created (see
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()")
+
+        @param opts the options of the provider
+
+        @return the locations as they were given; an option that is not set has no value in the list
+
+        @since %ConnectDataProvider 1.9
+    */
+    static list<auto> getTlsLocations(hash<ConnectDataProviderOptions> opts) {
+        return (opts.ssl.ssl_ca_file, opts.ssl.ssl_ca_path, opts.ssl.ssl_cert_path, opts.ssl.ssl_key_path);
+    }
+
     #! Creates a Connect client from options
     /** @return a new ConnectClient instance
     */
     private Connect::ConnectClient createClient() {
         Connect::AbstractConnectCodec codec = ConnectMethodDataProvider::createCodecStatic(m_opts);
+        *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
         return new Connect::ConnectClient(m_opts.url, codec,
-            getClientOptions(m_opts));
+            getClientOptionsWithFiles(m_opts));
     }
 }
 

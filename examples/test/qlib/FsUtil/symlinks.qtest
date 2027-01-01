@@ -49,6 +49,15 @@ public class SymlinksTest inherits QUnit::Test {
         addTestCase("a link that cannot replace a file", \linkNotRemovedTest());
         addTestCase("a cancelled thread", \cancelTest());
         addTestCase("a caller that may not control threads", \restrictedThreadTest());
+        addTestCase("a link at the path of a directory that is merged", \linkAtDirectoryTest());
+        addTestCase("the mode of a file that a merge overwrites", \mergedModeTest());
+        addTestCase("a followed link that leads to what is removed first", \linkIntoReplacedTest());
+        addTestCase("a link that replaces an entry that is removed first", \linkTargetsTest());
+        addTestCase("an error that ends the thread's work after errors that are collected", \endAfterErrorsTest());
+        addTestCase("an unfinished copy that cannot be removed", \unfinishedCopyTest());
+        addTestCase("a complete copy, and what it replaced cannot be removed", \completeCopyTest());
+        addTestCase("other names of a file that is removed first", \otherNamesTest());
+        addTestCase("a directory that cannot be read beside a link to what is removed first", \closedEntryTest());
         set_return_value(main());
     }
 
@@ -546,7 +555,7 @@ public class SymlinksTest inherits QUnit::Test {
 
             # the path of the source leads through the destination
             hash<auto> before = content(work);
-            assertThrows("RENAME-ERROR", \move_path(), (work + "/dst/k/sub", work + "/dst", True));
+            assertThrows("PATH-OVERLAP-ERROR", \move_path(), (work + "/dst/k/sub", work + "/dst", True));
             assertEq(before, content(work));
             copy_tree(work + "/dst/k/sub", work + "/dst", False, True);
             assertEq({"two": "foreign two"}, content(work + "/dst"));
@@ -664,6 +673,9 @@ public class SymlinksTest inherits QUnit::Test {
         p.setSandboxManager(manager);
         p.parse("%requires FsUtil
             sub copy(string src, string dst) { copy_tree(src, dst, False, True); }
+            sub copy_follow(string src, string dst, bool fail_immediately = True, *int depth) {
+                copy_tree(src, dst, True, True, fail_immediately, depth);
+            }
             sub move(string src, string dst) { move_path(src, dst, True); }
             sub copy_link(string src, string dst) { copy_file(src, dst, False, True); }", "sandbox");
         return p;
@@ -799,6 +811,42 @@ public class SymlinksTest inherits QUnit::Test {
                     symlink("n", dir + "/deep/dst/l");
                 }
             }
+
+            # the new link leads to a file that may only be read: a link to it cannot be renamed or removed, so the
+            # file is removed first, and nothing is left under another name
+            write(dir + "/only/ro", "ro");
+            symlink(dir + "/only/ro", dir + "/src/ro");
+            p = getProgram({
+                dir + "/src": QSEC_ALL,
+                dir + "/deep/dst": QSEC_ALL,
+                dir + "/only": QSEC_READ,
+            });
+            p.callFunction("copy_link", dir + "/src/ro", dir + "/deep/dst/f");
+            assertEq(dir + "/only/ro", readlink(dir + "/deep/dst/f"));
+            assertEq(("f", "l"), sort(keys content(dir + "/deep/dst")));
+            unlink(dir + "/deep/dst/f");
+            write(dir + "/deep/dst/f", "old");
+
+            # no other name is allowed beside the file or the link: it is removed first, and a link is made again
+            # (the policy takes the path of an existing link for that of its target, so the link is made after it)
+            unlink(dir + "/deep/dst/l");
+            p = getProgram({
+                dir + "/src": QSEC_ALL,
+                dir + "/only": QSEC_ALL,
+                dir + "/deep/dst/f": QSEC_ALL,
+                dir + "/deep/dst/l": QSEC_ALL,
+                dir + "/deep/dst/n": QSEC_ALL,
+            });
+            symlink("n", dir + "/deep/dst/l");
+            foreach string name in ("f", "l") {
+                before = content(dir);
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(),
+                    ("copy_link", dir + "/src/up", dir + "/deep/dst/" + name));
+                assertEq(before, content(dir), "the target is not allowed, no other name: " + name);
+                p.callFunction("copy_link", dir + "/src/to", dir + "/deep/dst/" + name);
+                assertEq(dir + "/only", readlink(dir + "/deep/dst/" + name));
+            }
+            assertEq(("f", "l"), sort(keys content(dir + "/deep/dst")));
         });
     }
 
@@ -812,7 +860,7 @@ public class SymlinksTest inherits QUnit::Test {
             write(work + "/dst/f", "old");
             chmod(work + "/dst", 0500);
             on_exit chmod(work + "/dst", 0700);
-            assertThrows("REMOVE-FILE-ERROR", "dst/f", \copy_file(), (work + "/l", work + "/dst/f", False, True));
+            assertThrows("SYMLINK-ERROR", "dst/f", \copy_file(), (work + "/l", work + "/dst/f", False, True));
             assertEq("old", ReadOnlyFile::readTextFile(work + "/dst/f"));
         });
     }
@@ -873,6 +921,367 @@ public class SymlinksTest inherits QUnit::Test {
         });
     }
 
+    #! a link is at the path of a directory when its copy begins: it is refused, and nothing is changed where it leads
+    linkAtDirectoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the link is made in a test hook, which only a debug build of the library has");
+        }
+        foreach bool overwrite in (False, True) {
+            foreach bool fail_immediately in (True, False) {
+                run(sub () {
+                    string msg = sprintf("overwrite %y fail_immediately %y", overwrite, fail_immediately);
+                    foreach string d in ("src", "src/a", "src/b", "dst", "other") {
+                        mkdir(work + "/" + d);
+                    }
+                    write(work + "/src/a/f", "own");
+                    write(work + "/src/b/f", "own");
+                    write(work + "/other/f", "kept");
+                    chmod(work + "/src/a", 0755);
+                    chmod(work + "/other", 0700);
+                    string link = work + "/dst/a";
+                    call_function("FsUtil::dbg_set_replace_hook", sub (string step, string path) {
+                        if (step == "directory" && path == link) {
+                            symlink("../other", link);
+                        }
+                    });
+                    on_exit call_function("FsUtil::dbg_set_replace_hook");
+                    try {
+                        merge_tree(work + "/src", work + "/dst", False, overwrite, fail_immediately);
+                        fail(msg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        hash<auto> err = ex;
+                        if (!fail_immediately) {
+                            assertEq("COPY-TREE-ERROR", ex.err, msg);
+                            assertEq(1, ex.desc.size(), msg);
+                            err = ex.desc[0];
+                        }
+                        assertEq("PATH-EXISTS-ERROR", err.err, msg);
+                        assertEq(Err::ELOOP, err.arg, msg);
+                        assertRegex("symbolic link, which is not followed", err.desc, msg);
+                    }
+                    assertEq({"f": "kept"}, content(work + "/other"), msg);
+                    assertEq(0700, hstat(work + "/other").mode & 0777, msg);
+                    assertEq("../other", readlink(link), msg);
+                });
+            }
+        }
+    }
+
+    #! a file that is overwritten in a merge gets the mode of its source, also one that cannot be written
+    mergedModeTest() {
+        run(sub () {
+            mkdir(work + "/src");
+            mkdir(work + "/dst");
+            foreach int mode in (0640, 0444, 0755) {
+                string name = sprintf("f%o", mode);
+                write(work + "/src/" + name, "new");
+                chmod(work + "/src/" + name, mode);
+                write(work + "/dst/" + name, "older text");
+                merge_tree(work + "/src", work + "/dst", False, True);
+                assertEq("new", ReadOnlyFile::readTextFile(work + "/dst/" + name), name);
+                assertEq(mode, hstat(work + "/dst/" + name).mode & 0777, name);
+                unlink(work + "/src/" + name);
+            }
+        });
+    }
+
+    #! no name is allowed beside the destination, which is removed first: a source that leads to it is refused before
+    linkIntoReplacedTest() {
+        run(sub () {
+            string dir = realpath(work);
+            foreach string name in ("src", "src/a", "src/a/b", "other", "up", "up/dst", "up/dst/sub") {
+                mkdir(dir + "/" + name);
+            }
+            write(dir + "/src/f", "own");
+            write(dir + "/other/o", "other");
+            write(dir + "/up/dst/sub/x", "the only one");
+            symlink(dir + "/up/dst/sub", dir + "/other/next");
+            hash<string, int> allowed = {
+                dir + "/src": QSEC_ALL,
+                dir + "/other": QSEC_READ,
+                dir + "/up": QSEC_READ,
+                dir + "/up/dst": QSEC_ALL,
+            };
+            # the name of the link, and its target
+            hash<string, string> targets = {
+                "src/l": dir + "/up/dst",
+                "src/a/l": dir + "/up/dst/sub",
+                "src/a/b/l": dir + "/up/dst/sub/x",
+                "src/a/r": "../../up/dst/sub",
+                # a link to a link, a directory with a link, and a directory above the destination
+                "src/a/c": dir + "/other/next",
+                "src/a/d": dir + "/other",
+                "src/a/u": dir + "/up",
+            };
+            foreach hash<auto> i in (targets.pairIterator()) {
+                string link = dir + "/" + i.key;
+                symlink(i.value, link);
+                hash<auto> before = content(dir);
+                Program p = getProgram(allowed);
+                foreach bool fail_immediately in (True, False) {
+                    try {
+                        p.callFunction("copy_follow", dir + "/src", dir + "/up/dst", fail_immediately);
+                        fail(i.key);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("PATH-OVERLAP-ERROR", ex.err, i.key);
+                        assertEq(Err::EINVAL, ex.arg, i.key);
+                    }
+                    assertEq(before, content(dir), i.key + ": nothing is changed");
+                }
+                unlink(link);
+            }
+
+            # what the copy does not read is not refused: a link below the depth, and one that is not followed
+            symlink(dir + "/up/dst/sub", dir + "/src/a/l");
+            Program p = getProgram(allowed);
+            p.callFunction("copy_follow", dir + "/src", dir + "/up/dst", True, 1);
+            assertEq({"a": {}, "f": "own"}, content(dir + "/up/dst"));
+            p.callFunction("copy_follow", dir + "/src", dir + "/up/dst", True, 0);
+            assertEq({}, content(dir + "/up/dst"));
+            p.callFunction("copy", dir + "/src", dir + "/up/dst");
+            assertEq(content(dir + "/src"), content(dir + "/up/dst"));
+            unlink(dir + "/src/a/l");
+
+            # links that lead elsewhere are followed, without an access that the policy refuses
+            unlink(dir + "/other/next");
+            symlink(dir + "/other", dir + "/src/a/l");
+            symlink("../f", dir + "/src/a/r");
+            int refused = p.getSandboxManager().getAccessRefusals().filesystem;
+            p.callFunction("copy_follow", dir + "/src", dir + "/up/dst");
+            assertEq({"a": {"b": {}, "l": {"o": "other"}, "r": "own"}, "f": "own"}, content(dir + "/up/dst"));
+            assertEq(refused, p.getSandboxManager().getAccessRefusals().filesystem);
+        });
+    }
+
+    #! no name is allowed beside the entry that a link replaces: targets that are relative, missing, or links
+    linkTargetsTest() {
+        run(sub () {
+            string dir = realpath(work);
+            foreach string name in ("only", "deep", "deep/src", "deep/dst") {
+                mkdir(dir + "/" + name);
+            }
+            write(dir + "/only/f", "only");
+            symlink("f", dir + "/only/second");
+            symlink("second", dir + "/only/first");
+            hash<string, string> targets = {
+                "relative": "../../only/f",
+                "dangling": "n",
+                "chain": dir + "/only/first",
+            };
+            map symlink($1.value, dir + "/deep/src/" + $1.key), targets.pairIterator();
+            hash<auto> only = content(dir + "/only");
+            foreach string name in ("f", "l") {
+                foreach hash<auto> i in (targets.pairIterator()) {
+                    string path = dir + "/deep/dst/" + name;
+                    # the policy takes the path of an existing link for that of its target
+                    Program p = getProgram({
+                        dir + "/deep/src": QSEC_ALL,
+                        dir + "/only": QSEC_ALL,
+                        path: QSEC_ALL,
+                        dir + "/deep/dst/n": QSEC_ALL,
+                    });
+                    if (name == "f") {
+                        write(path, "old");
+                    } else {
+                        symlink("n", path);
+                    }
+                    p.callFunction("copy_link", dir + "/deep/src/" + i.key, path);
+                    assertEq({name: "-> " + i.value}, content(dir + "/deep/dst"), name + " " + i.key);
+                    assertEq(only, content(dir + "/only"), name + " " + i.key);
+                    unlink(path);
+                }
+            }
+        });
+    }
+
+    #! an error that ends the thread's work ends the copy, and is not one of the errors that are collected
+    endAfterErrorsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the error is raised in a test hook, which only a debug build of the library has");
+        }
+        # another error is reported with those that were collected
+        foreach hash<auto> i in ({
+            "THREAD-CANCELLED": "THREAD-CANCELLED",
+            "SANDBOX-TIMEOUT": "SANDBOX-TIMEOUT",
+            "TEST-ERROR": "COPY-TREE-ERROR",
+        }.pairIterator()) {
+            run(sub () {
+                mkdir(work + "/src");
+                write(work + "/src/f", "own");
+                symlink("nowhere", work + "/src/z");
+                mkdir(work + "/dst");
+                write(work + "/dst/old", "kept");
+                hash<auto> before = content(work);
+                call_function("FsUtil::dbg_set_replace_hook", sub (string step, string path) {
+                    if (step == "aside") {
+                        throw i.key, "raised in the exchange";
+                    }
+                });
+                on_exit call_function("FsUtil::dbg_set_replace_hook");
+                try {
+                    copy_tree(work + "/src", work + "/dst", True, True, False);
+                    fail(i.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(i.value, ex.err, i.key);
+                    if (i.key != i.value) {
+                        assertEq(("FILE-STAT-ERROR", i.key), (map $1.err, ex.desc));
+                    }
+                }
+                assertEq(before, content(work), i.key + ": the destination stays");
+            });
+        }
+    }
+
+    #! the error of the copy names the path of what is left
+    unfinishedCopyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the directory is closed in a test hook, which only a debug build of the library has");
+        }
+        if (!geteuid()) {
+            testSkip("the superuser can remove an entry from each directory");
+        }
+        foreach bool fail_immediately in (True, False) {
+            run(sub () {
+                mkdir(work + "/src");
+                symlink("nowhere", work + "/src/z");
+                mkdir(work + "/dst");
+                write(work + "/dst/old", "kept");
+                call_function("FsUtil::dbg_set_replace_hook", sub (string step, string path) {
+                    chmod(work, 0500);
+                });
+                on_exit {
+                    call_function("FsUtil::dbg_set_replace_hook");
+                    chmod(work, 0700);
+                }
+                string desc;
+                try {
+                    copy_tree(work + "/src", work + "/dst", True, True, fail_immediately);
+                    fail("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (fail_immediately) {
+                        assertEq("FILE-STAT-ERROR", ex.err);
+                        desc = ex.desc;
+                    } else {
+                        assertEq("COPY-TREE-ERROR", ex.err);
+                        assertEq("FILE-STAT-ERROR", ex.desc[0].err);
+                        desc = ex.desc.last().desc;
+                    }
+                }
+                list<string> left = select keys content(work), $1 =~ /tmp$/;
+                assertEq(1, left.size());
+                assertRegex("the unfinished copy is at .*" + left[0], desc);
+                assertEq({"old": "kept"}, content(work + "/dst"));
+            });
+        }
+    }
+
+    #! the copy has taken its place: the error names the path of what was there, and no unfinished copy
+    completeCopyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the directory is closed in a test hook, which only a debug build of the library has");
+        }
+        if (!geteuid()) {
+            testSkip("the superuser can remove an entry from each directory");
+        }
+        run(sub () {
+            mkdir(work + "/src");
+            write(work + "/src/f", "own");
+            mkdir(work + "/dst");
+            write(work + "/dst/old", "old");
+            call_function("FsUtil::dbg_set_replace_hook", sub (string step, string path) {
+                if (step == "replaced") {
+                    chmod(work, 0500);
+                }
+            });
+            on_exit {
+                call_function("FsUtil::dbg_set_replace_hook");
+                chmod(work, 0700);
+            }
+            string desc;
+            try {
+                copy_tree(work + "/src", work + "/dst", False, True);
+                fail("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                desc = ex.desc;
+            }
+            assertEq({"f": "own"}, content(work + "/dst"));
+            list<string> left = select keys content(work), $1 =~ /tmp$/;
+            assertEq(1, left.size());
+            assertRegex("was replaced, but what was there cannot be removed from .*" + left[0], desc);
+            assertFalse(desc =~ /unfinished/);
+        });
+    }
+
+    #! another name of a file that is removed in another directory does not lead to it
+    otherNamesTest() {
+        run(sub () {
+            string dir = realpath(work);
+            mkdir(dir + "/src");
+            mkdir(dir + "/src/a");
+            # the directory of the destination cannot be read, or can be
+            foreach hash<string, int> allowed in (
+                cast<hash<string, int>>({dir + "/src": QSEC_ALL, dir + "/dst": QSEC_ALL}),
+                cast<hash<string, int>>({dir: QSEC_READ, dir + "/src": QSEC_ALL, dir + "/dst": QSEC_ALL}),
+            ) {
+                string label = allowed.size().toString();
+                # the same file, also with the same name
+                write(dir + "/dst", "own");
+                system(sprintf("ln '%s/dst' '%s/src/f' && ln '%s/dst' '%s/src/dst'", dir, dir, dir, dir));
+                assertEq(3, hstat(dir + "/dst").nlink, label);
+                symlink("../f", dir + "/src/a/l");
+                symlink("../dst", dir + "/src/a/m");
+                Program p = getProgram(allowed);
+                p.callFunction("copy_follow", dir + "/src", dir + "/dst");
+                assertEq({"a": {"l": "own", "m": "own"}, "dst": "own", "f": "own"}, content(dir + "/dst"), label);
+                assertEq("own", ReadOnlyFile::readTextFile(dir + "/src/f"), label);
+
+                # the file itself is found also if it has another name
+                remove_tree(dir + "/dst");
+                write(dir + "/dst", "old");
+                system(sprintf("ln '%s/dst' '%s/src/other'", dir, dir));
+                symlink("../dst", dir + "/src/z");
+                hash<auto> before = content(dir);
+                p = getProgram(allowed);
+                assertThrows("PATH-OVERLAP-ERROR", \p.callFunction(), ("copy_follow", dir + "/src", dir + "/dst"),
+                    label);
+                assertEq(before, content(dir), label);
+                foreach string name in ("dst", "src/z", "src/other", "src/f", "src/dst", "src/a/l", "src/a/m") {
+                    unlink(dir + "/" + name);
+                }
+            }
+        });
+    }
+
+    #! a directory that can be listed, but not entered, does not end the search for links
+    closedEntryTest() {
+        if (!geteuid()) {
+            testSkip("the superuser can enter each directory");
+        }
+        run(sub () {
+            string dir = realpath(work);
+            foreach string name in ("src", "src/a", "src/closed", "src/z", "dst") {
+                mkdir(dir + "/" + name);
+            }
+            write(dir + "/src/closed/f", "closed");
+            write(dir + "/dst/old", "the only one");
+            hash<string, int> allowed = {dir + "/src": QSEC_ALL, dir + "/dst": QSEC_ALL};
+            chmod(dir + "/src/closed", 0400);
+            on_exit chmod(dir + "/src/closed", 0700);
+            # whatever the order is, one of them comes after the closed directory
+            foreach string name in ("a", "z") {
+                string link = dir + "/src/" + name + "/l";
+                symlink("../../dst", link);
+                Program p = getProgram(allowed);
+                foreach bool fail_immediately in (True, False) {
+                    assertThrows("PATH-OVERLAP-ERROR", \p.callFunction(),
+                        ("copy_follow", dir + "/src", dir + "/dst", fail_immediately), name);
+                    assertEq({"old": "the only one"}, content(dir + "/dst"), name);
+                }
+                unlink(link);
+            }
+        });
+    }
+
     restrictedThreadTest() {
         run(sub () {
             mkdir(work + "/src");
@@ -882,7 +1291,8 @@ public class SymlinksTest inherits QUnit::Test {
             Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
             p.parse("%requires FsUtil
                 sub copy(string src, string dst) { copy_tree(src, dst, False, True); }
-                sub move(string src, string dst) { move_path(src, dst, True); }", "restricted");
+                sub move(string src, string dst) { move_path(src, dst, True); }
+                sub copy_link(string src, string dst) { copy_file(src, dst, False, True); }", "restricted");
             p.callFunction("copy", work + "/src", work + "/dst");
             assertEq({"dst": {"f": "own"}, "src": {"f": "own"}}, content(work));
             symlink("nowhere", work + "/src/z");
@@ -891,6 +1301,28 @@ public class SymlinksTest inherits QUnit::Test {
             unlink(work + "/src/z");
             p.callFunction("move", work + "/src", work + "/dst");
             assertEq({"dst": {"f": "own"}}, content(work));
+
+            # over a link: a directory that is copied or moved, and a link that is copied
+            symlink(foreign, work + "/l");
+            p.callFunction("copy", work + "/dst", work + "/l");
+            assertEq({"dst": {"f": "own"}, "l": {"f": "own"}}, content(work));
+            remove_tree(work + "/l");
+            symlink(foreign, work + "/l");
+            p.callFunction("move", work + "/dst", work + "/l");
+            assertEq({"l": {"f": "own"}}, content(work));
+            symlink("l/f", work + "/new");
+            symlink("nowhere", work + "/old");
+            p.callFunction("copy_link", work + "/new", work + "/old");
+            assertEq({"l": {"f": "own"}, "new": "-> l/f", "old": "-> l/f"}, content(work));
+
+            # the Program itself may not defer a cancellation, in its code or by name
+            Program p1(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+            assertThrows("PARSE-EXCEPTION", "defer_thread_cancel", \p1.parse(),
+                ("sub direct() { defer_thread_cancel(sub () {}); }", "direct"));
+            Program p2(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+            p2.parse("%requires FsUtil
+                sub by_name() { call_function(\"defer_thread_cancel\", sub () {}); }", "by name");
+            assertThrows("INVALID-FUNCTION-ACCESS", \p2.callFunction(), "by_name");
         });
     }
 }

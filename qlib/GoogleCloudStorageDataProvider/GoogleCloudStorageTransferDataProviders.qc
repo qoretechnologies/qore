@@ -313,7 +313,7 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
         }
         # a relative Location is already a path on this host
         if (url.host.val()) {
-            hash<auto> own = parse_url(rest.getUrl());
+            hash<auto> own = parse_url(getRestClient().getUrl());
             if (url.host != own.host) {
                 throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload session for object %y in "
                     "bucket %y is hosted at %y, but this connection is bound to %y; the content "

@@ -25,7 +25,7 @@
 # minimum required Qore version
 %requires qore >= 2.0
 
-%requires Util >= 3.0
+%requires Util >= 3.19
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.79
@@ -237,6 +237,9 @@ module CsvUtil {
 
 
     @section csvutil_v1_24 Version 1.24
+    - a reference to an environment variable in the \c path option of
+      @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" is replaced for code that a restricting sandbox governs
+      only if the host permitted it when the provider was created (see @ref util_env_subst_grants "the permission")
     - a search accepts an expression that an application registers as its whole condition; it was accepted only as an
       argument of another expression (see
       @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")

@@ -121,7 +121,7 @@ hash<auto> sub chain(string root, string host_dir, bool with_root) {
     ChainProvider p(root);
     try {
         p.run(sub () {
-            string dir = with_root ? host_dir : \"<none>\";
+            string dir = with_root ? host_dir : \"none\";
             Raiser r2((\"CHAINED-2\", dir + \"/c2.txt: second\", (dir + \"/l.txt\", 2)));
             Raiser r1((\"CHAINED-1\", dir + \": first\", {\"path\": dir + \"/h.txt\", \"errno\": 1}));
             throw \"TOP-ERROR\", dir + \"/top.txt: top\", {\"path\": dir + \"/a.txt\", \"list\": (dir, 3),
@@ -202,12 +202,12 @@ hash<auto> sub chain5(string root, string host_dir, int which) {
     }
     return {};
 }
-# as chain(), but only the argument of a chained exception names the host directory
+# as chain(), but only the argument of a chained exception can name a directory
 hash<auto> sub chain2(string root, string host_dir) {
     ChainProvider p(root);
     try {
         p.run(sub () {
-            Raiser r1((\"CHAINED-1\", \"no path either\", {\"files\": (host_dir + \"/x.txt\", 1)}));
+            Raiser r1((\"CHAINED-1\", \"no path either\", {\"files\": (host_dir, 1)}));
             throw \"TOP-ERROR\", \"no path\";
         });
     } catch (hash<ExceptionInfo> ex) {
@@ -553,77 +553,53 @@ hash<auto> sub chain2(string root, string host_dir) {
                 Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
                 p.setExecMode(i.value);
                 p.parse(ChainSource, "chain-" + i.key);
-                # the root as given and by its real path
-                foreach string dir in ((r, root)) {
+                const string Hidden = "<path not shown>";
+                const string Failed = "the request failed";
+                # the root as given and by its real path, and another directory: the answers are the same
+                foreach string dir in ((r, root, "/none/other", "none/x")) {
                     hash<auto> rv = p.callFunction("chain", r, dir, True);
                     list<hash<auto>> l = rv.chain;
                     assertEq(3, l.size(), label);
                     assertEq(("TOP-ERROR", "CHAINED-1", "CHAINED-2"), (map $1.err, l), label);
-                    assertEq("top.txt: top", l[0].desc, label);
-                    assertEq({"path": "a.txt", "list": (".", 3), "hash": {"p": "b"}}, l[0].arg, label);
-                    assertEq(".: first", l[1].desc, label);
-                    assertEq({"path": "h.txt", "errno": 1}, l[1].arg, label);
-                    assertEq("c2.txt: second", l[2].desc, label);
-                    assertEq(("l.txt", 2), l[2].arg, label);
-                    assertNoHostPath(sprintf("%y", l), label);
-                    # raised again by the provider, as the chain names the root directory
+                    assertEq((Failed, Failed, Failed), (map $1.desc, l), label);
+                    assertEq({"path": Hidden, "list": (Hidden, 3), "hash": {"p": Hidden}}, l[0].arg, label);
+                    assertEq({"path": Hidden, "errno": 1}, l[1].arg, label);
+                    assertEq((Hidden, 2), l[2].arg, label);
+                    # raised again by the provider, as the chain is changed
+                    assertRegex("::runHidingRoot$", rv.function, label);
+                    # only a chained exception's argument can name a directory
+                    rv = p.callFunction("chain2", r, dir);
+                    assertEq((("TOP-ERROR", "no path"), ("CHAINED-1", "no path either")),
+                        (map ($1.err, $1.desc), rv.chain), label);
+                    assertEq({"files": (Hidden, 1)}, rv.chain[1].arg, label);
                     assertRegex("::runHidingRoot$", rv.function, label);
                 }
-                # an exception whose chain names no host directory is rethrown with its call stack
-                hash<auto> rv = p.callFunction("chain", r, root, False);
-                assertEq(3, rv.chain.size(), label);
-                assertEq("<none>/top.txt: top", rv.chain[0].desc, label);
-                assertEq("<none>: first", rv.chain[1].desc, label);
+                # exceptions that have no directory separator are rethrown with their call stack
+                hash<auto> rv = p.callFunction("chain2", r, "none");
+                assertEq(("no path", "no path either"), (map $1.desc, rv.chain), label);
+                assertEq({"files": ("none", 1)}, rv.chain[1].arg, label);
                 assertFalse(rv.function =~ /::runHidingRoot$/, label + ": " + rv.function);
-                # only a chained exception's argument names the root directory
-                rv = p.callFunction("chain2", r, root);
-                assertEq(("TOP-ERROR", "CHAINED-1"), (map $1.err, rv.chain), label);
-                assertEq("no path", rv.chain[0].desc, label);
-                assertEq("no path either", rv.chain[1].desc, label);
-                assertEq({"files": ("x.txt", 1)}, rv.chain[1].arg, label);
-                assertRegex("::runHidingRoot$", rv.function, label);
-                # a description that is not valid UTF-8 is rewritten by its bytes, and the error is kept
-                binary bad_rest = parse_hex_string("fffe") + binary(" x");
+                # a description that is not valid UTF-8, and the error is kept
                 rv = p.callFunction("chain3", r, root, False);
-                assertEq((("TOP-ERROR", bad_rest),), rv.chain, label + " invalid UTF-8");
+                assertEq((("TOP-ERROR", binary(Failed)),), rv.chain, label + " invalid UTF-8");
                 rv = p.callFunction("chain3", r, root, True);
-                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", bad_rest)), rv.chain,
+                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", binary(Failed))), rv.chain,
                     label + " invalid UTF-8 chained");
 
-                # a text in another encoding, with a root directory whose name is not ASCII
+                # a text in another encoding, also one whose bytes are not in its encoding
                 string uroot = base + "/röot-é";
-                rv = p.callFunction("chain4", uroot, uroot);
-                assertEq("ISO-8859-1", rv.desc.encoding(), label + " ISO-8859-1");
-                assertEq("y", rv.desc, label + " ISO-8859-1");
-                assertEq({"a": "y"}, rv.arg, label + " ISO-8859-1");
-                # the UTF-8 bytes of the root directory in a text labeled ISO-8859-1
-                rv = p.callFunction("chain4", uroot, uroot, "ISO-8859-1", True);
-                assertEq(binary("y"), binary(rv.desc), label + " mislabeled");
-                assertEq(binary("y"), binary(rv.arg.a), label + " mislabeled");
-                # an encoding that is not ASCII-compatible
-                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE");
-                assertEq("UTF-16LE", rv.desc.encoding(), label + " UTF-16LE");
-                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.desc), label + " UTF-16LE");
-                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.arg.a), label + " UTF-16LE");
-                # UTF-8 bytes labeled UTF-16LE: not given
-                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE", True);
-                assertEq("<path not shown>", rv.desc, label + " mislabeled UTF-16LE");
-                assertEq({"a": "<path not shown>"}, rv.arg, label + " mislabeled UTF-16LE");
-                # a root directory with a name that ISO-8859-1 cannot hold, in a text labeled ISO-8859-1
-                string uroot2 = base + "/rřoot-€";
-                rv = p.callFunction("chain4", uroot2, uroot2, "ISO-8859-1", True);
-                assertEq(binary("y"), binary(rv.desc), label + " mislabeled, not in ISO-8859-1");
-                rv = p.callFunction("chain4", uroot2, uroot2, "UTF-32BE");
-                assertEq(binary(convert_encoding("y", "UTF-32BE")), binary(rv.desc), label + " UTF-32BE");
-                # a binary argument that holds the path
+                foreach string enc in ("ISO-8859-1", "UTF-16LE", "UTF-32BE", "IBM1047") {
+                    foreach bool label_only in ((False, True)) {
+                        rv = p.callFunction("chain4", uroot, enc == "IBM1047" ? root : uroot, enc, label_only);
+                        assertEq((Failed, {"a": Hidden}), (rv.desc, rv.arg), sprintf("%s %s %y", label, enc,
+                            label_only));
+                    }
+                }
+                # a binary argument that has a directory separator
                 rv = p.callFunction("chain5", r, root, 1);
-                assertEq({"b": binary("<path not shown>"), "c": binary("other")}, rv.arg, label + " binary");
-                # a large text, rewritten whole
-                rv = p.callFunction("chain5", r, root, 2);
-                assertEq((map "x . ", xrange(20000)).join(""), rv.desc, label + " large text");
-                # the path of a directory next to the root directory, which names its host directory
-                rv = p.callFunction("chain5", r, root, 3);
-                assertEq("<path not shown>", rv.desc, label + " sibling");
+                assertEq({"b": binary(Hidden), "c": binary("other")}, rv.arg, label + " binary");
+                # a large text, and the path of a directory next to the root directory
+                map assertEq(Failed, p.callFunction("chain5", r, root, $1).desc, label + " " + $1), (2, 3);
 
                 # code that may read external information gets the exceptions as they were raised
                 Program p2(PO_NEW_STYLE);
@@ -643,6 +619,7 @@ hash<auto> sub chain2(string root, string host_dir) {
                 assertEq({"b": binary(root + "/x"), "c": binary("other")}, rv.arg, label + " binary");
                 rv = p2.callFunction("chain5", r, root, 3);
                 assertEq(root + "2/x", rv.desc, label + " sibling");
+                binary bad_rest = parse_hex_string("fffe") + binary(" x");
                 rv = p2.callFunction("chain3", r, root, True);
                 assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", binary(root + "/") + bad_rest)), rv.chain,
                     label + " invalid UTF-8 chained");
@@ -685,6 +662,14 @@ hash<auto> sub chain2(string root, string host_dir) {
             }
             assertEq(c[2], rv{keys c[2]}, what);
             assertNoHostPath(sprintf("%y", rv), what);
+        }
+        # the root directory itself is not the source of a copy or a move: the target would have its name
+        foreach string action in (("copy", "move")) {
+            foreach string source in ((".", "sub/..", "./")) {
+                auto rv = call(action, {"source": source, "target": "d3"});
+                assertEq(sprintf("SANDBOX-ERROR: %y: the root directory cannot be copied or moved", source), rv,
+                    sprintf("%s %s %y", label, action, source));
+            }
         }
         # nothing is left
         assertFalse(is_file(root + "/new.txt"), label);

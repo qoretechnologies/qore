@@ -100,13 +100,14 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
                     continue;
                 }
                 ++count;
-                if (l[2] =~ /^redirect/) {
-                    checkRedirect(l[0], l[1], l[2], error, label);
-                } else if (l[1] == "refused") {
-                    # the file is refused before a connection is made, with the path as it was written
-                    assertRegex("^FILESYSTEM-ACCESS-DENIED: the path of the \"ssl_ca_(file|path)\" option: "
-                        "\"\\$TEST_CA_DIR/((pki|other)/(ca\\.pem|cadir)|removed\\.pem)\": access is not "
-                        "permitted", error, label);
+                if (l[0] == "governed" || l[0] == "sandbox") {
+                    # code that a sandbox governs gets no environment variables for a connection of its own
+                    checkRefused(error, dir, label);
+                    continue;
+                }
+                if (l[2] == "redirect, missing file") {
+                    # the client needs the certificates only when it is redirected to a server with TLS
+                    assertRegex("No such file", error, label);
                 } else if (l[2] =~ /^(other issuer|server of another issuer)/) {
                     assertRegex("certificate", error, label);
                     assertNRegex("ssl_ca_", error, label);
@@ -162,7 +163,8 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
                 # the code gets the client's result, or the same kind of error, and no replaced value
                 assertEq(-1, error.find(dir), label + ": path");
                 assertNRegex("METHOD-DOES-NOT-EXIST|RUNTIME-TYPE-ERROR", error, label);
-                if ((l[0] == "sandbox" || l[0] == "restricted") && (l[2] == "file" || l[2] == "directory")) {
+                if ((l[0] == "sandbox" || l[0] == "restricted") && (l[2] == "file" || l[2] == "directory")
+                    && l[3] != "copy") {
                     # the call succeeds with certificates that can be read; the server sends no events
                     if (l[1] =~ /^sse/ && l[3] != "handler") {
                         assertRegex("^SSE-(CONNECT-)?ERROR: .*application/json", error, label);
@@ -175,80 +177,85 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
                     assertRegex("restricted by PO_NO_NETWORK", error, label);
                     continue;
                 }
-                if (l[2] =~ /^(file URL|missing file URL|file and data|missing file and data)/) {
-                    # the locations are read when the client is created, also for a client without TLS
-                    assertEq(written.split(":")[0], error.split(":")[0], label);
-                    continue;
-                }
-                if (l[1] =~ /not verified/ && written =~ /^(SSLTRUSTSTORE-ERROR|FILESYSTEM-ACCESS-DENIED)/) {
-                    # the client refuses the TLS server also if the server is not verified otherwise; a leased
-                    # connection has not used the proxy yet
-                    assertEq(l[3] == "async", error == "", sprintf("%s: %s; written out: %s", label, error, written));
-                    continue;
-                }
-                if (l[3] == "handler" && written == "" && l[2] =~ /^missing|^file|^directory/
-                    && error =~ /^(SSLTRUSTSTORE-ERROR|FILESYSTEM-ACCESS-DENIED)/) {
-                    # certificates that cannot be read are found when the handler is created, not when it is used
-                    assertTrue(l[1] == "rests" && (l[2] =~ /^missing/ || l[0] =~ /without files/), label);
-                    continue;
-                }
-                if (l[1] =~ /^unstructuredhttp(, pinned)?$/ && l[3] !~ /own pin/
-                    && written =~ /^(SSLTRUSTSTORE-ERROR|FILESYSTEM-ACCESS-DENIED)/) {
-                    # the connection has no TLS, but its platform client has; a certificate that the code pins itself
-                    # does not replace the certificates that cannot be read, which are an error then
-                    # without the certificates, the client refuses the server, also if a trust store is given
-                    assertRegex("^SOCKET-SSL-ERROR: .*certificate verify failed", error, label);
-                    continue;
-                }
-                if (l[1] == "rests, signer" && l[3] == "async" && written =~ /^ILLEGAL-FILESYSTEM-ACCESS/) {
-                    # the client of the token requests asks the code for access to files that are written out; the
-                    # connection has read those with a variable, as it does without a token signer
-                    assertEq(l[0] =~ /without files/ ? "FILESYSTEM-ACCESS-DENIED"
-                        : l[2] =~ /^missing/ ? "SSLTRUSTSTORE-ERROR" : "", error.split(":")[0] ?? "",
-                        sprintf("%s: %s; written out: %s", label, error, written));
-                    continue;
-                }
-                if (l[0] =~ /^sandbox.*, no .*network$/ && written =~ /^PERMISSION-DENIED/) {
-                    # the call is refused; certificates that cannot be read are found before that
-                    assertRegex("^(PERMISSION-DENIED|SSLTRUSTSTORE-ERROR|FILESYSTEM-ACCESS-DENIED): ", error, label);
-                    continue;
-                }
-                assertEq(written.split(":")[0], error.split(":")[0],
-                    sprintf("%s: %s; written out: %s", label, error, written));
+                checkLent(l[0], l[1], l[2], l[3], error, written, label);
             }
             assertEq(LentCounts{calls}, count, mode + ": result count");
         }
     }
 
-    #! checks a request to a server without TLS that redirects it to the TLS server
-    /** The client needs the certificates only when it is redirected: without them, it refuses the TLS server
+    #! compares the result of a client of a lent connection with the result of the same paths written out
+    /** The connection reads the certificates when it creates a client, as only it has the permission for the
+        reference; a client with written paths reads them when it needs them.  So an error in reading them can come
+        earlier, with the code of the file; a certificate that cannot be read is never ignored where it is needed.
     */
-    private checkRedirect(string caller, string files, string name, string error, string label) {
-        if (name == "redirect, missing file") {
-            assertNeq("", error, label);
-            if (caller == "host") {
-                return;
-            }
-        } else if (files != "refused") {
-            assertEq("", error, label);
+    private checkLent(string caller, string connection, string location, string method, string error, string written,
+            string label) {
+        string code = error.split(":")[0] ?? "";
+        string written_code = written.split(":")[0] ?? "";
+        if (method == "copy" && code == "ENV-SUBSTITUTION-ERROR") {
+            # a copy that the code makes of the connection has no permission of the host
+            assertNRegex("No such file", error, label);
             return;
         }
-        # a client that has no certificates verifies no server
-        assertRegex("certificate", error, label);
-        assertNRegex("ssl_ca_|/pki/", error, label);
+        if (code == written_code) {
+            assertEq(written_code, code, label);
+            return;
+        }
+        label = sprintf("%s: %s; written out: %s", label, error, written);
+        # the error in reading the certificates, if they cannot be read
+        *string unread;
+        if (caller =~ /^sandbox without files/) {
+            unread = "FILESYSTEM-ACCESS-DENIED";
+        } else if (location =~ /^missing file/) {
+            unread = "FILE-OPEN2-ERROR";
+        } else if (location =~ /^missing/) {
+            unread = "SSLTRUSTSTORE-ERROR";
+        }
+        if (!unread) {
+            # code without access to files gets the client of a connection that has read the certificates itself; the
+            # client with written paths asks the code for access to them
+            assertRegex("^sandbox, no files or network\\|(rest|rests|rests, signer)\\|(async|ping)$",
+                sprintf("%s|%s|%s", caller, connection, method), label);
+            assertEq("ILLEGAL-FILESYSTEM-ACCESS", written_code, label);
+            assertEq("", code, label);
+            return;
+        }
+        if (code == unread) {
+            return;
+        }
+        if (connection =~ /^(unstructuredhttp|http, TLS proxy)/) {
+            # the connection has no TLS, but its platform client or proxy has: without the certificates, the client
+            # refuses that server, also if a trust store is given; a leased connection has not used the proxy yet
+            if (code == "" && method == "async") {
+                assertEq("http, TLS proxy, not verified", connection, label);
+                return;
+            }
+            assertRegex("^SOCKET-SSL-ERROR: .*certificate verify failed", error, label);
+            return;
+        }
+        # a REST client without TLS needs no certificates; it refuses every server with TLS
+        assertEq("", code, label);
+        assertTrue(inlist(connection, ("rest", "chroma")), label);
+    }
+
+    #! checks that a connection is refused whose locations the calling code wrote with a variable
+    private checkRefused(string error, string dir, string label) {
+        assertRegex("^ENV-SUBSTITUTION-ERROR: ", error, label);
+        assertEq(-1, error.find(dir), label + ": path");
     }
 
     #! checks that locations given with a variable verify the server as the same locations written out do
     private checkSame(string caller, string name, string error, string written, string dir, string label) {
+        if (caller == "governed" || caller == "sandbox") {
+            checkRefused(error, dir, label);
+            # what a client accepts that reads the written locations with the policy of a sandbox
+            assertEq(inlist(name, Accepted), written == "", sprintf("%s: written out: %s", label, written));
+            return;
+        }
         assertEq(written == "", error == "", sprintf("%s: %s, written out: %s", label, error, written));
         assertEq(written.split(":")[0], error.split(":")[0], label + ": error code");
         if (caller != "host") {
             assertEq(-1, error.find(dir), label + ": path");
-        }
-        # the clients of the other callers read the locations without a policy of a sandbox, as before
-        if (caller == "governed" || caller == "sandbox") {
-            # what a client accepts that reads the locations with the policy of a sandbox
-            assertEq(inlist(name, Accepted), error == "", sprintf("%s: %s", label, error));
         }
     }
 }

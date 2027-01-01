@@ -27,14 +27,14 @@
 
 %requires Util
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.27
+%requires(reexport) FileLocationHandler >= 3.28
 
 %modern
 
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -864,6 +864,11 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_9 Version 1.9
+    - the file of the order response and the despatch advice writers is a file location: references to environment
+      variables in its path are replaced when the provider is created, and an incomplete file is removed if a write
+      fails
 
     @section edifactutil_v1_8 Version 1.8
     - added ready-to-use GS1 EANCOM 2002 S3 (D.01B) business EDI actions and classes with transport-neutral record

@@ -72,8 +72,9 @@ public class FileListDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
+        string given = req.path;
         if (isConfined()) {
-            checkPath(\req.path);
+            checkPath(\req.path, new FileProviderKey());
         }
         # the directory listed must be under the root directory, also if the path changes after it was checked
         # (qore#7821)
@@ -81,7 +82,7 @@ public class FileListDataProvider inherits FileDataProviderBase {
             Dir dir();
             dir.chdir(req.path);
             return dir.listFileInfo();
-        });
+        }, given);
         # code restricted from external information gets the targets of symbolic links without the root directory's
         # host path (qore#7954)
         if (hidesRoot()) {

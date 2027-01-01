@@ -2868,6 +2868,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that the declarations of a deferred app let sandboxed code use it; the first use of a connection or a factory of
       the module by sandboxed code then does not initialize this app (see @ref dataprovider_pending_app_statement)
       (<a href="https://github.com/qoretechnologies/qore/issues/10131">issue 10131</a>)
+    - added @ref DataProvider::ConnectionOptionInfo::keep_env_refs "ConnectionOptionInfo.keep_env_refs" for options
+      whose references to environment variables are replaced only when the connection uses the option
     - behaviour change: a condition on a missing value is unknown, as in SQL, in searches, updates, deletes and filters:
       a record without a value fits neither a comparison, also not \c != and <tt>not in</tt>, nor its negation, and a
       field that a record does not have is a missing value and no error; <tt>\@n != 5 || \@n == null</tt> finds the

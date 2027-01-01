@@ -64,24 +64,41 @@ public class ConnectServiceDataProvider inherits DataProvider::AbstractDataProvi
         *hash<string, hash<auto>> m_method_map;
     }
 
+    private:internal {
+        #! The permission to replace the environment variable references in the locations of the TLS files
+        transient *EnvReferenceProof env_proof;
+    }
+
     #! Creates the service provider
     /** @param service the service name
         @param opts provider options (inherited from root)
+        @param env_proof the permission to replace the environment variable references in the locations of the TLS
+        files, given by the provider that creates this one; without it, the permission is taken as described for
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
+        %ConnectDataProvider 1.9)
     */
-    constructor(string service, hash<ConnectDataProviderOptions> opts) {
+    constructor(string service, hash<ConnectDataProviderOptions> opts,
+            *EnvReferenceProof env_proof) {
         m_service = service;
         m_opts = opts;
+        self.env_proof = env_proof ?? EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(opts));
     }
 
     #! Creates the service provider with discovery data
     /** @param service the service name
         @param opts provider options
         @param service_desc service descriptor from reflection (contains \c methods list)
+        @param env_proof the permission to replace the environment variable references in the locations of the TLS
+        files, given by the provider that creates this one; without it, the permission is taken as described for
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, hash<ConnectDataProviderOptions> opts,
-            hash<auto> service_desc) {
+            hash<auto> service_desc,
+            *EnvReferenceProof env_proof) {
         m_service = service;
         m_opts = opts;
+        self.env_proof = env_proof ?? EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(opts));
         if (service_desc.methods) {
             m_method_map = {};
             map (m_method_map{$1.method} = $1), service_desc.methods;
@@ -101,9 +118,9 @@ public class ConnectServiceDataProvider inherits DataProvider::AbstractDataProvi
     #! Returns a child provider for the given method name
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         if (m_method_map{name}) {
-            return new ConnectMethodDataProvider(m_service, name, m_opts, m_method_map{name});
+            return new ConnectMethodDataProvider(m_service, name, m_opts, m_method_map{name}, env_proof);
         }
-        return new ConnectMethodDataProvider(m_service, name, m_opts);
+        return new ConnectMethodDataProvider(m_service, name, m_opts, env_proof);
     }
 
     #! Returns known child provider names

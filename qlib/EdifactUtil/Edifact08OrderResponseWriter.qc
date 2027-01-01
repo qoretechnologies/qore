@@ -1042,18 +1042,23 @@ public namespace EdifactUtil {
         private {
             *string target_path;
             *Qore::OutputStream target_stream;
-            *UrlParseMode creator_url_mode;
             EdifactOrderResponseWriter writer;
         }
 
         private:internal {
+            #! writes to the path; it is prepared for the code that creates the provider
+            /** A deserialized provider opens the path with the access of the code that writes
+            */
+            transient WriteProviderOutput output = WriteProviderOutput::forDeferred(exists target_path,
+                target_stream);
+
             transient *object kept;
         }
 
         #! Creates the data provider for a destination path
         constructor(string path, *hash<auto> opts) {
             target_path = path;
-            creator_url_mode = get_url_parse_mode();
+            output = new WriteProviderOutput(target_path, NOTHING, True);
             writer = new EdifactOrderResponseWriter(opts);
         }
 
@@ -1061,7 +1066,7 @@ public namespace EdifactUtil {
         constructor(*hash<auto> opts) {
             if (exists opts.path && opts.path.val()) {
                 target_path = string(opts.path);
-                creator_url_mode = get_url_parse_mode();
+                output = new WriteProviderOutput(target_path, NOTHING, True);
             } else if (exists opts.stream) {
                 target_stream = opts.stream;
             }
@@ -1107,9 +1112,7 @@ public namespace EdifactUtil {
             }
             if (exists target_path) {
                 if (wire.size() > 0) {
-                    Qore::OutputStream os = openOutput(target_path);
-                    on_exit os.close();
-                    os.write(wire);
+                    output.writeData(wire, target_path);
                 }
                 return NOTHING;
             }
@@ -1123,16 +1126,6 @@ public namespace EdifactUtil {
                 "data": wire,
                 "record_count": count,
             };
-        }
-
-        private Qore::OutputStream openOutput(string path) {
-            return call_with_url_parse_mode_floor(creator_url_mode, Qore::OutputStream sub () {
-                if (path =~ /^[a-z]+:\/\//) {
-                    return FileLocationHandler::getOutputStreamForLocation(path);
-                }
-                check_creator_file_access("the path of an EDIFACT ORDRSP write provider");
-                return new FileOutputStream(path);
-            });
         }
     }
 
