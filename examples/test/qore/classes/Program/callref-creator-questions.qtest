@@ -54,6 +54,7 @@ public class CallRefCreatorQuestionsTest inherits QUnit::Test {
     constructor() : Test("answers about the caller of a call reference", "1.0", \ARGV) {
         addTestCase("answers in each execution mode", \testExecModes());
         addTestCase("state of the caller in each execution mode", \testState());
+        addTestCase("options of the running code in each execution mode", \testOptions());
         set_return_value(main());
     }
 
@@ -98,6 +99,42 @@ public class CallRefCreatorQuestionsTest inherits QUnit::Test {
             }
             assertEq(sort(keys expected), sort(keys rows), mode + ": rows");
             map assertEq($1.value, rows{$1.key}, mode + ": " + $1.key), expected.pairIterator();
+        }
+    }
+
+    #! a builtin that a reference names runs with the options of the sandboxed Program that created the reference
+    /** So does the one that a closure of the Program calls.  A builtin runs no statement, so it has the options that the
+        call gives it: neither the rights of the code that calls the reference, such as library code in a trusted
+        build, nor its restrictions.  The code that calls the reference has its own options again after the call, also
+        after an exception.
+
+        A builtin method of an object is in cancellation-scope-module.qtest (\c CancellationScope::cancel()).
+    */
+    private testOptions() {
+        hash<string, string> expected;
+        foreach string creator in (("restricted", "unrestricted")) {
+            bool restricted = creator == "restricted";
+            foreach string runner in (("host", "other sandbox", "library", "trusted build")) {
+                foreach string kind in (("reference", "closure")) {
+                    foreach string target in (("option", "object", "object_args")) {
+                        string result = target == "option"
+                            ? (restricted ? "set" : "not set")
+                            : (restricted ? "CREATE-OBJECT-ERROR" : "File");
+                        expected{(creator, runner, target, kind).join("|")} = result + "|as before";
+                    }
+                }
+            }
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, string> rows;
+            foreach string line in (select run(mode, "options.q").split("\n"), $1.val()) {
+                list<string> l = line.split("|");
+                rows{l[0..3].join("|")} = l[4..].join("|");
+            }
+            # all rows that differ, not only the first
+            assertEq((), (map sprintf("%s: expected %y, got %y", $1.key, $1.value, rows{$1.key}),
+                expected.pairIterator(), $1.value != rows{$1.key}), mode);
+            assertEq(expected.size(), rows.size(), mode + ": row count");
         }
     }
 

@@ -11878,6 +11878,15 @@ int QoreCallReferenceCreatorEntry::enterProgram() {
     // the Program is the caller of what the reference names (qore#7394)
     old_call_context = old_pgm;
     td->call_program_context = pgm;
+    // the thread still has the options of the last statement that ran, which is the caller's: a builtin runs no
+    // statement of its own, and gets no Program to run in, as the thread is in the Program already
+    // (CodeEvaluationHelper sets the options of a Program that it enters in the same way)
+    const QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm);
+    RuntimeConfig& rc = rc_get_tls_ref();
+    old_rc_po = rc.getParseOptions();
+    rc.setParseOptions(pgm_po);
+    old_po = td->runtime_po_state.po;
+    td->runtime_po_state.po = apply_runtime_po_override(td, pgm_po);
     call_context_set = true;
     return 0;
 }
@@ -12023,6 +12032,9 @@ void QoreCallReferenceCreatorEntry::exitHandlers() noexcept {
 void QoreCallReferenceCreatorEntry::leave() noexcept {
     assert(td == thread_data.get());
     if (call_context_set) {
+        // the options had the override in effect applied, which is still in effect
+        td->runtime_po_state.po = old_po;
+        rc_get_tls_ref().setParseOptions(old_rc_po);
         td->call_program_context = old_call_context;
     }
     if (frame.isActive()) {
