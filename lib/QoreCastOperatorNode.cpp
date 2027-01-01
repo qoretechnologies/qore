@@ -491,6 +491,10 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
         }
     }
 
+    // the member initializers of a hashdecl that are code run for the members that the value does not have, also in the
+    // elements of a list or hash, also in a cast to a union (qore#9207)
+    typed_hash_decl_private::parseRecordUserCode(parse_context.typeInfo, parse_context);
+
     if (QoreScalarCastOperatorNode::isSupportedCastType(parse_context.typeInfo)) {
         const QoreTypeInfo* conversionTypeInfo = QoreScalarCastOperatorNode::getConversionTypeInfo(
             parse_context.typeInfo, or_nothing);
@@ -529,10 +533,6 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             return err;
         }
     }
-
-    // the member initializers of a hashdecl that are code run for the members that the value does not have, also in the
-    // elements of a list or hash (qore#9207)
-    typed_hash_decl_private::parseRecordUserCode(parse_context.typeInfo, parse_context);
 
     // Do not check for hashdecl if this is a complex hash like hash<HashdeclType>
     // In that case, let the complex hash handler take precedence below

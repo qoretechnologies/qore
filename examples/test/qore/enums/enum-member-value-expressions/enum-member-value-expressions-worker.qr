@@ -247,6 +247,9 @@ parse_check("hashdecl-code-init-new-list", "int sub f() { return 7; } hashdecl H
 parse_check("hashdecl-code-init-new-hash", "int sub f() { return 7; } hashdecl H { int x = f(); } "
     "enum E { A = (new hash<string, hash<H>>(get_thread_data(\"x\"))).a.x } "
     "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-union-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<union<int, list<hash<H>>>>(get_thread_data(\"x\")) ? 5 : 1 } "
+    "int sub get() { return E::A; }");
 # ... also in the arguments of a call of a builtin class, which are converted to a type argument of the class
 parse_check("hashdecl-code-init-class", "int sub f() { return 7; } hashdecl H { int x = f(); } "
     "enum E { A = (new ListIterator<list<hash<H>>>(get_thread_data(\"x\"))).max() } "
@@ -293,6 +296,8 @@ parse_check("builtin-static-method", "enum E { A = Program::hasParseOption(\"no-
 parse_check("pseudo-method", "enum E { A = \"abcd\".size() } int sub get() { return E::A; }");
 parse_check("hashdecl-value-init", "hashdecl H { int x = 2; } enum E { A = hash<H>{}.x + cast<hash<H>>({}).x } "
     "int sub get() { return E::A; }");
+parse_check("hashdecl-value-init-union-cast", "hashdecl H { int x = 3; } "
+    "enum E { A = cast<union<int, list<hash<H>>>>(5) ? 5 : 1 } int sub get() { return E::A; }");
 parse_check("hashdecl-value-init-nested", "hashdecl H { int x = 3; } hashdecl G { int n = 6; *list<hash<H>> l; } "
     "enum E { A = (new hash<G>()).n } int sub get() { return E::A; }");
 parse_check("constant-builtin", "const K = strlen(\"abc\") + 0; enum E { A = K } int sub get() { return E::A; }");

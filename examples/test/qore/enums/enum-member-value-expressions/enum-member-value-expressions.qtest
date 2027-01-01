@@ -136,6 +136,9 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
             "hashdecl-code-init-new-hash": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
                 "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
                 "which cannot use user code",
+            "hashdecl-code-init-union-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
+                "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
+                "which cannot use user code",
             "hashdecl-code-init-class": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', "
                 "whose member 'x' has an initialization expression; enum member values must be constant expressions, "
                 "which cannot use user code",
@@ -204,6 +207,7 @@ class EnumMemberValueExpressionsTest inherits QUnit::Test {
             "pseudo-method": "4",
             "hashdecl-value-init": "4",
             "hashdecl-value-init-nested": "6",
+            "hashdecl-value-init-union-cast": "5",
             "constant-builtin": "3",
             "inferred-type-in-constant": "\"sx\"",
             "global-var": "ILLEGAL-VARIABLE-REFERENCE: variable reference 'x' used illegally in an expression executed "
