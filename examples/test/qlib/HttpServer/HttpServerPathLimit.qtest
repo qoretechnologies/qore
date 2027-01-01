@@ -21,8 +21,8 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 20s;
 
-#! matches "lim/c"; the engine gives up on "lim/ababcab"
-const LimitedPath = "(*LIMIT_MATCH=1)^lim/(a|b|c)+c$";
+#! matches "lim/ok"; the engine gives up on "lim/ababcab"
+const LimitedPath = "(*LIMIT_MATCH=2)^lim/(?:ok$|(a|b|c)+c$)";
 
 #! a path on which the engine gives up
 const FailingPath = "lim/ababcab";
@@ -146,6 +146,7 @@ class HttpServerPathLimitTest inherits QUnit::Test {
     constructor() : Test("HTTP server: a handler path without a result", "1.0", \ARGV) {
         addTestCase("the expression", \expressionTest());
         addTestCase("the next handler gets the request", \nextHandlerTest());
+        addTestCase("more than one handler without a result", \severalTest());
         addTestCase("the default handler gets the request", \defaultHandlerTest());
         addTestCase("a dynamic handler gets the request", \dynamicHandlerTest());
         addTestCase("the handlers of a listener", \listenerTest());
@@ -189,6 +190,7 @@ class HttpServerPathLimitTest inherits QUnit::Test {
     expressionTest() {
         Regex re(LimitedPath);
         assertThrows("REGEX-ERROR", \re.match(), FailingPath);
+        assertTrue(re.match("lim/ok"));
         assertFalse(re.match("other"));
     }
 
@@ -217,6 +219,25 @@ class HttpServerPathLimitTest inherits QUnit::Test {
         assertRegex("ERROR: .*handler \"limited\": ", log[0]);
         assertNRegex("ababcab|LIMIT_MATCH|PCRE|REGEX-ERROR", log[0]);
         assertEq((), lines.get("REGEX-ERROR"));
+    }
+
+    #! the search goes on after each of them, and what an earlier handler matched still counts
+    severalTest() {
+        server.setHandler("header", "^other/", NOTHING, new TagHandler("header"), "x-pick");
+        server.setHandler("limited1", LimitedPath, NOTHING, new TagHandler("limited1"));
+        server.setHandler("between", "^none/", NOTHING, new TagHandler("between"));
+        server.setHandler("limited2", LimitedPath, NOTHING, new TagHandler("limited2"));
+        server.setDefaultHandler("default", new TagHandler("default"));
+        # only the header matches, before the two
+        assertEq((200, "header:-:-"), get(FailingPath, NOTHING, {"x-pick": "1"}));
+        assertEq((200, "default:-:-"), get(FailingPath));
+        assertEq(("limited1:TagHandler", "limited2:TagHandler"), server.getReported());
+        # the last handler of the list matches the path
+        server.setHandler("last", "^lim/", NOTHING, new TagHandler("last"));
+        assertEq((200, "last:-:-"), get(FailingPath, NOTHING, {"x-pick": "1"}));
+        # a path that the expression matches still goes to the first of the two
+        assertEq((200, "limited1:-:-"), get("lim/ok"));
+        assertEq(2, server.getReported().size());
     }
 
     defaultHandlerTest() {
