@@ -77,7 +77,7 @@ public class AftershipCreateTrackingDataProvider inherits AftershipDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doTrackingCommand("POST", "trackings", {"tracking": req}).body.data.tracking;
+        return doTrackingCommand("POST", "trackings", req).body.data;
     }
 }
 }

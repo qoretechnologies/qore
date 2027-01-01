@@ -70,7 +70,7 @@ public class AftershipGetLastCheckpointDataProvider inherits AftershipDataProvid
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # The dedicated last-checkpoint endpoint was removed in API version 2025-07+;
         # retrieve the full tracking and return the last checkpoint from the checkpoints array
-        hash<auto> tracking = doTrackingCommand("GET", "trackings/" + req.id).body.data.tracking;
+        hash<auto> tracking = doTrackingCommand("GET", "trackings/" + pathId(req.id)).body.data;
         *list<auto> checkpoints = tracking.checkpoints;
         if (!checkpoints) {
             return {};
