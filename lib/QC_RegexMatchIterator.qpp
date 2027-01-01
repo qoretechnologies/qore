@@ -368,6 +368,17 @@ RegexMatchIterator::copy() {
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
     @throw INVALID-ENCODING the subject string is not valid in its encoding (see
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("[0-9]+", RE_Global), "a1 b22");
+int count = 0;
+while (it.next()) {
+    ++count;
+}
+printf("%d\n", count);
+# Prints 2
+    @endcode
  */
 bool RegexMatchIterator::next() {
     if (i->check(xsink)) {
@@ -388,6 +399,17 @@ bool RegexMatchIterator::next() {
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
     @throw INVALID-ENCODING the subject string is not valid in its encoding (see
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("[0-9]+", RE_Global), "id=42");
+int offset;
+int length;
+if (it.nextOffset(\offset, \length)) {
+    printf("%d %d\n", offset, length);
+}
+# Prints 3 2
+    @endcode
  */
 bool RegexMatchIterator::nextOffset(reference<int> offset, reference<int> length) [flags=NAMED_ARGS] {
     if (i->check(xsink)) {
@@ -418,6 +440,18 @@ bool RegexMatchIterator::nextOffset(reference<int> offset, reference<int> length
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
     @throw INVALID-ENCODING the subject string is not valid in its encoding (see
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("id=([0-9]+)", RE_Global), "id=42");
+int offset;
+int length;
+*string value;
+if (it.nextCapture(\offset, \length, \value, 0)) {
+    printf("%s\n", value);
+}
+# Prints 42
+    @endcode
  */
 bool RegexMatchIterator::nextCapture(reference<int> offset, reference<int> length,
         reference<*string> capture, int index = 0) [flags=NAMED_ARGS] {
@@ -440,6 +474,16 @@ bool RegexMatchIterator::nextCapture(reference<int> offset, reference<int> lengt
 /** @return detailed information for the current match
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("[0-9]+", RE_Global), "x=12");
+if (it.next()) {
+    hash<RegexMatchInfo> hit = it.getValue();
+    printf("%s at %d\n", hit.match, hit.offset);
+}
+# Prints 12 at 2
+    @endcode
  */
 hash<RegexMatchInfo> RegexMatchIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -452,6 +496,15 @@ hash<RegexMatchInfo> RegexMatchIterator::getValue() [flags=RET_VALUE_ONLY] {
 /** @return the current full match
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("[a-z]+", RE_Global), "42kg");
+if (it.next()) {
+    printf("%s\n", it.getMatch());
+}
+# Prints kg
+    @endcode
  */
 string RegexMatchIterator::getMatch() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -464,6 +517,15 @@ string RegexMatchIterator::getMatch() [flags=RET_VALUE_ONLY] {
 /** @return the zero-based byte offset
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("[0-9]+", RE_Global), "π=3");
+if (it.next()) {
+    printf("%d\n", it.getOffset());
+}
+# Prints 3
+    @endcode
  */
 int RegexMatchIterator::getOffset() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -476,6 +538,15 @@ int RegexMatchIterator::getOffset() [flags=RET_VALUE_ONLY] {
 /** @return the match length in bytes
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("é", RE_Global), "café");
+if (it.next()) {
+    printf("%d\n", it.getLength());
+}
+# Prints 2
+    @endcode
  */
 int RegexMatchIterator::getLength() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -488,6 +559,15 @@ int RegexMatchIterator::getLength() [flags=RET_VALUE_ONLY] {
 /** @return the number of capture slots available through getGroup()
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("([a-z]+)=([0-9]+)", RE_Global), "x=12");
+if (it.next()) {
+    printf("%d\n", it.getCaptureCount());
+}
+# Prints 2
+    @endcode
  */
 int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -501,6 +581,15 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
     @return the captured text, or @ref nothing for an unmatched or unavailable group
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("([a-z]+)=([0-9]+)", RE_Global), "x=12");
+if (it.next()) {
+    printf("%s\n", it.getGroup(1));
+}
+# Prints 12
+    @endcode
  */
 *string RegexMatchIterator::getGroup(int index) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (i->check(xsink)) {
@@ -514,6 +603,15 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
     @return the byte offset, or @ref nothing for an unmatched or unavailable group
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("id=([0-9]+)", RE_Global), "x id=12");
+if (it.next()) {
+    printf("%d\n", it.getGroupOffset(0));
+}
+# Prints 5
+    @endcode
  */
 *int RegexMatchIterator::getGroupOffset(int index) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (i->check(xsink)) {
@@ -527,6 +625,15 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
     @return the byte length, or @ref nothing for an unmatched or unavailable group
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("x=(π)", RE_Global), "x=π");
+if (it.next()) {
+    printf("%d\n", it.getGroupLength(0));
+}
+# Prints 2
+    @endcode
  */
 *int RegexMatchIterator::getGroupLength(int index) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (i->check(xsink)) {
@@ -539,6 +646,16 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
 /** @return captured groups in index order, or @ref nothing when there are no captures
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("([0-9]+)([a-z]+)", RE_Global), "15kg");
+if (it.next()) {
+    list<*string> parts = it.getGroups();
+    printf("%s %s\n", parts[0], parts[1]);
+}
+# Prints 15 kg
+    @endcode
  */
 *list<*string> RegexMatchIterator::getGroups() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -552,6 +669,15 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
     @return the captured text, or @ref nothing if the name is absent or unmatched
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("(?<unit>[a-z]+)", RE_Global), "15kg");
+if (it.next()) {
+    printf("%s\n", it.getNamedGroup("unit"));
+}
+# Prints kg
+    @endcode
  */
 *string RegexMatchIterator::getNamedGroup(string name) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (i->check(xsink)) {
@@ -564,6 +690,16 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
 /** @return a hash of named captures, or @ref nothing when the pattern has none
     @throw INVALID-ITERATOR the iterator does not point at a match
     @throw ITERATOR-THREAD-ERROR called from a thread other than the owning thread
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("(?<day>[0-9]+)/(?<month>[0-9]+)", RE_Global), "25/12");
+if (it.next()) {
+    hash<string, *string> fields = it.getNamedGroups();
+    printf("%s-%s\n", fields.month, fields.day);
+}
+# Prints 12-25
+    @endcode
  */
 *hash<string, *string> RegexMatchIterator::getNamedGroups() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink)) {
@@ -573,7 +709,18 @@ int RegexMatchIterator::getCaptureCount() [flags=RET_VALUE_ONLY] {
 }
 
 //! Returns True when the iterator points at a current match.
-/** @return True when current match accessors are valid, otherwise False */
+/** @return True when current match accessors are valid, otherwise False
+
+    @par Example
+    @code{.py}
+RegexMatchIterator it(new Regex("x", RE_Global), "x");
+it.next();
+if (it.valid()) {
+    printf("%s\n", it.getMatch());
+}
+# Prints x
+    @endcode
+ */
 bool RegexMatchIterator::valid() [flags=CONSTANT] {
     return i->valid();
 }
