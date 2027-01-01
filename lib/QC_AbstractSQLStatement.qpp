@@ -117,7 +117,7 @@ AbstractSQLStatement::copy() {
 
     @par Example:
     @code{.py}
-stmt.prepare("select * from table where id = %v");
+stmt.prepare("select * from example_table where id = %v");
     @endcode
 */
 abstract nothing AbstractSQLStatement::prepare(string sql, ...);
@@ -131,7 +131,7 @@ abstract nothing AbstractSQLStatement::prepare(string sql, ...);
 
     @par Example:
     @code{.py}
-stmt.prepareRaw("select * from table");
+stmt.prepareRaw("select * from example_table");
     @endcode
 */
 abstract nothing AbstractSQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS];
@@ -149,7 +149,7 @@ abstract nothing AbstractSQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS]
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bind(h.id, h.name);
     stmt.exec();
@@ -177,7 +177,7 @@ abstract nothing AbstractSQLStatement::bind(...);
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindArgs(args);
@@ -207,8 +207,9 @@ abstract nothing AbstractSQLStatement::bindArgs(softlist<auto> arguments) [flags
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
+stmt.prepare("begin select sysdate into :sd from dual; end;");
 stmt.bindPlaceholders(Type::Date);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -234,9 +235,10 @@ abstract nothing AbstractSQLStatement::bindPlaceholders(...);
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
-list<auto> l = list(Type::Date);
+stmt.prepare("begin select sysdate into :sd from dual; end;");
+list<auto> l = (Type::Date,);
 stmt.bindPlaceholdersArgs(l);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -261,7 +263,7 @@ abstract nothing AbstractSQLStatement::bindPlaceholdersArgs(softlist<auto> argum
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bindValues(h.id, h.name);
     stmt.exec();
@@ -289,7 +291,7 @@ abstract nothing AbstractSQLStatement::bindValues(...);
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindValuesArgs(args);
@@ -318,7 +320,7 @@ abstract nothing AbstractSQLStatement::bindValuesArgs(softlist<auto> arguments) 
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.exec(h.id, h.name);
 }
@@ -347,7 +349,7 @@ abstract nothing AbstractSQLStatement::exec(...);
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.execArgs(args);
@@ -413,7 +415,7 @@ abstract hash<auto> AbstractSQLStatement::getOutputRows();
     SQLStatement stmt(ds);
     # release transaction lock on exit
     on_exit stmt.commit();
-    stmt.prepare("select * from table");
+    stmt.prepare("select * from example_table");
     stmt.exec();
     stmt.define();
     # note that the AbstractSQLStatement::next() would implicitly execute exec() and define()

@@ -100,7 +100,7 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     SQLStatement stmt(ds);
     # release transaction lock on exit
     on_exit stmt.commit();
-    stmt.prepare("select * from table");
+    stmt.prepare("select * from example_table");
     while (stmt.next()) {
         hash<auto> row = stmt.fetchRow();
         do_something(row);
@@ -250,7 +250,7 @@ SQLStatement::copy() {
 
     @par Example:
     @code{.py}
-stmt.prepare("select * from table where id = %v");
+stmt.prepare("select * from example_table where id = %v");
     @endcode
  */
 nothing SQLStatement::prepare(string sql, ...) {
@@ -271,7 +271,7 @@ nothing SQLStatement::prepare(string sql, ...) {
 
     @par Example:
     @code{.py}
-stmt.prepareRaw("select * from table");
+stmt.prepareRaw("select * from example_table");
     @endcode
  */
 nothing SQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS] {
@@ -295,7 +295,7 @@ nothing SQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bind(h.id, h.name);
     stmt.exec();
@@ -329,7 +329,7 @@ nothing SQLStatement::bind(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindArgs(args);
@@ -361,8 +361,9 @@ nothing SQLStatement::bindArgs(softlist<auto> arguments) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
+stmt.prepare("begin select sysdate into :sd from dual; end;");
 stmt.bindPlaceholders(Type::Date);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -390,9 +391,10 @@ nothing SQLStatement::bindPlaceholders(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
-list<auto> l = list(Type::Date);
+stmt.prepare("begin select sysdate into :sd from dual; end;");
+list<auto> l = (Type::Date,);
 stmt.bindPlaceholdersArgs(l);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -419,7 +421,7 @@ nothing SQLStatement::bindPlaceholdersArgs(softlist<auto> arguments) [flags=NAME
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bindValues(h.id, h.name);
     stmt.exec();
@@ -449,7 +451,7 @@ nothing SQLStatement::bindValues(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindValuesArgs(args);
@@ -480,7 +482,7 @@ nothing SQLStatement::bindValuesArgs(softlist<auto> arguments) [flags=NAMED_ARGS
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.exec(h.id, h.name);
 }
@@ -513,7 +515,7 @@ nothing SQLStatement::exec(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.execArgs(args);
@@ -597,7 +599,7 @@ hash<auto> SQLStatement::getOutputRows() {
     SQLStatement stmt(ds);
     # release transaction lock on exit
     on_exit stmt.commit();
-    stmt.prepare("select * from table");
+    stmt.prepare("select * from example_table");
     stmt.exec();
     stmt.define();
     # note that the SQLStatement::next() would implicitly execute exec() and define()
@@ -893,7 +895,7 @@ bool SQLStatement::active() [flags=CONSTANT] {
 SQLStatement stmt(ds);
 # release transaction lock on exit
 on_exit stmt.commit();
-stmt.prepare("select name, birthdate from table");
+stmt.prepare("select name, birthdate from example_table");
 while (stmt.next()) {
     printf("name: %s birthdate: %y", stmt.name, stmt.birthdate);
 }
