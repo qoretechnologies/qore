@@ -74,6 +74,8 @@ qclass Ridge [arg=QoreRidge* ridge; ns=Qore::ML; vparent=AbstractMLRegressor; fl
     @code{.py}
 Ridge ridge({"alpha": 0.5, "fit_intercept": True});
     @endcode
+
+    @throw ML-RIDGE-ERROR alpha is negative
 */
 Ridge::constructor(*hash<auto> options) {
     double alpha = 1.0;

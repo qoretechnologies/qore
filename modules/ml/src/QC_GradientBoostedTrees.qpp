@@ -147,6 +147,8 @@ GradientBoostedTrees::copy() {
 //! Trains on hash records with a target field
 /** @param data list of hash records
     @param target_field the target column name
+
+    @throw ML-GBT-ERROR the target field is missing from the training data
 */
 nothing GradientBoostedTrees::fit(list<hash<auto>> data, string target_field) {
     if (qore_check_shared_object_change(self, "fit GradientBoostedTrees", xsink)) {

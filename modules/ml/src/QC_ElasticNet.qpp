@@ -84,6 +84,8 @@ qclass ElasticNet [arg=QoreElasticNet* enet; ns=Qore::ML; vparent=AbstractMLRegr
     @code{.py}
 ElasticNet enet({"alpha": 0.5, "l1_ratio": 0.7, "fit_intercept": True});
     @endcode
+
+    @throw ML-ELASTICNET-ERROR invalid alpha, l1_ratio, max_iter or tol value
 */
 ElasticNet::constructor(*hash<auto> options) {
     double alpha = 1.0;

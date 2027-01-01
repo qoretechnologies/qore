@@ -77,6 +77,8 @@ qclass Lasso [arg=QoreLasso* lasso; ns=Qore::ML; vparent=AbstractMLRegressor; fl
     @code{.py}
 Lasso lasso({"alpha": 0.5, "fit_intercept": True, "max_iter": 2000});
     @endcode
+
+    @throw ML-LASSO-ERROR invalid alpha, max_iter or tol value
 */
 Lasso::constructor(*hash<auto> options) {
     double alpha = 1.0;

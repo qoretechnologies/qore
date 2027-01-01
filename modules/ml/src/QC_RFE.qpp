@@ -48,6 +48,8 @@ qclass RFE [arg=QoreRFE* rfe; ns=Qore::ML; vparent=AbstractMLTransformer; flags=
     - \c step (int): number of features to remove per iteration (default 1); 1 or more, and a value greater than
       the number of features (including any value above 2147483647) removes all features to remove in one
       iteration
+
+    @throw ML-RFE-ERROR n_features_to_select or step is less than one
 */
 RFE::constructor(*hash<auto> options) {
     int64 n_features_to_select = 1;
