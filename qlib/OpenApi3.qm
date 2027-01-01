@@ -8124,7 +8124,9 @@ public class OpenApi3DiscriminatorDataType inherits QoreUnionDataType {
                 discriminator, keys alternatives);
         }
         auto rv = branch.acceptsValue(value);
-        checkConstraintsForInput(value, rv, branch.getOptionValue("number.format"));
+        if (constraints) {
+            checkConstraintsForInput(value, rv, branch.getOptionValue("number.format"));
+        }
         return rv;
     }
 
@@ -8398,7 +8400,9 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
-                    first_fmt = types[i].getOptionValue("number.format");
+                    if (constraints) {
+                        first_fmt = types[i].getOptionValue("number.format");
+                    }
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {

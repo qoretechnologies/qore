@@ -619,7 +619,10 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         foreach AbstractDataProviderType type in (types) {
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv, DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
+                if (constraints) {
+                    checkConstraintsForInput(value, rv,
+                        DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
+                }
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
@@ -729,7 +732,10 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             }
             try {
                 auto rv = type.acceptsValue(value);
-                checkConstraintsForInput(value, rv, DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
+                if (constraints) {
+                    checkConstraintsForInput(value, rv,
+                        DataProviderAllowedValueKeys::resolveNumberFormat(type, value, rv));
+                }
                 return rv;
             } catch (hash<ExceptionInfo> ex) {
                 if (Priv::next_stop < 0 || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
