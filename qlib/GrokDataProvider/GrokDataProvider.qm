@@ -318,8 +318,8 @@ GrokRestConnection rc = get_connection("grok");
 GrokDataProvider::GrokDataProvider prov(rc.getAsync());
 
 AbstractDataProvider stream = prov.getChildProvider("models").getChildProvider("grok-4.3").getChildProvider("stream");
-stream.registerObserver(myObserver);
-stream.observersReady();
+cast<DataProvider::Observable>(stream).registerObserver(myObserver);
+cast<DataProvider::DelayedObservable>(stream).observersReady();
 stream.doRequest({
     "input": "Stream a response about quantum computing",
 });

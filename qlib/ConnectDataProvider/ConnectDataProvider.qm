@@ -110,7 +110,6 @@ module ConnectDataProvider {
     @subsection connectdataprovider_unary Unary RPC via Factory
 
     @code{.py}
-%modern
 %requires ConnectDataProvider
 
 # Create via factory
