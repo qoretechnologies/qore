@@ -1406,17 +1406,15 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
         return nullptr;
     }
     // every policy checks the name
-    for (QoreSandboxManager* sm : managers.get()) {
-        if (!restricted) {
-            if (!sm->checkFilesystemAccess(path, mode, xsink)) {
-                return nullptr;
-            }
-        } else {
-            ExceptionSink local_xsink;
-            if (!sm->checkFilesystemAccess(path, mode, &local_xsink)) {
-                qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
-                return nullptr;
-            }
+    if (!restricted) {
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, xsink)) {
+            return nullptr;
+        }
+    } else {
+        ExceptionSink local_xsink;
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, &local_xsink)) {
+            qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
+            return nullptr;
         }
     }
 #ifndef _Q_WINDOWS
@@ -1574,17 +1572,15 @@ int qore_dbi_check_connect_path(Datasource* ds, const char* path, int mode, Exce
     }
     const bool restricted = qore_dbi_msg_restricted();
     const char* driver = ds->getDriverName();
-    for (QoreSandboxManager* sm : managers.get()) {
-        if (!restricted) {
-            if (!sm->checkFilesystemAccess(path, mode, xsink)) {
-                return -1;
-            }
-        } else {
-            ExceptionSink local_xsink;
-            if (!sm->checkFilesystemAccess(path, mode, &local_xsink)) {
-                qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
-                return -1;
-            }
+    if (!restricted) {
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, xsink)) {
+            return -1;
+        }
+    } else {
+        ExceptionSink local_xsink;
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, &local_xsink)) {
+            qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
+            return -1;
         }
     }
     return 0;

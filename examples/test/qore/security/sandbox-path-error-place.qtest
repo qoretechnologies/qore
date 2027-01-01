@@ -10,6 +10,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class SandboxPathErrorPlaceTest
 
@@ -42,12 +43,38 @@ auto sub list_dir(string path) {
     return d.list();
 }
 ";
+
+        #! A program of its own, whose output shows an exception that nothing handles
+        const ChildCode = '%modern
+string path = ARGV[0] + "/loop";
+list<string> places = (ARGV[0], ARGV[0] + "/dir");
+foreach list<string> order in (places, reverse(places)) {
+    list<Program> pgms = map new Program(PO_MODERN), order;
+    foreach Program pgm in (pgms) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(order[$#], QSEC_READ);
+        pgm.setSandboxManager(sm);
+    }
+    printf("%s\n", SandboxManager::callGoverned(auto sub () {
+        return SandboxManager::callGovernedComposed(auto sub () {
+            try {
+                return stat(path).typeCode();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }, pgms[1]);
+    }, pgms[0]));
+}
+';
     }
 
     constructor() : Test("SandboxPathErrorPlaceTest", "1.0", \ARGV) {
         addTestCase("a path that cannot be resolved in a place that is not allowed", \deniedTest());
         addTestCase("a path that cannot be resolved in a place that is allowed", \allowedTest());
         addTestCase("several policies", \severalTest());
+        addTestCase("several policies: no error is left", \outputTest());
+        addTestCase("several policies of a time zone file", \zoneTest());
         set_return_value(main());
     }
 
@@ -167,5 +194,41 @@ auto sub list_dir(string path) {
                 }
             }, sandbox(policy(allowed)));
         }, sandbox(policy(dir))));
+    }
+
+    outputTest() {
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ChildCode);
+        f.close();
+        # the error of the first policy is dropped when the second one denies the path
+        assertEq(Denied + "\n" + Denied + "\n", backquote(sprintf("'%s' -b '%s' '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), script, allowed)));
+    }
+
+    zoneTest() {
+        # the code that is parsed is under both policies, which are asked one by one
+        string code = sprintf("%%modern\n%%set-time-zone %s\n", allowed + DirSep + "loop");
+        code parse_code = auto sub () {
+            Program pgm(PO_MODERN);
+            try {
+                pgm.parse(code, "zone");
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return NOTHING;
+        };
+        list<SandboxManager> policies = (policy(dir), policy(allowed + DirSep + "dir"));
+        # both sandboxes belong to one tenant and let the code name a zoneinfo file
+        foreach SandboxManager sm in (policies) {
+            sm.setIsolationDomain("zone-test");
+            sm.setTimeZonePathLimits(4, 1048576);
+        }
+        foreach list<SandboxManager> order in (policies, reverse(policies)) {
+            assertEq(Denied, SandboxManager::callGoverned(auto sub () {
+                return SandboxManager::callGovernedComposed(parse_code, sandbox(order[1]));
+            }, sandbox(order[0])));
+        }
     }
 }

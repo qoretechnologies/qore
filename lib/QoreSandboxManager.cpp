@@ -1357,16 +1357,49 @@ static bool q_deny_unresolved(const char* path, ExceptionSink* xsink) {
     return false;
 }
 
+static bool is_module_initialization_resource_read(const char* path, int mode);
+
+//! Gives the error of a path that cannot be resolved if all policies allow the place where it is met
+/** @param allowed false if the access was denied, with the exception in \a xsink
+    @param path_xsink the error of the path, if there is one; it is dropped with a denial
+    @param xsink for the error
+
+    @return true if the access is allowed
+*/
+static bool q_finish_path_check(bool allowed, std::unique_ptr<ExceptionSink>& path_xsink, ExceptionSink* xsink) {
+    if (!path_xsink) {
+        return allowed;
+    }
+    if (allowed) {
+        xsink->assimilate(*path_xsink);
+    } else {
+        path_xsink->clear();
+    }
+    return false;
+}
+
 bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, ExceptionSink* xsink) {
     std::unique_ptr<ExceptionSink> path_xsink;
-    if (!QoreSandboxComposition::checkAccess(*this, path, mode, xsink, path_xsink)) {
-        return false;
+    bool allowed = QoreSandboxComposition::checkAccess(*this, path, mode, xsink, path_xsink);
+    return q_finish_path_check(allowed, path_xsink, xsink);
+}
+
+bool QoreSandboxComposition::checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
+        int mode, ExceptionSink* xsink) {
+    if (is_module_initialization_resource_read(path, mode)) {
+        return true;
     }
-    if (path_xsink) {
-        xsink->assimilate(*path_xsink);
-        return false;
+    std::unique_ptr<ExceptionSink> path_xsink;
+    bool allowed = true;
+    unsigned checked = 0;
+    for (auto* manager : managers) {
+        if ((!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy check"))
+                || !checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
+            allowed = false;
+            break;
+        }
     }
-    return true;
+    return q_finish_path_check(allowed, path_xsink, xsink);
 }
 
 bool QoreSandboxComposition::checkAccess(QoreFilesystemSecurityManager& fs, const char* path, int mode,
@@ -14444,9 +14477,18 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         return rc;
     }
     for (size_t i = 1; i < managers.size(); ++i) {
+        ExceptionSink policy_xsink;
         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name,
-                mode, pin.procfs, xsink)) {
+                mode, pin.procfs, &policy_xsink)) {
             first_xsink.clear();
+            // the same text as with the first policy for an error that is not one of the path
+            QoreStringDataHelper code(policy_xsink.getExceptionErr());
+            if (rc && !q_is_path_error(err) && code && !strcmp(code.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+                policy_xsink.clear();
+                q_deny_unresolved(name, xsink);
+            } else {
+                xsink->assimilate(policy_xsink);
+            }
             return -1;
         }
     }

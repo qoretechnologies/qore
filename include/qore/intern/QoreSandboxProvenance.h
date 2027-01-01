@@ -174,6 +174,19 @@ public:
     DLLLOCAL static bool checkAccess(QoreFilesystemSecurityManager& fs, const char* path, int mode,
             ExceptionSink* xsink, std::unique_ptr<ExceptionSink>& path_xsink);
 
+    //! Checks the access to a path by its name with each of the given sandbox managers
+    /** As with a composition, a denial of any of them comes before the error of a path that cannot be resolved
+
+        @param managers the sandbox managers
+        @param path the path as given
+        @param mode the QSEC_* access
+        @param xsink for the exception of a denial, or for the error of the path
+
+        @return true if the access is allowed
+    */
+    DLLLOCAL static bool checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
+            int mode, ExceptionSink* xsink);
+
 private:
     //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())
     DLLLOCAL static bool checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon, const char* path,
