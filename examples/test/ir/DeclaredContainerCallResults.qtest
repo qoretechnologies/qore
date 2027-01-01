@@ -104,12 +104,14 @@ class DeclaredContainerCallResultsTest inherits QUnit::Test {
     }
 
     #! returns the number of calls of the addition of values of any type in the code of a static method of the fixture
+    /** The name of the compiled code of a static method is that of its class, "_static_" and its own name
+    */
     private int countAnyAdditions(string dump, string method) {
         int bodies = 0;
         int calls = 0;
         foreach string def in (dump.split("\ndefine ")) {
             int end = def.find("\n}\n");
-            if (end > 0 && def.substr(0, def.find("\n")).find("__" + method + "_") >= 0) {
+            if (end > 0 && def.substr(0, def.find("\n")).find("_static_" + method + "_") >= 0) {
                 ++bodies;
                 calls += (def.substr(0, end) =~ x/(@qore_rt_add_any(?:_throwing)?)\(/g ?? ()).size();
             }
