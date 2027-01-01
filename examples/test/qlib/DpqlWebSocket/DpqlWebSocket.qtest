@@ -61,6 +61,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         addTestCase("Session connection", \testSessionConnection());
         addTestCase("Context response", \testContextResponse());
         addTestCase("Tokenize request", \testTokenize());
+        addTestCase("negotiated query round trip", \testQuery());
         addTestCase("Parse request", \testParse());
         addTestCase("Validate request", \testValidate());
         addTestCase("Completion request", \testComplete());
@@ -123,6 +124,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         assertEq("1.0", session.version, "Protocol version should be 1.0");
 
         return {
+            "features": session.features,
             "client": wsc,
             "messages": msgs,
         };
@@ -227,6 +229,35 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         assertEq(DPQL_TOK_FIELD, response.tokens[0].type);
 
         client.disconnect();
+    }
+
+    testQuery() {
+        checkModule();
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
+        Queue msgs = cx.messages;
+        WebSocketClient client = cx.client;
+        on_exit { client.disconnect(); }
+        assertTrue(inlist("query", cx.features));
+        string text = "where @age > 20 output @name, count() as n group by @name having @n > 1 order by n desc";
+        client.send(make_json({"type": "parse", "kind": "query", "id": "q", "text": text}));
+        hash<auto> parsed = waitMessage(msgs, "parse");
+        assertTrue(parsed.success);
+        assertEq("q", parsed.id);
+        assertFalse(parsed.hasKey("expression"));
+        client.send(make_json({"type": "serialize", "kind": "query", "query": parsed.query}));
+        assertEq(text, waitMessage(msgs, "serialize").dpql);
+        client.send(make_json({"type": "parse", "kind": "query", "text": "output sum(null) as s"}));
+        parsed = waitMessage(msgs, "parse");
+        client.send(make_json({"type": "serialize", "kind": "query", "query": parsed.query}));
+        assertEq("output sum(null) as s", waitMessage(msgs, "serialize").dpql);
+        client.send(make_json({"type": "parse", "kind": 123}));
+        assertEq("INVALID-REQUEST", waitMessage(msgs, "error").error);
+        client.send(make_json({"type": "serialize", "kind": "query", "query": "bad"}));
+        assertEq("INVALID-REQUEST", waitMessage(msgs, "error").error);
+        client.send(make_json({"type": "parse", "text": "@name == 1"}));
+        assertTrue(waitMessage(msgs, "parse").hasKey("expression"));
+        client.send(make_json({"type": "plan", "text": text}));
+        assertEq("NO-CONTEXT", waitMessage(msgs, "error").error);
     }
 
     testParse() {

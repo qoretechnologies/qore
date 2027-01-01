@@ -1943,6 +1943,33 @@ AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
     The error names the limit and the number of places that were counted until it was passed.  The values of template
     references are not known at this time and are not counted.  Without such a number, only the general limit applies.
 
+    @section dpql_queries Queries on one provider
+
+    @code
+where @status == "late" output @supplier, count() as n group by @supplier having @n > 2 order by n desc limit 5
+    @endcode
+
+    Only \c output is required. Use \c * for all fields of ungrouped rows. Name each item with \c as unless it
+    is a field with one key. Group by fields and select only group keys and whole aggregates in a grouped query.
+    \c count() counts rows. \c count_values(), \c count_distinct(), \c sum(), \c avg(), \c min() and \c max()
+    each take one expression and ignore missing and null values. Order by output names (which take precedence over
+    source names), optionally with \c asc or \c desc. An optional \c offset follows \c limit but applies first.
+
+    @ref DataProvider::DataProvider::parseDpqlQuery() "parseDpqlQuery()" produces a
+    @ref DataProvider::DataProviderQuery "DataProviderQuery" with the same numeric and null rules.
+    @ref DataProvider::AbstractDataProvider::planDpqlQuery() "planDpqlQuery()" and
+    @ref DataProvider::AbstractDataProvider::searchDpqlQuery() "searchDpqlQuery()" take the text directly.
+    For grouped or aggregate text queries, local state defaults to 10000 groups and 64 MiB estimated memory.
+    Override \c max_groups and \c max_bytes in the query options. Local work needs \c allow_local and
+    \c max_scan_records. The command \c qdp accepts \c --dpql-query with \c search and a hash of execution
+    options with \c --query-options. Use \c --dpql for conditions.
+
+    Pass \c kind set to \c query to the editor actions of
+    @ref DataProvider::DpqlActionSession "DpqlActionSession". The default is \c condition.
+    Parse returns \c query instead of \c expression, and serialize accepts it. The \c dpql-plan action needs
+    a readable provider and takes \c text, optional \c query_options and provider \c options. It returns
+    \c executable, \c steps, \c problems and \c warnings without reading records.
+
     @section dpql_round_trip Round-Trip Conversion
 
     DPQL expressions can be serialized back to strings:
