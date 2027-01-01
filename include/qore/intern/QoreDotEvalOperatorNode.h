@@ -239,8 +239,20 @@ protected:
 
     //! The method that is called, and so its return type, depends on the receiver
     DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
-        return valueHasNarrowedType(left) || !m->parseTypeIsDeclaredReturnType(ti);
+        return (valueHasNarrowedType(left) && !parseReceiverGivesDeclaredResult(ti))
+            || !m->parseTypeIsDeclaredReturnType(ti);
     }
+
+    //! Returns true if the call of a receiver whose type is narrowed gives a value of type \a ti for any receiver
+    /** This is the case for a builtin method of \<list\> or \<hash\> that returns an int or a bool, called on a local
+        variable declared as a list or a hash: whatever is assigned to it, such a variable has a list or a hash (or a
+        weak reference to one), for which the same method is called, or no value, for which a method of that name
+        returns the same type, if there is one (otherwise the call raises an exception).  Only the receiver's type is
+        then not known: the elements can have any type.
+
+        @param ti the type that parse initialization gave the call
+    */
+    DLLLOCAL bool parseReceiverGivesDeclaredResult(const QoreTypeInfo* ti) const;
 
 public:
     DLLLOCAL QoreDotEvalOperatorNode(const QoreProgramLocation* loc, QoreValue n_left, MethodCallNode* n_m)

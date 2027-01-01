@@ -502,6 +502,28 @@ void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext
     xsink.clear();
 }
 
+bool QoreDotEvalOperatorNode::parseReceiverGivesDeclaredResult(const QoreTypeInfo* ti) const {
+    if ((ti != bigIntTypeInfo && ti != boolTypeInfo) || left.getType() != NT_VARREF || !m->isPseudo()) {
+        return false;
+    }
+    const VarRefNode* var = left.get<const VarRefNode>();
+    const qore_var_t var_type = var->getType();
+    if ((var_type != VT_LOCAL && var_type != VT_CLOSURE && var_type != VT_LOCAL_TS) || !var->ref.id) {
+        return false;
+    }
+    // the declared type, not the narrowed one; a type that also takes no value is not that of a list or a hash only,
+    // and a reference is read as the value that it names, which can have any type
+    const QoreTypeInfo* declared = var->ref.id->getTypeInfo();
+    if (QoreTypeInfo::isReference(declared)) {
+        return false;
+    }
+    const char* class_name = QoreTypeInfo::isType(declared, NT_LIST) ? "<list>"
+        : (QoreTypeInfo::isType(declared, NT_HASH) ? "<hash>" : nullptr);
+    const QoreMethod* method = m->getMethod();
+    const AbstractQoreFunctionVariant* variant = m->getVariant();
+    return class_name && method && variant && !variant->isUser() && !strcmp(method->getClass()->getName(), class_name);
+}
+
 //! returns true if every value of the type is a hash
 bool qore_type_is_hash(const QoreTypeInfo* type_info) {
     if (!QoreTypeInfo::hasType(type_info)) {

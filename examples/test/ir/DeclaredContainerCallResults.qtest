@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class DeclaredContainerCallResultsTest
+
+#! The int and bool results of builtin methods of variables declared as a list or a hash
+/** The parser narrows the type of a variable declared list<auto> or hash<auto> to that of the value assigned last,
+    which is no fact about the value that the variable has later.  A builtin method such as size() is called on a list
+    or a hash whatever the variable is assigned, so an operator can take its result as an int: compiled code makes the
+    addition of ints, not the one of values of any type.  The results are the same in every mode, also if the variable
+    is assigned through a reference between the call and the operator.
+*/
+class DeclaredContainerCallResultsTest inherits QUnit::Test {
+    private {
+        const Env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
+
+        #! the output of each of the two rounds of the fixture
+        const Expected = (
+            "listSum: 6 integer",
+            "hashSum: 5 integer",
+            "listLoop: 6 integer",
+            "listGrows: 10 integer",
+            "listCompare: [True, False, True, True, True] list",
+            "listBools: [False, True, True, False] list",
+            "hashBools: [False, True, True, False] list",
+            "listAssigned: 18 integer",
+            "hashAssigned: 15 integer",
+            "listAssignedLoop: 130 integer",
+            "listCleared: 13 integer",
+            "hashCleared: [12, True, False] list",
+            "hashCodeKey: 3 integer",
+            "listElements: \"a13\" string",
+            "optionalSum: 13 integer",
+            "softSum: 12 integer",
+            "anySum: 6 integer",
+            "anyString: 17 integer",
+            "anyObject: \"13own\" string",
+        );
+
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string fixture = get_script_dir() + "/DeclaredContainerCallResults.qr";
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-declared-container-calls-");
+    }
+
+    constructor() : Test("results of calls of declared containers", "1.0", \ARGV) {
+        # each mode is a case of its own, so that a difference in one does not hide those in the others
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("--exec-mode=" + mode, \modeTest(), mode);
+        }
+        foreach string level in (("-O0", "-O3")) {
+            addTestCase("qcc " + level, \compiledTest(), level);
+        }
+        addTestCase("the generated code", \codeTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    private check(string out, string label) {
+        assertEq(Expected + Expected, out.split("\n"), label);
+    }
+
+    private modeTest(string mode) {
+        check(trim(ExecModeHarness::run_stdout(env() + Env + quote(qore) + " --exec-mode=" + mode + " "
+            + quote(fixture))), mode);
+    }
+
+    #! compiles the fixture with qcc and returns what qcc prints
+    private string compile(string level, string executable, string prefix = "") {
+        int status;
+        string out = backquote(prefix + env() + quote(TestInterpreter::require_qcc_compiler()) + " " + level + " -o "
+            + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
+        assertEq(0, status, out);
+        return out;
+    }
+
+    private compiledTest(string level) {
+        string executable = dir.path + "/rows" + level;
+        compile(level, executable);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env() + quote(executable), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.stderr);
+        assertEq("", r.stderr, level);
+        check(trim(r.stdout), level);
+    }
+
+    #! returns the number of calls of the addition of values of any type in the code of a static method of the fixture
+    private int countAnyAdditions(string dump, string method) {
+        int bodies = 0;
+        int calls = 0;
+        foreach string def in (dump.split("\ndefine ")) {
+            int end = def.find("\n}\n");
+            if (end > 0 && def.substr(0, def.find("\n")).find("__" + method + "_") >= 0) {
+                ++bodies;
+                calls += (def.substr(0, end) =~ x/(@qore_rt_add_any(?:_throwing)?)\(/g ?? ()).size();
+            }
+        }
+        assertGt(0, bodies, method + " has compiled code");
+        return calls;
+    }
+
+    #! the addition of a result takes ints for a declared list or hash, and any values for a variable of any type
+    private codeTest() {
+        string dump = compile("-O0", dir.path + "/dump", "QORE_DUMP_IR_BEFORE_OPT=1 ");
+        foreach string method in (("listSum", "hashSum", "listAssigned", "hashAssigned")) {
+            assertEq(0, countAnyAdditions(dump, method), method);
+        }
+        foreach string method in (("anySum", "anyString")) {
+            assertGt(0, countAnyAdditions(dump, method), method);
+        }
+    }
+}
