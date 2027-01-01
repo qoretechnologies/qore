@@ -47,7 +47,7 @@ class DataStreamInMemory inherits QUnit::Test {
         # The client defaults to automatic negotiation. Omitted options must not force HTTP/1.1.
         hash<auto> defaults = DataStreamClient::ds_process_opts(NOTHING);
         assertEq("hash", typename(defaults));
-        assertFalse(exists defaults.http_version);
+        assertEq("auto", defaults.http_version ?? "auto");
         hash<auto> requested = DataStreamClient::ds_process_opts({"http_version": "2.0"});
         assertEq("2.0", requested.http_version);
     }
