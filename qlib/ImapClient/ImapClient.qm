@@ -26,7 +26,7 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires(reexport) MailMessage >= 1.5.1
 %requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) Logger >= 1.12
@@ -124,6 +124,8 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @subsection imapclient_v1_9 ImapClient 1.9
     - the connection class checks a sandboxed caller with
       @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection imapclient_v1_8 ImapClient 1.8
     - added @ref ImapClient::ImapClient::getConnectTarget() "ImapClient::getConnectTarget()" and

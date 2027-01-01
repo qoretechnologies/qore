@@ -250,7 +250,8 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 "alt": "media",
                 "generation": generation,
             });
-        return new GoogleCloudStoragePollOperation(rest, path, getGcsHeaders({"Accept-Encoding": "identity"}));
+        return new GoogleCloudStoragePollOperation(getOwnRestClient(), path,
+            getGcsHeaders({"Accept-Encoding": "identity"}));
     }
 
     #! Returns an input stream that reads an object's content incrementally
@@ -402,7 +403,7 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 mask_diagnostic_url(location), object, bucket);
         }
         if (url.host.val()) {
-            hash<auto> own = parse_url(rest.getUrl());
+            hash<auto> own = parse_url(getOwnRestClient().getUrl());
             string url_proto = (url.protocol ?? own.protocol ?? "https").lwr();
             string own_proto = (own.protocol ?? "https").lwr();
             int url_port = url.port ?? (url_proto == "http" ? 80 : 443);

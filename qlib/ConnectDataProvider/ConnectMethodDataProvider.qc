@@ -86,18 +86,27 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             also of one that failed, does nothing
         */
         *string holder_id;
+
+        #! The permission to replace the environment variable references in the locations of the TLS files
+        transient *EnvReferenceProof env_proof;
     }
 
     #! Creates the method provider
     /** @param service the service name
         @param method the method name
         @param opts provider options
+        @param env_proof the permission to replace the environment variable references in the locations of the TLS
+        files, given by the provider that creates this one; without it, the permission is taken as described for
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
+        %ConnectDataProvider 1.9)
     */
-    constructor(string service, string method, hash<ConnectDataProviderOptions> opts) {
+    constructor(string service, string method, hash<ConnectDataProviderOptions> opts,
+            *EnvReferenceProof env_proof) {
         holder_id = get_object_unique_hash(self);
         m_service = service;
         m_method = method;
         m_opts = opts;
+        self.env_proof = env_proof ?? EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(opts));
     }
 
     #! Creates the method provider with discovery data
@@ -105,13 +114,19 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         @param method the method name
         @param opts provider options
         @param method_desc method descriptor from reflection
+        @param env_proof the permission to replace the environment variable references in the locations of the TLS
+        files, given by the provider that creates this one; without it, the permission is taken as described for
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, string method, hash<ConnectDataProviderOptions> opts,
-            hash<auto> method_desc) {
+            hash<auto> method_desc,
+            *EnvReferenceProof env_proof) {
         holder_id = get_object_unique_hash(self);
         m_service = service;
         m_method = method;
         m_opts = opts;
+        self.env_proof = env_proof ?? EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(opts));
         m_rpc_type = method_desc.rpc_type;
         if (method_desc.request_type) {
             m_request_type = Connect::ConnectTypeHelper::descriptorToType(
@@ -246,12 +261,12 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         if (name == "events" && (rpc_type == Connect::CONNECT_RPC_SERVER_STREAM
                 || rpc_type == Connect::CONNECT_RPC_BIDI)) {
             return new ConnectStreamEventDataProvider(m_service, m_method, rpc_type,
-                m_opts, m_request_type, m_response_type);
+                m_opts, m_request_type, m_response_type, env_proof);
         }
         if (name == "datagram-events"
                 && rpc_type == Connect::CONNECT_RPC_DATAGRAM_BIDI) {
             return new ConnectDatagramEventDataProvider(m_service, m_method,
-                m_opts, m_request_type, m_response_type);
+                m_opts, m_request_type, m_response_type, env_proof);
         }
     }
 
@@ -260,8 +275,9 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         AutoLock al(m_client_mx);
         if (!m_client) {
             Connect::AbstractConnectCodec codec = createCodecStatic(m_opts);
+            *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
             m_client = new Connect::ConnectClient(m_opts.url, codec,
-                ConnectDataProvider::getClientOptions(m_opts));
+                ConnectDataProvider::getClientOptionsWithFiles(m_opts));
         }
         return m_client;
     }

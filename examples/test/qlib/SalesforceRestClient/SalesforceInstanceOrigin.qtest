@@ -527,6 +527,19 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             rc.setVerifyApi();
             rc.acceptAllCertificates(True);
             refused(sub () { rc.get("sobjects"); }, v.what + ": acceptAllCertificates() on the instance");
+            # an unknown mode is refused at once and changes nothing, not when the client returns to the login server
+            rc.setURL(login.url);
+            bool mode_set = rc.isSslVerifyModeSet();
+            int login_mode = rc.getSslVerifyMode();
+            rc.setVerifyApi();
+            foreach int mode in ((-1, 16, SSL_VERIFY_PEER | 16, 2147483648, 4294967296, 4294967297)) {
+                assertThrows("SOCKET-SSL-ERROR", "invalid SSL verification mode", \rc.setSslVerifyMode(), mode,
+                    sprintf("%s: mode %d on the instance", v.what, mode));
+            }
+            rc.setURL(login.url);
+            assertEq(mode_set, rc.isSslVerifyModeSet(), v.what + ": after refused modes");
+            assertEq(login_mode, rc.getSslVerifyMode(), v.what + ": after refused modes");
+            rc.setVerifyApi();
             rc.setSslVerifyMode(SSL_VERIFY_NONE);
             refused(sub () { rc.get("sobjects"); }, v.what + ": setSslVerifyMode() on the instance");
             rc.setSslPinnedCertificate(inst.pki.localhost_cert);

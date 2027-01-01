@@ -68,21 +68,23 @@ public class FileDeleteDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
+        string given = req.path;
         if (isConfined()) {
-            checkPath(\req.path);
+            checkPath(\req.path, new FileProviderKey());
         }
         checkReadOnly("delete");
 
         if (isConfined()) {
             # what is removed must be under the root directory, also if the path changes after it was checked
             # (qore#7821)
-            removePathConfined(req.path);
+            removePathConfined(req.path, given);
         } else {
-            remove_path(req.path);
+            # its errors do not name the root directory either (see runConfined())
+            runConfined(sub () { remove_path(req.path); }, given);
         }
         return {
             # relative to the root directory for code restricted from external information (qore#7954)
-            "path": getResponsePath(req.path),
+            "path": getResponsePath(req.path, given),
         };
     }
 

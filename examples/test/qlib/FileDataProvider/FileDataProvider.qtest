@@ -151,5 +151,14 @@ public class FileDataProviderTest inherits QUnit::Test {
         });
         assertEq(basename(dir), h.name);
         assertEq("DIRECTORY", h.type);
+        # slashes at the end are not part of the name; a newline is
+        assertEq(basename(dir), prov.doRequest({"path": dir + "//"}).name);
+        string newline = dir + "/\n";
+        {
+            File f();
+            f.open2(newline, O_CREAT | O_WRONLY);
+        }
+        on_exit unlink(newline);
+        assertEq("\n", prov.doRequest({"path": newline}).name);
     }
 }

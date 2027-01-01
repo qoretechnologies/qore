@@ -160,7 +160,7 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
             http_url = regex_subst(http_url, "^mcps:", "https:");
         }
 
-        hash<auto> client_opts = real_opts - "url";
+        hash<auto> client_opts = bindEnvReferences(real_opts) - "url";
         client_opts.url = http_url;
         # also for a client that is initialized later
         hash<McpClientInfo> client_info = <McpClientInfo>{
@@ -196,6 +196,11 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 

@@ -77,27 +77,37 @@ public class FileStatDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        string path = req.path;
+        string given = req.path;
+        string path = given;
         if (isConfined()) {
             # normalizes the path; an error names the path as the caller gave it (qore#7927)
-            checkPath(\path);
+            checkPath(\path, new FileProviderKey());
         } else {
-            path = normalize_dir(path, getRootDir());
+            if (hidesRoot()) {
+                FileDataProviderBase::checkEncoding(given);
+            }
+            path = normalize_dir(path, getRootDir(new FileProviderKey()));
         }
         # += to ensure that "rv" stays "hash<auto>"; the path must be under the root directory, also if it changes
         # after it was checked (qore#7821)
-        hash<auto> rv += runConfined(hash<auto> sub () {
-            *hash<auto> h = req.symlink ? hlstat(path) : hstat(path);
-            if (!h) {
-                throw "STAT-ERROR", sprintf("%s: cannot stat(): %s", path, strerror()), errno();
+        int errnum;
+        *hash<auto> h = runConfined(*hash<auto> sub () {
+            *hash<auto> h0 = req.symlink ? hlstat(path) : hstat(path);
+            if (!h0) {
+                errnum = errno();
             }
-            return h;
-        });
+            return h0;
+        }, given);
+        if (!h) {
+            throw "STAT-ERROR", sprintf("%s: cannot stat(): %s", getResponsePath(path, given), strerror(errnum)),
+                errnum;
+        }
+        hash<auto> rv += h;
         # code restricted from external information gets the path relative to the root directory (qore#7954)
-        string rpath = getResponsePath(path);
+        string rpath = getResponsePath(path, given);
         rv += {
             # the name of the root directory itself is not given either
-            "name": rpath == "." ? "." : basename(rpath),
+            "name": rpath == "." ? "." : basename(regex_subst(rpath, "(?<=[^/])/+\\z", "")),
             "filepath": rpath,
         };
         return rv;

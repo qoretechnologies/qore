@@ -26,7 +26,7 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires(reexport) MailMessage >= 1.5
 %requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) Logger >= 1.12
@@ -100,6 +100,8 @@ if (!h) {
     @subsection pop3client_v2_7 Pop3Client 2.7
     - the connection class checks a sandboxed caller with
       @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection pop3client_v2_6 Pop3Client 2.6
     - the value of the \c tls option is shown in the information of a connection: it is a flag and no secret
@@ -3280,6 +3282,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new Pop3PingPollOperation(cast<Pop3Connection>(getLentTargetSource()).getImpl(False));
     }
 
@@ -3304,6 +3307,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new Pop3FetchPollOperation(cast<Pop3Connection>(getLentTargetSource()).getImpl(False), do_delete);
     }
 
@@ -3327,7 +3331,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         @return a @ref Pop3Client object
     */
     private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
-        Pop3Client sc(url, opts + {"logger": logger});
+        Pop3Client sc(url, bindEnvReferences(opts) + {"logger": logger});
         if (connect) {
             sc.connect();
         }
@@ -3376,6 +3380,11 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }
