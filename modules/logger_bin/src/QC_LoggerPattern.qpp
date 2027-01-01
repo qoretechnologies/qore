@@ -68,7 +68,7 @@ qclass LoggerPattern [ns=Qore::Logger; arg=QoreLoggerPattern* pat; flags=registr
 //! Creates the object
 /** @par Example:
     @code{.py}
-LoggerPattern pattern(pat);
+LoggerLayoutPattern pattern("%m");
     @endcode
 
     @throw LOGGER-ERROR when the pattern is invalid or has a field with a minimum width that is too large
