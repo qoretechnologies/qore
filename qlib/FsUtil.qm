@@ -36,6 +36,9 @@ module FsUtil {
     author = "Tomas Heger";
     url = "http://qore.org";
     license = "MIT";
+    # the module's own code defers thread cancellation while it completes an exchange or removes an unfinished copy
+    # (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
     init    = sub () { init(); };
 }
 
