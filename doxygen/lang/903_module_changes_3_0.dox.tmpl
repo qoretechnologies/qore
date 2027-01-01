@@ -1028,7 +1028,8 @@
     - @ref utilintro "Util": new function
       @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()" for strings where <tt>$$</tt>
       stands for a literal dollar sign
-    - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
+    - In @ref util_3_7 "Util 3.7", @ref Util::get_file_from_url() "get_file_from_url()" expands an unset
+      environment variable in a file path to an empty string
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
       (see @ref csvutil_bom "Byte Order Marks")
@@ -1161,8 +1162,9 @@
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see
         @ref util_3_3 "Util 3.3"; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
-        exception as a hash that can be read without an error whatever its type (see @ref util_3_0 "Util 3.0")
+      - @ref Util::get_exception_arg_hash() "get_exception_arg_hash()" returns a shallow copy of a hash or
+        hashdecl instance as a plain hash, or an empty hash for any other argument. A nested hashdecl instance
+        raises \c INVALID-MEMBER if you read an undeclared member (see @ref util_3_0 "Util 3.0")
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
         \c INVALID-MEMBER, for an exception, a source exception or a chained exception that is a hashdecl instance
         without the members of an exception, and a chained exception that is not a hash ends the chain instead of
