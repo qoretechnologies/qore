@@ -3577,14 +3577,15 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         # the memory is released when the callback ends: the limit is not exceeded any more when its Program is left
         Program p = tenant(mode, "our list<auto> l = (); sub unlock(object h) { h.release(); }"
             " sub fill() { list<auto> x = (); int i = 0; while (True) { x[i / 500] += ('x' + ++i,); } }"
-            " sub t(object h) { try { h.call(sub () { fill(); }); } catch () { }"
+            " sub t(object h) { try { h.call(sub () { fill(); }); }" + OverLimit
             # longer than the time of the cleanup
-            " usleep(1100ms); h.hold(); on_exit { unlock(h); h.countCalls(1100); }"
+            + " usleep(1100ms); h.hold(); on_exit { unlock(h); h.countCalls(1100); }"
             " int i = 0; while (True) { l[i / 500] += ('x' + ++i,); } }", sm);
         HostLock h();
         list<hash<ExceptionInfo>> l = exceptions(p, "t", (h,));
         sm.setMemoryLimit(0);
         assertEq("SANDBOX-MEMORY-LIMIT", l[0].err);
+        assertRegex("was exceeded", l[0].desc, "not a refused allocation");
         assertTrue(exists l[0].callstack[0], "the first report of the second time");
         assertEq(0, h.held());
         assertHostCalls((1100,), h, "the cleanup after the second time", 1100);
