@@ -454,8 +454,34 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         return rest ? rest.getCredentialProxyOptions() : NOTHING;
     }
 
+    #! Returns the authorization headers for requests that are made later for this call, or nothing if none are needed
+    /** The host's permission for the credential location gives no token in a closure or in another thread, so code that
+        makes its requests there for a call of restricted code gets the headers first and gives them to each request
+        (see getGcsHeaders()).
+
+        @return the headers, or nothing if each request can get its own token
+
+        @note a token that was issued before is used as long as it is valid for five more minutes, so code that makes
+        its requests in the thread of the call gets the headers again for each request
+    */
+    private *hash<auto> getCallAuthHeaders() {
+        # a sandbox that the host lets have the values for this call only governs the later requests too
+        if (!has_env_reference(auth.sa_json_path ?? "") || (env_vars_allowed() && !SandboxManager::isRestricted())) {
+            return;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return caller && !caller.restricted
+            ? GoogleCloudStorageRestClient::gcsAuthHeaders(getStorageToken(), auth.quota_project_id)
+            : NOTHING;
+    }
+
     #! Returns the request headers for a Google Cloud Storage call: a fresh bearer token plus the quota project
+    /** @param hdr more headers; with an \c Authorization header, those of getCallAuthHeaders(), no token is added
+    */
     private hash<auto> getGcsHeaders(*hash<auto> hdr) {
+        if (hdr.Authorization) {
+            return hdr;
+        }
         return GoogleCloudStorageRestClient::gcsAuthHeaders(getStorageToken(), auth.quota_project_id)
             + (hdr ?? {});
     }

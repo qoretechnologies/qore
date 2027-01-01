@@ -812,6 +812,45 @@ sub objectRows() {
     });
     guest("JSON provider: copy by governed code", Read, auto sub () { return records(lent.copy()); });
 
+    # a grant ends also if a limit stopped the call and a cleanup used up the time that the cleanups have
+    {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setWallTimeLimit(1000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub run(code c) { c(); }", "limited");
+        # the call is governed by the sandbox of the limited program
+        code read_json = auto sub () { return records(new JsonFileReadDataProvider({"path": JsonLocation})); };
+        # nothing is pushed to it: the waits end when the limit and the time for the cleanups pass
+        Queue never();
+        *EnvReferenceProof proof = EnvReferenceProof::create(JsonLocation);
+        auto granted;
+        *string cleanup_err;
+        host("grant of a stopped call: the call", "SANDBOX-TIMEOUT", auto sub () {
+            p.callFunction("run", sub () {
+                EnvReferenceGrant grant = proof.grant();
+                on_exit {
+                    try {
+                        never.get(60s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        cleanup_err = ex.err;
+                        rethrow;
+                    }
+                }
+                granted = outcome(read_json);
+                never.get(60s);
+            });
+            return "not stopped";
+        });
+        host("grant of a stopped call: the grant", Read, auto sub () { return granted; });
+        host("grant of a stopped call: the cleanup", "SANDBOX-TIMEOUT", auto sub () { return cleanup_err; });
+        host("grant of a stopped call: after the call", Refused, auto sub () {
+            return SandboxManager::callGoverned(read_json, governed);
+        });
+    }
+
     code connection = object sub () {
         return new GoogleCloudStorageRestConnection({"name": "gcs", "desc": "test",
             "url": "googlestorage://storage.googleapis.com", "opts": gopt});
@@ -833,6 +872,19 @@ sub objectRows() {
     host("storage connection: file locations, host", Read, auto sub () { return read_object(plain); });
     guest("storage connection: file locations, marked", Read, auto sub () { return read_object(marked); });
     guest("storage connection: file locations, not marked", Refused, auto sub () { return read_object(plain); });
+    # the upload runs in another thread
+    code write_object = auto sub (object c) {
+        object stream = c.getFileLocationHandler().getOutputStream("conn", "bucket/object");
+        stream.write(<78>);
+        stream.close();
+        stream.waitForIo();
+    };
+    host("storage connection: streamed file, host", Read, auto sub () { return write_object(plain); });
+    guest("storage connection: streamed file, marked", Read, auto sub () { return write_object(marked); });
+    guest("storage connection: streamed file, not marked", Refused, auto sub () { return write_object(plain); });
+    guest("storage connection: headers of an upload", "nothing", auto sub () {
+        return marked.getFileLocationHandler().getTransferProvider().getUploadHeaders() ? "headers" : "nothing";
+    });
 
     # the permission of a connection is for its own location, not for one that the host's caller adds
     object no_location = new GoogleCloudStorageRestConnection({"name": "gcs", "desc": "test",

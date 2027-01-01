@@ -5385,10 +5385,18 @@ public final class EnvReferenceProof {
     }
 
     #! Ends the given grant of this proof (see EnvReferenceGrant)
-    /** @param tid the thread that the grant is for
+    /** The grant ends also if the calling code has used up the time that its cleanups have after a limit of its
+        sandbox: the lock would raise the limit again, and the grant would stay for a later call of the thread
+
+        @param tid the thread that the grant is for
         @param id the unique hash of its EnvReferenceGrant object
     */
     endGrant(string tid, string id) {
+        defer_thread_cancel(\endGrantIntern(), tid, id);
+    }
+
+    #! Ends the given grant of this proof; called with interrupts deferred
+    private:internal endGrantIntern(string tid, string id) {
         AutoLock al(reg.lock);
         reg.removeGrant(tid, id);
     }
