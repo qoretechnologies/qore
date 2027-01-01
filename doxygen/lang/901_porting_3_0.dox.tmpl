@@ -2849,6 +2849,12 @@
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
+    @par FsUtil Removes and Copies a Symbolic Link as a Link
+    FsUtil follows a symbolic link only with \a follow_symlinks or at the destination that the caller names: a merge
+    with \a overwrite replaces a link in the destination tree, and without it a directory that meets one raises
+    \c PATH-EXISTS-ERROR. Replacing a directory also removes directories without write permission in it, and copying a
+    file with \c copy_tree() always raises \c DIR-READ-FAILURE (see @ref fsutil_symlinks "Symbolic Links").
+
     @par Sandboxed Code Adds REST Classes Only to Its Own Objects
     Code of a sandboxed %Program can add a class with
     @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()" only to an object of its own, and
