@@ -297,6 +297,9 @@ class TenantMcpServer inherits McpServerHandler {
     @ref McpServerHandler::McpServerHandler::removeCallCancelHandler() "removeCallCancelHandler()".
 
     @code{.py}
+%requires McpServerHandler
+%requires QoreLlmUtils
+
 hash<auto> sub myTool(*hash<auto> args) {
     QoreLlmUtils::LlmCancellation token();
     *int id = McpServerHandler::addCallCancelHandler(sub (string reason) { token.cancel(reason); });
