@@ -11523,10 +11523,18 @@ public:
         return caller_loc;
     }
 
+    //! Returns the newest entry on the thread's call stack when the frame was made; only to be compared
+    /** The entries of the calls that the default values make are newer: the frame comes after them in a walk
+    */
+    DLLLOCAL const QoreStackLocation* getCallerEntry() const noexcept {
+        return caller_entry;
+    }
+
 private:
     const ClosureDefaultFrameMark* prev;
     const ThreadLocalProgramData* tlpd;
     const QoreProgramLocation* caller_loc;
+    const QoreStackLocation* caller_entry;
     int frame;
 };
 

@@ -1,0 +1,219 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# worker of frameless-call-frames.qtest: looks up frames where contexts of Programs without a frame are between the calls
+# (qore#10307).  Prints one line for reading and one for each frame set, as frameless-call-frames.q does
+
+%allow-debugger
+%no-child-restrictions
+
+const Common = "%modern\nsub keep(reference<string> r) {}\n";
+const Frames = 7;
+# enough calls for every call site to take its final path
+const Rounds = 3;
+
+string sub read_frames() {
+    list<string> l = ();
+    for (int i = 0; i < Frames; ++i) {
+        try {
+            hash<auto> h = get_local_vars(i);
+            l += h.mark ? h.mark.value : ".";
+        } catch (hash<ExceptionInfo> ex) {
+            l += ex.err;
+            break;
+        }
+    }
+    return l.join(",");
+}
+
+our int set_number;
+
+string sub set_frame() {
+    try {
+        set_local_var_value(set_number, "mark", "changed");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+Program sub get_program(string source, string label, bool debugger = False) {
+    Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    if (!debugger) {
+        # the option of this Program is inherited otherwise
+        p.disableParseOptions(PO_ALLOW_DEBUGGER);
+    }
+    p.parse(Common + source, label);
+    return p;
+}
+
+# A calls C, where a function without a frame calls a builtin function in a newer context of A, which calls B
+Program pa = get_program("
+code sub get_call() {
+    return \\call_function();
+}
+
+string sub a_start(code c, Program pa, code b, code look) {
+    string mark = 'a_start';
+    keep(\\mark);
+    string rv = c(pa, b, look);
+    return rv + ' ' + mark;
+}
+", "A");
+
+Program pb = get_program("
+string sub b_run(code look) {
+    string mark = 'b_run';
+    keep(\\mark);
+    string rv = look();
+    return rv + ' ' + mark;
+}
+
+code sub get_b() {
+    return \\b_run();
+}
+", "B");
+
+Program pc = get_program("
+our code call;
+
+sub set_call(code c) {
+    call = c;
+}
+
+string sub via_reference(Program pa, code b, code look) {
+    int i = 1;
+    string rv = call(b, look);
+    return i ? rv : '';
+}
+
+string sub via_program(Program pa, code b, code look) {
+    int i = 1;
+    string rv = pa.callFunction('call_function', b, look);
+    return i ? rv : '';
+}
+
+string sub c_reference(Program pa, code b, code look) {
+    string mark = 'c_reference';
+    keep(\\mark);
+    string rv = via_reference(pa, b, look);
+    return rv + ' ' + mark;
+}
+
+string sub c_program(Program pa, code b, code look) {
+    string mark = 'c_program';
+    keep(\\mark);
+    string rv = via_program(pa, b, look);
+    return rv + ' ' + mark;
+}
+
+code sub get_c(string name) {
+    return name == 'reference' ? \\c_reference() : \\c_program();
+}
+", "C");
+
+# a default value of a closure of P calls Q, where a function without a frame looks up a frame in a newer context of P
+Program pp = get_program("
+our code q;
+
+sub set_q(code c) {
+    q = c;
+}
+
+hash<string, code> sub get_lookups() {
+    return {'read': \\get_local_vars(), 'set': \\set_local_var_value()};
+}
+
+string sub p_start() {
+    string mark = 'p_start';
+    keep(\\mark);
+    string base = '';
+    code f = string sub (int n, string s = base + q()) {
+        return n ? s : '';
+    };
+    string rv = f(1);
+    return rv + ' ' + mark;
+}
+", "P", True);
+
+Program pq = get_program("
+our code read_vars;
+our code set_var;
+our int number = -1;
+our int frame;
+
+sub set_lookups(hash<string, code> h) {
+    read_vars = h.'read';
+    set_var = h.'set';
+}
+
+sub set_number(int n) {
+    number = n;
+}
+
+string sub look() {
+    int i = 1;
+    auto h = read_vars(frame);
+    string rv = h.mark ? h.mark.value : '.';
+    return i ? rv : '';
+}
+
+string sub change() {
+    int i = 1;
+    set_var(number, 'mark', 'changed');
+    return i ? 'set' : '';
+}
+
+string sub q_outer() {
+    string mark = 'q_outer';
+    keep(\\mark);
+    list<string> l = ();
+    try {
+        if (number >= 0) {
+            l += change();
+        } else {
+            for (int i = 0; i < 7; ++i) {
+                frame = i;
+                string str = look();
+                l += str;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        l += ex.err;
+    }
+    return l.join(',') + ' ' + mark;
+}
+
+code sub get_q() {
+    return \\q_outer();
+}
+", "Q");
+
+pc.callFunction("set_call", pa.callFunction("get_call"));
+pp.callFunction("set_q", pq.callFunction("get_q"));
+pq.callFunction("set_lookups", pp.callFunction("get_lookups"));
+
+string sub run_context(string name, bool set) {
+    if (name == "default") {
+        pq.callFunction("set_number", set ? set_number : -1);
+        return pp.callFunction("p_start");
+    }
+    return pa.callFunction("a_start", pc.callFunction("get_c", name), pa, pb.callFunction("get_b"),
+        set ? \set_frame() : \read_frames());
+}
+
+foreach string name in (("reference", "program", "default")) {
+    string line = "";
+    for (int i = 0; i < Rounds; ++i) {
+        line = run_context(name, False);
+    }
+    printf("contexts read %s: %s\n", name, line);
+    for (int i = 0; i < Frames; ++i) {
+        set_number = i;
+        for (int j = 0; j < Rounds; ++j) {
+            line = run_context(name, True);
+        }
+        printf("contexts set %d %s: %s\n", i, name, line);
+    }
+}

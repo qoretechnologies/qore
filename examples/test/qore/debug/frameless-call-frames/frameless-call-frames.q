@@ -12,8 +12,8 @@
 %include frameless-call-frames-code.q
 
 const Cases = ("plain", "nested", "recursion", "method", "methods", "methodRecursion", "staticMethod", "closure",
-    "builtinCall", "defaultValue", "closureDefault", "closureDefaultFrame", "closureNestedDefault",
-    "closureForeignDefault");
+    "builtinCall", "defaultValue", "closureDefault", "closureDefaultFrame", "closureDefaultCall",
+    "closureNestedDefault", "closureForeignDefault");
 const Frames = 9;
 # enough calls for every call site to take its final path
 const Rounds = 3;
