@@ -1062,7 +1062,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @par Example:
         @code{.py}
-hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+hash<auto> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
     "connect_timeout": 10s,
 } + HttpConnection::getAsyncTlsManagerOptions(opts);
         @endcode
