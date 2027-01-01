@@ -34,6 +34,7 @@
 #define _QORE_LOCALVAR_H
 
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreLValue.h"
 #include "qore/intern/RSection.h"
 #include "qore/intern/RSet.h"
@@ -1742,7 +1743,14 @@ public:
     // inlined explicitly: on a hot path whose inlining depended on the size of the libqore unit (qore#6494; tools/hot-inlining.txt)
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void applyNoNarrowContainerType(QoreValue& val, ExceptionSink* xsink) const {
         if (isNoNarrowContainer()) {
-            q_apply_no_narrow_container_type(getTypeInfoForLValue(), val, xsink);
+            try {
+                q_apply_no_narrow_container_type(getTypeInfoForLValue(), val, xsink);
+            } catch (const std::bad_alloc&) {
+                if (!xsink) {
+                    throw;
+                }
+                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+            }
         }
     }
 

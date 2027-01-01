@@ -992,7 +992,7 @@ constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
 //!        NeReferenceBool (456-461) at the end of QoreIROpcode / aot_opcode_layouts
 //!      - native code calls helpers that report a failed allocation (qore_rt_make_string_len_v2() and the other
 //!        helpers with this suffix), which a libqore of an earlier format does not have
-//!      - helpers that keep their name, such as qore_rt_make_list() and qore_rt_make_date_checked(), report a failed
+//!      - helpers that keep their name, such as qore_rt_make_list() and qore_rt_create_sized_list_typed(), report a failed
 //!        allocation as a Qore exception and return no value, and native code checks for it after the call; the native
 //!        code of an earlier image was not made for this
 //!      - native code reads the size and the elements of a list itself, at the offsets that the list_length_offset

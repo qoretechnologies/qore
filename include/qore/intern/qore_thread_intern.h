@@ -8668,12 +8668,14 @@ DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
     thread_release_call_args() when the call has returned.
 
     @param nargs the number of arguments of the call
+    @param xsink if given, a list that cannot be allocated raises MEMORY-ALLOCATION-ERROR here, and nullptr is returned;
+    if not, it fails with std::bad_alloc
 */
-DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
+DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs, ExceptionSink* xsink = nullptr);
 
 //! thread_take_call_args() for a call of 1 to LIST_PAD arguments, whose code knows that it has so many (the JIT's
 //! direct calls, qore#8056): one of the thread's spare implicit argument lists, or a new list of that storage
-DLLLOCAL QoreListNode* thread_take_call_args_small();
+DLLLOCAL QoreListNode* thread_take_call_args_small(ExceptionSink* xsink = nullptr);
 
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds

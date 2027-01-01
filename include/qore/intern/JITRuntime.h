@@ -268,12 +268,6 @@ int64_t qore_rt_has_exception(ExceptionSink* xsink);
 //! Native IR/JIT/AOT lowering must not execute arbitrary AST expressions.
 uint64_t qore_rt_invoke_expr(uint64_t expr_bits, ExceptionSink* xsink);
 
-//! Create a QoreStringNode from a C string and return as NaN-boxed QoreValue.
-uint64_t qore_rt_make_string(const char* str);
-
-//! Create a QoreStringNode from string bytes and return as NaN-boxed QoreValue.
-uint64_t qore_rt_make_string_len(const char* str, uint64_t len);
-
 //! Creates a literal, returning NOTHING with an exception on allocation failure (qore#8958)
 uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
 
@@ -306,8 +300,6 @@ struct QoreAotKeySlot {
     @return the key; never nullptr
 */
 const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink);
-//! As qore_rt_make_string_len() for ASCII text: the string has its ASCII prefix known (qore#6625)
-uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len);
 
 //! Creates an ASCII literal, returning NOTHING with an exception on allocation failure (qore#8958)
 uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
@@ -1049,9 +1041,8 @@ uint64_t qore_rt_make_hash_const_keys_3_unique_auto_throwing(const char* key0,
     uint64_t val2, ExceptionSink* xsink);
 
 //! Convert an assigned native integer to a referenced string without boxing it first.
-uint64_t qore_rt_int_to_string(int64_t value);
-
-//! Formats a native integer, returning NOTHING with an exception on allocation failure (qore#8958)
+/** @return NOTHING with an exception raised on allocation failure (qore#8958)
+*/
 uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink);
 
 //! Converts a boxed value to a string, returning NOTHING with an exception on allocation failure (qore#8958)
@@ -1169,12 +1160,10 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 
 //! Push an exact native scalar to a fresh assigned list without repeated type validation.
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
-uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
-
-//! Pushes a native float into a fresh list, returning NOTHING on allocation failure (qore#8958)
+/** @return the unchanged borrowed list bits, or NOTHING with an exception raised on allocation failure (qore#8958)
+*/
 uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
         double value, ExceptionSink* xsink);
-uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
 
 //! Pushes a native bool into a fresh list, returning NOTHING on allocation failure (qore#8958)
 uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
@@ -1183,13 +1172,11 @@ uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
 //! Append an exact native integer to a proven fresh, assigned list<int>.
 /** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
     @param value full-width signed integer, not NaN-boxed bits
-    @return the unchanged borrowed list bits; the list owns the appended value
+    @return the unchanged borrowed list bits; the list owns the appended value; NOTHING with an exception raised on
+    allocation failure (qore#8958)
     @note This does not replace copy-on-write or type checks for unproven lists.  AOT native code references it weakly
     (see design/module-api-version.md).
 */
-uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
-
-//! Pushes a native int into a fresh list, returning NOTHING on allocation failure (qore#8958)
 uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
         int64_t value, ExceptionSink* xsink);
 
@@ -1780,10 +1767,9 @@ uint64_t qore_rt_vrn_construct(const VarRefNewObjectNode* vrn, ExceptionSink* xs
 //! Set a key-value pair in a hash (for hash map loops)
 void qore_rt_hash_set_key_value(uint64_t hash_bits, uint64_t key_bits, uint64_t value_bits,
     ExceptionSink* xsink);
-//! Reserves storage in a newly constructed hash for a nonnegative capacity hint.
-void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
-
-//! Reserves capacity in a new hash, raising an exception on failure (qore#8958)
+//! Reserves storage in a newly constructed hash for a nonnegative capacity hint
+/** Raises an exception on allocation failure (qore#8958)
+*/
 void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink);
 
 // --- Reverse iterator creation helper ---
@@ -2315,14 +2301,12 @@ uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uin
         ExceptionSink* xsink);
 
 //! Append a value of a list declared as \c list<string>; the type of the list follows a value of another type
-void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);
-
-//! Appends an exact string, returning -1 on allocation failure and 0 on success (qore#8958)
+/** @return 0, or -1 if memory cannot be allocated, with the exception raised (qore#8958)
+*/
 int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
         ExceptionSink* xsink);
 
 //! Create a list with pre-allocated capacity; returns NaN-boxed QoreListNode*.
-uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink);
 uint64_t qore_rt_create_sized_list_typed(int64_t capacity, const QoreTypeInfo* element_type, ExceptionSink* xsink);
 uint64_t qore_rt_create_sized_list_by_type_path(int64_t capacity, const char* element_type_path,
         ExceptionSink* xsink);

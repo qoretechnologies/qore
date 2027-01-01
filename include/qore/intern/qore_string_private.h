@@ -2266,6 +2266,8 @@ public:
     //! whose callers check the sink: the other callers of concat() keep its code
     DLLLOCAL int concatRaising(const QoreString* str, ExceptionSink* xsink);
     DLLLOCAL int concatRaisingGeneric(const QoreString* str, ExceptionSink* xsink);
+    //! concatRaising() of a string in another encoding than \a enc, that of this string
+    DLLLOCAL int concatRaisingConverted(const QoreString* str, const QoreEncoding* enc, ExceptionSink* xsink);
 
     // return 0 for success
     //! Appends the output of a printf() format

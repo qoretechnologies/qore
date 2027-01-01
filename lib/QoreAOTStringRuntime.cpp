@@ -36,6 +36,7 @@
 // inlines the call helpers that it shares with the other calls (CodeContextHelper, the stack location updates), and so
 // the code of those calls.
 
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/BuiltinFunction.h"
 #include "qore/intern/QoreBuiltinCallFrame.h"
@@ -173,15 +174,18 @@ QoreListNode* qore_string_call_args(std::initializer_list<QoreValue> borrowed, s
 }
 
 QORE_INTERN_NOINLINE __attribute__((cold)) QoreValue qore_string_pseudo_call(QoreValue str, const char* name,
-        std::initializer_list<QoreValue> borrowed, std::initializer_list<int64> ints, ExceptionSink* xsink) {
+        std::initializer_list<QoreValue> borrowed, std::initializer_list<int64> ints, ExceptionSink* xsink) try {
     assert(xsink);
     ReferenceHolder<QoreListNode> arg_list(qore_string_call_args(borrowed, ints, xsink), xsink);
     return pseudo_classes_eval(str, name, *arg_list, xsink);
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "a call");
+    return QoreValue();
 }
 
 QORE_INTERN_NOINLINE __attribute__((cold)) QoreValue qore_string_function_call(const char* qualified_name,
         QoreValue str, std::initializer_list<QoreValue> borrowed, std::initializer_list<int64> ints,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     assert(xsink);
     assert(!strncmp(qualified_name, "Qore::", 6));
     QoreProgram* pgm = getProgram();
@@ -202,6 +206,9 @@ QORE_INTERN_NOINLINE __attribute__((cold)) QoreValue qore_string_function_call(c
         arg_list->push(QoreValue(arg), xsink);
     }
     return func->evalFunction(nullptr, *arg_list, pgm, rc_get_current_ref(), xsink);
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "a call");
+    return QoreValue();
 }
 }
 

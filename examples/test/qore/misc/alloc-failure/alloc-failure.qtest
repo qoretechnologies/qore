@@ -38,19 +38,17 @@ class AllocFailureTest inherits QUnit::Test {
                 "log: [\"on_exit 100000\"]\nagain: 100000\n",
             "callback": "caught MEMORY-ALLOCATION-ERROR\nagain: 10\n",
             "thread": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "floats-direct": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "floats-nested": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "locked-floats": "caught MEMORY-ALLOCATION-ERROR\nlock free: True\nagain: 100000\n",
             "server": "ping: 200 pong\nfail: 503 MEMORY-ALLOCATION-ERROR\nping: 200 pong\n"
                 "fail-uncaught: 500 MEMORY-ALLOCATION-ERROR\nping: 200 pong\n",
         };
 
         const Modes = ("ast", "ir", "jit", "tiered");
 
-        #! the scenarios of an allocation of native code that no runtime helper handles and what each prints in the AST
-        #! and IR modes, where the call fails with the exception; native code ends the process
-        const UnhandledScenarios = {
-            "unhandled-direct": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
-            "unhandled-nested": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
-            "locked-unhandled": "caught MEMORY-ALLOCATION-ERROR\nlock free: True\nagain: 100000\n",
-        };
+        #! the scenarios of an allocation of native code that no runtime helper handles, which ends the process
+        const UnhandledScenarios = ("unhandled-direct", "unhandled-nested", "locked-unhandled");
     }
 
     private {
@@ -129,39 +127,31 @@ class AllocFailureTest inherits QUnit::Test {
         }
     }
 
-    #! in the AST and IR modes the call fails with the exception, which the caller catches; native code (the JIT and
-    #! tiered modes, compiled with qcc) ends the process with the message of the terminate handler (SIGABRT), as its
-    #! frames were left without their cleanup
+    #! native code (the JIT and tiered modes, compiled with qcc) whose allocation fails where no runtime helper handles
+    #! it ends the process with the message of the terminate handler (SIGABRT), as its frames were left without their
+    #! cleanup; the helpers that operations call raise the exception instead, so a debug hook makes one fail
     unhandledTest() {
         checkDebug();
-        list<hash<auto>> runs;
-        foreach string mode in (Modes) {
-            runs += {"name": mode, "cmd": interpreter(mode), "native": mode == "jit" || mode == "tiered"};
-        }
+        list<hash<auto>> runs = map ("name": $1, "cmd": interpreter($1)), ("jit", "tiered");
         *string qcc = TestInterpreter::qcc_compiler();
         if (qcc) {
             foreach int opt in ((0, 3)) {
                 *string exe = compiledChild(qcc, opt);
                 if (exe) {
-                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe), "native": True};
+                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe)};
                 }
             }
         }
         foreach hash<auto> c in (runs) {
-            foreach hash<auto> s in (UnhandledScenarios.pairIterator()) {
-                string name = sprintf("%s, %s", c.name, s.key);
-                hash<auto> r = run(sprintf("%s %s", c.cmd, s.key), True);
-                if (!c.native) {
-                    assertEq(0, r.rc, sprintf("%s: the process goes on: %s", name, r.out));
-                    assertEq(s.value, r.out, name);
-                    continue;
-                }
+            foreach string scenario in (UnhandledScenarios) {
+                string name = sprintf("%s, %s", c.name, scenario);
+                hash<auto> r = run(sprintf("%s %s", c.cmd, scenario), True);
                 assertEq(134, r.rc, sprintf("%s: SIGABRT: %s", name, r.out));
                 assertRegex("qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that cannot "
                     "fail", r.out, name);
                 # "caught" as a word: the terminate message of libc++abi (macOS) is "terminating due to uncaught
                 # exception of type std::bad_alloc" (qore#8203)
-                assertNRegex("\\bcaught\\b|Assertion|Segmentation", r.out, name);
+                assertNRegex("\\bcaught\\b|no exception|Assertion|Segmentation", r.out, name);
             }
         }
     }
@@ -235,9 +225,7 @@ class AllocFailureTest inherits QUnit::Test {
 
     #! a call whose argument list, or another allocation of the call, cannot get its storage fails with the exception
     #! and releases the argument lists that it made (qore#7466; the IR interpreter lost an argument list whose storage
-    #! could not be allocated): in the AST and IR modes, as every allocation of the calls fails in turn, which native
-    #! code (the JIT and tiered modes, qcc) reaches also in operations without a runtime helper that handles it, where
-    #! it ends the process (see unhandledTest())
+    #! could not be allocated), as every allocation of the calls fails in turn
     argListsTest() {
         checkDebug();
         # the AST interpreter's evaluation of an argument list does not release the object that it could not store
@@ -245,6 +233,8 @@ class AllocFailureTest inherits QUnit::Test {
         list<hash<auto>> runs = (
             {"name": "ast", "cmd": interpreter("ast"), "objects": False},
             {"name": "ir", "cmd": interpreter("ir"), "objects": True},
+            {"name": "jit", "cmd": interpreter("jit"), "objects": True},
+            {"name": "tiered", "cmd": interpreter("tiered"), "objects": True},
         );
         foreach hash<auto> c in (runs) {
             string expected;
@@ -263,14 +253,14 @@ class AllocFailureTest inherits QUnit::Test {
     }
 
     #! a map whose result, made with the size of its source (the IR's CreateSizedList), cannot get its storage fails
-    #! with the exception and releases the list (qore#7466): in the AST and IR modes, as native code (the JIT and
-    #! tiered modes, qcc) ends the process when the storage of the list of a map cannot be allocated (see
-    #! qore_rt_list_append_element())
+    #! with the exception and releases the list (qore#7466)
     sizedListTest() {
         checkDebug();
         list<hash<auto>> runs = (
             {"name": "ast", "cmd": interpreter("ast"), "count": False},
             {"name": "ir", "cmd": interpreter("ir"), "count": True},
+            {"name": "jit", "cmd": interpreter("jit"), "count": True},
+            {"name": "tiered", "cmd": interpreter("tiered"), "count": True},
         );
         foreach hash<auto> c in (runs) {
             string expected = "caught MEMORY-ALLOCATION-ERROR\n" + (c.count ? "lists: 0\n" : "") + "again: 99999\n";
@@ -282,13 +272,11 @@ class AllocFailureTest inherits QUnit::Test {
 
     #! the setup of a call that fails for lack of memory releases what the call held (qore#8071): a copy of a call
     #! node that takes an argument list over, the argument lists of the comparison of min() and
-    #! QoreClass::getMethodList(); in the AST and IR modes, as every allocation of the calls
-    #! fails in turn, which native code (the JIT and tiered modes, qcc) reaches also in operations without a runtime
-    #! helper that handles it, where it ends the process (see unhandledTest())
+    #! QoreClass::getMethodList(), as every allocation of the calls fails in turn
     callSetupTest() {
         checkDebug();
-        # whether an allocation of each call fails in each mode: the IR interpreter starts a background call with a
-        # helper that runs it (do_op_background_helper()), without a copy of its call node
+        # whether an allocation of each call fails in each mode: the IR interpreter and native code start a background
+        # call with a helper that runs it (do_op_background_helper()), without a copy of its call node
         hash<string, hash<string, bool>> calls = {
             "ast": {
                 "min": True,
@@ -296,6 +284,16 @@ class AllocFailureTest inherits QUnit::Test {
                 "background": True,
             },
             "ir": {
+                "min": True,
+                "method-list": True,
+                "background": False,
+            },
+            "jit": {
+                "min": True,
+                "method-list": True,
+                "background": False,
+            },
+            "tiered": {
                 "min": True,
                 "method-list": True,
                 "background": False,

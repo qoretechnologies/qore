@@ -7261,7 +7261,7 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         if (!raw.needsEval() || preserveInterpreterFastCallArg(raw)) {
             val = raw.refSelf();
         } else {
-            ValueHolder eval_arg(qore_eval_call_arg(raw, xsink), xsink);
+            ValueHolder eval_arg(qore_eval_bound_arg(raw, xsink), xsink);
             if (xsink && *xsink) {
                 for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
                     sig->lv[j]->uninstantiate(xsink);
@@ -18115,7 +18115,7 @@ dispatch_folded_step_host:
                     QoreStringValueHelper first_str(first);
                     enc = first_str->getEncoding();
                 }
-                QoreStringNode* result = new QoreStringNode(enc);
+                SimpleRefHolder<QoreStringNode> result(new QoreStringNode(enc));
                 // Concatenate all operands
                 for (size_t i = 0; i < inst->operands.size(); ++i) {
                     QoreValue v = getIRValue(values, inst->operands[i]);
@@ -18127,7 +18127,6 @@ dispatch_folded_step_host:
                             result->concat(*s, xsink);
                         }
                         if (xsink && *xsink) {
-                            result->deref();
                             break;
                         }
                     }
@@ -18142,7 +18141,7 @@ dispatch_folded_step_host:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
-                setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(result), xsink);
+                setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(result.release()), xsink);
                 ++ip;
                 break;
             }
@@ -23270,6 +23269,9 @@ load_local_done:
                 QoreValue value_val = getIRValue(values, inst->operands[1]);
                 qore_rt_ref_foreach_record(ir_value_handle(state_val), toBits(value_val), xsink);
                 if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -28576,13 +28578,12 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             QoreStringNodeValueHelper ls(left);
             QoreStringNodeValueHelper rs(right);
-            QoreStringNode* result = new QoreStringNode(**ls);
+            SimpleRefHolder<QoreStringNode> result(new QoreStringNode(**ls));
             result->concat(*rs, xsink);
             if (*xsink) {
-                result->deref();
                 return QoreValue();
             }
-            return QoreValue(result);
+            return QoreValue(result.release());
         }
         case QoreIROpcode::AppendStringCow:
             return fromBits(qore_rt_string_append_cow(toBits(left), toBits(right), xsink));

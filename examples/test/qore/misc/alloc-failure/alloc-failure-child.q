@@ -24,6 +24,33 @@ sub disarm() {
     call_function("dbg_fail_allocation", 0);
     call_function("dbg_fail_allocation", 0, -1);
     call_function("dbg_fail_allocation", 0, -4);
+    call_function("dbg_fail_allocation", 0, -12);
+}
+
+#! makes the next push of native code on a list that another variable holds fail where nothing handles it
+sub fail_next_unhandled() {
+    call_function("dbg_fail_allocation", 1, -12);
+}
+
+#! pushes a value on a list that another variable holds
+int sub push_shared(list<string> l) {
+    list<string> c = l;
+    push c, "x";
+    return c.size();
+}
+
+#! calls push_shared() directly: native code makes the call without a runtime helper
+int sub push_shared_nested(list<string> l) {
+    int rv = push_shared(l);
+    return rv;
+}
+
+#! pushes a value as push_shared() while holding a lock
+int sub push_shared_locked(Mutex m, list<string> l) {
+    AutoLock al(m);
+    list<string> c = l;
+    push c, "x";
+    return c.size();
 }
 
 #! makes the \a n th creation of a hash member that follows in this thread fail; 0: none
@@ -97,8 +124,7 @@ int sub grow_nested(int n) {
     return rv;
 }
 
-#! grows a list of floats with the operation that native code makes without a runtime helper that handles a failed
-#! allocation (qore_rt_list_push_float_in_place_unchecked())
+#! grows a list of floats, which native code stores without making a value of them first
 int sub grow_floats(int n) {
     list<float> l = ();
     for (int i = 0; i < n; ++i) {
@@ -562,6 +588,9 @@ class AllocFailureChild {
             case "call-setup": callSetup(); break;
             case "arg-lists": argLists(True); break;
             case "arg-lists-no-objects": argLists(False); break;
+            case "locked-floats": lockedFloats(); break;
+            case "floats-direct": floats(False); break;
+            case "floats-nested": floats(True); break;
             case "locked-unhandled": lockedUnhandled(); break;
             case "unhandled-direct": unhandled(False); break;
             case "unhandled-nested": unhandled(True); break;
@@ -982,10 +1011,8 @@ class AllocFailureChild {
         printf("again: %d\n", grow_map_locked(m, 100000));
     }
 
-    #! a function that holds a lock makes an allocation that no runtime helper handles: in the AST and IR modes the
-    #! call fails with the exception and the lock is released; native code ends the process with the message of the
-    #! terminate handler, as its frames were left without their cleanup
-    static lockedUnhandled() {
+    #! a function that holds a lock cannot grow a list of floats: the lock is released
+    static lockedFloats() {
         Mutex m();
         for (int i = 0; i < 50; ++i) {
             grow_floats_locked(m, 10);
@@ -1002,9 +1029,39 @@ class AllocFailureChild {
         printf("again: %d\n", grow_floats_locked(m, 100000));
     }
 
-    #! an allocation of native code that no runtime helper handles: in the AST and IR modes the call fails with the
-    #! exception; native code ends the process with the message of the terminate handler
+    #! an allocation of native code that no runtime helper handles ends the process with the message of the terminate
+    #! handler, also while a lock is held, as the frames of native code are left without their cleanup
+    static lockedUnhandled() {
+        Mutex m();
+        list<string> l = ("a", "b");
+        for (int i = 0; i < 50; ++i) {
+            push_shared_locked(m, l);
+        }
+        try {
+            fail_next_unhandled();
+            printf("no exception: %d\n", push_shared_locked(m, l));
+        } catch (hash<ExceptionInfo> ex) {
+            printf("caught %s\n", ex.err);
+        }
+    }
+
+    #! an allocation of native code that no runtime helper handles ends the process with the message of the terminate
+    #! handler
     static unhandled(bool nested) {
+        list<string> l = ("a", "b");
+        for (int i = 0; i < 50; ++i) {
+            nested ? push_shared_nested(l) : push_shared(l);
+        }
+        try {
+            fail_next_unhandled();
+            printf("no exception: %d\n", nested ? push_shared_nested(l) : push_shared(l));
+        } catch (hash<ExceptionInfo> ex) {
+            printf("caught %s\n", ex.err);
+        }
+    }
+
+    #! a list of floats that cannot grow
+    static floats(bool nested) {
         for (int i = 0; i < 50; ++i) {
             nested ? grow_floats_nested(10) : grow_floats(10);
         }

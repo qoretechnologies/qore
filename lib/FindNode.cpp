@@ -132,10 +132,11 @@ QoreValue FindNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
 
         if (!rv->isNothing()) {
             if (!lrv) {
-                lrv = new QoreListNode(autoTypeInfo);
-                lrv->push(rv.release(), xsink);
-                lrv->push(result.takeReferencedValue(), xsink);
-                rv = lrv;
+                ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+                l->push(rv.release(), xsink);
+                l->push(result.takeReferencedValue(), xsink);
+                lrv = *l;
+                rv = l.release();
             } else {
                 lrv->push(result.takeReferencedValue(), xsink);
                 assert(!*xsink);

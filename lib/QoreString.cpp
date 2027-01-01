@@ -1533,7 +1533,7 @@ int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
 }
 
 QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingGeneric(const QoreString* str,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     // if it's not a null string
     if (!str) {
         return 0;
@@ -1563,6 +1563,21 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingGene
     ownedBuffer()[len] = '\0';
     resolveGenericAfterMutation(bom.eff_enc, keep_leading_bom);
     return 0;
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "the conversion of a string");
+    return -1;
+}
+
+QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingConverted(const QoreString* str,
+        const QoreEncoding* enc, ExceptionSink* xsink) try {
+    TempEncodingHelper cstr(str, enc, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return concatRaising(*cstr, xsink);
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "the conversion of a string");
+    return -1;
 }
 
 int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsink) {
@@ -1576,18 +1591,17 @@ int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsi
         return 0;
     }
 
-    TempEncodingHelper cstr(str, enc, xsink);
-    if (*xsink) {
-        return -1;
+    if (str->getEncoding() != enc) {
+        return concatRaisingConverted(str, enc, xsink);
     }
 
     // memory that cannot be allocated raises an exception and leaves the string unchanged (qore#7466)
-    if (check_char(cstr->priv->len + len + STR_CLASS_EXTRA, xsink)) {
+    if (check_char(str->priv->len + len + STR_CLASS_EXTRA, xsink)) {
         return -1;
     }
     // concatenate new string (source may be a view)
-    memcpy(ownedBuffer() + len, cstr->priv->effective_buf(), cstr->priv->len);
-    len += cstr->priv->len;
+    memcpy(ownedBuffer() + len, str->priv->effective_buf(), str->priv->len);
+    len += str->priv->len;
     ownedBuffer()[len] = '\0';
     return 0;
 }

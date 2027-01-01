@@ -22,7 +22,7 @@ logging, and verification.
       * Conversions: `qore_rt_to_int`, `qore_rt_to_float`, `qore_rt_to_bool`
       * Refcount: `qore_rt_incref`, `qore_rt_decref`, `qore_rt_decref_nothrow`
       * Exceptions: `qore_rt_throw`, `qore_rt_has_exception`, `qore_rt_catch_exception`
-      * Invoke: `qore_rt_invoke_expr`, `qore_rt_make_string`
+      * Invoke: `qore_rt_invoke_expr`, `qore_rt_make_string_len_v2`
       * Guards: `qore_rt_guard_not_nothing`, `qore_rt_guard_int`, `qore_rt_guard_float`
       * Deopt: `qore_rt_deopt`
 - [x] `command-line.cpp` already supports `--exec-mode=jit`; `QoreJIT::executeWithFallback()`

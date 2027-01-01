@@ -67626,6 +67626,12 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_dgc_allocation(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -12 makes the push of the runtime helper of native code throw std::bad_alloc instead, which has no handler
+    // (qore#7466)
+    if (min_size == -12) {
+        qore_dbg_fail_rt_helper_unhandled(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());

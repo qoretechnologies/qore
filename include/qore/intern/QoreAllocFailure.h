@@ -221,6 +221,13 @@ DLLLOCAL inline void qore_dbg_rt_helper_creation_fail_point() {
     }
 }
 
+//! Makes the \a n th push of a value on a list by the runtime helper of native code that follows in the current thread
+//! throw std::bad_alloc (debug builds only; qore#7466): the helper has no handler, as its own operations raise the
+//! exception without one, so that the process ends at the boundary of the native code; 0 disarms it
+DLLLOCAL void qore_dbg_fail_rt_helper_unhandled(int64 n);
+//! true if the debug hook armed with qore_dbg_fail_rt_helper_unhandled() makes this step fail
+DLLLOCAL bool qore_dbg_rt_helper_unhandled_fails();
+
 //! Makes the \a n th DGC allocation in customDeref()/RSet/RSetHelper/RSetDerefHelper/deleteOrDefer() that follows in
 //! the current thread fail with std::bad_alloc (debug builds only; qore#9057); 0 disarms it
 DLLLOCAL void qore_dbg_fail_dgc_allocation(int64 n);
