@@ -69,6 +69,17 @@ class PushdownOfflineDatasource inherits Qore::SQL::AbstractDatasource {
     auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
 }
 
+#! MysqlTable subclass that invokes getExpressionMap() while the table's own mutex l is already held
+class LockedMysqlTable inherits MysqlTable {
+    constructor(AbstractDatasource nds, string nname, *hash opts) : MysqlTable(nds, nname, opts) {
+    }
+
+    hash<auto> getExpressionMapLocked() {
+        AutoLock al(l);
+        return getExpressionMap();
+    }
+}
+
 #! Tests an expression that has no SQL on a database
 /** An expression in the expression map of a database without SQL (without a \c code closure), such as a regular
     expression on Firebird, is refused with \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE in a where clause; as a column or
@@ -144,6 +155,15 @@ class SqlUtilExpressionNotPushdownableTest inherits QUnit::Test {
         moved.setDatasource(ds80b);
         assertTrue(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
         assertEq(1, ds80b.version_calls);
+
+        # getExpressionMap() after setDatasource() must not deadlock/throw LOCK-ERROR when the thread already holds l
+        LockedMysqlTable locked(new PushdownOfflineDatasource(80004), "pd_t");
+        PushdownOfflineDatasource ds55_locked(50500);
+        locked.setDatasource(ds55_locked);
+        assertFalse(exists locked.getExpressionMapLocked(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(1, ds55_locked.version_calls);
+        assertFalse(exists locked.getExpressionMapLocked(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(1, ds55_locked.version_calls);
         # OracleTable needs the native module even with an offline datasource.
         if (get_module_hash().oracle) {
             checkClocks(new OracleTable(ds, "pd_t"), "systimestamp", "systimestamp");

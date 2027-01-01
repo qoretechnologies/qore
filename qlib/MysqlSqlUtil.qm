@@ -3094,17 +3094,32 @@ end";
 
         #! Returns True if the server supports fractional-second NOW(6) (MySQL 5.6.4+, MariaDB 10+)
         private bool hasStatementTime() {
+            *bool cached = has_statement_time;
+            if (exists cached) {
+                return cached;
+            }
+            bool lck = !l.lockOwner();
             AbstractDatasource cur_ds;
             {
-                AutoLock al(l);
+                if (lck) {
+                    l.lock();
+                }
+                on_exit if (lck) {
+                    l.unlock();
+                }
                 if (exists has_statement_time) {
                     return has_statement_time;
                 }
                 cur_ds = ds;
             }
-            # read outside the lock; if the server fails to answer, nothing is stored
+            # read outside the lock (if not already held by the caller); if the server fails to answer, nothing is stored
             bool v = cur_ds.getServerVersion().toInt() >= 50604;
-            AutoLock al(l);
+            if (lck) {
+                l.lock();
+            }
+            on_exit if (lck) {
+                l.unlock();
+            }
             if (ds == cur_ds && !exists has_statement_time) {
                 has_statement_time = v;
             }
