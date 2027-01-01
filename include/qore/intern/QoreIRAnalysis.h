@@ -306,7 +306,31 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func);
 */
 bool qore_ir_find_reused_call_args(const QoreIRFunction& func, std::vector<uint8_t>& reused, size_t* check_count);
 
+//! Returns true for the plain release of a temporary: it releases what the value's slot still holds, if anything
+/** An operation that takes the value over leaves the slot empty, so that the release after it finds nothing.
+*/
+static inline bool qore_ir_is_plain_temp_release(const QoreIRInstruction& inst) {
+    return inst.opcode == QoreIROpcode::ReleaseOwnedTemp && inst.operands.size() == 1 && !inst.element_type;
+}
+
+//! Finds the operands of += that the operation takes over although their release follows it
+/** += takes its operand over, or gives its reference to an lvalue without a value, when it is the operand's only use
+    (qore#7342).  The release of the operand at the end of the operator (qore#10035), for an lvalue that had a value,
+    is not such a use (see qore_ir_is_plain_temp_release()).
+
+    @param func the IR function
+    @param operands set to the ids of the values that one += uses as its operand and that only plain releases use
+    otherwise; not to be used if the function returns false
+    @param check_count the shared cooperative-cancellation counter, or null to run without check points
+
+    @return true if the analysis completed, false if cancellation was requested (only with \a check_count)
+*/
+bool qore_ir_find_released_add_operands(const QoreIRFunction& func, std::unordered_set<uint32_t>& operands,
+        size_t* check_count);
+
 //! Finds single-use invoke results stored into a direct local on the invoke's sole normal continuation edge.
+/** A plain release of the result (see qore_ir_is_plain_temp_release()) is not a use.
+*/
 bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_set<uint32_t>& moves,
     size_t* check_count);
 

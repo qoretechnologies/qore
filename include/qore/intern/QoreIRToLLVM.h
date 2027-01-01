@@ -2162,6 +2162,8 @@ private:
     // register's last use is reached, enabling early release of DotEval base
     // cleanup allocas.
     std::unordered_map<uint32_t, int> operand_remaining_uses;
+    //! the operands that += takes over although their release follows it (qore_ir_find_released_add_operands())
+    std::unordered_set<uint32_t> released_add_operands;
     //! the values that are the results of weak or opaque stores (qore_ir_weak_store_result()): a store does not take
     //! their references, which the statement holds until its end (qore#7342)
     std::unordered_set<uint32_t> weak_store_results;
@@ -3596,6 +3598,8 @@ private:
     bool irValueMayBeNothing(uint32_t value_id) const;
     //! Returns true if the IR value can be a list or a hash at runtime: it is boxed, and its type does not exclude both
     bool irValueMayBeContainer(uint32_t value_id) const;
+    //! Returns true if the store or += being lowered is the last use of its operand, apart from its release after a +=
+    bool isLastOperandUse(uint32_t value_id) const;
     //! Emits the release of the reference of the operand's temporary after += on an lvalue without a value gave it
     /** The result is then the operand itself, with a reference of its own; when the operand is an owned temporary
         whose last use is the operation and that can be a list or a hash, qore_rt_add_assign_release_operand()

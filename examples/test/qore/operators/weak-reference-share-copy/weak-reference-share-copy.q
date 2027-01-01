@@ -236,6 +236,7 @@ hash<auto> sub mk() {
 }
 
 our auto gwl;
+our auto gplace;
 
 list<auto> sub mkl() {
     list<auto> l = (1,);
@@ -442,6 +443,89 @@ sub self_assignment() {
     printf("self assignment of the sole holder +=: %y, %y\n", c, wc);
 }
 
+string sub no_key() {
+    throw "NO-KEY";
+}
+
+# += of a temporary into every other place: one without a value takes a copy of a weakly designated container, as an
+# assignment does, and one with a value takes its elements; the temporary is released when the operator ends, also where
+# the operation took it over (qore#10035)
+sub plus_equals_places() {
+    O o();
+    o.m += mk();
+    o.m.b = 2;
+    printf("+= into a member: %y, %y\n", gw, o.m);
+    o.m += mk();
+    printf("+= into a member with a value: %y, %y\n", gw, o.m);
+
+    hash<auto> h = {};
+    h.k += mk();
+    h.k.b = 2;
+    printf("+= into a hash key: %y, %y\n", gw, h);
+    string key = "d";
+    h{key} += mk();
+    h{key}.b = 3;
+    printf("+= into an evaluated hash key: %y, %y\n", gw, h);
+
+    list<auto> l = ();
+    l[0] += mk();
+    l[0].b = 2;
+    printf("+= into a list element: %y, %y\n", gw, l);
+    l += mkl();
+    printf("+= of a list to a list: %y, %y\n", gwl, l);
+
+    gplace = NOTHING;
+    gplace += mk();
+    gplace.b = 2;
+    printf("+= into a global: %y, %y\n", gw, gplace);
+
+    auto cv;
+    code c = sub () { cv += mk(); cv.b = 2; };
+    c();
+    printf("+= into a closure variable: %y, %y\n", gw, cv);
+
+    auto v;
+    v += {"z": 0};
+    v += mk();
+    printf("+= into a local with a value: %y, %y\n", gw, v);
+
+    # the value of the operation is used: the local is the one holder
+    auto u;
+    int n = (u += mk()).size();
+    u.b = 2;
+    printf("+= into an empty local, value used: %y, %d\n", gw, n);
+
+    try {
+        h.t += mk();
+        h.t.b = 4;
+        printf("+= into a hash key in a try block: %y, %y\n", gw, h.t);
+        o.m = NOTHING;
+        o.m += mk();
+        printf("+= into a member in a try block: %y, %y\n", gw, o.m);
+        l += mkl();
+        printf("+= of a list to a list in a try block: %y, %y\n", gwl, l);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("+= in a try block: %s\n", ex.err);
+    }
+
+    # one += that runs more than once gets a new temporary each time, also from one of two branches
+    for (int i = 0; i < 3; ++i) {
+        auto x;
+        x += (i % 2) ? mk() : mk();
+        x.i = i;
+        printf("+= of a conditional value, round %d: %y, %y\n", i, gw, x);
+        h.r += mk();
+        printf("+= into one hash key, round %d: %y, %y\n", i, gw, h.r);
+    }
+
+    # the operand is evaluated before the key, which raises an exception: += does not run, and the temporary is released
+    try {
+        h{no_key()} += mk();
+    } catch (hash<ExceptionInfo> ex) {
+        printf("+= with a key that raises %s: %y, %y\n", ex.err, gw, h.r);
+    }
+}
+
 #! runs a case by its name: each case is called by name, so that JIT and tiered execution run it as native code
 #! (a call through a call reference runs on the IR tier, and is compiled only when it returns)
 sub run_case(string name) {
@@ -463,6 +547,7 @@ sub run_case(string name) {
         case "copy_on_write": copy_on_write(); break;
         case "share_points_of_moves": share_points_of_moves(); break;
         case "list_growth": list_growth(); break;
+        case "plus_equals_places": plus_equals_places(); break;
     }
 }
 
@@ -484,6 +569,7 @@ const CaseNames = (
     "untyped_plus_equals",
     "reference_plus_equals",
     "self_assignment",
+    "plus_equals_places",
 );
 
 # a case named on the command line runs alone
