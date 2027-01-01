@@ -178,6 +178,22 @@ DLLLOCAL const char* q_get_pcre2_version();
 
 class QoreRegexBase;
 
+//! The size of the rest of a subject from which a match without a sandbox looks for a cancellation before each attempt
+/** An attempt can read the whole rest of the subject, so the time grows with the square of its size
+*/
+constexpr PCRE2_SIZE qore_regex_long_subject = 64 * 1024;
+
+//! Runs a match of the pattern of \a re in a call that no sandbox governs
+/** An ordinary match is that of qore_pcre2_match(); one that takes long ends when the thread is cancelled: see
+    QoreRegexBase::matchLong(), which has the same arguments and results
+
+    @param jit_deferred true if the caller compiles the JIT code of the pattern and repeats the match when it ends with
+    PCRE2_ERROR_MATCHLIMIT
+*/
+static inline int qore_regex_host_match(const QoreRegexBase& re, PCRE2_SPTR8 subject, PCRE2_SIZE length,
+        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan,
+        ExceptionSink* xsink, bool jit_deferred = false);
+
 //! Runs a match of the pattern of \a re, which stops at a limit of the sandbox that governs the thread
 /** The match is that of qore_pcre2_match(), with the same arguments and results.  In a call that a sandbox governs,
     it also checks the limits (see QoreRegexBase::matchLimited()).
@@ -282,7 +298,8 @@ public:
         const uint32_t opts = options | (utf_checked ? PCRE2_NO_UTF_CHECK : 0);
         int rc = checks_limits
             ? qore_regex_match(re, reinterpret_cast<PCRE2_SPTR8>(subject), length, start, opts, md, &scan, xsink)
-            : qore_pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(subject), length, start, opts, md, &scan);
+            : qore_regex_host_match(re, reinterpret_cast<PCRE2_SPTR8>(subject), length, start, opts, md, &scan,
+                xsink, jit_fallback);
         // rc == 0 means that the ovector was not large enough, which cannot happen with a match data block from
         // pcre2_match_data_create_from_pattern()
         assert(rc);
@@ -378,8 +395,6 @@ private:
     bool checks_limits = true;
     //! the regular expression
     const QoreRegexBase& re;
-    //! the pattern
-    const pcre2_code* code;
     //! the subject
     const char* subject;
     //! the size of the subject in bytes
@@ -451,6 +466,12 @@ public:
         mutable std::atomic<pcre2_code*> start_code{nullptr};
         //! the pattern with a callout before each item, compiled when it is needed first
         mutable std::atomic<pcre2_code*> stop_code{nullptr};
+        //! the pattern for a match with an offset limit, compiled when it is needed first
+        mutable std::atomic<pcre2_code*> window_code{nullptr};
+        //! true if \c window_code is there and has JIT code, and the pattern can be matched in windows
+        /** Kept, as the matches of a global match on a large subject would look at the pattern again each time
+        */
+        mutable std::atomic<bool> use_windows{false};
 
         DLLLOCAL LimitedCodes() = default;
 
@@ -458,6 +479,7 @@ public:
             // each accepts nullptr
             pcre2_code_free(start_code.load(std::memory_order_relaxed));
             pcre2_code_free(stop_code.load(std::memory_order_relaxed));
+            pcre2_code_free(window_code.load(std::memory_order_relaxed));
         }
 
         LimitedCodes(const LimitedCodes&) = delete;
@@ -644,14 +666,41 @@ public:
     DLLLOCAL int matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options,
             pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink) const;
 
+    //! Runs a match that can take long in a call that no sandbox governs, so that a cancellation of the thread ends it
+    /** The thread's match context has a low match limit; the match that reaches it, and a match on a subject of
+        @ref qore_regex_long_subject or more bytes, comes here:
+        - the pattern is matched at a number of start offsets at once, then the thread looks for a cancellation, and so
+          on; the number depends on the time that it takes;
+        - an attempt that needs many steps is made with a callout before each item and with PCRE2's own match limit, or
+          without these callouts if the pattern is too large for them;
+        - a pattern with \\G or a backtracking verb, and one that is anchored, is matched at all start offsets at once,
+          until an attempt needs many steps;
+        - a pattern that PCRE2's interpreter runs is matched at all start offsets at once with a callout at its start,
+          and only an attempt that needs many steps is made alone.
+
+        For the others, a callout at the start of the pattern would be simpler, but with it PCRE2's JIT reads a run of
+        characters that the pattern starts with again at each start offset.
+
+        The results, also the error of PCRE2's own match limit, are those of a match without callouts.
+
+        @param xsink the exception sink for the exception of the cancellation, or nullptr: the match is not cancelled
+        @param many_steps true if the match has already reached the first match limit
+    */
+    DLLLOCAL int matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options,
+            pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink, bool many_steps = false) const;
+
 protected:
+    //! Runs a match with PCRE2's own match limit and without callouts
+    DLLLOCAL int matchUnlimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options,
+            pcre2_match_data* md, QorePcre2SubjectScan* scan) const;
+
     //! Returns the code for matchLimited(), which is kept with the compiled pattern
     DLLLOCAL const LimitedCodes& getLimitedCodes() const {
         return cached_entry ? cached_entry->limited : limited;
     }
 
     //! Returns the pattern compiled with callouts, or nullptr if it cannot be compiled with them
-    /** @param code the member of LimitedCodes to return: \c start_code or \c stop_code
+    /** @param code the member of LimitedCodes to return: \c start_code, \c stop_code or \c window_code
     */
     DLLLOCAL const pcre2_code* getLimitedCode(std::atomic<pcre2_code*>& code) const;
 
@@ -676,7 +725,20 @@ protected:
 
 inline QoreRegexGlobalMatch::QoreRegexGlobalMatch(const QoreRegexBase& re, const char* subject, size_t length,
         pcre2_match_data* md, QoreRegexBase* jit_fallback)
-        : re(re), code(re.getCode()), subject(subject), length(length), md(md), jit_fallback(jit_fallback) {
+        : re(re), subject(subject), length(length), md(md), jit_fallback(jit_fallback) {
+}
+
+static inline int qore_regex_host_match(const QoreRegexBase& re, PCRE2_SPTR8 subject, PCRE2_SIZE length,
+        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan,
+        ExceptionSink* xsink, bool jit_deferred) {
+    if (startoffset + qore_regex_long_subject > length) [[likely]] {
+        int rc = qore_pcre2_match(re.getCode(), subject, length, startoffset, options, md, scan);
+        if (rc != PCRE2_ERROR_MATCHLIMIT || jit_deferred) [[likely]] {
+            return rc;
+        }
+        return re.matchLong(subject, length, startoffset, options, md, scan, xsink, true);
+    }
+    return re.matchLong(subject, length, startoffset, options, md, scan, xsink);
 }
 
 static inline int qore_regex_match(const QoreRegexBase& re, PCRE2_SPTR8 subject, PCRE2_SIZE length,
@@ -685,7 +747,7 @@ static inline int qore_regex_match(const QoreRegexBase& re, PCRE2_SPTR8 subject,
     if (xsink && qore_sandbox_governs_call()) [[unlikely]] {
         return re.matchLimited(subject, length, startoffset, options, md, scan, xsink);
     }
-    return qore_pcre2_match(re.getCode(), subject, length, startoffset, options, md, scan);
+    return qore_regex_host_match(re, subject, length, startoffset, options, md, scan, xsink);
 }
 
 #endif

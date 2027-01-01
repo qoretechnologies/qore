@@ -350,8 +350,9 @@ class RegexSandboxLimitsTest inherits QUnit::Test {
     }
 
     cacheTest() {
-        # an attempt needs more steps than it can make without the checks
-        string text = strmul("a", 1000);
+        # an attempt needs more steps than it can make without the checks in the sandbox, and fewer than a match makes
+        # before it is checked in code without a sandbox
+        string text = strmul("a", 500);
         list<hash<auto>> small = cachedCalls("^a*[ab]*[bc]", text);
         assertEq((False, False, False, False), (map $1.result, small));
         # a repeated group is compiled once for each repetition, so a short pattern can have any size
