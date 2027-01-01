@@ -7550,6 +7550,19 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
         case LVPathStepKind::ThreadLocalVar: {
             auto* var = reinterpret_cast<const Var*>(root.ref_ptr);
             if (!var) {
+                // compiled code whose parse left the name to the link, as another source declares it
+                const ConstantEntry* ce = nullptr;
+                if (QoreProgram* pgm = getProgram()) {
+                    var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(
+                        *qore_program_private::get(*pgm)->RootNS, root.name.c_str(), ce);
+                }
+                if (ce) {
+                    vl.xsink->raiseException("CONSTANT-ERROR", remove_root && num_steps == 1
+                        ? "cannot remove constant '%s'" : "cannot assign to constant '%s'", root.name.c_str());
+                    return -1;
+                }
+            }
+            if (!var) {
                 vl.xsink->raiseException("LVALUE-ERROR",
                     "cannot resolve %s lvalue root '%s'",
                     root.kind == LVPathStepKind::GlobalVar ? "global" : "thread-local",

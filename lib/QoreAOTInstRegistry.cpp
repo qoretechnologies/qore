@@ -847,8 +847,16 @@ static bool instRegistryResolveGlobalLValueRoot(AOTInstReadCtx& ctx, LVPathStep&
     }
 
     qore_program_private* pp = qore_program_private::get(*ctx.pgm);
-    const qore_ns_private* vns = nullptr;
-    Var* var = qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, name.c_str(), vns);
+    // a name that the parse left to the link can be that of a constant: no variable is bound then, also not a builtin
+    // one with the name, and LValueHelper::navigatePath() refuses the change
+    const ConstantEntry* ce = nullptr;
+    Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, name.c_str(), ce);
+    if (ce) {
+        step.kind = LVPathStepKind::GlobalVar;
+        step.name = name;
+        step.ref_ptr = nullptr;
+        return true;
+    }
     if (!var) {
         ctx.error = "cannot resolve global lvalue path root '" + name + "'";
         return false;
