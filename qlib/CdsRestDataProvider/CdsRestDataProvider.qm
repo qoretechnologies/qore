@@ -39,7 +39,7 @@
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.14.0";
+    version = "2.15.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -404,6 +404,11 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_15_0 CdsRestDataProvider v2.15.0
+    - updating a missing Dataverse record no longer creates it
+    - Business Central updates and deletes require the record's ETag. Invalid company IDs are rejected before
+      requesting records
 
     @subsection cdsrestdataprovider_v2_14_0 CdsRestDataProvider v2.14.0
     - a running event source takes over a changed connection with
