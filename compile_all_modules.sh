@@ -41,6 +41,8 @@ MODULES=(
     "qlib/QLS QLS"
     # base 2
     "qlib/FileLocationHandler FileLocationHandler"
+    "qlib/FtpLocationIo.qm FtpLocationIo"
+    "qlib/Qget.qm Qget"
     "qlib/Diff.qm Diff"
     "qlib/Logger.qm Logger"
     "qlib/Mime.qm Mime"

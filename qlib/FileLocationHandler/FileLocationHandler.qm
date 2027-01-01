@@ -34,8 +34,6 @@
 %requires HttpUtil
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
 %requires reflection
-# for non-blocking FTP retrieval; FtpClientIo requires nothing from this module, so there is no cycle
-%requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
     version = "3.29";
@@ -744,6 +742,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @section filelocationhandler_v3_29 FileLocationHandler v3.29
     - the exemption of a connection location from the check of the calling code ends with its call also if the calling
       code has used up the time that its cleanups have after a sandbox limit
+    - non-blocking FTP reads load @ref ftplocationiointro "FtpLocationIo" on demand so that listing the
+      available schemes does not load the FTP client
 
     @section filelocationhandler_v3_28 FileLocationHandler v3.28
     - added @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for data providers that write their data

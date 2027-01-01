@@ -4777,7 +4777,7 @@ qore_user_module("qlib/QoreCodeFormat")
 qore_user_module("qlib/QLS")
 
 # base 2 modules
-set(QORE_DOC_EXTRA_MODULES_FileLocationHandler HttpClientIo RestClient RestClientIo)
+set(QORE_DOC_EXTRA_MODULES_FileLocationHandler FtpLocationIo HttpClientIo RestClient RestClientIo)
 qore_user_module("qlib/FileLocationHandler")
 qore_user_module("qlib/Charts.qm")
 qore_user_module("qlib/Diff.qm")
@@ -4932,10 +4932,20 @@ qore_user_module("qlib/HttpServer.qm")
 set(QORE_DOC_EXTRA_MODULES_HttpServerAsyncIo DataProvider HttpServer ServerSentEventHandler)
 qore_user_module("qlib/HttpServerAsyncIo")
 qore_user_module("qlib/FtpClientIo")
+<<<<<<< f3e96458756ec66658ce2c902d74fed3f8ac898c
 set(QORE_DOC_EXTRA_MODULES_HttpClientIo ConnectionProvider HttpClientStreamingIo RestClientIo WebSocketClient)
+||||||| 76c94e7981
+set(QORE_DOC_EXTRA_MODULES_HttpClientIo HttpClientStreamingIo)
+=======
+set(QORE_DOC_EXTRA_MODULES_FtpLocationIo FtpClientIo FileLocationHandler)
+qore_user_module("qlib/FtpLocationIo.qm")
+set(QORE_DOC_EXTRA_MODULES_HttpClientIo HttpClientStreamingIo)
+>>>>>>> refs/x/cl/ie/qget
 qore_user_module("qlib/HttpClientIo")
 qore_user_module("qlib/HttpClientStreamingIo")
 qore_user_module("qlib/UrlDownloader")
+set(QORE_DOC_EXTRA_MODULES_Qget UrlDownloader TerminalFormat)
+qore_user_module("qlib/Qget.qm")
 qore_user_module("qlib/ImapClient")
 set(QORE_DOC_EXTRA_MODULES_Pop3Client FtpClientIo)
 qore_user_module("qlib/Pop3Client.qm")
