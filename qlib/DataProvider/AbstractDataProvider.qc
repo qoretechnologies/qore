@@ -2372,11 +2372,13 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                     "return_type": AbstractDataProviderTypeMap."bool",
                 },
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
-                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context) ?? False;
+                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context,
+                        \dp_values_regex_match()) ?? False;
                 },
                 "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp,
                         *hash<auto> template_context) {
-                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context);
+                    return dp_cond_text(\dp_text_regex_match(), rec, exp, template_context,
+                        \dp_values_regex_match());
                 },
             },
             DP_EXPR_VALUE: {
