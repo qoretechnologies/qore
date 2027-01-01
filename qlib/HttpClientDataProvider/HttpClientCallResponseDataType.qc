@@ -58,7 +58,7 @@ public class HttpClientCallResponseDataType inherits HashDataType {
             "response-uri": {
                 "display_name": "Response URI",
                 "type": StringType,
-                "desc": "The HTTP response URI (ex: `HTTP/1.l 200 OK`)",
+                "desc": "The HTTP response URI (ex: `HTTP/1.1 200 OK`)",
             },
             "status-code": {
                 "display_name": "HTTP status code",
