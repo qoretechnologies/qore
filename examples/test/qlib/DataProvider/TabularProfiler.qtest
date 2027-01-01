@@ -1361,6 +1361,22 @@ public class TabularProfilerTest inherits QUnit::Test {
             assertUncertain((2, 1), 2, sheet, sprintf("%y", row));
         }
 
+        # one rule holds for the whole series: equal steps in days, or the same day of each month
+        table = (("SKU", "Name", "City", "Street", "Unit", "Note"), ("A-1", "Nut", "Brno", "x", "pc", "y"));
+        foreach hash<auto> i in ((
+            {"row": ("Months", "2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05-01"), "header": 1},
+            # 31, 28, 31, 31 days: neither equal steps nor months
+            {"row": ("Months", "2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05-02"), "header": 2},
+            # 31 days each, of which the first is a month as well
+            {"row": ("Days", "2025-01-01", "2025-02-01", "2025-03-04", "2025-04-04", "2025-05-05"), "header": 1},
+            # 31, 31, 31, 30 days: the last is a month, but the second is none
+            {"row": ("Days", "2025-01-01", "2025-02-01", "2025-03-04", "2025-04-04", "2025-05-04"), "header": 2},
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((i.row,) + table);
+            assertEq(i.header, sheet.header_row, sprintf("%y", i.row));
+            assertUncertain((i.header, 3 - i.header), 2, sheet, sprintf("%y", i.row));
+        }
+
         # mixed forms of dates: in order they are proposed, out of order they are not
         foreach hash<auto> i in ((
             {"row": ("SKU", "01.01.2026", "2026-02-01"), "found": True},

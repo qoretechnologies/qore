@@ -1443,6 +1443,8 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             return False;
         }
         *int first_step;
+        # each has to hold for the whole series
+        bool equal = True;
         bool months = True;
         for (int i = 1; i < order.size(); ++i) {
             if (!exists order[i]) {
@@ -1450,8 +1452,9 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             }
             int step = order[i] == 1 && inlist(order[i - 1], PeriodEnds) ? 1 : order[i] - order[i - 1];
             first_step = first_step ?? step;
+            equal = equal && step == first_step;
             months = months && 1970-01-01Z + seconds(order[i - 1]) + 1M == 1970-01-01Z + seconds(order[i]);
-            if (step <= 0 || (series && step != first_step && !months)) {
+            if (step <= 0 || (series && !equal && !months)) {
                 return False;
             }
         }
