@@ -274,6 +274,8 @@ hash<LlmCompletionResult> res = complete_with_failover((
       synchronous, streaming, asynchronous, redirect, authentication-replay, retry, and tool-repair fallback LLM calls
       with single-writer transport merging and a zero-listener fast path
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": the text behind a placeholder, as in
+      <tt>password=\<credential-1\> and restart</tt>, is not looked at as part of the value any more
 
     @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7
     - @ref QoreLlmUtils::CitationValidator "CitationValidator" and
