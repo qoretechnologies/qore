@@ -119,6 +119,7 @@ Gate::copy() {
     @code{.py}
 if (gate.enter(timeout_ms: 1500ms))
     throw "TIMEOUT-ERROR", "gate acquisition timed out after 1.5s";
+on_exit gate.exit();
     @endcode
 
     @throw LOCK-ERROR object deleted in another thread, etc
@@ -146,6 +147,7 @@ int Gate::enter(timeout timeout_ms) [flags=NAMED_ARGS] {
     @par Example:
     @code{.py}
 gate.enter();
+on_exit gate.exit();
     @endcode
 
     @throw LOCK-ERROR object deleted in another thread, etc
