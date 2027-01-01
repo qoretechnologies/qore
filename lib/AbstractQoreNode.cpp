@@ -367,6 +367,19 @@ QoreValue qore_eval_call_arg(QoreValue val, ExceptionSink* xsink) {
     return val.eval(xsink);
 }
 
+// documented in QoreLibIntern.h
+QoreValue qore_eval_bound_arg(QoreValue val, ExceptionSink* xsink) {
+    try {
+        return qore_eval_call_arg(val, xsink);
+    } catch (const std::bad_alloc&) {
+        if (!xsink) {
+            throw;
+        }
+        qore_raise_allocation_failure(xsink, "the binding of a parameter");
+        return QoreValue();
+    }
+}
+
 QoreValue AbstractQoreNode::eval(bool& needs_deref, ExceptionSink* xsink) const {
     if (!needs_eval_flag) {
         needs_deref = false;

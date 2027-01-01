@@ -18823,7 +18823,7 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
             if (!raw.needsEval() || qore_rt_preserve_unevaluated_arg(raw)) {
                 val = raw.refSelf();
             } else {
-                ValueHolder eval_arg(qore_eval_call_arg(raw, xsink), xsink);
+                ValueHolder eval_arg(qore_eval_bound_arg(raw, xsink), xsink);
                 if (*xsink) {
                     // Uninstantiate already-instantiated params in reverse
                     for (int j = (int)i - 1; j >= 0; --j) {
@@ -18918,7 +18918,11 @@ static int instantiateFastCallParams(const UserSignature* sig, unsigned num_para
                 paramTypeInfo = qore_substitute_type_params_if_needed_inline(paramTypeInfo, receiver_type_info);
             }
             if (QoreTypeInfo::hasType(paramTypeInfo)) {
-                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, sig->getName(i), val, xsink);
+                try {
+                    QoreTypeInfo::acceptInputParam(paramTypeInfo, i, sig->getName(i), val, xsink);
+                } catch (const std::bad_alloc&) {
+                    qore_rt_raise_allocation_failure(xsink);
+                }
             }
             if (!*xsink) {
                 sig->lv[i]->applyNoNarrowContainerType(val, xsink);
@@ -19474,7 +19478,7 @@ static int qore_rt_bind_fast_entry_ref_params_impl(const UserVariantBase* uvb, c
         if (!raw.needsEval() || qore_rt_preserve_unevaluated_arg(raw)) {
             val = raw.refSelf();
         } else {
-            ValueHolder eval_arg(qore_eval_call_arg(raw, xsink), xsink);
+            ValueHolder eval_arg(qore_eval_bound_arg(raw, xsink), xsink);
             if (*xsink) {
                 unbind_before(i);
                 return -1;
@@ -19483,7 +19487,11 @@ static int qore_rt_bind_fast_entry_ref_params_impl(const UserVariantBase* uvb, c
         }
         // a reference type is a type: the argument is always accepted by the parameter, which can convert the
         // referenced value (reference<softint>)
-        QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+        try {
+            QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+        } catch (const std::bad_alloc&) {
+            qore_rt_raise_allocation_failure(xsink);
+        }
         if (*xsink) {
             const bool alloc_failed = qore_list_private::isAllocationError(xsink);
             // the type error is set aside while the arguments are released, so that an exception raised by a

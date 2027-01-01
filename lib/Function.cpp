@@ -11215,14 +11215,24 @@ void qore_fast_call_param_mismatch(const QoreFunction* func, const QoreTypeInfo*
     // otherwise the variant matches the arguments, and their conversion failed: the parameter type error stands
 }
 
+//! Uninstantiates the first \a count parameters of a call, last first, after an error of the binding
+/** @return -1
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_release_call_params(const UserSignature& signature,
+        unsigned count, ExceptionSink* xsink) {
+    assert(*xsink);
+    for (unsigned i = count; i; --i) {
+        signature.lv[i - 1]->uninstantiate(xsink);
+    }
+    return -1;
+}
+
 //! Uninstantiates the first \a count parameters of a call, last first, after MEMORY-ALLOCATION-ERROR for the parameter
 //! that could not be instantiated (qore#8470)
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_unwind_call_params(const UserSignature& signature,
         unsigned count, ExceptionSink* xsink) {
     qore_raise_allocation_failure(xsink, "the binding of a parameter");
-    for (unsigned i = count; i; --i) {
-        signature.lv[i - 1]->uninstantiate(xsink);
-    }
+    qore_release_call_params(signature, count, xsink);
 }
 
 //! Instantiates parameter \a i of a call with \a val, which it takes, all or none with the parameters before it
@@ -11243,7 +11253,7 @@ static QORE_INTERN_ALWAYS_INLINE int qore_instantiate_call_param(const UserSigna
     return 0;
 }
 
-// instantiates arguments and sets up the argv variable
+// instantiates arguments and sets up the argv variable; all or none: after an error, no parameter is on the stack
 int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreListNode>& argv, ExceptionSink* xsink)
         const {
     QoreListNodeEvalOptionalRefHolder* args = ceh ? &ceh->getArgHolder() : nullptr;
@@ -11286,7 +11296,7 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                 }
                 if (*xsink) {
                     val.discard(xsink);
-                    return -1;
+                    return qore_release_call_params(signature, i, xsink);
                 }
                 // the filter can convert the value (ex: a hash for a softlist parameter)
                 val_type = val.getType();
@@ -11301,10 +11311,15 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
             // (previously the AST engine raised RUNTIME-TYPE-ERROR on stores
             // into narrowed containers that the IR pipeline accepted).
             if (val_type == NT_HASH || val_type == NT_LIST) {
-                QoreTypeInfo::applyNoNarrowCoercion(paramTypeInfo, val, xsink);
+                // memory that the copy cannot allocate: as above, the value is left with its reference
+                try {
+                    QoreTypeInfo::applyNoNarrowCoercion(paramTypeInfo, val, xsink);
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                }
                 if (*xsink) {
                     val.discard(xsink);
-                    return -1;
+                    return qore_release_call_params(signature, i, xsink);
                 }
             }
 
@@ -11329,19 +11344,23 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
     printd(5, "UserVariantBase::setupCall() params: %d args: %d\n", num_params, num_args);
 
     if (num_params < num_args) {
-        argv = new QoreListNode(autoTypeInfo);
+        // the storage is allocated first, and the parameters are released if it, or the copy of a container for the
+        // list, cannot be allocated
+        try {
+            argv = new QoreListNode(autoTypeInfo);
+            qore_list_private::get(**argv)->reserve(num_args - num_params);
 
-        for (unsigned i = 0; i < (num_args - num_params); i++) {
-            // here we try to take the reference from args if possible
-            if (take_args) {
-                argv->push(qore_list_private::get(***args)->takeExists(i + num_params), nullptr);
-            } else {
-                QoreValue n{};  // value-initialized to NOTHING (bits=0)
-                if (args)
-                    n = (*args)->retrieveEntry(i + num_params);
-                //AbstractQoreNode* n = args ? const_cast<AbstractQoreNode*>(args->get_referenced_entry(i + num_params)) : 0;
-                argv->push(n.refSelf(), nullptr);
+            for (unsigned i = 0; i < (num_args - num_params); i++) {
+                // here we try to take the reference from args if possible
+                if (take_args) {
+                    argv->push(qore_list_private::get(***args)->takeExists(i + num_params), nullptr);
+                } else {
+                    argv->push((*args)->retrieveEntry(i + num_params).refSelf(), nullptr);
+                }
             }
+        } catch (const std::bad_alloc&) {
+            qore_unwind_call_params(signature, num_params, xsink);
+            return -1;
         }
     }
 

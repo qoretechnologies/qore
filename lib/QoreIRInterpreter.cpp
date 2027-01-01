@@ -7261,7 +7261,7 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         if (!raw.needsEval() || preserveInterpreterFastCallArg(raw)) {
             val = raw.refSelf();
         } else {
-            ValueHolder eval_arg(qore_eval_call_arg(raw, xsink), xsink);
+            ValueHolder eval_arg(qore_eval_bound_arg(raw, xsink), xsink);
             if (xsink && *xsink) {
                 for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
                     sig->lv[j]->uninstantiate(xsink);

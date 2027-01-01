@@ -5885,6 +5885,12 @@ DLLLOCAL QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, Exc
 */
 DLLLOCAL QoreValue qore_eval_call_arg(QoreValue val, ExceptionSink* xsink);
 
+//! qore_eval_call_arg() for the binding of a parameter: memory that cannot be allocated raises MEMORY-ALLOCATION-ERROR,
+//! as any other error of the binding, so that the caller releases the parameters bound before it
+/** Without a sink, the std::bad_alloc goes on to the caller's handler
+*/
+DLLLOCAL QoreValue qore_eval_bound_arg(QoreValue val, ExceptionSink* xsink);
+
 //! Returns a new reference to the argument \a val of a compiled call for the list of the call's arguments
 /** An argument that is a weak reference is evaluated (see qore_eval_call_arg()): the variant of the call is looked up
     with the list, and the list of a background call is read in the new thread, when the list or hash that the weak
