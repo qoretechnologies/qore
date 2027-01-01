@@ -72,6 +72,13 @@ class GitHubActionRequests inherits QUnit::Test {
         hash<auto> simple = pullFixture(examples."pull-request-simple".value, True);
         hash<auto> key = scope + {"pull_number": 7};
         string reviews = repo + "/pulls/7/requested_reviewers";
+        # The branch sample has the legacy contexts but lacks the required checks array.
+        hash<auto> branch = examples."short-branch-with-protection-items".value[0];
+        branch.protection.required_status_checks.checks = ();
+        foreach string check_name in (branch.protection.required_status_checks.contexts) {
+            branch.protection.required_status_checks.checks += {"context": check_name, "app_id": NULL};
+        }
+        string sha = "0123456789abcdef0123456789abcdef01234567";
         return (
             {"name": "repos-get", "input": scope, "path": repo, "reply": full},
             {"name": "repos-update", "input": scope + {"has_issues": False}, "method": "PATCH", "path": repo,
@@ -119,6 +126,34 @@ class GitHubActionRequests inherits QUnit::Test {
                 "input": key + {"reviewers": ("reader",)}, "body": {"reviewers": ("reader",)}, "reply": simple},
             {"name": "pulls-remove-requested-reviewers", "method": "DELETE", "path": reviews,
                 "input": key + {"reviewers": ("reader",)}, "body": {"reviewers": ("reader",)}, "reply": simple},
+            {"name": "repos-list-branches", "input": scope + {"protected": True}, "path": repo + "/branches",
+                "query": {"protected": "true"}, "reply": (branch,)},
+            {"name": "repos-get-branch", "input": scope + {"branch": "main"}, "path": repo + "/branches/main",
+                "reply": examples."branch-get".value},
+            {"name": "git-create-ref", "method": "POST", "status": 201, "path": repo + "/git/refs",
+                "input": scope + {"ref": "refs/heads/fix", "sha": sha},
+                "body": {"ref": "refs/heads/fix", "sha": sha}, "reply": examples."git-ref".value},
+            {"name": "repos-list-commits", "input": scope + {"path": "docs/user guide.md", "sha": "main"},
+                "path": repo + "/commits", "query": {"path": "docs/user guide.md", "sha": "main"},
+                "reply": examples."commit-items".value},
+            {"name": "repos-list-releases", "input": scope + {"per_page": 2}, "path": repo + "/releases",
+                "query": {"per_page": "2"}, "reply": examples."release-items".value},
+            {"name": "repos-create-release", "method": "POST", "status": 201, "path": repo + "/releases",
+                "input": scope + {"tag_name": "v1.0", "draft": False}, "body": {"tag_name": "v1.0", "draft": False},
+                "reply": examples.release.value},
+            {"name": "orgs-list-for-authenticated-user", "input": {"page": 1}, "path": "user/orgs",
+                "query": {"page": "1"}, "reply": examples."organization-simple-items".value},
+            {"name": "orgs-list-members", "input": {"org": "sample", "role": "admin"}, "path": "orgs/sample/members",
+                "query": {"role": "admin"}, "reply": examples."simple-user-items".value},
+            {"name": "search-repos", "input": {"q": "guide in:name", "sort": "stars"}, "path": "search/repositories",
+                "query": {"q": "guide in:name", "sort": "stars"},
+                "reply": examples."repo-search-result-item-paginated".value},
+            {"name": "search-issues-and-pull-requests", "input": {"q": "repo:sample/demo is:issue"},
+                "path": "search/issues", "query": {"q": "repo:sample/demo is:issue"},
+                "reply": examples."issue-search-result-item-paginated".value},
+            {"name": "actions-list-repo-workflows", "input": scope + {"per_page": 3},
+                "path": repo + "/actions/workflows", "query": {"per_page": "3"},
+                "reply": examples."workflow-paginated".value},
         );
     }
 
