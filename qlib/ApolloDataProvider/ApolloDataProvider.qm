@@ -400,7 +400,7 @@ module ApolloDataProvider {
                 },
                 "domain": <ActionOptionInfo>{
                     "display_name": "Domain",
-                    "short_desc": "Filter by domain",
+                    "short_desc": "Ignored because Apollo account search has no domain filter",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "limit": <ActionOptionInfo>{
@@ -921,6 +921,7 @@ module ApolloDataProvider {
     @section apollodataproviderrelnotes Release Notes
 
     @subsection apollodataproviderv1_10 ApolloDataProvider v1.10
+    - Account search filters by organization name and ignores the unsupported domain option.
     - People enrichment, people search and bulk organization enrichment send query parameters to Apollo.
       Bulk organization enrichment also accepts a list of organization details.
 

@@ -46,6 +46,11 @@ class ApolloQueryRequestsTest inherits QUnit::Test {
     # Routes and parameter placement from https://docs.apollo.io/reference/
     private {
         const Cases = (
+            # search-for-accounts
+            {"action": "accounts", "path": "accounts/search",
+                "input": {"name": "Beryl", "domain": "ignored.invalid", "limit": 1},
+                "body": {"q_organization_name": "Beryl", "page": 1, "per_page": 1},
+                "field": "accounts", "value": ({"id": "a1"},)},
             # people-enrichment, people-api-search and bulk-organization-enrichment
             {"action": "enrichment/person", "path": "people/match?domain=beryl.invalid",
                 "input": {"domain": "beryl.invalid"}, "field": "person", "value": {"id": "p1"}},
@@ -99,11 +104,21 @@ class ApolloQueryRequestsTest inherits QUnit::Test {
                 assertThrows("INVALID-REQUEST", \dp.doRequest(), (bad,));
             }
         }
-        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unexpected_option": True}));
-        assertEq(0, handler.requests.size());
-        auto result = dp.doRequest(input);
-        assertEq(row.value, result);
-        assertEq(row.value, dp.getResponseType().acceptsValue(result));
+        if (row.action == "accounts") {
+            assertFalse(dp.searchRecords(NOTHING, input + {"limit": 0}).next());
+            assertEq(0, handler.requests.size());
+            AbstractDataProviderRecordIterator iter = dp.searchRecords(NOTHING, input);
+            assertTrue(iter.next());
+            assertEq(row.value[0], iter.getValue());
+            assertEq(row.value[0], (new ApolloDataProvider::ApolloAccountDataType()).acceptsValue(iter.getValue()));
+            assertFalse(iter.next());
+        } else {
+            assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unexpected_option": True}));
+            assertEq(0, handler.requests.size());
+            auto result = dp.doRequest(input);
+            assertEq(row.value, result);
+            assertEq(row.value, dp.getResponseType().acceptsValue(result));
+        }
         assertEq(1, handler.requests.size());
         hash<auto> sent = handler.requests[0];
         assertEq("POST", sent.method);
@@ -112,7 +127,11 @@ class ApolloQueryRequestsTest inherits QUnit::Test {
 
         handler.answer = {"error": "fixture rejected"};
         handler.status = 422;
-        assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.doRequest(), (input,));
+        if (row.action == "accounts") {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.searchRecords(), (NOTHING, input));
+        } else {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.doRequest(), (input,));
+        }
         assertEq(2, handler.requests.size());
         assertEq(sent, handler.requests[1]);
     }
