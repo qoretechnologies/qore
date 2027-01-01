@@ -743,6 +743,8 @@ int QoreSQLStatement::exec(const QoreListNode* args, ExceptionSink* xsink) {
         return -1;
     }
 
+    // the values of this call are bound for its execution only: if that fails, a result that ended stays ended
+    const bool ended = result_ended;
     if (bind_values) {
         if (bindIntern(STMT_BIND_ALL, *args, [&] (const qore_dbi_private& drv) {
             return drv.stmt_bind(this, *args, xsink);
@@ -753,7 +755,12 @@ int QoreSQLStatement::exec(const QoreListNode* args, ExceptionSink* xsink) {
         storeBindArgs(*args, xsink);
     }
 
-    return execIntern(dba, xsink);
+    int rc = execIntern(dba, xsink);
+    // a statement that was closed meanwhile has no SQL and no result
+    if (rc && ended && !str.empty()) {
+        result_ended = true;
+    }
+    return rc;
 }
 
 //! mutation observer admission point for a prepared statement execution

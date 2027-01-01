@@ -471,7 +471,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
               perform commits; a commit ends the results of all statements of the same datasource, so an iterator
               given to the method must not read from it, and upsertFromSelectCommit() holds all rows of a source table
               with the same datasource in memory: select only the columns to be written, or give the source table a
-              datasource of its own to read the rows one by one
+              datasource of its own, not the same one or a wrapper of it, to read the rows one by one
             - \c delete_others: if this option is @ref True "True", then the primary key values of the input data
               are kept as the input data is iterated; afterwards, every row of the table is read, and the rows whose
               primary key values are not those of an input row are deleted, so an empty input deletes every row.  The

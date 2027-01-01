@@ -49,6 +49,7 @@ public class StmtBoundValuesTest inherits QUnit::Test {
         addTestCase("a result that ended with its transaction", \resultTest());
         addTestCase("an error when the values are bound again", \errorTest());
         addTestCase("an error when a statement that was read is executed again", \againErrorTest());
+        addTestCase("an error when a statement that was read is executed with new values", \againArgsErrorTest());
         set_return_value(main());
     }
 
@@ -350,6 +351,36 @@ public class StmtBoundValuesTest inherits QUnit::Test {
         stmt.exec();
         assertEq(execs + 1, ds.getOption("bound-stats").execs, "executed by exec()");
         assertEq(("1", "2"), ds.getOption("bound-stats").values);
+    }
+
+    #! An execution with new values fails after they were bound: a method that reads a result does not execute them
+    againArgsErrorTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.exec(1, 2);
+        stmt.next();
+        ds.setOption("fault", "stmt-exec");
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec(), (3, 4));
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.execArgs(), ((5, 6),));
+        ds.setOption("fault", "");
+        int execs = ds.getOption("bound-stats").execs;
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("SQLSTATEMENT-ERROR", "the result of its last execution has ended", \stmt.next());
+        }
+        assertEq(execs, ds.getOption("bound-stats").execs, "not executed");
+        stmt.exec();
+        assertEq(execs + 1, ds.getOption("bound-stats").execs, "executed by exec()");
+        assertEq(("5", "6"), ds.getOption("bound-stats").values, "with the newest values");
+
+        # a statement that was closed has no result that ended
+        stmt.close();
+        stmt.prepare(Sql);
+        stmt.bind(7, 8);
+        stmt.next();
+        assertEq(("7", "8"), ds.getOption("bound-stats").values, "a new statement is executed by next()");
     }
 
     #! The values cannot be bound again: the statement is not executed without them
