@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires Util >= 3.11
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 %requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.7
 

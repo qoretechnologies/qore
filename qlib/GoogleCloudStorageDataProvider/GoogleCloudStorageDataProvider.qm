@@ -43,7 +43,7 @@ module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code defers thread cancellation while an upload is cleaned up (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -493,6 +493,14 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
 
+    @subsection googlecloudstoragedataproviderv1_11 GoogleCloudStorageDataProvider v1.11
+    - a reference to an environment variable in the \c gcp_sa_json_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs,
+      unless the host permitted the replacement
+      (see @ref util_env_subst_callers "the rules")
+    - the REST client is a member for internal use only; derived classes get it with
+      \c getRestClient()
+
     @subsection googlecloudstoragedataproviderv1_10 GoogleCloudStorageDataProvider v1.10
     - added @ref GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler
       "GoogleCloudStorageFileLocationHandler" for streaming \c conn:// downloads (via
@@ -501,12 +509,6 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
       received is raised to the reader rather than retried, \c max_response_body_size does not apply to streamed
       downloads, and an open stream holds a pool slot until EOF or destruction (\c HTTPCLIENT-CAPACITY-ERROR when
       exhausted)
-    - a reference to an environment variable in the \c gcp_sa_json_path option
-      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs,
-      unless the host permitted the replacement
-      (see @ref util_env_subst_callers "the rules")
-    - the REST client is a member for internal use only; derived classes get it with
-      \c getRestClient()
 
     @subsection googlecloudstoragedataproviderv1_9 GoogleCloudStorageDataProvider v1.9
     - the errors of a resumable upload do not give the ID of the upload (\c upload_id)

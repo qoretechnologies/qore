@@ -31,7 +31,7 @@
 %requires RestClientIo >= 1.41
 %requires HttpClientIo >= 1.22
 %requires RestClient >= 2.56
-%requires ConnectionProvider >= 3.41
+%requires ConnectionProvider >= 3.42
 %requires yaml
 %requires json
 %requires Mime >= 1.7

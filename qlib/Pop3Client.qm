@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.7";
+    version = "2.8";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -97,11 +97,13 @@ if (!h) {
 
     @section pop3client_relnotes Pop3Client Module Release Notes
 
+    @subsection pop3client_v2_8 Pop3Client 2.8
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+
     @subsection pop3client_v2_7 Pop3Client 2.7
     - the connection class checks a sandboxed caller with
       @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
-    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
-      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection pop3client_v2_6 Pop3Client 2.6
     - the value of the \c tls option is shown in the information of a connection: it is a flag and no secret

@@ -41,7 +41,7 @@
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.7
 %requires(reexport) ConnectionProvider >= 3.41
-%requires HttpClientIo >= 1.56
+%requires HttpClientIo >= 1.57
 %requires reflection
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -521,6 +521,15 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     @section restclientv2_61 RestClient v2.61
     - @ref RestClient::SealedOAuth2Credentials::requestToken() "SealedOAuth2Credentials::requestToken()" accepts a
       limit for the whole request
+    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
+      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
+      "the rules"), except in a connection for which the host permitted it
+      (see @ref util_env_subst_grants "the permission")
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission"); clients of a connection share
+      its login also if some of them get the CA certificates of such a location as a trust store
+    - @ref RestClient::RestClient::setSslVerifyMode() "RestClient::setSslVerifyMode()" also refuses an unknown mode at
+      once while the client is on an origin that a server gave it
 
     @section restclientv2_60 RestClient v2.60
     - a request refused with an authorization error within
@@ -535,15 +544,6 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     @section restclientv2_59 RestClient v2.59
     - the connection class checks a sandboxed caller with
       @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
-    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
-      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
-      "the rules"), except in a connection for which the host permitted it
-      (see @ref util_env_subst_grants "the permission")
-    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
-      is used only when the file is read (see @ref util_env_subst_grants "the permission"); clients of a connection share
-      its login also if some of them get the CA certificates of such a location as a trust store
-    - @ref RestClient::RestClient::setSslVerifyMode() "RestClient::setSslVerifyMode()" also refuses an unknown mode at
-      once while the client is on an origin that a server gave it
     - if the target of a redirect cannot be reached, the error of an operation from
       @ref RestClient::RestClient::startPollDoRequest() "RestClient::startPollDoRequest()" says with \c request_sent
       that a server already got the request, as the errors of all other requests

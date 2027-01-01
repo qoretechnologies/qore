@@ -3259,7 +3259,7 @@ if (errors) {
 
         @throw DPQL-PARSE-ERROR if the query has syntax or structural errors
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static hash<DataProviderQuery> parseDpqlQuery(string text,
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
@@ -3274,7 +3274,7 @@ if (errors) {
 
         @return a @ref DpqlQueryParseResult containing the query, positioned diagnostics, and tokens
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static hash<DpqlQueryParseResult> parseDpqlQueryWithInfo(string text,
             *hash<string, hash<DataProviderExpressionInfo>> expressions,
@@ -3291,7 +3291,7 @@ if (errors) {
 
         @throw DPQL-SERIALIZE-ERROR if the query has an invalid shape or unsupported joins
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static string serializeDpqlQuery(hash<DataProviderQuery> query,
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
@@ -3307,7 +3307,7 @@ if (errors) {
 
         @return a list of positioned diagnostic messages for any syntax, structural, or field validation errors
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static list<hash<DpqlDiagnostic>> validateDpqlQuery(string text,
             *hash<string, AbstractDataField> fields,
@@ -3328,7 +3328,7 @@ if (errors) {
 
         @return a list of tokens with type and position information
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static list<hash<DpqlTokenInfo>> getDpqlQueryTokens(string text,
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {
@@ -3345,7 +3345,7 @@ if (errors) {
 
         @return a list of completion items sorted by priority
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static list<hash<DpqlCompletionItem>> getDpqlQueryCompletions(string text, int position,
             hash<string, AbstractDataField> fields,
@@ -3362,7 +3362,7 @@ if (errors) {
 
         @return signature help information, or @ref nothing if the cursor is not inside a function or aggregate call
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static *hash<DpqlSignatureHelp> getDpqlQuerySignatureHelp(string text, int position,
             *hash<string, hash<DataProviderExpressionInfo>> expressions) {

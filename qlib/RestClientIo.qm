@@ -359,6 +359,12 @@ try {
       @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials") ends with the \c timeout of the client, and
       with the \c timeout of the credentials at the latest: the request raises \c OAUTH2-SEALED-ERROR if the whole
       response is not received in this time; the response must be JSON or form-encoded
+    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
+      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
+      "the rules"), except in a connection for which the host permitted it
+      (see @ref util_env_subst_grants "the permission")
+    - references to environment variables in the Kerberos keytab and credential cache locations stay in the options; the
+      values are used only when the files are read
 
     @subsection restclientio_v1_47 Version 1.47
     - added the \c send_once option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
@@ -389,12 +395,6 @@ try {
     - @ref RestClientIo::RestPersistentSession::close() "RestPersistentSession::close()" and
       @ref RestClientIo::RestPersistentSession::abort() "RestPersistentSession::abort()" leave the session open if the
       calling code may not end it, and raise no exception of the logger
-    - a reference to an environment variable in the \c swagger or \c openapi3 option raises
-      \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs (see @ref util_env_subst_callers
-      "the rules"), except in a connection for which the host permitted it
-      (see @ref util_env_subst_grants "the permission")
-    - references to environment variables in the Kerberos keytab and credential cache locations stay in the options; the
-      values are used only when the files are read
     - a renewal of the login that is refused because the sandbox of the code that made the request was interrupted or
       had reached a limit ends: the request that it was made for gets its refused response (or the error, if
       \c raisesRenewalError() returns @ref True), and another request that waits for it, or the next one, renews the

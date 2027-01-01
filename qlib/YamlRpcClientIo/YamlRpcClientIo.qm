@@ -27,8 +27,8 @@
 %requires yaml
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo >= 1.56
-%requires(reexport) ConnectionProvider >= 3.41
+%requires HttpClientIo >= 1.57
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 

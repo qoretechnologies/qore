@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.15";
+    version = "1.16";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -350,9 +350,11 @@ if (laq.isFull()) {
 
     @tableofcontents
 
-    @section logger_v1_15 v1.15
+    @section logger_v1_16 v1.16
     - the \c %%E{VAR} field of the file names of the file appenders is also empty for an appender that code governed by
       a restricting sandbox created (see @ref util_env_subst_callers "the rules")
+
+    @section logger_v1_15 v1.15
     - a @ref Logger::LoggerAppenderQueueThreadPool "LoggerAppenderQueueThreadPool" goes on with the events of an
       appender after a task was refused or stopped because the sandbox of the code that made it was interrupted or had
       reached a limit: the events of the appender waited without an end before; the events that the appender did not

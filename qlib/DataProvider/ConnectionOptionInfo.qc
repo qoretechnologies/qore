@@ -65,7 +65,7 @@ public hashdecl ConnectionOptionInfo inherits DataProvider::BaseOptionInfo {
         @ref Util::EnvReferenceProof::useWith() "EnvReferenceProof::useWith()".  When @ref False, the option has the
         values from the creation of the connection
 
-        @since %DataProvider 3.79
+        @since %DataProvider 3.80
     */
     bool keep_env_refs = False;
 

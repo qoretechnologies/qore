@@ -1162,7 +1162,7 @@ hash<auto> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
 
         @throw an error of the read; its description names the option and the cause, but not the location
 
-        @since ConnectionProvider 3.41
+        @since ConnectionProvider 3.42
     */
     static hash<auto> getTlsFileOptions(hash<auto> opts, bool file_access = False) {
         foreach string name in (("cert", "key")) {

@@ -399,7 +399,7 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         /** For a connection class that calls grantEnvReferences() only if there is something to grant.  It gives no
             permission itself: grantEnvReferences() returns nothing for a connection without the permission
 
-            @since %ConnectionProvider 3.41
+            @since %ConnectionProvider 3.42
         */
         transient bool has_env_permission = False;
     }
@@ -3593,7 +3593,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @see @ref Util::EnvReferenceProof "EnvReferenceProof"
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final bool allowEnvReferences() {
         # code that the connection was lent to can write its members: only a text that the connection was created with
@@ -3635,7 +3635,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         @throw CONNECTION-ERROR the location of a file in the options has a reference that was not in it when the
         connection was created
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final private *hash<auto> bindEnvReferences(*hash<auto> options) {
         *hash<string, hash<ConnectionOptionInfo>> infos;
@@ -3738,7 +3738,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @see getPathWithEnvValues()
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final *hash<auto> getOptionsWithEnvValues(*hash<auto> options) {
         *hash<auto> rv = options ?? opts;
@@ -3772,7 +3772,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @throw ENV-SUBSTITUTION-ERROR a reference cannot be replaced; see substitute_env_vars()
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final *string getPathWithEnvValues() {
         if (self instanceof FilesystemConnection && !SandboxManager::callerMayReadExternalInfo()) {
@@ -3809,7 +3809,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         @return an object to keep in a local variable until the client was created, or nothing if there is no
         permission or the calling code is code that a sandbox governs
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final private *EnvReferenceGrant grantEnvReferences() {
         *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
@@ -3826,7 +3826,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         @return an object to keep in a local variable until the client was created, or nothing if there is no
         permission
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     final private *EnvReferenceGrant grantEnvReferencesInModule(ConnectionModuleKey key) {
         return env_proof ? env_proof.grant() : NOTHING;
@@ -5011,7 +5011,7 @@ scheme://user:pass@hostname:port/path
 
         @return @ref False "False"; the connection classes of %Qore's own modules return @ref True
 
-        @since %ConnectionProvider 3.41
+        @since %ConnectionProvider 3.42
     */
     private bool keepsEnvReferences() {
         return False;

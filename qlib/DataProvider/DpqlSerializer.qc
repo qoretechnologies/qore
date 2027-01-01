@@ -1630,7 +1630,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
     /** @param name the output or field name
         @return bare identifier or double-quoted string literal
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     static string formatQueryName(string name) {
         if (name =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/ && !QueryQuotedNames{name.lwr()}) {
@@ -1650,7 +1650,7 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
         @throw DPQL-SERIALIZE-ERROR if the query has an invalid shape, negative limit/offset, empty clause list,
         excessive expression depth/places, or unsupported joins
 
-        @since %DataProvider 3.78
+        @since %DataProvider 3.80
     */
     string serializeQuery(hash<DataProviderQuery> query) {
         # Forward-compatibility guard: joins have no text form

@@ -26,7 +26,7 @@
 
 %requires qore >= 2.3
 %requires(reexport) DataProvider >= 3.8
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 %requires HttpClientIo >= 1.35
 %requires Connect >= 1.27
 %requires Mime >= 1.7

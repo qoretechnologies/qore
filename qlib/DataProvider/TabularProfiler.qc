@@ -588,12 +588,12 @@ public class TabularProfiler {
         const PeriodEnds = (12, 28, 29, 30, 31, 52, 53);
 
         #! The minimum number of periods in equal steps for which a row takes the place of the found header row
-        /** @since %DataProvider 3.77
+        /** @since %DataProvider 3.80
         */
         const MinPeriodSeries = 3;
 
         #! The maximum number of rows listed by the finding \c header_row_uncertain
-        /** @since %DataProvider 3.77
+        /** @since %DataProvider 3.80
         */
         const MaxHeaderCandidates = 5;
 

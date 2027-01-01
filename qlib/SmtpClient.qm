@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -187,11 +187,13 @@ smtp.sendMessage(msg);@endcode
 
     @section smtpclient_relnotes SmtpClient Release Notes
 
+    @subsection smtpclient_v2_12 SmtpClient 2.12
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+
     @subsection smtpclient_v2_11 SmtpClient 2.11
     - the connection class checks a sandboxed caller with
       @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
-    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
-      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection smtpclient_v2_10 SmtpClient 2.10
     - the polling methods of a connection make the same checks as \c get()

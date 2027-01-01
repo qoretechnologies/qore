@@ -30,9 +30,9 @@
 %requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
-%requires HttpClientIo >= 1.56
+%requires HttpClientIo >= 1.57
 %requires HttpClientStreamingIo >= 1.6
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 

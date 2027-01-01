@@ -33,7 +33,7 @@
 %requires GcpAuth >= 1.7
 
 module GoogleCloudStorageRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Google Cloud Storage REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -128,14 +128,16 @@ printf("%d object(s)\n", resp.body.items.size());
 
     @section GoogleCloudStorageRestClientRelnotes Release Notes
 
+    @subsection GoogleCloudStorageRestClientv1_7 GoogleCloudStorageRestClient v1.7
+    - a reference to an environment variable in the \c gcp_sa_json_path option of a connection is replaced for code
+      that a restricting sandbox governs only if the host permitted it for the connection
+      (see @ref util_env_subst_grants "the permission")
+
     @subsection GoogleCloudStorageRestClientv1_6 GoogleCloudStorageRestClient v1.6
     - @ref GoogleCloudStorageRestConnection now implements
       @ref ConnectionProvider::AbstractConnection::supportsFileLocations() and
       @ref ConnectionProvider::AbstractConnection::getFileLocationHandler(), returning
       \c GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler for streaming \c conn:// transfers
-    - a reference to an environment variable in the \c gcp_sa_json_path option of a connection is replaced for code
-      that a restricting sandbox governs only if the host permitted it for the connection
-      (see @ref util_env_subst_grants "the permission")
 
     @subsection GoogleCloudStorageRestClientv1_5 GoogleCloudStorageRestClient v1.5
     - the token request of a connection for a credential file uses the \c proxy option of the connection

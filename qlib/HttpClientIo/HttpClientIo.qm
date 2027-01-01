@@ -345,6 +345,10 @@ if (state == HttpClientConnectionState::Draining) {
       as the connection can have it already: with or without \c send_once, the \c send_state of this attempt is
       \c "unknown" and no longer \c "nothing_sent" (see
       @ref HttpClientIo::HttpClientAttemptInfo "HttpClientAttemptInfo")
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission")
+    - with a reference in \c ssl_ca_file or \c ssl_ca_path, http_client_ca_trust_options() returns the certificates of
+      both options in one trust store
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -354,10 +358,6 @@ if (state == HttpClientConnectionState::Draining) {
       time left before the task began
     - the records of a creator proof, of its grants and of a caller exemption are removed also if the calling code has
       used up the time that its cleanups have after a sandbox limit
-    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
-      is used only when the file is read (see @ref util_env_subst_grants "the permission")
-    - with a reference in \c ssl_ca_file or \c ssl_ca_path, http_client_ca_trust_options() returns the certificates of
-      both options in one trust store
 
     @subsection httpclientio_v1_55 Version 1.55
     - sending a QUIC datagram raises \c QUIC-DATAGRAM-BUFFER-FULL if too many wait to be sent on the connection, and

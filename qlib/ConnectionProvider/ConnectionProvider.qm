@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.79
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.2
-%requires HttpClientIo >= 1.56
+%requires HttpClientIo >= 1.57
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
 %requires reflection
@@ -439,17 +439,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     @section connectionprovider_3_42 ConnectionProvider 3.42
     - added the \c redditrest connection scheme of the \c RedditDataProvider module
       (<a href="https://github.com/qoretechnologies/qore/issues/5253">issue 5253</a>)
-
-    @section connectionprovider_3_41 ConnectionProvider 3.41
-    - added @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
-      "AbstractConnection::requireSandboxAccess()", with which the connection classes check a sandboxed caller; a
-      subclass that overrides @ref ConnectionProvider::AbstractConnection::checkSandboxAccess()
-      "AbstractConnection::checkSandboxAccess()" can refuse further callers with it, but no longer allow a caller that
-      the check of the connection refuses
-    - added @ref ConnectionProvider::AbstractConnection::setSandboxAccessApp()
-      "AbstractConnection::setSandboxAccessApp()", with which a connection class gives the app that
-      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
-      checks for a sandboxed caller, also in every derived class
     - a reference to an environment variable in a connection option (also in the \c swagger, \c openapi3, \c asyncapi
       and \c gcp_sa_json_path options, which give the location of a file) or in the path of a file system connection
       raises \c ENV-SUBSTITUTION-ERROR if a restricting sandbox governs the code that creates the connection;
@@ -474,6 +463,17 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       @ref ConnectionProvider::HttpConnection "HttpConnection" inherits; such a class reads the values for its clients
       with \c getOptionsWithEnvValues(): a class of another module that is derived from it and gives the options to a
       client that does not replace references must be changed so, or return @ref False
+
+    @section connectionprovider_3_41 ConnectionProvider 3.41
+    - added @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
+      "AbstractConnection::requireSandboxAccess()", with which the connection classes check a sandboxed caller; a
+      subclass that overrides @ref ConnectionProvider::AbstractConnection::checkSandboxAccess()
+      "AbstractConnection::checkSandboxAccess()" can refuse further callers with it, but no longer allow a caller that
+      the check of the connection refuses
+    - added @ref ConnectionProvider::AbstractConnection::setSandboxAccessApp()
+      "AbstractConnection::setSandboxAccessApp()", with which a connection class gives the app that
+      @ref ConnectionProvider::AbstractConnection::requireSandboxAccess() "AbstractConnection::requireSandboxAccess()"
+      checks for a sandboxed caller, also in every derived class
 
     @section connectionprovider_3_40 ConnectionProvider 3.40
     - deserialized connections: a transient member keeps its default when the serialized data have a value for it

@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.24";
+    version = "1.25";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -236,10 +236,12 @@ module CsvUtil {
 /** @page csvutil_relnotes Release Notes
 
 
-    @section csvutil_v1_24 Version 1.24
+    @section csvutil_v1_25 Version 1.25
     - a reference to an environment variable in the \c path option of
       @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" is replaced for code that a restricting sandbox governs
       only if the host permitted it when the provider was created (see @ref util_env_subst_grants "the permission")
+
+    @section csvutil_v1_24 Version 1.24
     - a search accepts an expression that an application registers as its whole condition; it was accepted only as an
       argument of another expression (see
       @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")

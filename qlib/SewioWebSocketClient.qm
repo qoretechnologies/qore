@@ -29,9 +29,9 @@
 
 # enable all warnings
 
-%requires(reexport) WebSocketClient >= 2.31
+%requires(reexport) WebSocketClient >= 2.32
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 

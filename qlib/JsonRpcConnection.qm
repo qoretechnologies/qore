@@ -28,7 +28,7 @@
 %modern
 
 %requires(reexport) json
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 %requires JsonRpcClientIo
 
 module JsonRpcConnection {

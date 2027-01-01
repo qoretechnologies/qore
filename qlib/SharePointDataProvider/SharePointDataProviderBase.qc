@@ -287,7 +287,7 @@ string trailing = SharePointDataProviderBase::getSitePathSegment("contoso.sharep
         @throw SHAREPOINT-LIST-ERROR the list ID is empty or is a dot segment (\c "." or \c "..")
         @throw VALUE-ERROR the value's encoding is invalid, or it has a NUL character
 
-        @since SharePointDataProvider 1.9
+        @since SharePointDataProvider 1.10
     */
     static string getListPathSegment(string list_id) {
         if (!list_id.val()) {
@@ -309,7 +309,7 @@ string trailing = SharePointDataProviderBase::getSitePathSegment("contoso.sharep
         @throw SHAREPOINT-ITEM-ERROR the item ID is empty or is a dot segment (\c "." or \c "..")
         @throw VALUE-ERROR the value's encoding is invalid, or it has a NUL character
 
-        @since SharePointDataProvider 1.9
+        @since SharePointDataProvider 1.10
     */
     static string getListItemPathSegment(string item_id) {
         if (!item_id.val()) {

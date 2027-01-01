@@ -25,7 +25,7 @@
 %requires qore >= 3.0
 
 %requires Hl7v2Util
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
