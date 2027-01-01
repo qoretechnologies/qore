@@ -80,8 +80,37 @@ class SegmentAppResponses inherits QUnit::Test {
         hash<auto> plan = {"id": "p1", "type": "LIVE", "name": "Plan", "description": ""};
         hash<auto> label = {"key": "stage", "value": "test", "description": ""};
         hash<auto> tp = {"name": "Plan", "type": "LIVE", "description": ""};
+        hash<auto> metadata = {"id": "m1", "slug": "web", "name": "Web", "description": "Sample",
+            "logos": {"default": "https://example.invalid/logo"}, "options": ()};
+        hash<auto> source = {"id": "s1", "slug": "test", "workspaceId": "w1", "enabled": False,
+            "writeKeys": ("sample",), "labels": (label + {"description": "Source label"},),
+            "metadata": metadata + {"categories": ("analytics",), "status": "PUBLIC", "isCloudEventSource": False}};
+        hash<auto> dest = {"id": "d1", "sourceId": "s1", "enabled": False, "settings": {},
+            "metadata": metadata + {"categories": (), "status": "PUBLIC", "previousNames": (),
+                "website": "https://example.invalid", "components": (), "supportedFeatures": {},
+                "supportedMethods": {}, "supportedPlatforms": {}, "actions": ({"id": "a1", "name": "Send"},),
+                "presets": (), "contacts": ({"email": "test@example.invalid"},)}};
+        hash<auto> warehouse = {"id": "h1", "workspaceId": "w1", "metadata": metadata,
+            "settings": {"host": "db.example.invalid"}, "enabled": True};
         # provider, method, raw path including query, input, expected body, response key, value, HTTP status
         list<list<auto>> rows = (
+            ("create-source", "POST", "/sources", {"slug": "test", "enabled": False, "metadataId": "m1"},
+                {"slug": "test", "metadataId": "m1", "enabled": False}, "source", source, 201),
+            ("update-source", "PATCH", "/sources/s1", {"sourceId": "s1", "enabled": False},
+                {"enabled": False}, "source", source),
+            ("get-source", "GET", "/sources/s1", {"sourceId": "s1"}, NOTHING, "source", source),
+            ("sources", "GET", "/sources?pagination.count=1", {"count": 1}, NOTHING, "sources", source),
+            ("update-destination", "PATCH", "/destinations/d1", {"destinationId": "d1", "enabled": False},
+                {"enabled": False}, "destination", dest),
+            ("get-destination", "GET", "/destinations/d1", {"destinationId": "d1"}, NOTHING, "destination", dest),
+            ("destinations", "GET", "/destinations?pagination.count=1", {"count": 1}, NOTHING, "destinations", dest),
+            ("create-warehouse", "POST", "/warehouses", {"metadataId": "m1", "settings": {"host": "db.example.invalid"}},
+                {"metadataId": "m1", "settings": {"host": "db.example.invalid"}}, "warehouse", warehouse, 201),
+            ("get-warehouse", "GET", "/warehouses/h1", {"warehouseId": "h1"}, NOTHING, "warehouse", warehouse),
+            ("warehouses", "GET", "/warehouses?pagination.count=1", {"count": 1}, NOTHING, "warehouses", warehouse),
+            ("update-tracking-plan", "PATCH", "/tracking-plans/p1", {"trackingPlanId": "p1", "name": "New"},
+                {"name": "New"}, NOTHING, {"status": "SUCCESS"}),
+            ("labels", "GET", "/labels", {"count": 1}, NOTHING, "labels", label),
             ("create-label", "POST", "/labels", label,
                 {"label": {"key": "stage", "value": "test", "description": ""}}, "label",
                 {"key": "stage", "value": "test", "description": "Stored label"}, 201),
@@ -119,7 +148,11 @@ class SegmentAppResponses inherits QUnit::Test {
         handler.requests = ();
         handler.status = row[7] ?? 200;
 
-        if (search) {
+        if (row[0] == "update-tracking-plan") {
+            handler.answer = {"data": expected};
+        } else if (row[0] == "labels") {
+            handler.answer = {"data": {"labels": expected}};
+        } else if (search) {
             handler.answer = {"data": {row[5]: expected, "pagination": {"current": "MA=="}}};
         } else {
             handler.answer = {"data": deleting ? {"status": "SUCCESS"} : {row[5]: expected}};
@@ -131,18 +164,31 @@ class SegmentAppResponses inherits QUnit::Test {
             foreach string key in (keys row[6]) {
                 p.getRecordType(){key}.getType().acceptsValue(actual[0]{key});
             }
-            hash<auto> second = {"id": "p2", "type": "LIVE", "name": "Second plan", "description": "Sample"};
-            handler.answer = {"data": {row[5]: (row[6], second), "pagination": {"current": "MA=="}}};
-            assertEq((row[6], second), invoke(p, {"type": "LIVE", "count": 2}));
-            hash<auto> pair = {"method": "GET", "path": "/tracking-plans?type=LIVE&pagination.count=2",
-                "body": NOTHING};
-            assertEq((sent, pair), handler.requests);
-            handler.answer = {"data": {row[5]: (), "pagination": {"current": "MA=="}}};
+            if (row[0] == "tracking-plans") {
+                hash<auto> second = {"id": "p2", "type": "LIVE", "name": "Second plan", "description": "Sample"};
+                handler.answer = {"data": {row[5]: (row[6], second), "pagination": {"current": "MA=="}}};
+                assertEq((row[6], second), invoke(p, {"type": "LIVE", "count": 2}));
+                hash<auto> pair = {"method": "GET", "path": "/tracking-plans?type=LIVE&pagination.count=2",
+                    "body": NOTHING};
+                assertEq((sent, pair), handler.requests);
+            } else if (row[0] == "labels") {
+                hash<auto> other = {"key": "other", "value": "second"};
+                handler.answer = {"data": {"labels": (row[6], other)}};
+                assertEq((row[6], other), invoke(p, row[3]));
+                assertEq((sent, sent), handler.requests);
+            }
+            handler.requests = ();
+            handler.answer = {"data": {row[5]: ()}};
             assertEq((), invoke(p, row[3]));
-            assertEq((sent, pair, sent), handler.requests);
+            assertEq((sent,), handler.requests);
         } else {
             AbstractDataProviderType response = p.getResponseType();
             response.acceptsValue(actual);
+            if (row[0] == "update-tracking-plan") {
+                handler.answer = {"data": {}};
+                assertThrows("SEGMENT-API-ERROR", sub () { invoke(p, row[3]); });
+                assertEq((sent, sent), handler.requests);
+            }
             assertThrows("TYPE-VALUE-ERROR", sub () { response.acceptsValue("invalid"); });
         }
         handler.requests = ();
