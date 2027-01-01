@@ -2032,7 +2032,9 @@ QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLo
 
     The view of trusted code decides if a text is that of trusted code, so it goes by the Programs alone.  The name of a
     source is the choice of who parses it, so an entry that is passed over because its file is \c <builtin> must be seen
-    as well, and so must the code that raised the exception
+    as well, and so must the code that raised the exception.  \c CT_RETHROW entries are passed over without checking
+    whether the view sees them, because a \c rethrow does not raise the error and its own entry stays in the call stack,
+    where the view hides its place.
 */
 static void qore_exception_location_for_view(const QoreException& e, QoreExceptionLocation& loc,
         QoreCallStackLocationView& view) {
