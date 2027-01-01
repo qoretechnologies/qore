@@ -1393,10 +1393,31 @@ void Http3ServerPollOperationPriv::closeSessionStreams(int64_t session_id, Http3
 // the callbacks of every HTTP/3 request on the listener - in one recursive set with the controller and everything
 // the controller holds, and a scan of any of them walked it all; see
 // HttpServerAsyncIo::HttpConnectionPollOperationBase::completion_controller for the same reference in Qore.
-static void set_completion_controller(QoreObject* self, const QoreValue& ctrl_arg, ExceptionSink* xsink) {
+//
+// The same controller is not stored again, unless the store checks or marks it (a shared or registered operation, see
+// qore_object_private::compareMemberObject()).  "old" gets the value that is replaced, for the caller to release when
+// the whole context is stored; returns -1 if an exception was raised
+static int set_completion_controller(QoreObject* self, const QoreValue& ctrl_arg, ValueHolder& old,
+        ExceptionSink* xsink) {
+    QoreObject* ctrl = const_cast<QoreObject*>(ctrl_arg.resolveIndirect().get<const QoreObject>());
+    if (int rc = qore_object_private::get(*self)->compareMemberObject("completion_controller",
+            QC_HTTP3SERVERPOLLOPERATION, ctrl, *old, xsink)) {
+        return rc < 0 ? -1 : 0;
+    }
     // makeOpaqueObject() takes its own reference to the object
-    self->setMemberValue("completion_controller", QC_HTTP3SERVERPOLLOPERATION,
-        QoreValue::makeOpaqueObject(const_cast<QoreObject*>(ctrl_arg.resolveIndirect().get<const QoreObject>())),
+    return self->setMemberValue("completion_controller", QC_HTTP3SERVERPOLLOPERATION,
+        QoreValue::makeOpaqueObject(ctrl), xsink);
+}
+
+// Stores the listener or the target of the completion context, as set_completion_controller() does with an ordinary
+// reference; no value is stored if "obj" is nullptr
+static int set_completion_object(QoreObject* self, const char* key, QoreObject* obj, ValueHolder& old,
+        ExceptionSink* xsink) {
+    if (int rc = qore_object_private::get(*self)->compareMemberObject(key, QC_HTTP3SERVERPOLLOPERATION, obj, *old,
+            xsink)) {
+        return rc < 0 ? -1 : 0;
+    }
+    return self->setMemberValue(key, QC_HTTP3SERVERPOLLOPERATION, obj ? QoreValue(obj->refSelf()) : QoreValue(),
         xsink);
 }
 
@@ -1870,26 +1891,20 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
         return QoreValue();
     }
     // the objects that are replaced are released when all new values are stored: the destructor of one of them can
-    // raise an exception, which would otherwise end this call with a part of the context stored
-    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
-    ValueHolder old_lsnr(self->getReferencedMemberNoMethod("completion_listener", xsink), xsink);
-    ValueHolder old_tgt(self->getReferencedMemberNoMethod("completion_target", xsink), xsink);
-    if (*xsink) {
+    // raise an exception, which would otherwise end this call with a part of the context stored.  An operation that is
+    // submitted again gets the same objects: they are neither stored nor released, unless the store checks or marks
+    // them
+    ValueHolder old_ctrl(xsink);
+    ValueHolder old_lsnr(xsink);
+    ValueHolder old_tgt(xsink);
+    if (ctrl_arg.getType() == NT_OBJECT && set_completion_controller(self, ctrl_arg, old_ctrl, xsink)) {
+        // refused (see @ref sandbox_registered_objects): nothing else is stored
         return QoreValue();
     }
-    if (ctrl_arg.getType() == NT_OBJECT) {
-        set_completion_controller(self, ctrl_arg, xsink);
-        if (*xsink) {
-            // refused (see @ref sandbox_registered_objects): nothing else is stored
-            return QoreValue();
-        }
-    }
-    if (lsnr_arg.getType() == NT_OBJECT) {
-        self->setMemberValue("completion_listener", QC_HTTP3SERVERPOLLOPERATION,
-            const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>())->refSelf(), xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
+    if (lsnr_arg.getType() == NT_OBJECT && set_completion_object(self, "completion_listener",
+            const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>()), old_lsnr, xsink)) {
+        // refused: the context can be mixed now, see the note
+        return QoreValue();
     }
     // a deleted target is kept as no value, and so is no target: the member is always set, so that an operation
     // submitted again does not keep the target of an earlier call; a target deleted after this test is given to the
@@ -1897,9 +1912,9 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     QoreObject* tgt_obj = tgt_arg.getType() == NT_OBJECT
         ? const_cast<QoreObject*>(tgt_arg.get<const QoreObject>())
         : nullptr;
-    self->setMemberValue("completion_target", QC_HTTP3SERVERPOLLOPERATION,
-        tgt_obj && tgt_obj->isValid() ? QoreValue(tgt_obj->refSelf()) : QoreValue(), xsink);
-    if (*xsink) {
+    if (set_completion_object(self, "completion_target", tgt_obj && tgt_obj->isValid() ? tgt_obj : nullptr, old_tgt,
+            xsink)) {
+        // refused: the context can be mixed now, see the note
         return QoreValue();
     }
     self->setMemberValue("completion_owner", QC_HTTP3SERVERPOLLOPERATION,
@@ -1927,16 +1942,10 @@ nothing Http3ServerPollOperation::setConnectionCompletionContext(object controll
         return QoreValue();
     }
     // released when all new values are stored, as in setCompletionContext()
-    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
-    if (*xsink) {
+    ValueHolder old_ctrl(xsink);
+    if (ctrl_arg.getType() == NT_OBJECT && set_completion_controller(self, ctrl_arg, old_ctrl, xsink)) {
+        // refused (see @ref sandbox_registered_objects): nothing else is stored
         return QoreValue();
-    }
-    if (ctrl_arg.getType() == NT_OBJECT) {
-        set_completion_controller(self, ctrl_arg, xsink);
-        if (*xsink) {
-            // refused (see @ref sandbox_registered_objects): nothing else is stored
-            return QoreValue();
-        }
     }
     self->setMemberValue("conn_completion_uh", QC_HTTP3SERVERPOLLOPERATION,
         connection_unique_hash->refSelf(), xsink);

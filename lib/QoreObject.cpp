@@ -6711,6 +6711,46 @@ int qore_object_private::compareMemberBitsResolvedPrehashed(const char* mem, siz
     return 0;
 }
 
+int qore_object_private::compareMemberObject(const char* mem, const QoreClass* cls, const QoreObject* o,
+        QoreValue& value, ExceptionSink* xsink) const {
+    const qore_class_private* obj_cls = qore_class_private::get(*theclass);
+    assert(!obj_cls->findAccessorMember(mem));
+    const qore_class_private* member_class_ctx = obj_cls->runtimeGetMemberContext(mem, qore_class_private::get(*cls));
+
+    // the same object is stored again if the write checks or marks it (see the declaration).  Decided before the lock
+    // is taken, while the member write decides with the lock held (getLValueImpl()): if this object is registered in
+    // between, the registration finds "o" in the member and marks it itself, and a store left out changes nothing
+    bool store = isShared();
+    if (!store && isRegistered()) {
+        const qore_object_private* opriv = o ? qore_object_private::get(*o) : nullptr;
+        store = registeredCallerDecision()
+            || (opriv && !opriv->process_constant
+                && (!opriv->isRegistered() || opriv->isRegisteredContentsPending()));
+    }
+
+    QoreSafeVarRWReadLocker sl(rml);
+
+    if (status == OS_DELETED) {
+        qore_make_access_deleted_object_exception(xsink, obj, mem, theclass->getName());
+        return -1;
+    }
+
+    const QoreHashNode* odata = member_class_ctx ? getInternalData(member_class_ctx) : data;
+    QoreValue v = odata ? qore_hash_private::get(*odata)->getKeyValueIntern(mem) : QoreValue();
+    const QoreObject* held = nullptr;
+    if (v.isOpaqueObject()) {
+        held = v.getOpaqueObject();
+    } else if (v.getType() == NT_OBJECT) {
+        held = v.get<const QoreObject>();
+    }
+    // the object cannot be released while the read lock is held
+    if (!store && (o ? held == o : v.isNothing())) {
+        return 1;
+    }
+    value = v.refSelf();
+    return 0;
+}
+
 void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink* xsink) {
     // get the current class context
     const qore_class_private* class_ctx = runtime_get_class();
