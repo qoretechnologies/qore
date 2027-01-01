@@ -905,7 +905,7 @@ bool FtpDataPollOperation::goalReached() {
 
 //! Returns the received data (for RETR/LIST) or NOTHING (for STOR)
 /** @return all data received from the data channel when the transfer has ended; @ref nothing before, after an
-    abort, and for send operations
+    abort of a running transfer, and for send operations
 */
 *binary FtpDataPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
     return qore_sb_adopted(priv->getOutput());

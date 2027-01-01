@@ -142,6 +142,7 @@ class PollOperationGettersTest inherits QUnit::Test {
         addTestCase("datagrams", \datagramTest());
         addTestCase("a response with a stream, and the next header", \streamAndHeaderTest());
         addTestCase("an abort", \abortTest());
+        addTestCase("an abort after the header was read", \abortWithHeaderTest());
         addTestCase("the data of an FTP transfer", \ftpDataTest());
         addTestCase("the replies of an FTP server", \ftpControlTest());
         addTestCase("a kept connection", \keepAliveTest());
@@ -331,6 +332,33 @@ class PollOperationGettersTest inherits QUnit::Test {
         assertEq((), (select getters.end(), $1 != "abcd"));
         assertEq("abcd", before, "the value that was given stays");
         assertNothing(op.getOutput());
+    }
+
+    abortWithHeaderTest() {
+        # the abort releases the header while other threads take it: one of them gets the whole header, or none does
+        for (int i = 0; i < Rounds * 8; ++i) {
+            Pair p();
+            p.client.send(Header);
+            AbstractPollOperation op = p.server.startPollReadHttpHeader();
+            drive(op);
+            Counter ready(2);
+            Counter go(1);
+            Queue outputs();
+            for (int j = 0; j < 2; ++j) {
+                background sub () {
+                    ready.dec();
+                    go.waitForZero();
+                    outputs.push(op.getOutput());
+                }();
+            }
+            ready.waitForZero(30s);
+            go.dec();
+            op.abort();
+            list<auto> got = select (outputs.get(30s), outputs.get(30s)), exists $1;
+            assertLe(1, got.size(), "the header is given once at most");
+            assertEq((), (select got, $1.hdr.path != "/path" || !$1.hasKey("info")), "the header is complete");
+            assertNothing(op.getOutput());
+        }
     }
 
     ftpDataTest() {

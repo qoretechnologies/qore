@@ -2657,7 +2657,7 @@ QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& hand
         auto stream = session->takeHeadersReadyStreamCopy();
         if (stream) {
             handled = true;
-            setCachedStream(session, std::move(stream));
+            setCachedStream(session, std::move(stream), true);
             qcs_state = QCS::HEADERS_READY;
             qore_socket_poll_claim::releaseLocked(this);
             return nullptr;  // goal reached
@@ -2667,11 +2667,12 @@ QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& hand
 }
 
 void SocketQuicServerPollOperation::setCachedStream(const std::shared_ptr<QuicSession>& session,
-        std::unique_ptr<QuicStreamInfo> stream) {
+        std::unique_ptr<QuicStreamInfo> stream, bool only_header) {
     std::unique_ptr<CachedStream> cached = std::make_unique<CachedStream>();
     cached->session_id = session->getSessionId();
     cached->stream = std::move(stream);
     cached->session = session;
+    cached->only_header = only_header;
     setCachedStream(std::move(cached));
 }
 
@@ -2790,7 +2791,7 @@ QoreValue SocketQuicServerPollOperation::getOutput() const {
     }
 
     // Indicate headers-only dispatch (stream still in map for incremental reading)
-    if (qcs_state == QCS::HEADERS_READY) {
+    if (cached->only_header) {
         h->setKeyValue("hdr", true, nullptr);
         h->setKeyValue("headers_end_stream", cached->stream->headers_end_stream, nullptr);
     }
@@ -3574,7 +3575,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     auto& session = entry.second;
                     if (session->hasCompletedStreams()) {
                         auto stream = session->takeCompletedStream();
-                        setCachedStream(session, std::move(stream));
+                        setCachedStream(session, std::move(stream), false);
                         qcs_state = QCS::REQUEST_READY;
                         qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;  // goal reached
@@ -3619,7 +3620,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                         auto& session = entry.second;
                         if (session->hasCompletedStreams()) {
                             auto stream = session->takeCompletedStream();
-                            setCachedStream(session, std::move(stream));
+                            setCachedStream(session, std::move(stream), false);
                             qcs_state = QCS::REQUEST_READY;
                             qore_socket_poll_claim::releaseLocked(this);
                             return nullptr;  // goal reached
@@ -3722,7 +3723,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     for (auto& entry : sessions_) {
                         auto stream = entry.second->takeHeadersReadyStreamCopy();
                         if (stream) {
-                            setCachedStream(entry.second, std::move(stream));
+                            setCachedStream(entry.second, std::move(stream), true);
                             qcs_state = QCS::HEADERS_READY;
                             return nullptr;
                         }
@@ -3733,7 +3734,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     auto& session = entry.second;
                     if (session->hasCompletedStreams()) {
                         auto stream = session->takeCompletedStream();
-                        setCachedStream(session, std::move(stream));
+                        setCachedStream(session, std::move(stream), false);
                         qcs_state = QCS::REQUEST_READY;
                         return nullptr;
                     }

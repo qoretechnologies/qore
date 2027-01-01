@@ -20020,9 +20020,8 @@ void SocketSendAndReadHeaderPollOperation::abort(ExceptionSink* xsink) {
 
 void SocketReadHttpHeaderPollOperation::abort(ExceptionSink* xsink) {
     AutoLocker al(sock->priv->m);
-    // Clear output under priv->m so we don't race continuePoll(), which
-    // writes `out` while holding the lock.
-    out = nullptr;
+    // priv->m keeps this apart from a step; another thread can take the output at the same time
+    qore_poll_output_set(this, out, static_cast<QoreHashNode*>(nullptr), xsink);
     SocketRecvPollOperationBase::abortLocked(xsink);
 }
 
@@ -25691,7 +25690,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::checkHeadersOnlyDispatch(bool& han
         // No headers-ready stream yet
         return nullptr;
     }
-    setCachedStream(std::move(stream));
+    setCachedStream(std::move(stream), true);
     handled = true;
     h2_state = H2S_HEADERS_READY;
     qore_socket_poll_claim::release(this);
@@ -25962,9 +25961,11 @@ QoreValue SocketHttp2ServerPollOperation::getOutput() const {
     // the stream is dequeued in continuePoll() when transitioning to H2S_REQUEST_READY; a step or an abort in another
     // thread can replace it meanwhile
     std::shared_ptr<const Http2StreamInfo> stream;
+    bool only_header;
     {
         QorePollOutputLocker ol(this);
         stream = cached_stream;
+        only_header = cached_only_header;
     }
     if (!stream) {
         return QoreValue();
@@ -26015,7 +26016,7 @@ QoreValue SocketHttp2ServerPollOperation::getOutput() const {
     }
 
     // Indicate headers-only dispatch (stream still in map for incremental reading)
-    if (h2_state == H2S_HEADERS_READY) {
+    if (only_header) {
         result->setKeyValue("hdr", true, nullptr);
         // Indicate whether END_STREAM was on the HEADERS frame itself (no body expected)
         if (stream->headers_end_stream) {

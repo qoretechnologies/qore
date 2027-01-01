@@ -1258,11 +1258,14 @@ private:
     bool headers_only = false;  //!< If true, goal is reached on HEADERS (before END_STREAM)
     //! The completed stream that getOutput() gives: it is not changed any more, and a getter keeps it with a reference
     std::shared_ptr<const Http2StreamInfo> cached_stream;
+    //! True if \ref cached_stream has only the header of the request; set together with it, as the state is not
+    bool cached_only_header = false;
 
     //! Sets \ref cached_stream; the old one is released without the lock
-    DLLLOCAL void setCachedStream(std::shared_ptr<const Http2StreamInfo> stream) {
+    DLLLOCAL void setCachedStream(std::shared_ptr<const Http2StreamInfo> stream, bool only_header = false) {
         QorePollOutputLocker ol(this);
         cached_stream.swap(stream);
+        cached_only_header = only_header;
     }
 
     DLLLOCAL virtual bool abortNeedsClose() const override { return true; }
@@ -3103,6 +3106,8 @@ private:
         int64_t session_id;
         std::unique_ptr<QuicStreamInfo> stream;
         std::shared_ptr<QuicSession> session;
+        //! true if the stream has only the header of the request; kept here, as the state is not set together with it
+        bool only_header;
     };
 
     //! Local session map — single-threaded working copy used only from the I/O
@@ -3135,7 +3140,8 @@ private:
     }
 
     //! Sets \ref cached_stream_ to a stream of the session
-    DLLLOCAL void setCachedStream(const std::shared_ptr<QuicSession>& session, std::unique_ptr<QuicStreamInfo> stream);
+    DLLLOCAL void setCachedStream(const std::shared_ptr<QuicSession>& session, std::unique_ptr<QuicStreamInfo> stream,
+            bool only_header);
 
     uint8_t recv_buf_[QUIC_RECV_BUF_SIZE]{};
     //! Reusable packet batch (avoids per-call heap allocations)
