@@ -65,7 +65,7 @@ public class OpenAiImageCreateDataProvider inherits OpenAiDataProviderCommon {
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # GPT image models always return base64 and reject the legacy response_format parameter.
-        if (req.model !~ /^gpt-image-/) {
+        if (req.model == "dall-e-2" || req.model == "dall-e-3") {
             req.response_format = "b64_json";
         }
         return doRestCommand("POST", "images/generations", req).body;
