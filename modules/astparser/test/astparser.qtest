@@ -520,6 +520,8 @@ sub test() {
         addTestCase("unified namespace & qualified class identity in findReferences", \testUnifiedNamespaceFindReferences());
         addTestCase("generic superclass names via syntax base node (qore#9443)", \testGenericSuperclassNames());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
+        addTestCase("List assignments declare variables", \testListAssignmentDeclarations());
+        addTestCase("Comments in list assignments", \testListAssignmentDeclarationsWithComments());
         addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
         addTestCase("comments after a declaration (qore#10448)", \testTrailingComments());
         addTestCase("copy methods and members outside a group (qore#10448)", \testCopyMethodsAndSingleMembers());
@@ -5512,5 +5514,192 @@ class Sub5 inherits PlainBase, N::GenBase<hash<string, int>> {}
         string sdump = sprintf("%y", stree.getNodesInfo());
         assertTrue(sdump =~ /should_be_kept/, "real directive after multi-line strings/comments kept active branch");
         assertTrue(sdump !~ /should_be_stripped/, "real directive after multi-line strings/comments stripped inactive branch");
+    }
+
+    private *string listAssignTypeAt(AstTreeSearcher searcher, AstTree tree, list<string> lines, int line,
+            string marker, int nth = 0) {
+        int col = -1;
+        for (int i = 0; i <= nth; ++i) {
+            col = lines[line].find(marker, col + 1);
+            assertTrue(col >= 0, sprintf("line %d has the marker %y %d time(s)", line, marker, nth + 1));
+        }
+        return searcher.getSymbolType(tree, line, col);
+    }
+
+    # a list assignment declares its typed names, and every name after my, our or thread_local; its other names are
+    # existing variables that it assigns
+    testListAssignmentDeclarations() {
+        list<string> lines = (
+            "%new-style",                                                       # 0
+            "string x = \"a\";",                                                # 1
+            "float n = 1.0;",                                                   # 2
+            "string y = \"c\";",                                                # 3
+            "if (True) {",                                                      # 4
+            "    x.size(); n.size();",                                          # 5 before the list assignment
+            "    (list x, int n) = ((1, 2), 3);",                               # 6
+            "    x.size(); n.size();",                                          # 7 after it
+            "    { x.size(); n.size(); }",                                      # 8 in a nested block
+            "}",                                                                # 9
+            "x.size(); n.size();",                                              # 10 after the block
+            "if (True) {",                                                      # 11
+            "    (x, hash h) = (\"b\", {});",                                   # 12 x is assigned, h declared
+            "    x.size(); h.size();",                                          # 13
+            "}",                                                                # 14
+            "if (True) {",                                                      # 15
+            "    my (list x, y) = ((), 1);",                                    # 16 my declares untyped y too
+            "    x.size(); y.size();",                                          # 17
+            "}",                                                                # 18
+            "(list t, int u) = ((), 1);",                                       # 19 at the top level
+            "t.size(); u.size();",                                              # 20
+            "sub f() {",                                                        # 21
+            "    date d;",                                                      # 22
+            "    if (True) { (binary d, int z) = (<00>, 1); d.size(); }",       # 23
+            "    d.size();",                                                    # 24
+            "}",                                                                # 25
+            "if (True) {",                                                      # 26 nullable & generic types
+            "    (*string opt, hash<string, int> hm, list<string> ls) = (NOTHING, {}, ());",  # 27
+            "    opt.size(); hm.size(); ls.size();",                            # 28
+            "}",                                                                # 29
+            "if (True) {",                                                      # 30 our / thread_local & RHS ident
+            "    list rhs_var = (1, 2);",                                       # 31
+            "    our (int og, string os) = rhs_var;",                           # 32
+            "    thread_local (int tg, ts) = rhs_var;",                         # 33
+            "    og.size(); os.size(); tg.size(); ts.size(); rhs_var.size();",  # 34
+            "}",                                                                # 35
+        );
+        AstParser parser();
+        *AstTree tree = parser.parseString(lines.join("\n") + "\n");
+        assertEq(0, parser.getErrorCount(), "no parse errors");
+        AstTreeSearcher searcher();
+
+        assertEq("string", listAssignTypeAt(searcher, tree, lines, 5, "x."), "before the list assignment");
+        assertEq("float", listAssignTypeAt(searcher, tree, lines, 5, "n."), "a later binding before the list assignment");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 7, "x."), "the first binding after the list assignment");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 7, "n."), "a later binding after the list assignment");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 8, "x."), "the first binding in a nested block");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 8, "n."), "a later binding in a nested block");
+        assertEq("string", listAssignTypeAt(searcher, tree, lines, 10, "x."), "the outer variable after the block");
+        assertEq("float", listAssignTypeAt(searcher, tree, lines, 10, "n."), "the outer later variable after the block");
+        assertEq("string", listAssignTypeAt(searcher, tree, lines, 13, "x."), "an assigned existing variable keeps its type");
+        assertEq("hash", listAssignTypeAt(searcher, tree, lines, 13, "h."), "a typed binding after an assigned one");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 17, "x."), "a typed binding after my");
+        assertNothing(listAssignTypeAt(searcher, tree, lines, 17, "y."),
+            "an untyped binding after my does not take the type of the outer variable");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 20, "t."), "a top-level list assignment");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 20, "u."), "a later binding of a top-level list assignment");
+        assertEq("binary", listAssignTypeAt(searcher, tree, lines, 23, "d."), "a list assignment in a function block");
+        assertEq("date", listAssignTypeAt(searcher, tree, lines, 24, "d."), "the function's variable after the block");
+        assertEq("*string", listAssignTypeAt(searcher, tree, lines, 28, "opt."), "nullable type in list assignment");
+        assertEq("hash<string, int>", listAssignTypeAt(searcher, tree, lines, 28, "hm."), "generic hash type");
+        assertEq("list<string>", listAssignTypeAt(searcher, tree, lines, 28, "ls."), "generic list type");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 34, "og."), "our list assignment typed binding");
+        assertEq("string", listAssignTypeAt(searcher, tree, lines, 34, "os."), "our list assignment second binding");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 34, "tg."), "thread_local list assignment typed binding");
+        assertNothing(listAssignTypeAt(searcher, tree, lines, 34, "ts."), "thread_local untyped binding");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 34, "rhs_var."), "RHS identifier not shadowed");
+
+        # the definition of a variable is its binding in the list assignment that declares it
+        auto defLine = *int sub (int line, string marker) {
+            int col = lines[line].find(marker);
+            assertTrue(col >= 0, sprintf("line %d has the marker %y", line, marker));
+            *list<auto> resolved = searcher.resolveDefinition(tree, "test.q", line, col);
+            return resolved ? resolved[0].range.start.line : NOTHING;
+        };
+        assertEq(6, defLine(7, "x."), "the definition of the first binding in the block");
+        assertEq(6, defLine(7, "n."), "the definition of a later binding in the block");
+        assertEq(1, defLine(10, "x."), "the definition of the outer variable after the block");
+        assertEq(1, defLine(13, "x."), "the definition of an assigned existing variable is its declaration");
+        assertEq(12, defLine(13, "h."), "the definition of a typed binding after an assigned one");
+        assertEq(16, defLine(17, "y."), "the definition of an untyped binding after my");
+        assertEq(19, defLine(20, "u."), "the definition of a binding of a top-level list assignment");
+        assertEq(23, defLine(23, "d."), "the definition of a binding in a function block");
+        assertEq(22, defLine(24, "d."), "the definition of the function's variable after the block");
+        assertEq(27, defLine(28, "opt."), "the definition of a nullable binding");
+        assertEq(27, defLine(28, "hm."), "the definition of a generic hash binding");
+        assertEq(27, defLine(28, "ls."), "the definition of a generic list binding");
+        assertEq(32, defLine(34, "og."), "the definition of an our list binding");
+        assertEq(33, defLine(34, "ts."), "the definition of a thread_local untyped list binding");
+        assertEq(31, defLine(34, "rhs_var."), "RHS identifier resolves to its own declaration, not list assignment");
+
+        # an old-style "$name" in a list after my declares the variable "$name", which shadows the outer one
+        list<string> oldLines = (
+            "%old-style",                                                       # 0
+            "string $w = \"a\";",                                               # 1
+            "if (True) {",                                                      # 2
+            "    my (list $w, int $v) = ((), 1);",                              # 3
+            "    $w.size(); $v.size();",                                        # 4
+            "}",                                                                # 5
+        );
+        tree = parser.parseString(oldLines.join("\n") + "\n");
+        assertEq(0, parser.getErrorCount(), "no parse errors in the old-style code");
+        assertEq("list", listAssignTypeAt(searcher, tree, oldLines, 4, "w."), "an old-style binding after my");
+        assertEq("int", listAssignTypeAt(searcher, tree, oldLines, 4, "v."), "a later old-style binding after my");
+    }
+
+    # a comment in a list assignment is an extra node, never the type of the name after it, and does not hide the
+    # type before a name
+    testListAssignmentDeclarationsWithComments() {
+        list<string> lines = (
+            "%new-style",                                                       # 0
+            "string x = \"a\";",                                                # 1
+            "float n = 1.0;",                                                   # 2
+            "string y = \"c\";",                                                # 3
+            "if (True) {",                                                      # 4
+            "    (list /*note*/ x, int /* count */ n) = ((1, 2), 3);",          # 5 between a type and its name
+            "    x.size(); n.size();",                                          # 6
+            "}",                                                                # 7
+            "if (True) {",                                                      # 8
+            "    (list x /*first*/, int n) = ((1, 2), 3);",                     # 9 after a name, before a type
+            "    x.size(); n.size();",                                          # 10
+            "}",                                                                # 11
+            "if (True) {",                                                      # 12
+            "    my (list x, /*untyped*/ y) = ((), 1);",                        # 13 before an untyped name after my
+            "    x.size(); y.size();",                                          # 14
+            "}",                                                                # 15
+            "if (True) {",                                                      # 16
+            "    (/*assigned*/ x, hash h) = (\"b\", {});",                      # 17 before an untyped assigned name
+            "    x.size(); h.size();",                                          # 18
+            "}",                                                                # 19
+            "if (True) {",                                                      # 20
+            "    (list /*one*/ /*two*/ x, int n) = ((1, 2), 3);",               # 21 two comments in a row
+            "    x.size();",                                                    # 22
+            "}",                                                                # 23
+            "if (True) {",                                                      # 24 line comment between type and name
+            "    (list # line note",                                            # 25
+            "        x, int n) = ((1, 2), 3);",                                 # 26
+            "    x.size(); n.size();",                                          # 27
+            "}",                                                                # 28
+        );
+        AstParser parser();
+        *AstTree tree = parser.parseString(lines.join("\n") + "\n");
+        assertEq(0, parser.getErrorCount(), "no parse errors");
+        AstTreeSearcher searcher();
+
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 6, "x."), "a comment between a type and its name");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 6, "n."), "a comment between a later type and its name");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 10, "x."), "a comment after a typed name");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 10, "n."), "a typed name after a comment");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 14, "x."), "a typed name after my");
+        assertNothing(listAssignTypeAt(searcher, tree, lines, 14, "y."), "a comment is not the type of an untyped name after my");
+        assertEq("string", listAssignTypeAt(searcher, tree, lines, 18, "x."), "an assigned name after a comment keeps its type");
+        assertEq("hash", listAssignTypeAt(searcher, tree, lines, 18, "h."), "a typed binding after a commented assigned name");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 22, "x."), "two comments between a type and its name");
+        assertEq("list", listAssignTypeAt(searcher, tree, lines, 27, "x."), "line comment between a type and its name");
+        assertEq("int", listAssignTypeAt(searcher, tree, lines, 27, "n."), "later binding after line comment");
+
+        auto defLine = *int sub (int line, string marker) {
+            int col = lines[line].find(marker);
+            assertTrue(col >= 0, sprintf("line %d has the marker %y", line, marker));
+            *list<auto> resolved = searcher.resolveDefinition(tree, "test.q", line, col);
+            return resolved ? resolved[0].range.start.line : NOTHING;
+        };
+        assertEq(5, defLine(6, "x."), "the definition of a name after a comment and its type");
+        assertEq(5, defLine(6, "n."), "the definition of a later name after a comment and its type");
+        assertEq(9, defLine(10, "n."), "the definition of a typed name after a comment");
+        assertEq(21, defLine(22, "x."), "the definition of a name after two comments and its type");
+        assertEq(13, defLine(14, "y."), "the definition of an untyped name after my and a comment");
+        assertEq(1, defLine(18, "x."), "the definition of an assigned name after a comment is its declaration");
+        assertEq(17, defLine(18, "h."), "the definition of a typed binding after a commented assigned name");
+        assertEq(26, defLine(27, "x."), "the definition of a name after a line comment");
     }
 }
