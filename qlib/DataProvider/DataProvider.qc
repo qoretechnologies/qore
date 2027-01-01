@@ -1287,7 +1287,8 @@ AbstractDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{dat
             } catch (hash<ExceptionInfo> ex) {
                 # the description of a LITERAL-VALUE-ERROR holds only fixed text; any other error of the parser can
                 # quote the option string, so it is not shown
-                throw "PROVIDER-ERROR", sprintf("the option string of %s cannot be parsed%s", shown_name,
+                throw dp_is_ended_error(ex.err) ? ex.err : "PROVIDER-ERROR", sprintf(
+                    "the option string of %s cannot be parsed%s", shown_name,
                     ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
             if (exists options && options.typeCode() != NT_HASH) {

@@ -202,6 +202,9 @@
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR (see
         @ref dataprovider_v3_16 "DataProvider v3.16"; <a
         href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - an error that ends the work of the thread, such as \c THREAD-CANCELLED, is raised with its own code by provider
+        operations, not as \c INVALID-REQUEST or another error of the operation (see @ref dataprovider_v3_80
+        "DataProvider v3.80")
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24 "DataProvider v3.24";
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)

@@ -425,6 +425,7 @@ class DpqlActionSessionTest inherits QUnit::Test {
         addTestCase("base expressions merged with context", \testBaseExpressionsMergedWithContext());
         addTestCase("signature help action", \testSignatureHelp());
         addTestCase("dpql-eval local", \testEvalLocal());
+        addTestCase("dpql-eval: the end of the work of the thread", \testEvalEnded());
         addTestCase("dpql-eval collection operator", \testEvalCollectionOperator());
         addTestCase("dpql-eval parse error", \testEvalParseError());
         addTestCase("dpql-eval push-down", \testEvalPushdown());
@@ -1018,6 +1019,30 @@ class DpqlActionSessionTest inherits QUnit::Test {
         });
         assertTrue(result.success, "Valid expression evaluating to False still verifies");
         assertEq(False, result.evaluation.result, "age 10 > 18 is False");
+    }
+
+    #! an error that ended the work of the thread is no result of the dry run
+    testEvalEnded() {
+        DataProvider::DpqlActionSession session = newEvalSession();
+        string err = "MY-ERROR";
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            throw err, "raised";
+        });
+        hash<auto> args = {
+            "text": "@name == $static:v",
+            "fields": getFieldInfo(),
+            "record": {"name": "John", "age": 25},
+        };
+        hash<auto> result = session.handleAction("dpql-eval", args);
+        assertFalse(result.evaluation.executed);
+        assertEq({"err": "MY-ERROR", "desc": "raised"}, result.evaluation.error);
+        foreach string ended in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT") {
+            err = ended;
+            assertThrows(ended, "^raised$", \session.handleAction(), ("dpql-eval", args));
+        }
     }
 
     testEvalCollectionOperator() {

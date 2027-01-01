@@ -607,6 +607,9 @@ while (*hash<auto> block = search.getValue()) {
       \c allow_client_side_filter) is unknown for a missing value, as in the database, also for a calculation with a
       missing date on SQLite (see @ref dpql_missing_values)
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - an error that ends the work of the thread (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()") while a
+      table or view is looked up is raised with its own code, not as \c CHILD-PROVIDER-ERROR
 
     @subsection dbdataprovider_v2_28 DbDataProvider v2.28
     - added support for the \c statement_time expression in database table queries

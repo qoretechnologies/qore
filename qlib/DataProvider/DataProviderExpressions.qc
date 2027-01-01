@@ -1553,7 +1553,7 @@ bool sub dp_eval_locale_string_predicate(softstring value, string op, softstring
     try {
         load_module("i18n");
     } catch (hash<ExceptionInfo> ex) {
-        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf(
+        throw dp_is_ended_error(ex.err) ? ex.err : "DATA-PROVIDER-EXPRESSION-ERROR", sprintf(
             "locale-sensitive string predicate %y requires the i18n module; failed to load it: %s: %s",
             op, ex.err, ex.desc);
     }
