@@ -14188,8 +14188,9 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         std::string stored;
         if (!q_policy_entry_name(pin.dirfd, pin.leaf, stored)) {
             if (sm) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the name under which it is "
-                    "stored cannot be found out", qore_msg_path(name).c_str());
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the name under which it is stored cannot be found out",
+                    qore_msg_path(name).c_str());
                 return -1;
             }
             stored = pin.leaf;
@@ -14902,20 +14903,18 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
 #endif
     if (rv->sm && (mode & (QSEC_DELETE | QSEC_CREATE))) {
         ExceptionSink xsink2;
+        // a question: the refusal counts when the rename is refused
+        QoreAccessProbe probe(xsink2);
 #ifdef _Q_WINDOWS
         rv->move_denied = !rv->sm->checkFilesystemAccess(path, mode | QSEC_PIN_TREE, &xsink2);
 #else
         rv->move_denied = !QoreSandboxComposition::checkCanonicalFilesystemAccess(*rv->sm, pin.canon.c_str(), path,
             mode | QSEC_PIN_TREE, pin.procfs, &xsink2);
 #endif
-        if (rv->move_denied) {
-            // only a denial is an answer; any other error, such as a cancellation, is raised
-            QoreValue err = xsink2.getExceptionErr();
-            QoreStringDataHelper err_str(err);
-            if (!err_str || strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
-                xsink->assimilate(xsink2);
-                return nullptr;
-            }
+        // only a denial is an answer; any other error, such as a cancellation, is raised
+        if (rv->move_denied && !probe.isRefused()) {
+            xsink->assimilate(xsink2);
+            return nullptr;
         }
         xsink2.clear();
     }

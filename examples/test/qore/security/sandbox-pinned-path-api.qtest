@@ -528,10 +528,14 @@ hash<auto> sub pool_check(string path) {
             assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (p, id, "rename", args), sprintf("%y", args));
         }
         # the directory pinned itself, as the source and as the target
+        int refused = manager.getAccessRefusals().filesystem;
         int id2 = pinOk(p, base + DirSep + "top", ("write", "create", "delete"));
         on_exit freePin(p, id2);
+        # to pin the directory only asks if it can be renamed; the refused rename counts
+        assertEq(refused, manager.getAccessRefusals().filesystem);
         assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
             {"to": "moved"}));
+        assertEq(refused + 1, manager.getAccessRefusals().filesystem);
         assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
             {"name": "other"}));
         # without an exception sink
