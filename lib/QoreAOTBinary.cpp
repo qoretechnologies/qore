@@ -5084,8 +5084,14 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     uint32_t data_size = static_cast<uint32_t>(buffer.size());
     uint32_t total = header_size + section_dir_size + 4 /* string pool size */ + string_pool_size + data_size;
 
+    // Sealing appends the trailer after the payload. Avoid reallocating the entire blob for it.
+    const size_t trailer = header.version >= QORE_AOT_METADATA_CHECKSUM_VERSION
+        ? QORE_AOT_METADATA_CHECKSUM_SIZE : 0;
+    if (total > output.max_size() - trailer) {
+        return false;
+    }
     output.clear();
-    output.reserve(total);
+    output.reserve(static_cast<size_t>(total) + trailer);
 
     // Write header (68 bytes, single flat format)
     auto writeU8LE = [&](uint8_t v) {
