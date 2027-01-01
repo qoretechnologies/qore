@@ -3918,6 +3918,9 @@ static bool SandboxManager::isGovernedObject(object obj) [flags=RET_VALUE_ONLY] 
     It does not say which sandbox owns the object, and does not depend on the calling code; restricted and sandboxed
     code may call it.
 
+    Use @ref Qore::Option::HAVE_SANDBOX_OBJECT_OWNER_QUERY "HAVE_SANDBOX_OBJECT_OWNER_QUERY" to check for this method
+    (\c %ifdef HAVE_SANDBOX_OBJECT_OWNER_QUERY).
+
     @param obj the object
 
     @return @ref True if a sandbox owns the object

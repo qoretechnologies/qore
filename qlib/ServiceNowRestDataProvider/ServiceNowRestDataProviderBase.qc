@@ -65,8 +65,7 @@ public class ServiceNowRestDataProviderBase inherits DataProvider::AbstractDataP
 
         @return an asynchronous REST client created with the options and the connection path of \a rest;
         the new client masks with the URL path mask of \a rest (see
-        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
-        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
+        \c RestClient::setUrlPathMask()) that \a rest has when this method is called (qoretechnologies/qore#8810)
 
         @since ServiceNowRestDataProvider 2.1
     */

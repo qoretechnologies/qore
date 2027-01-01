@@ -181,6 +181,13 @@ object sub make_detached(code factory) {
         defined = True;
 %endif
         assertTrue(defined, "the parse define");
+
+        assertEq(True, Option::HAVE_SANDBOX_OBJECT_OWNER_QUERY);
+        bool owner_defined;
+%ifdef HAVE_SANDBOX_OBJECT_OWNER_QUERY
+        owner_defined = True;
+%endif
+        assertTrue(owner_defined, "the parse define for hasSandboxOwner()");
     }
 
     hostTest() {

@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.60";
+    version = "2.61";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,11 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_61 RestClient v2.61
+    - added @ref RestClient::RestClient::getDiagnosticPathMasker() "RestClient::getDiagnosticPathMasker()": a client
+      derived from this client masks with the URL path mask that this client has when it is derived, and keeps it when
+      the mask of this client is changed later
 
     @section restclientv2_60 RestClient v2.60
     - a method of a subclass of the client that overrides a method of @ref Qore::HTTPClient "HTTPClient" no longer
@@ -11082,11 +11087,12 @@ rest.addSensitiveHeaders("Qorus-Token");
         a raw response body).
 
         Copies made with @ref copyWithUrl() have the callback of the client.  An asynchronous client created from
-        this client (from its options) masks with this client's callback through @ref maskDiagnosticPath(), when it
-        is given it with the \c url_path_mask_source constructor option of \c RestClientIo or with
+        this client (from its options) masks with the callback that this client has then, when it is given it with the
+        \c url_path_mask_source constructor option of \c RestClientIo or with
         \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the Qore distribution
-        derive from their clients are (qoretechnologies/qore#8810); that client keeps a reference to this client while
-        it exists.  The callback itself is never given to code outside of the client.  The methods inherited from
+        derive from their clients are (qoretechnologies/qore#8810); a later change of the callback of this client does
+        not change that client.  The callback itself is never given to code outside of the client (see
+        @ref getDiagnosticPathMasker()).  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  The
         exceptions chained to a masked exception (raised while the request ended, for example by an \c on_exit block)
@@ -11117,6 +11123,31 @@ rest.addSensitiveHeaders("Qorus-Token");
     bool hasUrlPathMask() {
         AutoLock al(log_mask_lock);
         return exists url_path_mask;
+    }
+
+    #! Returns code that masks a path as @ref maskDiagnosticPath() does with the URL path mask that the client has now
+    /** For a client that is derived from this one (\c RestClientIo with the \c url_path_mask_source option): a later
+        change of the mask of this client does not change what the code does, and the code keeps no reference to this
+        client.  It masks, but does not give out the callback of @ref setUrlPathMask().
+
+        @return the masking code, or @ref nothing "NOTHING" if the client has no URL path mask
+
+        @since %RestClient 2.61
+    */
+    final *code<string(string)> getDiagnosticPathMasker() {
+        *code<string(string)> mask;
+        {
+            AutoLock al(log_mask_lock);
+            mask = url_path_mask;
+        }
+        return mask ? RestClient::pathMaskerIntern(mask) : NOTHING;
+    }
+
+    #! Returns code that masks a path with a URL path mask; static, so that the code does not hold the client
+    private:internal static code<string(string)> pathMaskerIntern(code<string(string)> mask) {
+        return string sub (string path) {
+            return mask_sensitive_url_query_values(RestDiagnostics::maskUrlPath(mask, path));
+        };
     }
 
     #! Returns the logger that the validator logs into: the given logger of the client, in a RestrictedLogger if code

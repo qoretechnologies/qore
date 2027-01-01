@@ -252,6 +252,8 @@ public class RestClientIoHostMadeClientMaskTest inherits QUnit::Test {
                 \sandboxSourceTest(), (kind,));
             addTestCase(sprintf("%s: the host gives a client no mask of the code from a client of a lent connection",
                 kind), \lentConnectionTest(), (kind,));
+            addTestCase(sprintf("%s: a source that the code gets later does not change the host's client", kind),
+                \laterHandedSourceTest(), (kind,));
             addTestCase(sprintf("%s: the host sets the mask of a copy for another origin", kind),
                 \otherOriginTest(), (kind,));
             addTestCase(sprintf("%s: a Bedrock client made in a call has the mask of its source", kind),
@@ -608,6 +610,31 @@ public class RestClientIoHostMadeClientMaskTest inherits QUnit::Test {
         assertEq(NOTHING, errorOf(sub () { kept.setUrlPathMask(mask("HOST")); }), "the host sets the mask of its copy");
         assertEq("/a/HOST", kept.maskDiagnosticPath("/a/secret"), "the copy of the host has it");
         assertEq("/a/secret", c.maskDiagnosticPath("/a/secret"), "the client of the code does not");
+    }
+
+    #! the code that owns a synchronous source now changes its mask: the clients that the host derived from it before
+    #! keep the mask of the host
+    laterHandedSourceTest(string kind) {
+        # only an object that was created while the code was served can be handed to it
+        RestClient src = pgms{kind}.callFunction("via", object sub () {
+            return new RestClient({"url": "http://127.0.0.1:1"}, True);
+        });
+        src.setUrlPathMask(mask("HOST"));
+        RestClientIo created({"url": "http://127.0.0.1:1", "url_path_mask_source": src});
+        RestClientIo given({"url": "http://127.0.0.1:1"});
+        given.inheritUrlPathMaskFrom(src);
+        hash<auto> clients = {
+            "created with the source": created,
+            "given the mask": given,
+            "a copy": created.copyWithUrl("http://127.0.0.1:2"),
+        };
+        pgms{kind}.callFunction("via", sub () { SandboxManager::transferObjectToCaller(src); });
+        assertTrue(SandboxManager::hasSandboxOwner(src), "the code owns the source");
+        assertEq(NOTHING, pgms{kind}.callFunction("set_mask", src), "the code sets its mask");
+        assertEq("/a/CODE", src.maskDiagnosticPath("/a/secret"), "premise: the mask of the code");
+        map checkMask($1.key, $1.value, "HOST"), clients.pairIterator();
+        assertEq(NOTHING, pgms{kind}.callFunction("clear_mask", src), "the code clears its mask");
+        map checkMask($1.key + ", mask cleared", $1.value, "HOST"), clients.pairIterator();
     }
 
     #! a client that a connection of the host makes for the code has the options of the host, but is not its own
