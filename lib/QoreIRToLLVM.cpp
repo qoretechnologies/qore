@@ -10103,7 +10103,7 @@ size_t QoreIRToLLVM::getExitCleanupInlineCap() {
 }
 
 // documented in QoreIRToLLVM.h
-size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
+size_t QoreIRToLLVM::estimateLLVMSize(const QoreIRFunction& func) {
     auto add_sat = [](size_t a, size_t b) -> size_t {
         const size_t max_val = std::numeric_limits<size_t>::max();
         return b > max_val - a ? max_val : a + b;
@@ -10119,9 +10119,9 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
     const size_t inline_temps = QoreIRToLLVM::getTempReleaseInlineTemps();
     const bool has_dbg_step = func.source_dpgm_addr != 0;
 
-    size_t real_lb = 0;
+    size_t code_size = 0;
     size_t err_edges = 0;
-    size_t boxed_temps_lb = 0;
+    size_t boxed_temps = 0;
     size_t n_returns = 0;
     size_t n_throws = 0;
     size_t n_on_exit = 0;
@@ -10135,10 +10135,10 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
     mark_depths.reserve(8);
 
     auto record_boxed_temp = [&]() {
-        if (boxed_temps_lb < inline_temps) {
+        if (boxed_temps < inline_temps) {
             ++active_inline_temps;
         }
-        ++boxed_temps_lb;
+        ++boxed_temps;
     };
     auto record_err_edge = [&]() {
         ++err_edges;
@@ -10177,7 +10177,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                     break;
 
                 case QoreIROpcode::DiscardTemps:
-                    real_lb = add_sat(real_lb, 5);
+                    code_size = add_sat(code_size, 5);
                     if (!mark_depths.empty()) {
                         const size_t base_depth = mark_depths.back();
                         mark_depths.pop_back();
@@ -10194,7 +10194,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
 
                 case QoreIROpcode::DiscardTempsKeep:
                 case QoreIROpcode::UnwindTemps:
-                    real_lb = add_sat(real_lb, 2);
+                    code_size = add_sat(code_size, 2);
                     if (active_inline_temps) {
                         inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
                     }
@@ -10211,52 +10211,52 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                     const auto* dinst = static_cast<const QoreIRDebugStatementInstruction*>(inst);
                     if (has_dbg_step
                             && !(dinst->nest_flags & (QORE_IR_DEBUG_NEST_UNWIND | QORE_IR_DEBUG_NEST_END))) {
-                        real_lb = add_sat(real_lb, 11);
+                        code_size = add_sat(code_size, 11);
                         record_err_edge();
                     }
                     break;
                 }
                 case QoreIROpcode::DebugBlock:
                     if (has_dbg_step && inst->loc && inst->cached_start_line >= 0) {
-                        real_lb = add_sat(real_lb, 11);
+                        code_size = add_sat(code_size, 11);
                         record_err_edge();
                     }
                     break;
 
                 case QoreIROpcode::Return:
                     ++n_returns;
-                    real_lb = add_sat(real_lb, 3);
+                    code_size = add_sat(code_size, 3);
                     break;
                 case QoreIROpcode::ReturnNothing:
                     ++n_returns;
-                    real_lb = add_sat(real_lb, 1);
+                    code_size = add_sat(code_size, 1);
                     break;
 
                 case QoreIROpcode::Throw:
                 case QoreIROpcode::Rethrow:
                     ++n_throws;
-                    real_lb = add_sat(real_lb, 10);
+                    code_size = add_sat(code_size, 10);
                     break;
                 case QoreIROpcode::ThreadExit:
                     ++n_throws;
-                    real_lb = add_sat(real_lb, 6);
+                    code_size = add_sat(code_size, 6);
                     break;
 
                 case QoreIROpcode::OnBlockExit:
                     ++n_on_exit;
-                    real_lb = add_sat(real_lb, 8);
+                    code_size = add_sat(code_size, 8);
                     break;
 
                 case QoreIROpcode::LandingPad:
                 case QoreIROpcode::CatchException:
                 case QoreIROpcode::CatchCleanup:
                     ++n_catch;
-                    real_lb = add_sat(real_lb, 24);
+                    code_size = add_sat(code_size, 24);
                     break;
 
                 case QoreIROpcode::CheckException:
                     if (inst->release_check != QoreIRReleaseCheck::Kept) {
-                        real_lb = add_sat(real_lb, 5);
+                        code_size = add_sat(code_size, 5);
                         record_err_edge();
                     }
                     break;
@@ -10276,7 +10276,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::InstantiateLocal:
                 case QoreIROpcode::ReleaseOwnedTemp:
                 case QoreIROpcode::ListSetLength:
-                    real_lb = add_sat(real_lb, 1);
+                    code_size = add_sat(code_size, 1);
                     break;
 
                 case QoreIROpcode::StoreLocal: {
@@ -10284,9 +10284,9 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                     const QoreTypeInfo* ti = linst->local ? linst->local->getTypeInfo() : nullptr;
                     const bool native_scalar = ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo;
                     if (native_scalar) {
-                        real_lb = add_sat(real_lb, 1);
+                        code_size = add_sat(code_size, 1);
                     } else {
-                        real_lb = add_sat(real_lb, 16);
+                        code_size = add_sat(code_size, 16);
                         record_err_edge();
                     }
                     break;
@@ -10353,7 +10353,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::GuardFloat:
                 case QoreIROpcode::GuardNotNothing:
                 case QoreIROpcode::SwitchInt:
-                    real_lb = add_sat(real_lb, 2);
+                    code_size = add_sat(code_size, 2);
                     break;
 
                 // String literals, typed string comparisons, scalar coercions
@@ -10367,11 +10367,11 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::GtString:
                 case QoreIROpcode::GeString:
                 case QoreIROpcode::CmpString:
-                    real_lb = add_sat(real_lb, 3);
+                    code_size = add_sat(code_size, 3);
                     break;
 
                 case QoreIROpcode::ToBool:
-                    real_lb = add_sat(real_lb, 6);
+                    code_size = add_sat(code_size, 6);
                     record_err_edge();
                     break;
 
@@ -10397,7 +10397,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::AddTimeout:
                 case QoreIROpcode::SubTimeout:
                 case QoreIROpcode::ToString:
-                    real_lb = add_sat(real_lb, 18);
+                    code_size = add_sat(code_size, 18);
                     record_boxed_temp();
                     record_err_edge();
                     break;
@@ -10421,7 +10421,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::GtAny:
                 case QoreIROpcode::GeAny:
                 case QoreIROpcode::CmpAny:
-                    real_lb = add_sat(real_lb, 18);
+                    code_size = add_sat(code_size, 18);
                     record_err_edge();
                     break;
 
@@ -10443,7 +10443,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::NewComplexBuffer:
                 case QoreIROpcode::NewObject:
                 case QoreIROpcode::Sprintf:
-                    real_lb = add_sat(real_lb, 24);
+                    code_size = add_sat(code_size, 24);
                     record_boxed_temp();
                     record_err_edge();
                     break;
@@ -10465,7 +10465,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::DotEvalList:
                 case QoreIROpcode::DotEvalHash:
                 case QoreIROpcode::DotEvalObject: {
-                    real_lb = add_sat(real_lb, 24);
+                    code_size = add_sat(code_size, 24);
                     const QoreIRValueFacts* facts = inst->result.isValid() ? func.getValueFacts(inst->result) : nullptr;
                     if (!facts || (facts->representation != QoreIRValueRepresentation::NativeInt
                             && facts->representation != QoreIRValueRepresentation::NativeFloat
@@ -10506,7 +10506,7 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::RegexExtractList:
                 case QoreIROpcode::RegexSubstAny:
                 case QoreIROpcode::RegexSubstString:
-                    real_lb = add_sat(real_lb, 22);
+                    code_size = add_sat(code_size, 22);
                     record_err_edge();
                     break;
 
@@ -10515,23 +10515,23 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
                 case QoreIROpcode::IteratorCreateReverse:
                 case QoreIROpcode::IteratorCreateIterate:
                 case QoreIROpcode::IteratorNext:
-                    real_lb = add_sat(real_lb, 32);
+                    code_size = add_sat(code_size, 32);
                     record_err_edge();
                     record_err_edge();
                     break;
                 case QoreIROpcode::IteratorRelease:
-                    real_lb = add_sat(real_lb, 10);
+                    code_size = add_sat(code_size, 10);
                     break;
 
                 default:
-                    real_lb = add_sat(real_lb, 2);
+                    code_size = add_sat(code_size, 2);
                     break;
             }
         }
     }
 
-    // Conservative lower bound on ExitPhiInputsAttr (excess PHI operands of inline exit cleanup in size-reference mode).
-    size_t phi_lb = 0;
+    // A low estimate of ExitPhiInputsAttr (excess PHI operands of inline exit cleanup in size-reference mode).
+    size_t phi_size = 0;
     const size_t phi_budget = QoreIRToLLVM::getExitCleanupPhiInputBudget();
     const size_t inline_cap = QoreIRToLLVM::getExitCleanupInlineCap();
     const size_t big_fn_threshold = QoreIRToLLVM::getBigFunctionThreshold();
@@ -10539,29 +10539,29 @@ size_t QoreIRToLLVM::estimateLLVMSizeLowerBound(const QoreIRFunction& func) {
     if (phi_budget && inline_cap && inline_temps && !big_fn_threshold
             && !n_on_exit && !n_catch && !is_run_once_init_function(func.name)
             && (!temp_code_budget || inline_release_ub <= temp_code_budget)
-            && boxed_temps_lb > 0 && err_edges > 0) {
+            && boxed_temps > 0 && err_edges > 0) {
         // Standard epilogue emits at most 6 cleanup calls, plus 1 per return/throw exit.
         const size_t calls_ub = 6 + n_returns + n_throws;
-        size_t split_lb = std::min(inline_temps, boxed_temps_lb);
-        split_lb = std::min(split_lb, inline_cap / calls_ub);
+        size_t split_temps = std::min(inline_temps, boxed_temps);
+        split_temps = std::min(split_temps, inline_cap / calls_ub);
         const size_t cleanup_phi_budget = QoreIRToLLVM::getCleanupPhiBudget();
         if (cleanup_phi_budget) {
-            split_lb = std::min(split_lb, cleanup_phi_budget / calls_ub);
+            split_temps = std::min(split_temps, cleanup_phi_budget / calls_ub);
         }
-        // Conservative 90% factor on unconditional exception edges merging at the error epilogue.
-        const size_t fan_in_lb = (err_edges * 90) / 100;
-        const size_t raw_phi = mul_sat(split_lb, fan_in_lb);
+        // 90% of the unconditional exception edges merging at the error epilogue.
+        const size_t fan_in = (err_edges * 90) / 100;
+        const size_t raw_phi = mul_sat(split_temps, fan_in);
         if (raw_phi > phi_budget) {
-            phi_lb = raw_phi - phi_budget;
+            phi_size = raw_phi - phi_budget;
         }
     }
 
-    return add_sat(real_lb, phi_lb);
+    return add_sat(code_size, phi_size);
 }
 
 // documented in QoreJIT.h
-size_t qore_jit_estimate_llvm_size_lower_bound(const QoreIRFunction& func) {
-    return QoreIRToLLVM::estimateLLVMSizeLowerBound(func);
+size_t qore_jit_estimate_llvm_size(const QoreIRFunction& func) {
+    return QoreIRToLLVM::estimateLLVMSize(func);
 }
 
 // documented in QoreIRToLLVM.h

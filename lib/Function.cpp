@@ -12442,7 +12442,7 @@ static bool isInstanceMethodFastEntryIrEligible(const UserVariantBase* uvb, cons
 //! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379, qore#10101)
 /** By default the functions that the budgets keep on the IR tier: those of at least
     QoreJIT::getSplitMinIRInstructions() IR instructions, those over QoreJIT::getMaxJITHandlerCost(), and those of at
-    least QoreJIT::getSplitTargetIRInstructions() IR instructions whose pre-lowering LLVM size lower bound exceeds
+    least QoreJIT::getSplitTargetIRInstructions() IR instructions whose LLVM size estimated before the lowering exceeds
     QoreJIT::getMaxJITLLVMInstructions(); none over QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps
     such a function out of the batches of its callers (collectBatchCallees())
 */
@@ -12466,7 +12466,7 @@ static bool jit_split_candidate(const QoreIRFunction& ir, bool* over_llvm_budget
     const size_t split_target = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
     if (count >= split_target) {
         const uint64_t llvm_budget = QoreJIT::getMaxJITLLVMInstructions(QoreJIT::getEffectiveJITOptLevel(ir.pgm));
-        if (llvm_budget && qore_jit_estimate_llvm_size_lower_bound(ir) > llvm_budget) {
+        if (llvm_budget && qore_jit_estimate_llvm_size(ir) > llvm_budget) {
             if (over_llvm_budget_est) {
                 *over_llvm_budget_est = true;
             }

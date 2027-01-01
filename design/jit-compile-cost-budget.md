@@ -97,11 +97,14 @@ at level 3, on against off, before and after qore#8350):
   - When a module carries excess exit-cleanup PHI operands (`ExitPhiInputsAttr`, qore#8143), `QORE_JIT_TIMING`
     reports them separately (`(includes N excess exit PHI operands)`, qore#10101) alongside the effective size and
     module instruction count.
-- **Pre-lowering split selection:** before full lowering, `jit_split_candidate()` also evaluates a conservative lower
-  bound (`qore_jit_estimate_llvm_size_lower_bound()`, qore#10101) on functions with at least
-  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions; functions already over `QORE_JIT_MAX_LLVM_INSTRUCTIONS` by this lower
-  bound are split on their first promotion without a wasted whole-function lowering, while borderline functions keep
-  the post-lowering check and `retryJITCompilationSplit()` fallback.
+- **Pre-lowering split selection:** before full lowering, `jit_split_candidate()` also estimates the size from the IR
+  (`qore_jit_estimate_llvm_size()`, qore#10101) of functions with at least
+  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions; functions already over `QORE_JIT_MAX_LLVM_INSTRUCTIONS` by this
+  estimate are split on their first promotion without a wasted whole-function lowering, while borderline functions keep
+  the post-lowering check and `retryJITCompilationSplit()` fallback. The estimate is meant to be low, but it is no
+  bound: a small function can be smaller than its estimate (147 of 54,076 functions of the modules in `qlib`, by at
+  most 364 instructions, all with fewer than 1,500 IR instructions). So it only chooses what is split; it does not
+  refuse a compile by itself.
 - **A split over the budget:** the functions of a split are lowered one after the other, and their cost is added up on
   the way (`jit_check_split_parts()`, qore#10101): when the parts lowered so far are over the budget, the split is
   refused without the lowering of the others and without the one in the size reference mode. The decision is that of

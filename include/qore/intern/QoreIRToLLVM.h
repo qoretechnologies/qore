@@ -472,8 +472,10 @@ public:
         count_table_added = v;
     }
 
-    //! Conservative lower bound on the JIT LLVM size-budget cost of compiling \a func whole (qore#10101)
-    static size_t estimateLLVMSizeLowerBound(const QoreIRFunction& func);
+    //! Estimates the size of \a func compiled whole that the JIT's size budget is checked on (qore#10101)
+    /** See qore_jit_estimate_llvm_size()
+    */
+    static size_t estimateLLVMSize(const QoreIRFunction& func);
 
     //! The prefix of the QORE_IR_OPT_STATS lines of the LLVM lowering of a function
     /** "IR-OPT-LLVM" for the code that compiles, and "IR-OPT-LLVM-REFERENCE" in the size reference mode

@@ -349,9 +349,9 @@ helpers are lowered as LLVM functions of one module.
 
 - **Trigger.** A function over `QORE_JIT_MAX_IR_INSTRUCTIONS` or
   `QORE_JIT_MAX_HANDLER_COST`, or a function of at least
-  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions whose conservative
-  pre-lowering LLVM size lower bound
-  (`qore_jit_estimate_llvm_size_lower_bound()`, qore#10101) already
+  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions whose LLVM size as
+  estimated before the lowering
+  (`qore_jit_estimate_llvm_size()`, qore#10101) already
   exceeds `QORE_JIT_MAX_LLVM_INSTRUCTIONS`, is chosen for splitting
   before lowering (`jit_split_candidate()`), so it is split on its first
   promotion attempt without a wasted whole-function compile.  A
