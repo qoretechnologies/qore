@@ -47,6 +47,12 @@ public class TavilySearchDataProvider inherits TavilyDataProviderCommon {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        remove req.days;
+        if (req.include_domains_mode == "filter") {
+            req.include_domains_mode = "restrict";
+        } else if (req.include_domains_mode == "boost") {
+            req.include_domains_mode = "prefer";
+        }
         return doRestCommand("POST", "search", req).body;
     }
 }
@@ -76,6 +82,9 @@ public class TavilyExtractDataProvider inherits TavilyDataProviderCommon {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        if (req.format == "html_tags") {
+            remove req.format;
+        }
         return doRestCommand("POST", "extract", req).body;
     }
 }
@@ -192,7 +201,15 @@ public class TavilyGetResearchDataProvider inherits TavilyDataProviderCommon {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # a task that has not finished answers 202 with only its status, which is not an error;
         # the caller reads "status" and asks again
-        return doRestCommand("GET", "research/" + encode_url(req.request_id, True)).body;
+        string id = trim(req.request_id);
+        if (!id || id == "." || id == "..") {
+            throw "INVALID-REQUEST", "Research task IDs cannot be blank or dot segments";
+        }
+        string path = "research/" + encode_url(req.request_id, True);
+        if (exists req.include_usage) {
+            path += req.include_usage ? "?include_usage=true" : "?include_usage=false";
+        }
+        return doRestCommand("GET", path).body;
     }
 }
 

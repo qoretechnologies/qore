@@ -42,32 +42,39 @@ public const TavilyTopicValues = (
 );
 
 #! How far back a search reaches
-/** Tavily accepts the single-letter aliases as well, but a dropdown offering both spellings of the
-    same four choices would only invite the question of how they differ.
-*/
 public const TavilyTimeRangeValues = (
     <AllowedValueInfo>{"value": "day",   "display_name": "Past day"},
     <AllowedValueInfo>{"value": "week",  "display_name": "Past week"},
     <AllowedValueInfo>{"value": "month", "display_name": "Past month"},
     <AllowedValueInfo>{"value": "year",  "display_name": "Past year"},
+    <AllowedValueInfo>{"value": "d", "display_name": "Past day (d)"},
+    <AllowedValueInfo>{"value": "w", "display_name": "Past week (w)"},
+    <AllowedValueInfo>{"value": "m", "display_name": "Past month (m)"},
+    <AllowedValueInfo>{"value": "y", "display_name": "Past year (y)"},
 );
 
 #! Whether and how hard Tavily writes an answer over the results
 public const TavilyIncludeAnswerValues = (
     <AllowedValueInfo>{"value": "basic",    "display_name": "Basic"},
     <AllowedValueInfo>{"value": "advanced", "display_name": "Advanced"},
+    <AllowedValueInfo>{"value": True, "display_name": "Yes (basic)"},
+    <AllowedValueInfo>{"value": False, "display_name": "No"},
 );
 
 #! The form the full page text is returned in
 public const TavilyRawContentValues = (
     <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
     <AllowedValueInfo>{"value": "text",     "display_name": "Plain text"},
+    <AllowedValueInfo>{"value": True, "display_name": "Yes (markdown)"},
+    <AllowedValueInfo>{"value": False, "display_name": "No"},
 );
 
 #! Whether the listed domains are the only ones allowed, or merely preferred
 public const TavilyDomainsModeValues = (
     <AllowedValueInfo>{"value": "filter", "display_name": "Only these domains"},
     <AllowedValueInfo>{"value": "boost",  "display_name": "Prefer these domains"},
+    <AllowedValueInfo>{"value": "restrict", "display_name": "Restrict to listed domains"},
+    <AllowedValueInfo>{"value": "prefer", "display_name": "Prefer listed domains"},
 );
 
 #! How hard Tavily works to extract a page
@@ -77,9 +84,6 @@ public const TavilyExtractDepthValues = (
 );
 
 #! The form extracted page content is returned in
-/** \c html_tags is accepted by \c "POST /extract" but not by \c "POST /crawl", which is why the two
-    actions do not share one list.
-*/
 public const TavilyExtractFormatValues = (
     <AllowedValueInfo>{"value": "markdown",  "display_name": "Markdown"},
     <AllowedValueInfo>{"value": "text",      "display_name": "Plain text"},
@@ -141,7 +145,7 @@ public class TavilyUsageDataType inherits HashDataType {
         };
     }
 
-    constructor() {
+    constructor() : HashDataType(AutoHashOrNothingType) {
         addQoreFields(Fields);
     }
 }
@@ -193,7 +197,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                     "rather than leaving the caller to read the results.\n\n"
                     "`basic` is a short answer; `advanced` reads more of each source before writing.  "
                     "`True` is accepted and means `basic`.",
-                "type": AbstractDataProviderTypeMap."*softstring",
+                "type": new QoreUnionDataType(("*string", "bool")),
                 "allowed_values": TavilyIncludeAnswerValues,
             },
             "include_raw_content": {
@@ -202,7 +206,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "desc": "Return the full text of each result as `raw_content`, in the form named "
                     "here.  This is what makes a search usable as a retrieval step: without it each "
                     "result carries only a short snippet.  `True` is accepted and means `markdown`.",
-                "type": AbstractDataProviderTypeMap."*softstring",
+                "type": new QoreUnionDataType(("*string", "bool")),
                 "allowed_values": TavilyRawContentValues,
             },
             "chunks_per_source": {
@@ -253,10 +257,8 @@ public class TavilySearchRequestDataType inherits HashDataType {
             "include_domains_mode": {
                 "display_name": "Domain mode",
                 "short_desc": "Whether the listed domains are required or merely preferred",
-                "desc": "Whether `include_domains` is a hard restriction (`filter`) or a preference "
-                    "Tavily weighs alongside relevance (`boost`).  A hard restriction on a small "
-                    "list can return nothing at all, which is usually why a domain-scoped search "
-                    "comes back empty.",
+                "desc": "Use `restrict` to search only listed domains or `prefer` to favor them. "
+                    "Legacy `filter` and `boost` are sent as `restrict` and `prefer`, respectively.",
                 "type": AbstractDataProviderTypeMap."*softstring",
                 "allowed_values": TavilyDomainsModeValues,
             },
@@ -325,6 +327,25 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "desc": "Return each result's favicon URL, for rendering a source list.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
+            "include_published_date": {
+                "display_name": "Include publication date",
+                "short_desc": "Return the publication date when available",
+                "desc": "Include `published_date` for pages with a detectable publication date.",
+                "type": AbstractDataProviderTypeMap."*softbool",
+            },
+            "filter_by_published_date": {
+                "display_name": "Filter by publication date",
+                "short_desc": "Exclude pages with no detectable publication date",
+                "desc": "Apply the date filter to publication dates and omit undated pages. "
+                    "This also enables `include_published_date`.",
+                "type": AbstractDataProviderTypeMap."*softbool",
+            },
+            "max_age_hours": {
+                "display_name": "Maximum cache age in hours",
+                "short_desc": "Limit the age of cached pages",
+                "desc": "Use 1 to 720 hours, 0 to fetch live or -1 to use only cached pages.",
+                "type": AbstractDataProviderTypeMap."*softint",
+            },
             "include_usage": {
                 "display_name": "Credit usage",
                 "short_desc": "Return what this request cost",
@@ -333,10 +354,9 @@ public class TavilySearchRequestDataType inherits HashDataType {
             },
             "days": {
                 "display_name": "Days (legacy)",
-                "short_desc": "Superseded by Time Range; restricts news searches to the last N days",
-                "desc": "Restricts a `news` search to the last N days.\n\n"
-                    "**Superseded by `time_range`**, which applies to every topic; this option is "
-                    "still accepted so that existing flows keep working.",
+                "short_desc": "Ignored legacy option",
+                "desc": "Tavily no longer lists this option. It is accepted but omitted from requests. "
+                    "Use `time_range` or `start_date` and `end_date`.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
         };
@@ -388,7 +408,7 @@ public class TavilySearchResultDataType inherits HashDataType {
                 "desc": "How relevant Tavily judged this result, from 0 to 1.",
                 "type": AbstractDataProviderTypeMap."*float"},
             "published_date": {"display_name": "Published date",
-                "desc": "When the page was published; returned for the `news` topic.",
+                "desc": "When the page was published, if requested and available.",
                 "type": AbstractDataProviderTypeMap."*string"},
             "favicon": {"display_name": "Favicon",
                 "desc": "The site's favicon URL, when `include_favicon` was set.",
@@ -479,7 +499,7 @@ public class TavilyExtractRequestDataType inherits HashDataType {
                 "display_name": "Format",
                 "short_desc": "The form the page text is returned in",
                 "desc": "The form the page text is returned in.  `markdown` keeps headings, lists "
-                    "and links; `text` is prose only; `html_tags` keeps the original tags.",
+                    "and links. `text` is prose only. Legacy `html_tags` is accepted but omitted from requests.",
                 "type": AbstractDataProviderTypeMap."*softstring",
                 "allowed_values": TavilyExtractFormatValues,
             },
@@ -506,6 +526,12 @@ public class TavilyExtractRequestDataType inherits HashDataType {
                 "display_name": "Favicons",
                 "short_desc": "Return each page's favicon URL",
                 "desc": "Return each page's favicon URL, for rendering a source list.",
+                "type": AbstractDataProviderTypeMap."*softbool",
+            },
+            "include_published_date": {
+                "display_name": "Include publication date",
+                "short_desc": "Return the publication date when available",
+                "desc": "Include `published_date` for pages with a detectable publication date.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "include_usage": {
@@ -538,6 +564,9 @@ public class TavilyExtractResultDataType inherits HashDataType {
             "images": {"display_name": "Images",
                 "desc": "Images found on the page, when `include_images` was set.",
                 "type": AbstractDataProviderTypeMap."*list"},
+            "published_date": {"display_name": "Published date",
+                "desc": "When the page was published, if requested and available.",
+                "type": AbstractDataProviderTypeMap."*string"},
             "favicon": {"display_name": "Favicon",
                 "desc": "The site's favicon URL, when `include_favicon` was set.",
                 "type": AbstractDataProviderTypeMap."*string"},
@@ -1047,6 +1076,12 @@ public class TavilyResearchTaskDataType inherits HashDataType {
 public class TavilyGetResearchRequestDataType inherits HashDataType {
     public {
         const Fields = {
+            "include_usage": {
+                "display_name": "Include credit usage",
+                "short_desc": "Return the credits used for this task",
+                "desc": "Include credit usage in the research report.",
+                "type": AbstractDataProviderTypeMap."*softbool",
+            },
             "request_id": {
                 "display_name": "Task ID",
                 "short_desc": "The research task to read",
@@ -1113,6 +1148,9 @@ public class TavilyResearchReportDataType inherits HashDataType {
             "created_at": {"display_name": "Created",
                 "desc": "When the task was created.",
                 "type": AbstractDataProviderTypeMap."*string"},
+            "usage": {"display_name": "Credit usage",
+                "desc": "Credits the research task consumed, when reported.",
+                "type": new TavilyUsageDataType()},
             "response_time": {"display_name": "Response time",
                 "desc": "How long the task has taken so far, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
