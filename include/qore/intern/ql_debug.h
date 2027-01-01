@@ -50,6 +50,10 @@ class ResolvedCallReferenceNode;
 class ExceptionSink;
 
 DLLLOCAL void init_debug_functions(QoreNamespace& qns);
+#ifdef DEBUG
+DLLLOCAL int64 qore_dbg_generic_ref_ir_dispatch_count();
+DLLLOCAL int64 qore_dbg_generic_ref_ir_dispatch_fast_count();
+#endif
 
 //! Holds the lock that protects the error or another value recorded by a poll operation, for a read of it
 /** In debug builds, a read that finds the lock taken calls the "error-read" hold point

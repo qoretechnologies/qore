@@ -495,6 +495,109 @@ class PlainHost {
     }
 }
 
+# Generic T/*T parameter beside plain hash, plain list, and any parameters (standard entry)
+hash sub ref_and_plain_hash<T>(*T x, hash h) {
+    x = int(x) + 1;
+    h.a = "text";
+    return h;
+}
+
+list sub ref_and_plain_list<T>(*T x, list l) {
+    x = int(x) + 1;
+    l[0] = "text";
+    return l;
+}
+
+any sub ref_and_any<T>(*T x, any a) {
+    x = int(x) + 1;
+    a.a = "text";
+    return a;
+}
+
+hash sub call_c2_hash(reference<int> x) {
+    hash<string, int> hi = {"a": 1};
+    return ref_and_plain_hash<reference<int>>(\x, hi);
+}
+
+list sub call_c2_list(reference<int> x) {
+    list<int> li = (1, 2);
+    return ref_and_plain_list<reference<int>>(\x, li);
+}
+
+any sub call_c2_any(reference<int> x) {
+    hash<string, int> hi = {"a": 1};
+    return ref_and_any<reference<int>>(\x, hi);
+}
+
+# 66 parameters (>64) with a generic *T reference parameter and a Tracked 66th argument (standard entry)
+int sub ref_66_params<T>(*T x,
+        int p1, int p2, int p3, int p4, int p5, int p6, int p7, int p8,
+        int p9, int p10, int p11, int p12, int p13, int p14, int p15, int p16,
+        int p17, int p18, int p19, int p20, int p21, int p22, int p23, int p24,
+        int p25, int p26, int p27, int p28, int p29, int p30, int p31, int p32,
+        int p33, int p34, int p35, int p36, int p37, int p38, int p39, int p40,
+        int p41, int p42, int p43, int p44, int p45, int p46, int p47, int p48,
+        int p49, int p50, int p51, int p52, int p53, int p54, int p55, int p56,
+        int p57, int p58, int p59, int p60, int p61, int p62, int p63, int p64,
+        *Tracked obj) {
+    x = int(x) + p1 + p64;
+    obj = NOTHING;
+    return int(x);
+}
+
+int sub call_c3_66_params(reference<int> x, string label) {
+    return ref_66_params<reference<int>>(\x,
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+        new Tracked(label));
+}
+
+# Return value followed by a local destructor that throws with a Tracked parameter (standard entry)
+Tracked sub ref_return_then_local_dtor_throws<T>(*T x, Tracked param_obj) {
+    x = int(x) + 1;
+    ThrowingDtor local_td("c4_local");
+    return new Tracked("c4_ret");
+}
+
+sub call_c4_return_throw(reference<int> x) {
+    ref_return_then_local_dtor_throws<reference<int>>(\x, new Tracked("c4_param"));
+}
+
+# C4 (standard entry with $argv holding an object): local destructor throws on return; $argv must be
+# uninstantiated before the returned value is released (matching ast/plain non-generic function)
+Tracked sub ref_return_extra_arg_local_throws<T>(*T x, ...) {
+    x = int(x) + 1;
+    argv[0] = new Tracked("c4_extra");
+    ThrowingDtor local_td("c4_std_local");
+    return new Tracked("c4_std_ret");
+}
+
+Tracked sub plain_return_extra_arg_local_throws(int x, ...) {
+    x = x + 1;
+    argv[0] = new Tracked("c4_extra");
+    ThrowingDtor local_td("c4_std_local");
+    return new Tracked("c4_std_ret");
+}
+
+sub call_c4_std_extra_arg_throw(reference<int> x) {
+    ref_return_extra_arg_local_throws<reference<int>>(\x);
+}
+
+# Fast-entry reference dispatch via standard wrapper: an ordinary function that only reads a
+# union<int, reference<int>> parameter (first type is not reference) gets a fast entry with a
+# standard wrapper; calling it with \v from a batch-compiled caller passes the reference through
+# the wrapper into the fast entry's qore_rt_exec_ir_generic_ref_fast() dispatch.
+int sub read_union_int_first(union<int, reference<int>> x) {
+    return x + 1;
+}
+
+int sub batch_call_read_union_int_first(int seed) {
+    int v = seed;
+    return read_union_int_first(\v);
+}
+
 public class GenericRefParamTest inherits QUnit::Test {
     constructor() : Test("GenericRefParamTest", "1.0") {
         addTestCase("issue forms: generic function and generic method", \testIssueForms());
@@ -934,5 +1037,73 @@ public class GenericRefParamTest inherits QUnit::Test {
         assertEq(12, ph.roMethod<reference<int>>(\ph_t, 4));
         assertEq(9, ph.rwMethod<reference<int>>(\ph_t, 9));
         assertEq(9, ph_t);
+
+        # Generic *T reference beside plain hash, plain list, and any parameters
+        int c2h = 10;
+        assertEq({"a": "text"}, call_c2_hash(\c2h));
+        assertEq(11, c2h);
+
+        int c2l = 20;
+        assertEq(("text", 2), call_c2_list(\c2l));
+        assertEq(21, c2l);
+
+        int c2a = 30;
+        assertEq({"a": "text"}, call_c2_any(\c2a));
+        assertEq(31, c2a);
+
+        # 66 parameters (>64) with generic *T reference and Tracked 66th argument: destroyed once
+        dtor_log = ();
+        int c3v = 10;
+        assertEq(13, call_c3_66_params(\c3v, "c3_66"));
+        assertEq(13, c3v);
+        assertEq(("dtor:c3_66",), dtor_log);
+
+        # Return value followed by throwing local destructor with Tracked parameter
+        dtor_log = ();
+        int c4v = 5;
+        assertThrows("DTOR-ERR", "c4_local", sub () {
+            call_c4_return_throw(\c4v);
+        });
+        assertEq(6, c4v);
+        assertEq(("throw-dtor:c4_local", "dtor:c4_ret", "dtor:c4_param"), dtor_log);
+
+        # C4 (standard entry with $argv object): must match the plain non-generic function's destruction order
+        # (in ast/ir/jit/tiered: local throws, then $argv object, then return value)
+        dtor_log = ();
+        assertThrows("DTOR-ERR", "c4_std_local", sub () {
+            plain_return_extra_arg_local_throws(5);
+        });
+        list<string> expected_c4_order = dtor_log;
+        dtor_log = ();
+        int c4s = 5;
+        assertThrows("DTOR-ERR", "c4_std_local", sub () {
+            call_c4_std_extra_arg_throw(\c4s);
+        });
+        assertEq(6, c4s);
+        assertEq(expected_c4_order, dtor_log);
+
+        # Verify JIT IR-interpreter dispatch counters in debug builds (standard entry and fast entry via wrapper)
+%ifdef QoreDebug
+        bool is_jit = (new Program(get_parse_options())).getExecMode() == EM_JIT;
+        int std_before = dbg_generic_ref_ir_dispatch_count();
+        int fast_before = dbg_generic_ref_ir_dispatch_fast_count();
+%endif
+        int std_t = 2;
+        assertEq((20, 21), two_param_rw<reference<int>, int>(\std_t, 3, 4));
+        assertEq(20, std_t);
+        assertEq(42, batch_call_read_union_int_first(41));
+%ifdef QoreDebug
+        if (is_jit) {
+            # Background JIT compilation of batch_call_read_union_int_first + read_union_int_first is asynchronous;
+            # keep invoking until the compiled batch takes over and hits qore_rt_exec_ir_generic_ref_fast().
+            for (int i = 0; i < 200000 && dbg_generic_ref_ir_dispatch_fast_count() == fast_before; ++i) {
+                assertEq(42, batch_call_read_union_int_first(41));
+            }
+            assertGt(std_before, dbg_generic_ref_ir_dispatch_count(),
+                "JIT standard-entry generic ref dispatch counter incremented");
+            assertGt(fast_before, dbg_generic_ref_ir_dispatch_fast_count(),
+                "JIT fast-entry generic ref dispatch counter incremented");
+        }
+%endif
     }
 }

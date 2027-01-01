@@ -24903,8 +24903,12 @@ constexpr size_t QORE_TWO_BODY_MAX_IR_INSTS = 256;
 }
 
 std::vector<const LocalVar*> QoreIRToLLVM::collectTwoBodyGenericRefParams(const QoreIRFunction& func) const {
+    // Note: a body lowered from source.nativeBody() (with native_throw_terminates) is allowed here because
+    // both the JIT IR-interpreter dispatch and the AOT .ref_slow body execute the same `func` IR body, so
+    // throw-dismissal fallthrough behaves identically to the single general native body.
     if (is_two_body_clone_ || std_wrapper_fast_fn || func.parent_slot_count || func.takes_body_entry_location
-            || func.reflective_frame || func.has_opaque_ast_local_access || func.blocks.empty()) {
+            || func.reflective_frame || func.has_opaque_ast_local_access
+            || func.blocks.empty()) {
         return {};
     }
 
@@ -24964,13 +24968,18 @@ std::vector<const LocalVar*> QoreIRToLLVM::collectTwoBodyGenericRefParams(const 
             if (!inst) {
                 continue;
             }
-            // Reject closures, background threads, on_block_exit handlers, split helpers (CallAOTHelper can write
-            // shared parameters), and legacy AST lvalue opcodes.
+            // Reject closures, background threads (including Invoke forms inside try blocks), on_block_exit
+            // handlers, split helpers (CallAOTHelper can write shared parameters), and legacy AST lvalue opcodes.
             const uint16_t op = static_cast<uint16_t>(inst->opcode);
             if (inst->opcode == QoreIROpcode::CreateClosure
                     || inst->opcode == QoreIROpcode::BackgroundInt
                     || inst->opcode == QoreIROpcode::OnBlockExit
                     || inst->opcode == QoreIROpcode::CallAOTHelper
+                    || (inst->opcode == QoreIROpcode::Invoke
+                        && (static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                                == QoreIROpcode::CreateClosure
+                            || static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode
+                                == QoreIROpcode::BackgroundInt))
                     || (op >= static_cast<uint16_t>(QoreIROpcode::LoadLValue)
                         && op <= static_cast<uint16_t>(QoreIROpcode::SpliceLValue))) {
                 return {};
@@ -26054,7 +26063,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             bool fast_ok = true;
             if (fast_entry_args) {
                 const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
-                if (!sig || sig->numParams() != fast_entry_args->size()) {
+                // owned_mask in qore_rt_exec_ir_generic_ref_fast() has 64 bits; keep one general body for >64 params.
+                if (!sig || sig->numParams() > 64 || sig->numParams() != fast_entry_args->size()) {
                     fast_ok = false;
                 } else {
                     for (unsigned i = 0; i < sig->numParams(); ++i) {

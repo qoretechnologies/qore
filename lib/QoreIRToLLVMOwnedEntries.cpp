@@ -140,6 +140,8 @@ bool QoreIRToLLVM::materializeOwnedFastEntries(llvm::Module& module, std::string
         if (std::find(taken.begin(), taken.end(), true) != taken.end()) {
             const std::string slow_name = fast_fn->getName().str() + ".ref_slow";
             uint64_t owned_bitmask = 0;
+            // JIT refuses > 64 params in QoreIRToLLVM.cpp; this guard is only needed for AOT (qcc),
+            // which uses taken_mask instead of owned_mask.
             for (size_t i = 0; i < taken.size() && i < 64; ++i) {
                 if (taken[i]) {
                     owned_bitmask |= (1ULL << i);
@@ -177,6 +179,7 @@ bool QoreIRToLLVM::materializeOwnedFastEntries(llvm::Module& module, std::string
                                     }
                                 }
                             }
+                            assert(slow_erase.size() == static_cast<size_t>(std::count(taken.begin(), taken.end(), true)));
                             for (llvm::Instruction* sinst : slow_erase) {
                                 sinst->eraseFromParent();
                             }

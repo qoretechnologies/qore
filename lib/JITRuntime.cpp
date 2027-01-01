@@ -18994,7 +18994,23 @@ static bool qore_rt_method_fast_call_eligible(const AbstractQoreFunctionVariant*
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+#ifdef DEBUG
+static std::atomic<int64_t> dbg_generic_ref_ir_dispatch_count{0};
+static std::atomic<int64_t> dbg_generic_ref_ir_dispatch_fast_count{0};
+
+int64 qore_dbg_generic_ref_ir_dispatch_count() {
+    return dbg_generic_ref_ir_dispatch_count.load(std::memory_order_relaxed);
+}
+
+int64 qore_dbg_generic_ref_ir_dispatch_fast_count() {
+    return dbg_generic_ref_ir_dispatch_fast_count.load(std::memory_order_relaxed);
+}
+#endif
+
 extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref(const void* ir_func_ptr, ExceptionSink* xsink) {
+#ifdef DEBUG
+    dbg_generic_ref_ir_dispatch_count.fetch_add(1, std::memory_order_relaxed);
+#endif
     const auto* ir_func = static_cast<const QoreIRFunction*>(ir_func_ptr);
     assert(ir_func);
     const UserVariantBase* uvb = ir_func->source_variant
@@ -19006,33 +19022,55 @@ extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref(const void* ir_func_pt
     QoreValue rv;
     bool ok = QoreIRInterpreter::execute(*ir_func, rv, xsink, nullptr, nullptr, nullptr,
         ir_func->cached_pre_instantiated, excluded_selfid, stmts, pgm);
-    if (*xsink) {
-        rv.discard(xsink);
-        return 0;
-    }
+    // Keep rv when *xsink is set so the caller releases it in standard order (after locals/$argv, before params; #6029/#6052).
     return qore_rt_ir_result(ok, rv, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref_fast(const void* ir_func_ptr,
         const uint64_t* args, int nargs, uint64_t owned_mask, ExceptionSink* xsink) {
+#ifdef DEBUG
+    dbg_generic_ref_ir_dispatch_fast_count.fetch_add(1, std::memory_order_relaxed);
+#endif
     const auto* ir_func = static_cast<const QoreIRFunction*>(ir_func_ptr);
     assert(ir_func);
     const UserVariantBase* uvb = ir_func->source_variant
         ? ir_func->source_variant->getUserVariantBase() : nullptr;
     assert(uvb);
     const UserSignature* sig = uvb->getUserSignature();
-    assert(sig && nargs == static_cast<int>(sig->numParams()));
+    assert(sig && nargs == static_cast<int>(sig->numParams()) && nargs <= 64);
     // Bind each fast-entry argument onto the TLS LocalVar stack: an argument whose bit is set in owned_mask was
     // handed over by the caller (no refSelf(); temporary is released at write, matching ast), while a borrowed
-    // argument takes 1 ref (caller keeps & releases its own).
+    // argument takes 1 ref (caller keeps & releases its own). Apply the same complex-type stripping that the fast
+    // entry prologue performs for any, plain auto!, plain hash, and plain list (qore#8015).
     for (int i = 0; i < nargs; ++i) {
-        const bool owned = (i < 64) && ((owned_mask & (1ULL << i)) != 0);
+        const bool owned = (owned_mask & (1ULL << i)) != 0;
         QoreValue val = owned ? fromBits(args[i]) : fromBits(args[i]).refSelf();
-        const QoreTypeInfo* param_ti = sig->getParamTypeInfo(i);
+        const bool strip_any = q_type_strips_complex_type(sig->lv[i]->getTypeInfoForLValue());
+        const bool strip_plain = !strip_any && q_type_binds_plain_container(sig->lv[i]->getTypeInfo());
+        if (strip_any || strip_plain) {
+            uint64_t stripped = strip_any
+                ? qore_rt_strip_any_param(toBits(val), xsink)
+                : qore_rt_strip_plain_container_param(toBits(val),
+                    sig->lv[i]->getTypeInfo() == listTypeInfo ? 1 : 0, xsink);
+            val = fromBits(stripped);
+            if (*xsink) {
+                val.discard(xsink);
+                for (int k = i - 1; k >= 0; --k) {
+                    sig->lv[k]->uninstantiate(xsink);
+                }
+                for (int j = i + 1; j < nargs; ++j) {
+                    if ((owned_mask & (1ULL << j)) != 0) {
+                        fromBits(args[j]).discard(xsink);
+                    }
+                }
+                return 0;
+            }
+        }
+        const QoreTypeInfo* param_ti = ir_func->specializeType(sig->getParamTypeInfo(i));
         if (qore_rt_instantiate_fast_call_param(sig, i, val, param_ti, xsink)) {
             // Release any remaining unconsumed owned arguments handed over by the caller.
             for (int j = i + 1; j < nargs; ++j) {
-                if (j < 64 && ((owned_mask & (1ULL << j)) != 0)) {
+                if ((owned_mask & (1ULL << j)) != 0) {
                     fromBits(args[j]).discard(xsink);
                 }
             }
@@ -19041,10 +19079,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref_fast(const void* ir_fu
     }
     bool argv_instantiated = false;
     if (sig->argvid) {
-        if (qore_instantiate_call_argv(sig->argvid, nullptr, nullptr, xsink)) {
-            for (int i = nargs - 1; i >= 0; --i) {
-                sig->lv[i]->uninstantiate(xsink);
-            }
+        if (qore_rt_instantiate_fast_call_argv(sig, nullptr, nargs, nullptr, xsink)) {
             return 0;
         }
         argv_instantiated = true;
@@ -19070,19 +19105,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_exec_ir_generic_ref_fast(const void* ir_fu
         ir_func->cached_pre_instantiated, excluded_selfid, stmts, pgm);
     if (body_locals_instantiated) {
         for (int i = static_cast<int>(ir_func->ast_visible_body_locals.size()) - 1; i >= 0; --i) {
-            ir_func->ast_visible_body_locals[i]->uninstantiate(xsink);
+            LocalVar* lv = ir_func->ast_visible_body_locals[i];
+            if (lv && !lv->closureUse()) {
+                lv->uninstantiate(xsink);
+            }
         }
     }
     if (argv_instantiated) {
         sig->argvid->uninstantiate(xsink);
     }
+    // With an exception pending, release rv after locals and $argv and before the parameters (#6039).
+    rv = qore_release_value_with_exception(rv, xsink);
     for (int i = nargs - 1; i >= 0; --i) {
         sig->lv[i]->uninstantiate(xsink);
     }
-    if (*xsink) {
-        rv.discard(xsink);
-        return 0;
-    }
+    rv = qore_release_value_with_exception(rv, xsink);
     return qore_rt_ir_result(ok, rv, xsink);
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT

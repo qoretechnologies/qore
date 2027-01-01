@@ -559,6 +559,18 @@ static QoreValue f_dbg_program_local_derived_type_scans(const QoreListNode* para
     return qore_dbg_program_local_derived_type_scans();
 }
 
+//! Returns the number of JIT standard-entry generic T/*T reference dispatches to the IR interpreter (qore#10312)
+static QoreValue f_dbg_generic_ref_ir_dispatch_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_generic_ref_ir_dispatch_count();
+}
+
+//! Returns the number of JIT fast-entry generic T/*T reference dispatches to the IR interpreter (qore#10312)
+static QoreValue f_dbg_generic_ref_ir_dispatch_fast_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_generic_ref_ir_dispatch_fast_count();
+}
+
 //! Returns the Program of the optional argument \a i, or the calling Program (qore#7680)
 static QoreProgram* dbg_target_program(const QoreListNode* params, size_t i, ReferenceHolder<QoreProgram>& holder,
         ExceptionSink* xsink) {
@@ -71130,6 +71142,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_runtime_variant_refreshes", f_dbg_runtime_variant_refreshes, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_program_local_derived_type_scans", f_dbg_program_local_derived_type_scans,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_generic_ref_ir_dispatch_count", f_dbg_generic_ref_ir_dispatch_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_generic_ref_ir_dispatch_fast_count", f_dbg_generic_ref_ir_dispatch_fast_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_add_runtime_namespace", f_dbg_add_runtime_namespace, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo, QORE_PARAM_NO_ARG, "variant",
