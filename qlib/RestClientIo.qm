@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.58
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.55
+%requires(reexport) HttpClientIo >= 1.56
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -296,6 +296,12 @@ resp = rc.restGet("/api/data");
       \c Content-Encoding as an empty stream rather than a truncated compressed stream; an open response stream holds a
       connection or stream slot in the client's pool until EOF or destruction (exhausting the pool raises
       \c HTTPCLIENT-CAPACITY-ERROR)
+    - the connection of a persistent session goes back to the pool also if the call that ends the session, or that
+      failed to start it, is ended from outside (a cancellation of its thread, or an interrupt or a limit of its
+      sandbox); requires HttpClientIo 1.56
+    - @ref RestClientIo::RestPersistentSession::close() "RestPersistentSession::close()" and
+      @ref RestClientIo::RestPersistentSession::abort() "RestPersistentSession::abort()" leave the session open if the
+      calling code may not end it, and raise no exception of the logger
 
     @subsection restclientio_v1_44 Version 1.44
     - added @ref RestClientIo::RestClientIo::getServiceClockOffset() "getServiceClockOffset()", which returns how far
@@ -331,12 +337,6 @@ resp = rc.restGet("/api/data");
     - an answer of the token server without a token raises \c REST-LOGIN-ERROR, as in the RestClient module, also for a
       client that does not share its login; so does one with an empty or blank \c access_token, and an empty or blank
       \c refresh_token is ignored
-    - the connection of a persistent session goes back to the pool also if the call that ends the session, or that
-      failed to start it, is ended from outside (a cancellation of its thread, or an interrupt or a limit of its
-      sandbox); requires HttpClientIo 1.55
-    - @ref RestClientIo::RestPersistentSession::close() "RestPersistentSession::close()" and
-      @ref RestClientIo::RestPersistentSession::abort() "RestPersistentSession::abort()" leave the session open if the
-      calling code may not end it, and raise no exception of the logger
 
     @subsection restclientio_v1_43 Version 1.43
     - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
