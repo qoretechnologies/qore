@@ -1647,6 +1647,9 @@ bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) noexcept {
 }
 
 void HttpStreamAdvanceBudget::noteLimit(size_t limit) {
+    if (isInherited()) {
+        return;
+    }
     size_t b = limit > SIZE_MAX / 2 ? SIZE_MAX : limit * 2;
     std::lock_guard<std::mutex> lg(m);
     if (b > budget) {
@@ -1655,12 +1658,18 @@ void HttpStreamAdvanceBudget::noteLimit(size_t limit) {
 }
 
 void HttpStreamAdvanceBudget::addClient() {
+    if (isInherited()) {
+        return;
+    }
     std::lock_guard<std::mutex> lg(m);
     in_progress.reserve(clients + 1);
     ++clients;
 }
 
 bool HttpStreamAdvanceBudget::request(const std::shared_ptr<Client>& client, size_t bytes) {
+    if (isInherited()) {
+        return false;
+    }
     std::lock_guard<std::mutex> lg(m);
     // the messages in progress, in the order of their first request; the entries of clients that are gone are
     // removed on the way (a client being destroyed gives its advance back with removeClient())
@@ -1710,6 +1719,9 @@ bool HttpStreamAdvanceBudget::request(const std::shared_ptr<Client>& client, siz
 }
 
 void HttpStreamAdvanceBudget::endMessage(const Client* client) {
+    if (isInherited()) {
+        return;
+    }
     bool ask;
     {
         std::lock_guard<std::mutex> lg(m);
@@ -1722,6 +1734,9 @@ void HttpStreamAdvanceBudget::endMessage(const Client* client) {
 }
 
 void HttpStreamAdvanceBudget::release(size_t bytes) {
+    if (isInherited()) {
+        return;
+    }
     bool ask;
     {
         std::lock_guard<std::mutex> lg(m);
@@ -1738,6 +1753,9 @@ void HttpStreamAdvanceBudget::release(size_t bytes) {
 }
 
 void HttpStreamAdvanceBudget::endClient(const Client* client, size_t bytes) {
+    if (isInherited()) {
+        return;
+    }
     bool ask;
     {
         std::lock_guard<std::mutex> lg(m);
@@ -1755,6 +1773,9 @@ void HttpStreamAdvanceBudget::endClient(const Client* client, size_t bytes) {
 }
 
 void HttpStreamAdvanceBudget::removeClient(const Client* client, size_t bytes) {
+    if (isInherited()) {
+        return;
+    }
     {
         std::lock_guard<std::mutex> lg(m);
         assert(clients);
@@ -1823,7 +1844,7 @@ thread_local std::vector<std::pair<std::shared_ptr<QoreConsumeHook>, size_t>> qu
 
 void QueueItemConsumeHook::record(const void* item, const std::shared_ptr<QoreConsumeHook>& stream_hook,
         size_t bytes) {
-    if (!bytes) {
+    if (!bytes || isInherited()) {
         return;
     }
     std::lock_guard<std::mutex> lg(m);
@@ -1833,6 +1854,9 @@ void QueueItemConsumeHook::record(const void* item, const std::shared_ptr<QoreCo
 }
 
 void QueueItemConsumeHook::forget(const void* item) {
+    if (isInherited()) {
+        return;
+    }
     std::shared_ptr<QoreConsumeHook> hook;
     size_t bytes = 0;
     {
@@ -1853,7 +1877,7 @@ void QueueItemConsumeHook::forget(const void* item) {
 
 size_t QueueItemConsumeHook::measure(const QoreValue& v) const {
     const AbstractQoreNode* node = v.getInternalNode();
-    if (!node) {
+    if (!node || isInherited()) {
         return 0;
     }
     std::lock_guard<std::mutex> lg(m);

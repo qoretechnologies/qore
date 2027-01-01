@@ -692,9 +692,36 @@ Besides the locks:
   - A `Queue` has lost its values, its error and its hooks: every use raises `QUEUE-ERROR`, and `Queue::clearError()`
     makes it an empty queue that can be used.  Its memory stays allocated.
 
+  A `Channel` (`QoreChannel::lck`) is treated as a `Queue`, with the guard `QoreChannel::Locker` and
+  `QoreChannel::renew()`.  Without a thread inside, the buffered values, the closed state and the hook stay, and:
+
+  - The value in the slot of an unbuffered channel is that of a sender that does not exist in the child, so the slot is
+    empty there; the value is released with the channel, as its destructor can run any code.
+  - The waiters that calls of `channel_select()` registered are dropped without being touched, as a vanished thread can
+    hold a waiter's own lock.  A call can itself run code that calls `fork()`: the check of a value for a registered
+    channel, and the end of the call, release values, whose destructors run.  Such a call registers a new waiter in the
+    child before it waits again.
+
+  For the same reason `QoreChannel::runCheckLocked()` and the wait of a `Queue` for room call `enter()` before they take
+  the lock again after the check.
+
+  With a thread inside, the channel has no `clearError()` that would open it again: it stays closed, with an error
+  (`CHANNEL-ERROR`), and its old memory stays allocated.  `isClosed()` is true, `trySend()` and `tryRecv()` give nothing,
+  `close()` and the deletion raise nothing, and a `channel_select()` skips its cases.
+
+  The accounting of the data of streamed responses and messages (`HttpStreamConsumeHook`, `HttpStreamAdvanceBudget`,
+  `QueueItemConsumeHook`, `Http1RecvBackpressure`), which such a channel or queue calls when a value is taken, is that
+  of the parent's connection, which the parent goes on reading.  Each of these objects notes the fork generation in
+  which it was made, and in another process its functions return before they take its mutex
+  (`HttpStreamAccountingProcess`), and so before the session is credited with its own lock
+  (`Http2Session::creditConsumedStreamData()`, `QuicSession::creditConsumedStreamData()`).  A stream of the child that
+  delivers to an inherited queue gets a hook of the child (`qore_queue_private::getItemConsumeHook()`).
+
   The generation is written last, so that another thread of the child that finds it current uses a finished object.
   `examples/test/qore/threads/lock-internal-fork.qtest` forks while another thread is inside each kind of object, with
   and without a change in progress (`dbg_call_while_internal_lock_held()`, debug builds).
+  `examples/test/qore/threads/channel-fork.qtest` uses inherited channels and a streamed response in a child, whose
+  other threads wait at the fork.
 - **Condition variables** (`QoreCondition`): the copy of a condition variable that threads waited on counts them, and a
   wake-up in the child could be given to one of them (or its destruction could wait for them); it is initialized again
   at its first use in the child.
@@ -845,10 +872,13 @@ a `ThreadPool`, a callback worker and the main thread fork.
   the internal lock of a socket, namespaces.  A child that uses an object whose lock was held then waits
   forever, as before.  The locks of the DBI objects are the exception, and a `Mutex`, an `RWLock`, a `Gate` and the
   gates of synchronized code report it (see "What the child repairs").
-- The internal mutexes of `Counter`, `Channel`, `Semaphore`, `WaitGroup`, `Future` and `LazySharedValue`, which a
+- The internal mutexes of `Counter`, `Semaphore`, `WaitGroup`, `Future` and `LazySharedValue`, which a
   thread holds for a few instructions: a child that uses such an object waits for ever if a thread of the parent was
   inside it.  `Counter` also counts the threads of the parent that waited for it when it is deleted.
-- The values of a `Queue` that another thread was using (see "What the child repairs"): `Queue::size()` and
+- The internal mutexes of the HTTP/2 and HTTP/3 sessions, which the paths of the sessions' own data take: a child that
+  uses a connection of the parent waits for ever if a thread of the parent was inside it.  Taking a value that was
+  already delivered does not take them.
+- The values of a `Queue` or `Channel` that another thread was using (see "What the child repairs"): `Queue::size()` and
   `Queue::empty()` take no lock, so before the first other use they give what they gave in the parent, and after it say
   that the queue is empty, without an error.  The library's own events (sockets, files, asynchronous I/O) that are given
   to such a queue are dropped without an error.

@@ -3177,6 +3177,16 @@ auto channel_select(list<auto> cases, timeout timeout = 0) [flags=NAMED_ARGS,CUR
             break;
         }
 
+        if (waiter->isInherited()) [[unlikely]] {
+            // the check of a value to send released values, and a destructor called fork(): in the child, the channels
+            // drop the waiter, and a thread of the parent can hold its lock, so it is given up without being touched
+            waiter = new SelectWaiter();
+            for (auto& ci : case_info) {
+                ci.channel->registerExternalWaiter(waiter);
+            }
+            continue;
+        }
+
         // Step 5-7: check notified flag, wait if needed
         {
             AutoLocker al(&waiter->lock);
