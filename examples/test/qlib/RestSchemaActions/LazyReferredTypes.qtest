@@ -24,6 +24,8 @@ class LazyReferredTypesTest inherits QUnit::Test {
         addTestCase("Rule 1: concurrent threads at opposite ends of mutual references", \concurrentMutualRefTest());
         addTestCase("Rule 2: failed build from caller limit does not stick for next caller", \callerLimitRetryTest());
         addTestCase("Rule 3: sandboxed first reader builds with schema rights", \sandboxFirstReaderTest());
+        addTestCase("Restricted caller builds lazy RestSchemaActionSet on lent shared schema",
+            \restrictedActionSetOnLentSharedSchemaTest());
         addTestCase("Rule 4: every HashDataType method goes through the lazy hook", \everyHashDataTypeMethodTest());
         addTestCase("Rule 5: deep and self-referring schemas keep shallow stack", \deepAndSelfRefTest());
         addTestCase("M2: required reference circle, required chain, and replaceTypeForReference default",
@@ -204,6 +206,54 @@ list<string> sub read_nested(AbstractDataProviderType t) {
         # Host reads the same shared type afterwards and gets the identical built fields
         assertEq(("b", "id"), sort(keys tA.getFields()));
         assertEq(("a", "code"), sort(keys tA.getField("b").getType().getFields()));
+    }
+
+    # Restricted caller building a RestSchemaActionSet with lazy options over a host-created shared
+    # (unregistered) schema skips setLazyReferredFields(True) instead of failing with SHARED-OBJECT-ERROR
+    private restrictedActionSetOnLentSharedSchemaTest() {
+        OpenApi3Schema lent("", makeMutualRefDoc());
+        assertTrue(SandboxManager::isSharedObject(lent));
+        assertFalse(SandboxManager::isRegisteredObject(lent));
+        assertFalse(lent.getLazyReferredFields());
+
+        Program p(PO_NO_PROCESS_CONTROL | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_PROCESS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(False);
+        p.setSandboxManager(sm);
+        p.loadModule("DataProvider");
+        p.loadModule("RestSchemaValidator");
+        p.loadModule("RestSchemaActions");
+        p.parse("
+%modern
+hash<auto> sub build_lazy_set(AbstractRestSchemaValidator schema) {
+    RestSchemaActionSet aset(schema, (
+        <RestSchemaActionInfo>{
+            'action': 'get-a',
+            'display_name': 'Get A',
+            'short_desc': 'Get A',
+            'desc': 'Get A',
+            'method': 'GET',
+            'path': '/a',
+        },
+    ), NOTHING, NOTHING, NOTHING, <RestSchemaActionSetOptionInfo>{
+        'lazy_response_types': True,
+        'lazy_request_types': True,
+    });
+    RestSchemaActionOperation op = aset.getOperation('get-a');
+    AbstractDataProviderType rt = op.getResponseType();
+    return {
+        'lazy_fields': cast<HashDataType>(rt).hasLazyFields(),
+        'fields': sort(keys rt.getFields()),
+        'nested_fields': sort(keys rt.getField('b').getType().getFields()),
+    };
+}
+", "restricted-action-set");
+
+        hash<auto> res = p.callFunction("build_lazy_set", lent);
+        assertFalse(lent.getLazyReferredFields());
+        assertFalse(res.lazy_fields);
+        assertEq(("b", "id"), res.fields);
+        assertEq(("a", "code"), res.nested_fields);
     }
 
     # Rule 4: every HashDataType method that reads or mutates fields goes through the lazy hook

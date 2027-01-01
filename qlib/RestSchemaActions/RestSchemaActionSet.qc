@@ -286,9 +286,11 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
         self.schema = schema;
         lazy_response_types = opts.lazy_response_types && !eager_response_types;
         lazy_request_types = opts.lazy_request_types && !eager_response_types;
-        if ((lazy_response_types || lazy_request_types)
-                && !(SandboxManager::isRegisteredObject(schema) && SandboxManager::isSharedObject(schema))) {
-            schema.setLazyReferredFields(True);
+        if (lazy_response_types || lazy_request_types) {
+            bool shared = SandboxManager::isSharedObject(schema);
+            if (!shared || (!SandboxManager::isRegisteredObject(schema) && SandboxManager::canShareObjects())) {
+                schema.setLazyReferredFields(True);
+            }
         }
         self.manifest = manifest;
         self.refdata = refdata ?? {};

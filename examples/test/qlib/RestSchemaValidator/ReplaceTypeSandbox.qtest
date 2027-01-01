@@ -101,30 +101,38 @@ string sub tenant_replace(object schema, string kind) {
     trustedTest() {
         foreach string kind in (("module", "detached")) {
             OpenApi3::OpenApi3Schema s = schema();
+            s.setLazyReferredFields(True);
             assertEq("replaced", tenant(manager(True)).callFunction("tenant_replace", s, kind), kind);
             assertEq("string", s.getTypeForReference("Child").getBaseTypeName(), kind);
+            assertFalse(s.getLazyReferredFields(), kind);
         }
     }
 
     ownTypeTest() {
         foreach string kind in (("plain", "own")) {
             OpenApi3::OpenApi3Schema s = schema();
+            s.setLazyReferredFields(True);
             assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(True)).callFunction("tenant_replace", s,
                 kind), kind);
             assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode(), kind);
+            assertTrue(s.getLazyReferredFields(), kind);
         }
     }
 
     restrictedTest() {
         OpenApi3::OpenApi3Schema s = schema();
+        s.setLazyReferredFields(True);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(False)).callFunction("tenant_replace", s, "module"));
         assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode());
+        assertTrue(s.getLazyReferredFields());
     }
 
     domainTest() {
         OpenApi3::OpenApi3Schema s = schema();
+        s.setLazyReferredFields(True);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", tenant(manager(True, "q7838-schema-domain"))
             .callFunction("tenant_replace", s, "module"));
         assertEq(NT_HASH, s.getTypeForReference("Child").getBaseTypeCode());
+        assertTrue(s.getLazyReferredFields());
     }
 }
