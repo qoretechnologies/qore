@@ -1,0 +1,559 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests RestHandler::resolveStaticTarget(): its answer is the REST class and the method that the dispatch calls
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestHandler
+%requires Swagger
+%requires json
+
+%exec-class RestHandlerStaticTargetTest
+
+#! A REST class whose methods record that they were called
+class EchoRestClass inherits AbstractRestClass {
+    private {
+        string rest_name;
+    }
+
+    constructor(string rest_name) {
+        self.rest_name = rest_name;
+    }
+
+    string name() {
+        return rest_name;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "get");
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "post");
+    }
+
+    hash<HttpHandlerResponseInfo> postOpened(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "postOpened");
+    }
+
+    hash<HttpHandlerResponseInfo> options(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "options");
+    }
+
+    #! no REST action, as it does not take the arguments of one
+    int getSize(int a, int b, int c) {
+        return a + b + c;
+    }
+}
+
+#! A class with a stream method, which is called before the method for the same HTTP method
+class StreamRestClass inherits EchoRestClass {
+    constructor(string name) : EchoRestClass(name) {
+    }
+
+    AbstractRestStreamRequestHandler streamGet(hash<auto> cx, *hash<auto> ah) {
+        RestHandlerStaticTargetTest::called(self, "get", True);
+        throw "TEST-ERROR", "this test makes no stream";
+    }
+
+    AbstractRestStreamRequestHandler streamPostRecords(hash<auto> cx, *hash<auto> ah) {
+        RestHandlerStaticTargetTest::called(self, "postRecords", True);
+        throw "TEST-ERROR", "this test makes no stream";
+    }
+}
+
+#! A class whose subclasses come from its code
+class DynamicRestClass inherits EchoRestClass {
+    public {
+        #! the names that were looked for
+        Queue names();
+    }
+
+    constructor(string name) : EchoRestClass(name) {
+        addClass(new EchoRestClass("fixed"));
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        names.push(name);
+        return name =~ /^\d+$/ ? new EchoRestClass(name) : NOTHING;
+    }
+}
+
+#! A class that looks for all of its subclasses itself
+class LookupRestClass inherits DynamicRestClass {
+    constructor(string name) : DynamicRestClass(name) {
+    }
+
+    *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
+        names.push(name);
+        return DynamicRestClass::subClass(name, cx, args);
+    }
+}
+
+#! A class that handles its requests itself
+class ServingRestClass inherits EchoRestClass {
+    constructor(string name) : EchoRestClass(name) {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return EchoRestClass::handleRequest(listener, rh, s, NOTHING, "post", cx, args);
+    }
+}
+
+#! A class that calls its methods itself
+class DispatchRestClass inherits EchoRestClass {
+    constructor(string name) : EchoRestClass(name) {
+    }
+
+    private hash<HttpHandlerResponseInfo> dispatch(RestHandler rh, string mn, *hash<auto> ah, hash<auto> cx) {
+        return EchoRestClass::dispatch(rh, "post", ah, cx);
+    }
+}
+
+#! A class with a method for every name
+class GateRestClass inherits EchoRestClass {
+    constructor(string name) : EchoRestClass(name) {
+    }
+
+    auto methodGate(string name) {
+        return RestHandlerStaticTargetTest::called(self, name);
+    }
+}
+
+#! A class with a method of its own that has the name of one of the dispatch, but takes no part in it
+class PrivateNameRestClass inherits EchoRestClass {
+    constructor(string name) : EchoRestClass(name) {
+    }
+
+    private:internal string subClassImpl(int number) {
+        return number.toString();
+    }
+}
+
+#! A handler with methods of its own
+class TargetHandler inherits RestHandler {
+    public {
+        DynamicRestClass dynamic("dynamic");
+        LookupRestClass lookup("lookup");
+    }
+
+    constructor(*AbstractRestSchemaValidator validator) : RestHandler(NOTHING, validator) {
+        EchoRestClass echo("echo");
+        EchoRestClass below("sub");
+        below.addClass(new EchoRestClass("deep"));
+        echo.addClass(below);
+        echo.addClass(new EchoRestClass("a/b"));
+        addClass(echo);
+        addClass(new EchoRestClass("v1"));
+        addClass(new StreamRestClass("stream"));
+        addClass(dynamic);
+        addClass(lookup);
+        ServingRestClass serving("serving");
+        serving.addClass(new EchoRestClass("sub"));
+        addClass(serving);
+        addClass(new DispatchRestClass("dispatch"));
+        addClass(new GateRestClass("gate"));
+        addClass(new PrivateNameRestClass("private"));
+    }
+
+    string name() {
+        return "root";
+    }
+
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "get");
+    }
+
+    hash<HttpHandlerResponseInfo> postOpened(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "postOpened");
+    }
+}
+
+#! A handler for messages whose field "action" has its own meaning
+class MessageHandler inherits TargetHandler {
+    bool usesActionArgument() {
+        return False;
+    }
+}
+
+#! A handler that serves a part of the paths of the server
+class VersionHandler inherits TargetHandler {
+    removeRootPath(reference<string> path) {
+        path =~ s/^api\/(v[0-9]+\/)?//;
+    }
+}
+
+#! A handler that looks for its REST classes itself
+class LookupHandler inherits TargetHandler {
+    public {
+        Queue names();
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        names.push(name);
+        return name == "own" ? new EchoRestClass("own") : NOTHING;
+    }
+}
+
+#! What the test expects for a request
+hashdecl ExpectedTarget {
+    RestStaticTargetState state = RestTargetKnown;
+    *string cls;
+    *string method;
+    bool stream = False;
+    bool implemented = True;
+    bool query_action = False;
+    bool body_action = False;
+}
+
+class RestHandlerStaticTargetTest inherits QUnit::Test {
+    public {
+        #! the methods that were called
+        static Queue calls();
+    }
+
+    private {
+        hash<string, HttpServer> servers;
+        hash<string, TargetHandler> handlers;
+        hash<string, int> ports;
+
+        const Timeout = 20s;
+        const NoClass = <ExpectedTarget>{"state": RestTargetNoClass, "implemented": False};
+        const Invalid = <ExpectedTarget>{"state": RestTargetInvalid, "implemented": False};
+        const NotKnown = <ExpectedTarget>{"state": RestTargetNotKnown, "implemented": False};
+    }
+
+    constructor() : Test("RestHandlerStaticTarget", "1.0") {
+        addTestCase("the path of a request", \pathTest());
+        addTestCase("a target that is not valid", \invalidTest());
+        addTestCase("the action in the query", \queryTest());
+        addTestCase("the action in the body", \bodyTest());
+        addTestCase("a field action with its own meaning", \messageTest());
+        addTestCase("the HTTP methods", \methodTest());
+        addTestCase("methods for a stream", \streamTest());
+        addTestCase("the root path of the handler", \rootPathTest());
+        addTestCase("a target that only code knows", \codeTest());
+        addTestCase("a handler that looks for its classes", \handlerTest());
+        addTestCase("a schema validator", \validatorTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handlers = {
+            "plain": new TargetHandler(),
+            "message": new MessageHandler(),
+            "version": new VersionHandler(),
+            "lookup": new LookupHandler(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+            servers{i.key} = server;
+            server.setDefaultHandler("rest", i.value);
+            ports{i.key} = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        }
+    }
+
+    globalTearDown() {
+        map $1.stop(), servers.iterator();
+    }
+
+    #! Records the call of a REST method
+    static hash<HttpHandlerResponseInfo> called(AbstractRestClass cls, string method, bool stream = False) {
+        calls.push({"cls": cls, "method": method, "stream": stream});
+        return <HttpHandlerResponseInfo>{"code": 200, "body": "called"};
+    }
+
+    #! Sends a request whose target is not changed, and returns the status code of the answer
+    private int send(string handler, string http_method, string target, *hash<auto> message) {
+        string body = message ? make_json(message) : "";
+        Socket sock();
+        sock.connect("127.0.0.1:" + ports{handler}, Timeout);
+        on_exit sock.close();
+        sock.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n"
+            "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", http_method, target,
+            body.size(), body));
+        return sock.readHTTPHeader(Timeout).status_code;
+    }
+
+    #! Checks the answer for a request
+    private hash<RestStaticTarget> checkAnswer(string handler, string http_method, string target,
+            hash<ExpectedTarget> expected) {
+        string label = sprintf("%s: %s %s", handler, http_method, target);
+        hash<RestStaticTarget> rv = handlers{handler}.resolveStaticTarget(http_method, target);
+        assertEq(0, calls.size(), label + ": no method runs");
+        assertEq(expected.state, rv.state, label);
+        assertEq(expected.cls, rv.rest_class ? rv.rest_class.name() : NOTHING, label);
+        assertEq(expected.method, rv.method, label);
+        assertEq((expected.stream, expected.implemented, expected.query_action, expected.body_action),
+            (rv.stream, rv.implemented, rv.query_action, rv.body_action),
+            label + ": stream, implemented, query action, body action");
+        return rv;
+    }
+
+    #! Checks the answer for a request, and that the dispatch does with the request what the answer says
+    private check(string handler, string http_method, string target, hash<ExpectedTarget> expected) {
+        hash<RestStaticTarget> rv = checkAnswer(handler, http_method, target, expected);
+        string label = sprintf("%s: %s %s: the dispatch", handler, http_method, target);
+        int code = send(handler, http_method, target);
+        *hash<auto> call = calls.size() ? calls.get() : NOTHING;
+        assertEq(0, calls.size(), label);
+        assertEq(rv.implemented, exists call, label + sprintf(" answers %d", code));
+        if (call) {
+            assertTrue(rv.rest_class === call.cls, label);
+            assertEq((rv.method, rv.stream), (call.method, call.stream), label);
+            return;
+        }
+        switch (rv.state) {
+            case RestTargetKnown:
+                assertTrue(code == 405 || code == 501, label + sprintf(" answers %d", code));
+                break;
+            case RestTargetNoClass:
+                assertEq(404, code, label);
+                break;
+            case RestTargetInvalid:
+                assertEq(400, code, label);
+                break;
+            default:
+                fail(label + ": the answer is not known");
+        }
+    }
+
+    #! Returns the expected answer for a request that a method serves
+    private static hash<ExpectedTarget> expect(string cls, string method, *hash<auto> more) {
+        return cast<hash<ExpectedTarget>>({"cls": cls, "method": method, "body_action": True} + more);
+    }
+
+    pathTest() {
+        foreach hash<auto> i in ({
+            "/": expect("root", "get"),
+            "//": expect("root", "get"),
+            "/echo": expect("echo", "get"),
+            "//echo": expect("echo", "get"),
+            "/echo/sub": expect("sub", "get"),
+            "/echo//sub": expect("sub", "get"),
+            # after a trailing slash the last name is empty
+            "/echo/": expect("echo", "get"),
+            "/echo/sub/": expect("sub", "get"),
+            "/echo/sub///deep": expect("deep", "get"),
+            "/echo?": expect("echo", "get"),
+            "/echo?x=1": expect("echo", "get"),
+            "/echo?x=/sub": expect("echo", "get"),
+            "/v1": expect("v1", "get"),
+            "/v2": NoClass,
+            # a name can have encoded characters, and an encoded slash does not end it
+            "/ec%68o": expect("echo", "get"),
+            "/echo%2fsub": NoClass,
+            "/echo/a%2Fb": expect("a/b", "get"),
+            "/echo/a/b": NoClass,
+            "/other": NoClass,
+            "/echo/other": NoClass,
+            "/echo/other/sub": NoClass,
+            "/Echo": NoClass,
+            # a method that is no REST action
+            "/echo/size": NoClass,
+        }.pairIterator()) {
+            check("plain", "GET", i.key, i.value);
+        }
+        # the last name can be the one of a method
+        check("plain", "POST", "/echo/opened", expect("echo", "postOpened"));
+        check("plain", "POST", "/opened", expect("root", "postOpened"));
+        check("plain", "POST", "/opened/sub", NoClass);
+    }
+
+    #! the server answers such a request before it calls the handler
+    invalidTest() {
+        foreach string target in ("/%ff", "/echo/%c3", "/echo?a=%ff", "/echo?action=%ff", "/echo%00", "/echo/%00",
+                "/echo#sub", "/echo?a=1#b", "/%00?a=1") {
+            check("plain", "GET", target, Invalid);
+        }
+        # these are valid, and an incomplete escape sequence is plain text
+        check("plain", "GET", "/echo?a=%00", expect("echo", "get"));
+        check("plain", "GET", "/%zz", NoClass);
+        check("plain", "GET", "/%", NoClass);
+        check("plain", "GET", "/echo?%zz=1", expect("echo", "get"));
+        # text that is not valid without an escape sequence
+        checkAnswer("plain", "GET", binary_to_string(<2f6563686fff>, "UTF-8"), Invalid);
+    }
+
+    queryTest() {
+        hash<auto> query = {"query_action": True, "body_action": False};
+        foreach hash<auto> i in ({
+            "/echo?action=opened": expect("echo", "postOpened", query),
+            "/echo?action=Opened": expect("echo", "postOpened", query),
+            "/echo?x=1&action=opened": expect("echo", "postOpened", query),
+            "/echo?%61ction=opened": expect("echo", "postOpened", query),
+            "/?action=opened": expect("root", "postOpened", query),
+            "/echo?action=closed": expect("echo", "postClosed", query + {"implemented": False}),
+            # the argument twice is a list
+            "/echo?action=opened&action=closed": Invalid,
+            "/echo?action=opened&action=opened": Invalid,
+            # an argument without a name of a method does not count
+            "/echo?action=": expect("echo", "post"),
+            # the class is looked for as without the argument
+            "/other?action=opened": NoClass,
+        }.pairIterator()) {
+            check("plain", "POST", i.key, i.value);
+        }
+        # there is such a method for another HTTP method only
+        check("plain", "GET", "/echo?action=opened", expect("echo", "getOpened", query + {"implemented": False}));
+    }
+
+    #! an action in the body names another method, which the answer says
+    bodyTest() {
+        hash<auto> message = {"action": "opened"};
+        foreach string target in ("/echo", "/echo/sub") {
+            hash<RestStaticTarget> rv = handlers.plain.resolveStaticTarget("POST", target);
+            assertEq((RestTargetKnown, "post", True), (rv.state, rv.method, rv.body_action), target);
+            assertEq(200, send("plain", "POST", target, message), target);
+            hash<auto> call = calls.get();
+            assertTrue(rv.rest_class === call.cls, target);
+            assertEq("postOpened", call.method, target);
+        }
+        # not if the query has one, if the method is OPTIONS, or if the handler does not use the argument
+        foreach list<string> row in ((
+            ("plain", "POST", "/echo?action=opened"),
+            ("plain", "OPTIONS", "/echo"),
+            ("message", "POST", "/echo"),
+        )) {
+            hash<RestStaticTarget> rv = handlers{row[0]}.resolveStaticTarget(row[1], row[2]);
+            assertFalse(rv.body_action, row[2]);
+            assertEq(200, send(row[0], row[1], row[2], {"action": "closed"}), row[2]);
+            hash<auto> call = calls.get();
+            assertEq(rv.method, call.method, row[2]);
+            assertTrue(rv.rest_class === call.cls, row[2]);
+        }
+    }
+
+    messageTest() {
+        hash<auto> none = {"body_action": False};
+        check("message", "POST", "/echo?action=closed", expect("echo", "post", none));
+        check("message", "POST", "/echo?action=opened&action=closed", expect("echo", "post", none));
+        check("message", "POST", "/echo/opened?action=closed", expect("echo", "postOpened", none));
+        check("message", "POST", "/opened?action=closed", expect("root", "postOpened", none));
+    }
+
+    methodTest() {
+        hash<auto> none = {"body_action": False};
+        check("plain", "OPTIONS", "/echo", expect("echo", "options", none));
+        check("plain", "OPTIONS", "/echo?action=opened", expect("echo", "options", none));
+        # a REST class serves this method for any name below it
+        check("plain", "OPTIONS", "/echo/other", expect("echo", "options", none));
+        check("plain", "OPTIONS", "/other", NoClass);
+        check("plain", "DELETE", "/echo", expect("echo", "del", {"implemented": False}));
+        check("plain", "PUT", "/", expect("root", "put", {"implemented": False}));
+        # an HTTP method that no REST method belongs to
+        foreach string http_method in ("get", "SPAM", "") {
+            checkAnswer("plain", http_method, "/echo", Invalid);
+        }
+    }
+
+    streamTest() {
+        check("plain", "GET", "/stream", expect("stream", "get", {"stream": True}));
+        check("plain", "POST", "/stream", expect("stream", "post"));
+        check("plain", "POST", "/stream?action=records", expect("stream", "postRecords", {
+            "stream": True,
+            "query_action": True,
+            "body_action": False,
+        }));
+        # a name in the path is not the name of a stream method
+        check("plain", "POST", "/stream/records", NoClass);
+    }
+
+    rootPathTest() {
+        foreach string target in ("/api/echo", "/api/v1/echo", "/api/v27/echo", "/echo") {
+            check("version", "GET", target, expect("echo", "get"));
+        }
+        # the part that is removed is the one that the handler gives
+        check("version", "GET", "/api/v1", expect("v1", "get"));
+        check("version", "GET", "/api/x1/echo", NoClass);
+        # the form with a server name
+        hash<RestStaticTarget> rv = handlers.plain.resolveStaticTarget("GET", "http://127.0.0.1/echo");
+        int code = send("plain", "GET", "http://127.0.0.1/echo");
+        *hash<auto> call = calls.size() ? calls.get() : NOTHING;
+        assertEq((rv.implemented, rv.state == RestTargetNoClass), (exists call, code == 404), sprintf("%d", code));
+    }
+
+    codeTest() {
+        TargetHandler handler = handlers.plain;
+        # the class itself and its registered classes are known
+        check("plain", "GET", "/dynamic", expect("dynamic", "get"));
+        check("plain", "GET", "/dynamic/fixed", expect("fixed", "get"));
+        checkAnswer("plain", "GET", "/dynamic/1", NotKnown);
+        checkAnswer("plain", "GET", "/dynamic/x", NotKnown);
+        # its code decides before a method with the name does
+        checkAnswer("plain", "POST", "/dynamic/opened", NotKnown);
+        assertEq(0, handler.dynamic.names.size(), "subClassImpl() is not called");
+        assertEq(200, send("plain", "GET", "/dynamic/1"));
+        assertEq("1", handler.dynamic.names.get());
+        assertEq("1", calls.get().cls.name());
+
+        checkAnswer("plain", "GET", "/lookup/fixed", NotKnown);
+        checkAnswer("plain", "GET", "/lookup/1", NotKnown);
+        assertEq(0, handler.lookup.names.size(), "subClass() is not called");
+        check("plain", "GET", "/lookup", expect("lookup", "get"));
+
+        foreach string target in ("/serving", "/serving/sub", "/serving/x", "/dispatch", "/gate") {
+            checkAnswer("plain", "GET", target, NotKnown);
+        }
+        checkAnswer("plain", "POST", "/dispatch/opened", NotKnown);
+        # such a class changes nothing for the others, and a private method with such a name does not count
+        check("plain", "GET", "/private", expect("private", "get"));
+        check("plain", "GET", "/private/x", NoClass);
+    }
+
+    handlerTest() {
+        check("lookup", "GET", "/echo/sub", expect("sub", "get"));
+        check("lookup", "GET", "/", expect("root", "get"));
+        LookupHandler handler = cast<LookupHandler>(handlers.lookup);
+        assertEq(0, handler.names.size());
+        checkAnswer("lookup", "GET", "/own", NotKnown);
+        checkAnswer("lookup", "POST", "/opened", NotKnown);
+        assertEq(0, handler.names.size(), "subClassImpl() is not called");
+        assertEq(200, send("lookup", "GET", "/own"));
+        assertEq("own", handler.names.get());
+        assertEq("own", calls.get().cls.name());
+    }
+
+    validatorTest() {
+        # it can give the dispatch another path, for example without a base path, and arguments from the path
+        TargetHandler handler(SwaggerLoader::fromString(make_json({
+            "swagger": "2.0",
+            "info": {"title": "test", "version": "1.0"},
+            "basePath": "/base",
+            "paths": {"/echo": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        })));
+        foreach string target in ("/echo", "/base/echo", "/other") {
+            assertEq(<RestStaticTarget>{}, handler.resolveStaticTarget("GET", target), target);
+        }
+        assertEq(RestTargetNotKnown, handler.resolveStaticTarget("SPAM", "/echo").state);
+    }
+}

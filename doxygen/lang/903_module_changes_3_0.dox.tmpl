@@ -649,6 +649,9 @@
         href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
       - only methods that are meant as REST actions are called: declare the return type of every action, for example
         \c hash<HttpHandlerResponseInfo> (see @ref resthandler_actions "Methods That Are REST Actions")
+      - @ref RestHandler::RestHandler::resolveStaticTarget() "RestHandler::resolveStaticTarget()" tells the REST class
+        and the method that a request is for without serving it (see @ref resthandler_static_target
+        "The Target of a Request Without Serving It")
     - @ref serversenteventclientintro "ServerSentEventClient" module
       - a host that can hold credentials is masked in the errors of the client and its connection error log
         (@ref serversenteventclient_v1_10 "ServerSentEventClient 1.10"; <a
