@@ -690,7 +690,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @return the unique timer ID that can be passed to cancelTimer() to cancel the timer
 
         @par Module Code and Restricted Callers
-        For a caller that may not control threads (a Qorus service, for example, has
+        For a caller that may not control threads (a plugin of a host application, for example, may have
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"), only code of a %Program that may is accepted: a
         module's own closures and methods qualify, while the caller's own closure, or a method that a class of the
         caller overrides, is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
@@ -719,7 +719,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @return the unique timer ID that can be passed to cancelTimer() to cancel the timer
 
         @par Module Code and Restricted Callers
-        For a caller that may not control threads (a Qorus service, for example, has
+        For a caller that may not control threads (a plugin of a host application, for example, may have
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"), only code of a %Program that may is accepted: a
         module's own closures and methods qualify, while the caller's own closure, or a method that a class of the
         caller overrides, is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example

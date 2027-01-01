@@ -2246,7 +2246,7 @@ class QdpCmd {
 
     #! returns the connection of an app action and removes it from \a options (qore#7126)
     /** The connection is given with the \c "connection" option, or with \c "qorus_app_connection", the name of the
-        option in Qorus and the IDE; a missing connection is a usage error.
+        option in applications that offer app actions; a missing connection is a usage error.
     */
     private static string getAppActionConnection(string app_name, string action_name, reference<*hash<auto>> options) {
         auto connection = options.connection;

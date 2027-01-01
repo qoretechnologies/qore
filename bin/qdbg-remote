@@ -435,7 +435,7 @@ class DebugWrapper {
             "Examples:\n"
             "  %s localhost:8001\n"
             "  %s -k token.txt myhost:8001\n"
-            "  %s qorus/qjob-test_v1.0-1\n"
+            "  %s myserver/my-program\n"
             "\n"
             ,
             get_script_name(),

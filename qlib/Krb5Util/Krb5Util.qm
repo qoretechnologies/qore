@@ -102,7 +102,7 @@ public namespace Krb5Util {
         #! The service component, for example \c "HTTP" or \c "ldap"
         string service;
 
-        #! The host component, for example \c "qorus.example.com"
+        #! The host component, for example \c "web.example.com"
         string host;
 
         #! The realm component, for example \c "EXAMPLE.COM"
@@ -591,9 +591,9 @@ string sp = Krb5Util::getHostBasedServicePrincipal(
     /** @par Example:
         @code{.py}
 hash<Krb5Util::Krb5HostBasedServicePrincipalInfo> info =
-    Krb5Util::parseHostBasedServicePrincipal("HTTP/qorus.example.com@EXAMPLE.COM");
+    Krb5Util::parseHostBasedServicePrincipal("HTTP/web.example.com@EXAMPLE.COM");
 # info.service == "HTTP"
-# info.host    == "qorus.example.com"
+# info.host    == "web.example.com"
 # info.realm   == "EXAMPLE.COM"
         @endcode
 

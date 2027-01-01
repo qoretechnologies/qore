@@ -237,8 +237,8 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
 
     #! Returns the MongoDB URI this connection connects with
     /** The URL a user configures carries the cluster; the credentials and the driver settings are
-        connection options, because a URL is not a place to put a password - Qorus stores and
-        renders a password option as one, and a value pasted into a URL cannot be treated that way.
+        connection options, because a URL is not a place to put a password - an application
+        can store and show a password option as one, and a value pasted into a URL cannot be treated that way.
 
         Both sides are honoured: an option is only applied where the URL does not already say
         otherwise, so a URL that does carry credentials or query options keeps working unchanged.

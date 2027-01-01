@@ -133,9 +133,8 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
                     "the source texts",
                 "desc": "Name of the hash key in the per-request context hash "
                     "where the list of source texts (RAG passages, "
-                    "retrieved documents) is stored.  Default is `sources`, "
-                    "which matches the convention used by the Qorus RAG "
-                    "pipeline.  Change this only if your integration stores "
+                    "retrieved documents) is stored.  Default is `sources`.  "
+                    "Change this only if your application stores "
                     "retrieval results under a different key.",
                 "default_value": "sources",
                 "required": False,

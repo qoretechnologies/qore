@@ -80,7 +80,10 @@ public hashdecl FileLoadInfo {
     #! @ref True if the file is a module (.qm, contains a module declaration, or a .qc inside a split module)
     bool isModule = False;
 
-    #! @ref True if the file is a workspace library file (.ql, .qc outside a split module, or Qorus object file)
+    #! @ref True if the file is a workspace library file
+    /** A file with the extension .ql, .qfd, .qclass, .qstep, .qjob, .qwf or .qconn, or a .qc file outside a split
+        module
+    */
     bool isLibrary = False;
 
     #! Module name if this file belongs to a module, or @ref nothing

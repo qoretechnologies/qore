@@ -64,10 +64,9 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
         );
 
         #! Constructor options
-        /** qorus#244: extended with \c backend_type so this processor can
-            consume DB- and REST-backed registries (e.g. the live Qorus
-            ml_models / ml_versions / ml_blobs registry served by
-            \c /api/v9/models), not just filesystem-backed ones.
+        /** The \c backend_type option selects where the registry is: in a
+            directory, in tables of a database (by default \c ml_models,
+            \c ml_versions and \c ml_blobs), or behind a REST API.
         */
         const ConstructorOptions = {
             "backend_type": <DataProviderOptionInfo>{
@@ -75,8 +74,8 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
                 "short_desc": "Storage backend type for the model registry",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of storage backend to use: 'filesystem' (default), "
-                    "'database' (e.g., the Qorus omq schema's ml_models tables), "
-                    "or 'rest' (e.g., the Qorus /api/v9/models REST surface).",
+                    "'database' (by default the ml_models, ml_versions and ml_blobs tables), "
+                    "or 'rest' (the models REST API of a server).",
                 "allowed_values": BackendTypes,
                 "default_value": "filesystem",
             },
