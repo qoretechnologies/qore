@@ -160,7 +160,7 @@ public class GitLabSchema {
         if (!action_set) {
             action_set = new RestSchemaActionSet(GitLabSchema::getSchemaIntern(), GitLabManifest::Manifest,
                 GitLabManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

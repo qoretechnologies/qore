@@ -19,6 +19,15 @@ class LazyResponseTypesTest inherits QUnit::Test {
         #! Distinguishes the catalog applications of the test cases
         int app_id = 0;
 
+        #! A manifest entry with an option that its request does not have
+        const BadFieldEntry = <RestSchemaActionInfo>{"action": "bad-field", "method": "GET", "path": "/wrapped",
+            "display_name": "Bad Field", "short_desc": "Bad field", "desc": "Overlays a missing field.",
+            "fields": {"missing": {"display_name": "Missing"}}};
+
+        #! A manifest entry with a request body whose schema cannot be built
+        const BadRequestEntry = <RestSchemaActionInfo>{"action": "bad-request", "method": "POST", "path": "/bad",
+            "display_name": "Bad Request", "short_desc": "Bad request", "desc": "Sends a bad node."};
+
         #! The manifest entries whose output types can be built
         const GoodManifest = (
             <RestSchemaActionInfo>{"action": "get-node", "method": "GET", "path": "/nodes/{id}",
@@ -49,6 +58,11 @@ class LazyResponseTypesTest inherits QUnit::Test {
         addTestCase("a set without the option still fails at construction", \eagerFailureTest());
         addTestCase("a failing output type and a good one of the same document, read again", \failureTest());
         addTestCase("concurrent first reads build each output type once", \concurrencyTest());
+        addTestCase("lazy request types and options are identical to eager ones", \requestEquivalenceTest());
+        addTestCase("the catalog builds the options of a lazy set on first use", \requestCatalogTest());
+        addTestCase("the common scope options of tables build only what they need", \commonScopeTest());
+        addTestCase("a request type that cannot be built is reported for its action", \requestFailureTest());
+        addTestCase("concurrent first reads build each action's options once", \requestConcurrencyTest());
         addTestCase("the eager override applies to sets constructed afterwards", \eagerOverrideTest());
         set_return_value(main());
     }
@@ -78,8 +92,13 @@ class LazyResponseTypesTest inherits QUnit::Test {
                     "responses": {"200": {"description": "the nodes", "content": {"application/json": {
                         "schema": {"type": "object", "properties": {"data": {"type": "array",
                             "items": node_ref}}}}}}}}},
-                "/bad": {"get": {"operationId": "getBad", "responses": {"200": {"description": "a bad node",
-                    "content": {"application/json": {"schema": {"\$ref": "#/components/schemas/BadNode"}}}}}}},
+                "/bad": {
+                    "get": {"operationId": "getBad", "responses": {"200": {"description": "a bad node",
+                        "content": {"application/json": {"schema": {"\$ref": "#/components/schemas/BadNode"}}}}}},
+                    "post": {"operationId": "postBad", "requestBody": {"content": {"application/json": {
+                        "schema": {"\$ref": "#/components/schemas/BadNode"}}}},
+                        "responses": {"204": {"description": "done"}}},
+                },
                 "/wrapped": {"get": {"operationId": "getWrapped", "responses": {"200": {"description": "wrapped",
                     "content": {"application/json": {"schema": {"type": "object", "properties": {
                         "node": node_ref}}}}}}}},
@@ -106,6 +125,27 @@ class LazyResponseTypesTest inherits QUnit::Test {
     private RestSchemaActionSet lazySet(list<hash<RestSchemaActionInfo>> manifest = GoodManifest) {
         return new RestSchemaActionSet(schema(), manifest, NOTHING, NOTHING, NOTHING,
             <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+    }
+
+    #! Returns a set over a fresh schema that builds neither request nor response types
+    private RestSchemaActionSet lazyRequestSet(list<hash<RestSchemaActionInfo>> manifest = GoodManifest) {
+        return new RestSchemaActionSet(schema(), manifest, NOTHING, NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
+    }
+
+    #! Returns the options of an action, comparable across documents; built by the callback if the action has one
+    private *hash<auto> describeOptions(RestSchemaActionSet set, string action) {
+        hash<DataProviderActionInfo> info = set.getActionInfo("app", action);
+        *hash<string, hash<ActionOptionInfo>> options = info.get_options ? info.get_options() : info.options;
+        hash<string, hash<auto>> rv = {};
+        foreach hash<auto> i in (options.pairIterator()) {
+            rv{i.key} = i.value - "type" + {"type": i.value.type.getInfo()};
+        }
+        return structure({
+            # the order of the options is part of the definition
+            "order": keys rv,
+            "options": rv,
+            "request": set.getOperationEx(action).getRequestType().getInfo(),
+        });
     }
 
     #! Returns the structure of an action's output type and options, comparable across documents
@@ -172,7 +212,10 @@ class LazyResponseTypesTest inherits QUnit::Test {
         assertFalse(eager.hasLazyResponseTypes());
         RestSchemaActionSet lazy = lazySet();
         assertTrue(lazy.hasLazyResponseTypes());
-        # request types are built at construction either way
+        # this option leaves only the output types for later: the options are in the definition
+        assertFalse(lazy.hasLazyRequestTypes());
+        assertFalse(lazy.getOperationEx("update-node").isRequestTypePending(), "the request type is built");
+        assertTrue(exists lazy.getActionInfo("app", "update-node").options);
         foreach hash<RestSchemaActionInfo> entry in (GoodManifest) {
             assertFalse(eager.getOperationEx(entry.action).isResponseTypePending(), entry.action + " eager");
         }
@@ -288,6 +331,146 @@ class LazyResponseTypesTest inherits QUnit::Test {
         }
     }
 
+    requestEquivalenceTest() {
+        RestSchemaActionSet eager(schema(), GoodManifest);
+        assertFalse(eager.hasLazyRequestTypes());
+        RestSchemaActionSet lazy = lazyRequestSet();
+        assertTrue(lazy.hasLazyRequestTypes());
+        assertTrue(lazy.hasLazyResponseTypes());
+        foreach hash<RestSchemaActionInfo> entry in (GoodManifest) {
+            assertFalse(eager.getOperationEx(entry.action).isRequestTypePending(), entry.action + " eager");
+            assertTrue(lazy.getOperationEx(entry.action).isRequestTypePending(), entry.action + " lazy");
+            assertTrue(lazy.getOperationEx(entry.action).isResponseTypePending() || entry.action == "delete-node");
+        }
+        # built in the reverse order of the eager ones
+        foreach hash<RestSchemaActionInfo> entry in (reverse(GoodManifest)) {
+            assertEq(describeOptions(eager, entry.action), describeOptions(lazy, entry.action), entry.action);
+            assertFalse(lazy.getOperationEx(entry.action).isRequestTypePending());
+            assertEq(describe(eager, entry.action).output_type, describe(lazy, entry.action).output_type,
+                entry.action + ": the output type");
+        }
+    }
+
+    commonScopeTest() {
+        code table = hash<RestSchemaRecordTableInfo> sub (string action, *softlist<string> scope) {
+            return cast<hash<RestSchemaRecordTableInfo>>({"name": action, "display_name": action,
+                "short_desc": action, "desc": action, "list_action": action, "id_field": "id"}
+                + (scope ? {"scope_options": scope} : {}));
+        };
+        # only one of the tables requires the option: no request type is built
+        RestSchemaActionSet lazy = lazyRequestSet();
+        assertEq({}, RestSchemaTablesDataProvider::getCommonScopeOptions(lazy, (table("list-nodes"),
+            table("get-node", "id"))));
+        map assertTrue(lazy.getOperationEx($1).isRequestTypePending(), $1), ("list-nodes", "get-node");
+
+        # every table requires it: it is that of the first table, and only its request type is built
+        hash<string, hash<DataProviderOptionInfo>> options = RestSchemaTablesDataProvider::getCommonScopeOptions(lazy,
+            (table("get-node", "id"), table("update-node", "id")));
+        assertEq(("id",), keys options);
+        assertTrue(options.id.required);
+        assertFalse(lazy.getOperationEx("get-node").isRequestTypePending());
+        assertTrue(lazy.getOperationEx("update-node").isRequestTypePending());
+
+        # an unknown listing action is refused, also if no option is asked for
+        assertThrows("REST-SCHEMA-RECORD-ERROR", \RestSchemaTablesDataProvider::getCommonScopeOptions(), (lazy,
+            (table("none"),)));
+    }
+
+    requestCatalogTest() {
+        RestSchemaActionSet lazy = lazyRequestSet();
+        hash<DataProviderActionInfo> info = lazy.getActionInfo("app", "update-node");
+        assertTrue(exists info.get_options);
+        assertNothing(info.options, "options that are not built are not given as none");
+        assertTrue(info.get_options === lazy.getActionInfo("app", "update-node").get_options,
+            "every definition of an action has the same callback");
+
+        string app = registerApp(lazy);
+        foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActionsNoInit(app)) {
+            assertTrue(exists action.get_options, action.action);
+            assertTrue(lazy.getOperationEx(action.action).isRequestTypePending(),
+                action.action + ": registration builds no request type");
+        }
+
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "update-node", False);
+        assertEq(("id", "label"), sort(keys action.options));
+        assertFalse(lazy.getOperationEx("update-node").isRequestTypePending());
+        assertTrue(lazy.getOperationEx("update-node").isResponseTypePending(), "the output type was not asked for");
+        assertTrue(lazy.getOperationEx("list-nodes").isRequestTypePending(), "other actions are not built");
+        # the types of the options are those of the operation's request type
+        hash<string, AbstractDataField> fields = lazy.getOperationEx("list-nodes").getRequestType().getFields();
+        assertEq(keys fields,
+            keys DataProviderActionCatalog::getAppActionEx(app, "list-nodes", False).options);
+        # registering the set again changes nothing
+        lazy.registerActions(app);
+        assertEq(GoodManifest.size(), DataProviderActionCatalog::getActionsNoInit(app).size());
+        assertEq(action, DataProviderActionCatalog::getAppActionEx(app, "update-node", False));
+    }
+
+    requestFailureTest() {
+        # without the option, both entries fail at construction, which an eager set in CI relies on
+        foreach hash<auto> i in ((
+                {"entry": BadFieldEntry, "err": "REST-SCHEMA-ACTION-ERROR"},
+                {"entry": BadRequestEntry, "err": "TYPE-VALUE-ERROR"},
+            )) {
+            list<hash<RestSchemaActionInfo>> manifest = GoodManifest;
+            manifest += cast<hash<RestSchemaActionInfo>>(i.entry);
+            string name = i.entry.action;
+            *hash<ExceptionInfo> eager_ex = getException(sub () { new RestSchemaActionSet(schema(), manifest); });
+            assertEq(i.err, eager_ex.err, name);
+
+            RestSchemaActionSet lazy = lazyRequestSet(manifest);
+            string app = registerApp(lazy);
+            for (int n = 0; n < 2; ++n) {
+                *hash<ExceptionInfo> ex = getException(sub () {
+                    DataProviderActionCatalog::getAppActionEx(app, name, False);
+                });
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+                assertRegex("options of", ex.desc);
+                assertEq(i.err, ex.arg[0].error, "the error is that of the construction");
+                assertRegex(name, ex.arg[0].description, "the error names the action of the manifest entry");
+                assertTrue(lazy.getOperationEx(name).isRequestTypePending(), "the type is still to be built");
+            }
+            RestSchemaActionSet good(schema(), GoodManifest);
+            assertEq(describeOptions(good, "update-node"), describeOptions(lazy, "update-node"),
+                "the options of another action are complete");
+            assertEq((name,), (map $1.action, DataProviderActionCatalog::getInitializationFailures((app,))));
+        }
+    }
+
+    requestConcurrencyTest() {
+        RestSchemaActionSet lazy = lazyRequestSet();
+        Counter start(1);
+        Queue results();
+        list<string> actions = ("get-node", "list-nodes", "get-node", "update-node", "list-nodes", "get-node");
+        foreach string action in (actions) {
+            background readRequestType(lazy, action, start, results);
+        }
+        start.dec();
+        hash<string, list<auto>> types = {};
+        for (int i = 0; i < actions.size(); ++i) {
+            hash<auto> result = results.get();
+            types{result.action} += result.ex ?? result.type;
+        }
+        RestSchemaActionSet eager(schema(), GoodManifest);
+        foreach hash<auto> i in (types.pairIterator()) {
+            assertTrue(i.value[0] instanceof AbstractDataProviderType, i.key + " is built");
+            foreach auto type in (i.value) {
+                assertTrue(type === i.value[0], i.key + " is built once");
+            }
+            assertEq(describeOptions(eager, i.key), describeOptions(lazy, i.key), i.key);
+        }
+    }
+
+    #! Reads a request type once the start counter reaches zero, and queues the result
+    private static readRequestType(RestSchemaActionSet set, string action, Counter start, Queue results) {
+        try {
+            start.waitForZero();
+            results.push({"action": action, "type": set.getOperationEx(action).getRequestType()});
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"action": action, "ex": ex});
+        }
+    }
+
     eagerOverrideTest() {
         RestSchemaActionSet::setEagerResponseTypes(True);
         on_exit RestSchemaActionSet::setEagerResponseTypes(False);
@@ -295,6 +478,10 @@ class LazyResponseTypesTest inherits QUnit::Test {
         assertFalse(set.hasLazyResponseTypes(), "the override makes a lazy set eager");
         assertFalse(set.getOperationEx("get-node").isResponseTypePending());
         assertTrue(set.getActionInfo("app", "get-node").output_type instanceof AbstractDataProviderType);
+        RestSchemaActionSet all = lazyRequestSet();
+        assertFalse(all.hasLazyRequestTypes(), "the override covers the request types");
+        assertFalse(all.getOperationEx("get-node").isRequestTypePending());
+        assertTrue(exists all.getActionInfo("app", "get-node").options);
         *hash<ExceptionInfo> ex = getException(sub () {
             new RestSchemaActionSet(schema(), GoodManifest + BadSchemaEntry, NOTHING, NOTHING, NOTHING,
                 <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});

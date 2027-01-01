@@ -1,0 +1,643 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ProviderIndexUtil
+
+%requires yaml
+
+%exec-class DeferredActionOptionsTest
+
+#! The callbacks of the fixture actions
+class Built {
+    public {
+        #! The calls, in order: app/action/member
+        static list<string> calls = ();
+
+        #! Callbacks that throw: app/action/member -> True
+        static hash<string, bool> failing = {};
+
+        #! Whether a sandbox governed a call
+        static bool sandboxed = False;
+    }
+
+    #! Returns the options callback of an action
+    static code options(string app, string action) {
+        return *hash<string, hash<ActionOptionInfo>> sub () {
+            Built::note(app + "/" + action + "/options");
+            return {
+                "name": <ActionOptionInfo>{
+                    "display_name": "Name",
+                    "short_desc": "The name",
+                    "desc": "The name of " + action,
+                    "type": AbstractDataProviderTypeMap."string",
+                    "required": True,
+                    "loc": "constructor",
+                },
+            };
+        };
+    }
+
+    #! Returns an options callback that finds no options
+    static code none(string app, string action) {
+        return *hash<string, hash<ActionOptionInfo>> sub () {
+            Built::note(app + "/" + action + "/options");
+        };
+    }
+
+    #! Returns the output type callback of an action
+    static code output(string app, string action) {
+        return *AbstractDataProviderType sub () {
+            Built::note(app + "/" + action + "/output_type");
+            return new HashDataType(action);
+        };
+    }
+
+    #! Returns the calls for an application since the last call of this method
+    static list<string> take(string app) {
+        list<string> rv = map $1.substr(app.size() + 1), Built::calls, $1.startsWith(app + "/");
+        Built::calls = select Built::calls, !$1.startsWith(app + "/");
+        return rv;
+    }
+
+    private static note(string key) {
+        Built::calls += key;
+        Built::sandboxed = Built::sandboxed || SandboxManager::isSandboxed();
+        if (Built::failing{key}) {
+            throw "OPTIONS-TEST-ERROR", sprintf("%s cannot be built", key);
+        }
+    }
+}
+
+#! A data provider whose inherited methods read the options of an action
+class OptionsReaderDataProvider inherits AbstractDataProvider {
+    string getName() {
+        return "options-reader";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "options-reader",
+            "desc": "Reads the options of actions",
+            "type": "OptionsReaderDataProvider",
+        };
+    }
+}
+
+#! Verifies when the catalog builds the options of actions with a get_options callback (qore#10474)
+public class DeferredActionOptionsTest inherits QUnit::Test {
+    private {
+        #! Distinguishes the applications of the test cases
+        int app_id = 0;
+    }
+
+    constructor() : Test("DataProvider deferred action options", "1.0") {
+        addTestCase("an action whose options are not built is marked as such", \markTest());
+        addTestCase("a getter of one action builds that action only", \oneActionTest());
+        addTestCase("getters without output types build the options only", \optionsOnlyTest());
+        addTestCase("processing and billing build nothing", \nothingBuiltTest());
+        addTestCase("an action without options after the build", \noOptionsTest());
+        addTestCase("the options fail, and then succeed", \failureTest());
+        addTestCase("a callback that returns another type", \wrongTypeTest());
+        addTestCase("the options are built and the output type fails", \outputFailureTest());
+        addTestCase("a failing action does not disturb the others", \neighbourTest());
+        addTestCase("keys that cannot go with the callback", \refusedKeysTest());
+        addTestCase("a resolved action registered again is the same action", \againTest());
+        addTestCase("another callback is another action", \otherCallbackTest());
+        addTestCase("an action registered again while its options are built", \registeredAgainTest());
+        addTestCase("without a catalog worker: a failure of the options of an action that has them", \noWorkerTest());
+        addTestCase("a dynamic options callback cannot defer the options", \dynamicTest());
+        addTestCase("readers that are given an unresolved action", \readersTest());
+        addTestCase("the index form and the source catalogs of an unresolved action", \indexReadersTest());
+        addTestCase("a sandboxed reader", \sandboxTest());
+        addTestCase("concurrent first readers", \concurrentTest());
+        set_return_value(main());
+    }
+
+    #! Registers an application; returns its name
+    private string registerApp(*string name) {
+        string app = name ?? sprintf("QoreTestDeferredOptions%d", ++app_id);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Deferred options fixture",
+            "desc": "Deferred options fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "deferred-options.svg",
+            "dynamic": True,
+        });
+        return app;
+    }
+
+    #! Returns an action definition with both callbacks
+    private hash<DataProviderActionInfo> makeAction(string app, string action, *code options, *code output) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": "Action " + action,
+            "short_desc": "Fixture action " + action,
+            "desc": "Fixture action " + action,
+            "action_code": DPAT_API,
+            "get_options": options ?? Built::options(app, action),
+            "get_output_type": output ?? Built::output(app, action),
+        };
+    }
+
+    #! Registers an application with actions that have both callbacks
+    private string registerFixture(softlist<string> actions = "one") {
+        string app = registerApp();
+        map DataProviderActionCatalog::registerAction(makeAction(app, $1)), actions;
+        return app;
+    }
+
+    #! Returns an action as it is stored
+    private hash<DataProviderActionInfo> getStored(string app, string action = "one") {
+        return (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == action)[0];
+    }
+
+    #! Returns the exception of a call, if any
+    private *hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    markTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        # neither the options nor the output type looks like a complete one: both callbacks say that they are pending
+        hash<DataProviderActionInfo> stored = getStored(app);
+        assertTrue(exists stored.get_options);
+        assertTrue(exists stored.get_output_type);
+        assertNothing(stored.options);
+        assertNothing(stored.output_type);
+        DataProviderActionCatalog::getApp(app);
+        assertEq((), Built::take(app), "nothing is built by the registration and the application getters");
+
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "one");
+        assertEq(("name",), keys action.options);
+        assertEq("The name of one", action.options.name.desc);
+        assertTrue(action.output_type instanceof HashDataType);
+        assertNothing(action.get_options);
+        assertNothing(action.get_output_type);
+        assertEq(("one/options", "one/output_type"), Built::take(app), "the options are built first");
+
+        stored = getStored(app);
+        assertEq(action, stored, "every reader has the built action now");
+        assertEq(action, DataProviderActionCatalog::getAppActionEx(app, "one"));
+        assertEq((), Built::take(app), "each callback is called once");
+    }
+
+    #! An action whose callback gives no options is the same as one that is registered without any
+    oneActionTest() {
+        string app = registerFixture(("one", "two"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderActionCatalog::getAppAction(app, "two");
+        assertEq(("two/options", "two/output_type"), Built::take(app));
+        assertTrue(exists getStored(app, "one").get_options);
+        DataProviderActionCatalog::getActions(app);
+        assertEq(("one/options", "one/output_type"), Built::take(app));
+    }
+
+    optionsOnlyTest() {
+        foreach code get in ((
+                hash<DataProviderActionInfo> sub (string app) {
+                    return DataProviderActionCatalog::getAppActionEx(app, "one", False);
+                },
+                hash<DataProviderActionInfo> sub (string app) {
+                    return DataProviderActionCatalog::getAppAction(app, "one", False);
+                },
+                hash<DataProviderActionInfo> sub (string app) {
+                    return DataProviderActionCatalog::getActions(app, True, False)[0];
+                },
+                hash<DataProviderActionInfo> sub (string app) {
+                    return DataProviderActionCatalog::getActionsEx(app, False)[0];
+                },
+            )) {
+            string app = registerFixture();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            hash<DataProviderActionInfo> action = get(app);
+            assertEq(("one/options",), Built::take(app));
+            assertEq(("name",), keys action.options);
+            assertNothing(action.get_options);
+            # the output type is still marked as not built
+            assertTrue(exists action.get_output_type);
+            assertNothing(action.output_type);
+            assertTrue(DataProviderActionCatalog::getAppActionEx(app, "one").output_type instanceof HashDataType);
+            assertEq(("one/output_type",), Built::take(app), "the options are not built again");
+        }
+    }
+
+    nothingBuiltTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>(makeAction(app, "one") + {
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "processing": <DataProviderProcessingInfo>{"locality": "local"},
+        }));
+        assertEq("local", DataProviderActionCatalog::getActionProcessing(app, "one").locality);
+        assertEq("included", DataProviderActionCatalog::getActionBilling(app, "one").model);
+        assertEq((), Built::take(app));
+        assertTrue(exists getStored(app).get_options);
+    }
+
+    noOptionsTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        DataProviderActionCatalog::registerAction(makeAction(app, "one", Built::none(app, "one")));
+        assertTrue(exists getStored(app).get_options, "not known yet");
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "one", False);
+        assertFalse(action.hasKey("options"), "no member without a value, as an action registered without options");
+        assertFalse(action.hasKey("get_options"), "known to have none");
+        assertNothing(getStored(app).get_options);
+        DataProviderActionCatalog::getAppActionEx(app, "one", False);
+        assertEq(("one/options",), Built::take(app));
+        assertNothing(DataProviderActionCatalog::getTypeForActionOptions(action));
+    }
+
+    failureTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/one/options";
+        Built::failing{key} = True;
+        on_exit remove Built::failing{key};
+        foreach bool resolve in ((True, False)) {
+            *hash<ExceptionInfo> ex = getException(sub () {
+                DataProviderActionCatalog::getAppActionEx(app, "one", resolve);
+            });
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+            assertRegex("options of", ex.desc);
+            assertRegex(app, ex.desc);
+            assertRegex("one", ex.desc);
+            assertEq(1, ex.arg.size());
+            assertEq("OPTIONS-TEST-ERROR", ex.arg[0].error);
+        }
+        assertEq(("one/options", "one/options"), Built::take(app), "the output type is not built without the options");
+        assertEq(("one",), (map $1.action, DataProviderActionCatalog::getInitializationFailures((app,))));
+        # an action whose options failed still says that they are not known
+        hash<DataProviderActionInfo> listed = (map $1, DataProviderActionCatalog::getAllActions(), $1.app == app)[0];
+        assertTrue(exists listed.get_options);
+        assertNothing(listed.options);
+
+        remove Built::failing{key};
+        assertEq(("name",), keys DataProviderActionCatalog::getAppActionEx(app, "one").options);
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
+        assertEq(("one/options", "one/output_type"), Built::take(app));
+    }
+
+    wrongTypeTest() {
+        foreach string member in (("options", "output type")) {
+            string app = registerApp();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            code wrong = string sub () { return "none"; };
+            bool options = member == "options";
+            DataProviderActionCatalog::registerAction(makeAction(app, "bad", options ? wrong : NOTHING,
+                options ? NOTHING : wrong));
+            DataProviderActionCatalog::registerAction(makeAction(app, "good"));
+            for (int i = 0; i < 2; ++i) {
+                *hash<ExceptionInfo> ex = getException(sub () {
+                    DataProviderActionCatalog::getAppActionEx(app, "bad");
+                });
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+                assertRegex("the " + member + " of action \"bad\"", ex.desc);
+                assertEq("RUNTIME-TYPE-ERROR", ex.arg[0].error);
+            }
+            assertEq(("bad",), (map $1.action, DataProviderActionCatalog::getInitializationFailures((app,))));
+            assertTrue(exists DataProviderActionCatalog::getAppActionEx(app, "good").output_type);
+        }
+    }
+
+    outputFailureTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/one/output_type";
+        Built::failing{key} = True;
+        on_exit remove Built::failing{key};
+        *hash<ExceptionInfo> ex = getException(sub () { DataProviderActionCatalog::getAppActionEx(app, "one"); });
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+        assertRegex("output type of", ex.desc);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "one", False);
+        assertEq(("name",), keys action.options, "the options can be used");
+        assertTrue(exists action.get_output_type);
+        remove Built::failing{key};
+        assertTrue(exists DataProviderActionCatalog::getAppActionEx(app, "one").output_type);
+        assertEq(1, (select Built::take(app), $1 == "one/options").size());
+    }
+
+    neighbourTest() {
+        string app = registerFixture(("bad", "good"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/bad/options";
+        Built::failing{key} = True;
+        on_exit remove Built::failing{key};
+        *hash<ExceptionInfo> ex = getException(sub () { DataProviderActionCatalog::getActions(app); });
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+        assertEq(("bad",), (map $1.action, ex.arg));
+        assertTrue(exists getStored(app, "good").options, "the other action was built");
+        assertEq(("name",), keys DataProviderActionCatalog::getAppActionEx(app, "good").options);
+    }
+
+    refusedKeysTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<string, hash<ActionOptionInfo>> options = Built::options(app, "one")();
+        assertThrows("ACTION-ERROR", "get_options", \DataProviderActionCatalog::registerAction(),
+            cast<hash<DataProviderActionInfo>>(makeAction(app, "one") + {"options": options}));
+        assertThrows("ACTION-ERROR", "get_options", \DataProviderActionCatalog::registerAction(),
+            cast<hash<DataProviderActionInfo>>(makeAction(app, "one") + {
+                "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> a) {},
+            }));
+        assertEq(0, DataProviderActionCatalog::getActionsNoInit(app).size());
+    }
+
+    againTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<DataProviderActionInfo> action = makeAction(app, "one");
+        DataProviderActionCatalog::registerAction(action);
+        DataProviderActionCatalog::registerAction(action);
+        assertEq(1, DataProviderActionCatalog::getActionsNoInit(app).size(), "before it is built");
+        hash<DataProviderActionInfo> built = DataProviderActionCatalog::getAppActionEx(app, "one");
+        DataProviderActionCatalog::registerAction(action);
+        assertEq(built, getStored(app), "the built action stays");
+        DataProviderActionCatalog::registerAction(built);
+        assertEq(built, getStored(app));
+        assertEq(1, DataProviderActionCatalog::getActionsNoInit(app).size());
+    }
+
+    otherCallbackTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code output = Built::output(app, "one");
+        DataProviderActionCatalog::registerAction(makeAction(app, "one", NOTHING, output));
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerAction(),
+            makeAction(app, "one", NOTHING, output));
+    }
+
+    #! Registers an action whose options callback removes the application and registers it again, the given times
+    private registerAgain(string app, int times) {
+        code output = Built::output(app, "one");
+        DataProviderActionCatalog::registerAction(makeAction(app, "one",
+            *hash<string, hash<ActionOptionInfo>> sub () {
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+                registerApp(app);
+                if (times > 1) {
+                    registerAgain(app, times - 1);
+                } else {
+                    DataProviderActionCatalog::registerAction(makeAction(app, "one", NOTHING, output));
+                }
+                return {"old": <ActionOptionInfo>{"type": AbstractDataProviderTypeMap."int", "desc": "old"}};
+            }, output));
+    }
+
+    registeredAgainTest() {
+        hash<string, code> readers = {
+            "resolveActionOptions()": *hash<auto> sub (string app) {
+                return DataProviderActionCatalog::resolveActionOptions(getStored(app)).options;
+            },
+            "getAppAction()": *hash<auto> sub (string app) {
+                return DataProviderActionCatalog::getAppAction(app, "one", False).options;
+            },
+            "getAppActionEx() with the output type": *hash<auto> sub (string app) {
+                hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "one");
+                assertTrue(exists action.output_type);
+                return action.options;
+            },
+            "a callback given to a reader": *hash<auto> sub (string app) {
+                Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+                tenant.parse("%requires DataProvider\n"
+                    "*hash<auto> sub get(string app) {\n"
+                    "    code get = DataProviderActionCatalog::getActionsNoInit(app)[0].get_options;\n"
+                    "    return get();\n"
+                    "}\n", "tenant");
+                tenant.setSandboxManager(new SandboxManager());
+                return tenant.callFunction("get", app);
+            },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            string app = registerApp();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            code read = i.value;
+            registerAgain(app, 1);
+            assertEq(("name",), keys read(app), i.key + ": the options of the action registered last");
+            assertEq(1, (select Built::take(app), $1 == "one/options").size(), i.key);
+
+            # it never ends: the reader gets an error, not an action that seems to have no options
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            registerApp(app);
+            registerAgain(app, 1000);
+            *hash<ExceptionInfo> ex = getException(sub () { read(app); });
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err, i.key);
+            assertRegex("registered again each of the", ex.desc, i.key);
+            assertTrue(exists getStored(app).get_options, i.key + ": it still says that they are not known");
+        }
+    }
+
+    noWorkerTest() {
+        # the callbacks run when the action is registered, also when it is registered again
+        StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+        auto start = starter.getValue();
+        starter.setValue();
+        on_exit starter.setValue(start);
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<DataProviderActionInfo> action = makeAction(app, "one");
+        string output = app + "/one/output_type";
+        string options = app + "/one/options";
+        Built::failing{output} = True;
+        on_exit remove Built::failing{output, options};
+        DataProviderActionCatalog::registerAction(action);
+        assertEq(("name",), keys getStored(app).options);
+        assertRegex("output_type", DataProviderActionCatalog::getInitializationFailures((app,))[0].description);
+
+        Built::failing{options} = True;
+        DataProviderActionCatalog::registerAction(action);
+        assertEq(("one/options", "one/output_type", "one/options"), Built::take(app));
+        assertEq(("name",), keys getStored(app).options, "the action keeps its options");
+        list<hash<DataProviderInitializationFailureInfo>> failures
+            = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(1, failures.size());
+        assertRegex("output_type", failures[0].description, "the failure is still that of the output type");
+
+        remove Built::failing{output, options};
+        assertTrue(exists DataProviderActionCatalog::getAppActionEx(app, "one").output_type);
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
+    }
+
+    dynamicTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        bool wrong = True;
+        hash<DataProviderActionInfo> action = makeAction(app, "one");
+        remove action.get_options;
+        code options = Built::options(app, "one");
+        action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+            if (wrong) {
+                info.get_options = options;
+            } else {
+                info.options = options();
+            }
+        };
+        DataProviderActionCatalog::registerAction(action);
+        assertThrows("ACTION-ERROR", "get_options", \DataProviderActionCatalog::checkAppActionOptions(),
+            (app, "one"));
+        assertNothing(getStored(app).get_options);
+        assertEq((), (select Built::take(app), $1 == "one/options"));
+        wrong = False;
+        assertEq(("name",), keys DataProviderActionCatalog::checkAppActionOptions(app, "one").options);
+    }
+
+    readersTest() {
+        string app = registerApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<DataProviderActionInfo> action = makeAction(app, "one");
+        action.cls = "DataProvider::NullDataProvider";
+        # no action with this name is registered: the callback of the given one is called
+        assertEq(("name",), keys DataProviderActionCatalog::resolveActionOptions(action).options);
+        assertEq(("one/options",), Built::take(app));
+
+        DataProviderActionCatalog::registerAction(action);
+        hash<DataProviderActionInfo> pending = getStored(app);
+        assertTrue(exists pending.get_options);
+        assertEq(("name",), keys DataProviderActionCatalog::getTypeForActionOptions(pending).getFields());
+        assertEq(("one/options",), Built::take(app));
+
+        # the options that the constructor needs are taken out of the given values also for an unresolved action
+        hash<auto> values = {"name": "test", "other": 1};
+        # (this provider has no options: its refusal shows that it was given the one that the action declares)
+        assertThrows("CONSTRUCTOR-ERROR", "\"name\"", \DataProviderActionCatalog::getDataProviderForAction(),
+            (pending, \values));
+        assertEq({"other": 1}, values);
+        AbstractDataProvider prov = new OptionsReaderDataProvider();
+        assertEq(("name",), keys prov.tryGetActionOptionsWithOptions(pending));
+        assertEq(("name",), keys prov.tryGetActionOptionsWithOptions(pending, values));
+        assertEq((), Built::take(app), "the options of the registered action are used");
+
+        # options that cannot be built are logged, and none are returned, also for an action whose options do not depend
+        # on data
+        foreach bool dependent in ((False, True)) {
+            string name = dependent ? "dependent" : "fixed";
+            hash<DataProviderActionInfo> failing = makeAction(app, name);
+            failing.data_dependent_options = dependent;
+            DataProviderActionCatalog::registerAction(failing);
+            Built::failing{app + "/" + name + "/options"} = True;
+            assertNothing(prov.tryGetActionOptionsWithOptions(getStored(app, name)), name);
+            remove Built::failing{app + "/" + name + "/options"};
+            # (this provider gives no options that depend on data)
+            assertEq(dependent ? NOTHING : ("name",), keys prov.tryGetActionOptionsWithOptions(getStored(app, name)),
+                name);
+        }
+
+        # an action whose options are built is returned as it is
+        assertEq(getStored(app), DataProviderActionCatalog::resolveActionOptions(getStored(app)));
+    }
+
+    indexReadersTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<DataProviderActionInfo> pending = getStored(app);
+
+        # an unresolved action is refused, not described as one without options, and nothing is built for it
+        assertThrows("PROVIDER-INDEX-ERROR", "have not been built", \ProviderIndexUtil::getIndexedActionInfo(),
+            ((pending,),));
+        assertEq((), Built::take(app));
+
+        # the texts of the options are in the source catalog of an unresolved action, too
+        hash<DataProviderAppInfo> info = DataProviderActionCatalog::getApp(app);
+        hash<auto> catalogs = DataProviderPresentation::buildSourceCatalogs(info, (pending,));
+        assertEq(("one/options",), Built::take(app), "the output type is not needed");
+        list<string> texts = map $1.message, (foldl $1 + $2, (map $1.locales.root.messages,
+            catalogs.iterator())).iterator();
+        assertTrue(texts.contains("The name of one"), "the description of the option");
+
+        hash<DataProviderActionInfo> built = DataProviderActionCatalog::getAppActionEx(app, "one", False);
+        assertEq(catalogs, DataProviderPresentation::buildSourceCatalogs(info, (built,)));
+        list<hash<auto>> indexed = ProviderIndexUtil::getIndexedActionInfo((built,));
+        assertEq(("name",), keys indexed[0].options);
+    }
+
+    sandboxTest() {
+        string app = registerFixture(("one", "two"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Built::sandboxed = False;
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "hash<auto> sub describe(hash<DataProviderActionInfo> a) {\n"
+            "    return {'options': a.options ? keys a.options : (), 'get_options': exists a.get_options,\n"
+            "        'get_output_type': exists a.get_output_type};\n"
+            "}\n"
+            "hash<auto> sub one(string app) {\n"
+            "    return describe(DataProviderActionCatalog::getAppActionEx(app, 'one', False));\n"
+            "}\n"
+            "list<hash<auto>> sub stored(string app) {\n"
+            "    return map describe($1), DataProviderActionCatalog::getActionsNoInit(app);\n"
+            "}\n"
+            "list<string> sub call_callback(string app) {\n"
+            "    hash<DataProviderActionInfo> a = (map $1, DataProviderActionCatalog::getActionsNoInit(app),\n"
+            "        $1.action == 'two')[0];\n"
+            "    code get = a.get_options;\n"
+            "    return keys get();\n"
+            "}\n"
+            "string sub foreign(string app) {\n"
+            "    hash<DataProviderActionInfo> a = <DataProviderActionInfo>{'app': app, 'action': 'other',\n"
+            "        'get_options': hash<auto> sub () { return {}; }};\n"
+            "    try {\n"
+            "        DataProviderActionCatalog::resolveActionOptions(a);\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "    return 'none';\n"
+            "}\n", "tenant");
+        tenant.setSandboxManager(new SandboxManager());
+
+        hash<auto> pending = {"options": (), "get_options": True, "get_output_type": True};
+        assertEq((pending, pending), tenant.callFunction("stored", app), "the tenant sees that they are not built");
+        assertEq({"options": ("name",), "get_options": False, "get_output_type": True},
+            tenant.callFunction("one", app));
+        assertEq(("one/options",), Built::take(app));
+        assertEq(("name",), tenant.callFunction("call_callback", app));
+        assertEq(("two/options",), Built::take(app));
+        assertFalse(Built::sandboxed, "the callbacks ran where no sandbox governs");
+        assertEq("ACTION-ERROR", tenant.callFunction("foreign", app));
+        # what was built for the tenant is there for everybody
+        assertNothing(getStored(app, "one").get_options);
+        assertNothing(getStored(app, "two").get_options);
+    }
+
+    concurrentTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Counter start(1);
+        Queue results();
+        const int Readers = 6;
+        for (int i = 0; i < Readers; ++i) {
+            background sub () {
+                try {
+                    start.waitForZero();
+                    results.push(DataProviderActionCatalog::getAppActionEx(app, "one", False).options);
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            }();
+        }
+        start.dec();
+        list<auto> got = ();
+        for (int i = 0; i < Readers; ++i) {
+            push got, results.get();
+        }
+        *hash<auto> options = getStored(app).options;
+        assertEq(("name",), keys options);
+        assertEq((), select got, $1 != options);
+    }
+}

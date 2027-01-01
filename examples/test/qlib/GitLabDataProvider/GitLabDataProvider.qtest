@@ -406,7 +406,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             hash<auto> args = {"id": 7, "title": "demo", "merge_after": 2026-03-01T12:00:00Z};
             args += create ? {"source_branch": "demo", "target_branch": "main"}
                 : {"merge_request_iid": 2, "lock_version": 3};
-            assertFalse(exists aset.getActionInfo("Gitlab", action).options.approval_rules_attributes);
+            assertFalse(exists getBuiltActionInfo("Gitlab", action).options.approval_rules_attributes);
             req = RestActionWire::record(aset, action, args, {}, NOTHING, create ? 201 : 200);
             assertWireTime(req.body.merge_after);
             if (!create) {
@@ -586,9 +586,14 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             "the chosen project scoped the listing, escaped into one path segment");
     }
 
+    #! Returns the definition of an action with its options, which the action set builds on first use (qore#10474)
+    private hash<DataProviderActionInfo> getBuiltActionInfo(string app, string action) {
+        return DataProviderActionCatalog::resolveActionOptions(aset.getActionInfo(app, action));
+    }
+
     private overlayTest() {
         # the project option is a dropdown that other options depend on
-        hash<DataProviderActionInfo> info = aset.getActionInfo("Gitlab", "getApiV4ProjectsIdIssues");
+        hash<DataProviderActionInfo> info = getBuiltActionInfo("Gitlab", "getApiV4ProjectsIdIssues");
         assertEq(GitLabManifest::RefProject, info.options.id.ref_data);
         assertTrue(info.options.id.has_dependents);
         assertEq(("refetch",), info.options.id.on_change);
@@ -600,12 +605,12 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         assertEq(("id",), info.options.assignee_id.depends_on);
 
         # a list-valued option gets an element dropdown rather than a value dropdown
-        hash<DataProviderActionInfo> create = aset.getActionInfo("Gitlab", "postApiV4ProjectsIdIssues");
+        hash<DataProviderActionInfo> create = getBuiltActionInfo("Gitlab", "postApiV4ProjectsIdIssues");
         assertEq(GitLabManifest::RefProjectMember, create.options.assignee_ids.element_ref_data);
         assertNothing(create.options.assignee_ids.ref_data);
 
         # a secret is marked as one
-        hash<DataProviderActionInfo> var = aset.getActionInfo("Gitlab", "postApiV4ProjectsIdVariables");
+        hash<DataProviderActionInfo> var = getBuiltActionInfo("Gitlab", "postApiV4ProjectsIdVariables");
         assertTrue(var.options.value.sensitive);
 
         # field_order puts the named options first

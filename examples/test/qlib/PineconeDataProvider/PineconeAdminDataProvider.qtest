@@ -79,18 +79,25 @@ class PineconeAdminProviderTest inherits QUnit::Test {
         return new PineconeAdminDataProvider(new PineconeAdminClient({"token": "test-token",
             "oauth2_client_id": "test-client", "oauth2_client_secret": "test-secret"}));
     }
+    #! Returns the definition of an action with its options, which the action set builds on first use (qore#10474)
+    private static hash<DataProviderActionInfo> getBuiltActionInfo(RestSchemaActionSet aset, string action) {
+        return DataProviderActionCatalog::resolveActionOptions(aset.getActionInfo("PineconeAdmin", action));
+    }
+
     private manifestTest() {
         assertEq("pinecone-admin", DataProvider::getFactory("pinecone-admin").getInfo().name);
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp("PineconeAdmin");
         assertEq("pinecone-admin", app.scheme);
         assertEq("Pinecone Admin", app.display_name);
         RestSchemaActionSet aset = PineconeSchema::getAdminActionSet();
-        assertEq("Resource type", aset.getActionInfo("PineconeAdmin", "list-role-bindings").options.resource_type.short_desc);
+        assertEq("Resource type", getBuiltActionInfo(aset, "list-role-bindings").options.resource_type.short_desc);
         assertEq(32, aset.getActionNames().size());
         assertEq(35, PineconeSchema::AdminProvenance.source_operations);
         assertEq((), RestSchemaDrift::compare(aset, PineconeSchema::getAdminSchema()));
         PineconeAdminDataProvider p = root(());
-        foreach hash<DataProviderActionInfo> a in (aset.getActionInfoList("PineconeAdmin")) {
+        foreach string name in (aset.getActionNames()) {
+            hash<DataProviderActionInfo> a = getBuiltActionInfo(aset, name);
+            assertTrue(exists a.options || !aset.getOperationEx(name).getRequestFields(), name);
             assertEq(DPAT_API, a.action_code);
             assertTrue(a.display_name.val());
             assertTrue(a.short_desc.val() && a.short_desc.size() < 80);
@@ -111,14 +118,14 @@ class PineconeAdminProviderTest inherits QUnit::Test {
                 assertTrue(o.desc.val());
             }
         }
-        hash<DataProviderActionInfo> create = aset.getActionInfo("PineconeAdmin", "create-api-key");
+        hash<DataProviderActionInfo> create = getBuiltActionInfo(aset, "create-api-key");
         assertEq(6, create.options.roles.element_allowed_values.size());
         assertTrue(create.get_output_type().getFields().value.getAttributes().sensitive);
         foreach string action in (("create-service-account", "rotate-service-account-secret")) {
             assertTrue(aset.getOperationEx(action).getResponseType().getFields().client_secret.getAttributes().sensitive);
         }
         assertTrue(aset.getOperationEx("get-service-account").getResponseType().getFields().client_id.getAttributes().sensitive);
-        assertEq("pinecone-admin-api-keys", aset.getActionInfo("PineconeAdmin", "delete-api-key").options.api_key_id.ref_data);
+        assertEq("pinecone-admin-api-keys", getBuiltActionInfo(aset, "delete-api-key").options.api_key_id.ref_data);
         assertThrows("CONSTRUCTOR-ERROR", sub () { new PineconeAdminDataProvider({"oauth2_client_id": "x"}); });
     }
     private requestTest() {
