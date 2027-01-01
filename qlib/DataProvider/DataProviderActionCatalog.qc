@@ -1472,14 +1472,25 @@ AbstractDataProviderType output_type = action.output_type;
     %DataProvider Program that no sandbox governs, started by the first sandboxed reader that needs it through a
     capability that the module creates when it is loaded (see Qore::SandboxManager::createSystemThreadCall()), so
     that no thread runs until one is needed.  The reader waits for the worker; an interrupt or limit of the reader
-    ends only its wait, and the registration runs to its end for every reader.  If a worker waits, directly or through
-    others, for the thread of the reader, a thread started for this job runs it (since %DataProvider 3.76).  This
+    ends only its wait, and a registration that has started runs to its end for every reader.  A worker is used for one
+    job of an application at a time: other readers of it wait on their own threads, also while a thread that no
+    sandbox governs initializes the application, and a job that no reader waits for any more is not started; what it
+    would have run stays pending.  Four workers run at most: when each of them runs the registrations of another
+    application, or waits for one, further sandboxed readers and the deliveries of catalog changes wait until one of
+    them has ended.  If a worker waits, directly or through others, for the thread of the reader, a thread started for
+    this job runs it (since %DataProvider 3.76).  This
     thread is not ended with the wait of the reader, and a thread that reads has at most one: if an interrupt or limit
     ended the wait of the reader and it reads again before the job has ended, it first waits for the end of that job.
     It is refused with \c SHARED-INIT-CYCLE if that job waits for the reader; what it needs stays pending, and the
     reader can read again when the job has ended.  If a registration made this read and does not handle the error, a
     lazy one is run again by the next reader, and a pending one (see @ref dataprovider_lazy_actions) has failed, as
     with any other error.
+    If a registration made a read that no worker and no other thread could run, as none could be started, and ends
+    with the error of that read, it has not failed: it stays pending, and the next request runs it again.  As long as
+    no thread can be started, each read of the application runs the registration up to this read; a getter of all
+    applications or actions can read an application more than once.  A reader that asked for one application or action
+    gets \c DATA-PROVIDER-LAZY-INIT-ERROR, and a list comes without what the registration makes.  An error of its own is
+    retained as any other.
     An exit hook (register_exit_hook()) stops the worker before the library waits for the threads of the process; the
     readers still waiting for it then get \c DATA-PROVIDER-LAZY-WORKER-STOPPED.  A sandboxed reader is refused with
     \c DATA-PROVIDER-LAZY-INIT-ERROR,
@@ -2174,10 +2185,15 @@ public class DataProviderActionCatalog {
         static *code delivery_test_hook;
 %endif
 
-        #! The jobs that catalog workers run: job ID -> the TID of the worker; set under @ref init_lck
+        #! The jobs that catalog workers run: job ID -> the TID of the worker
         /** For a job on a host thread, the TID of that thread; for one that was withdrawn from the workers (see
             settleBlockedJobs()), the TID of its reader until its host thread has started: a wait for the job leads
-            there
+            there.
+
+            The checks for cycles of waits read it with @ref init_lck held, and startJob() sets it under that lock.
+            startHostThread() and settleBlockedJobs() hold @ref lazy_worker_lck instead, as the two are never held
+            together: the reader of the job waits then, and its wait leads to the job and back to the reader, which is
+            not taken for a cycle
         */
         static hash<string, int> lazy_job_running = {};
 
@@ -2194,6 +2210,18 @@ public class DataProviderActionCatalog {
             (see settleLazyJobs())
         */
         static hash<string, bool> lazy_jobs_withdrawn = {};
+
+        #! The jobs that run deferred registrations: app -> job ID, one for an app; guarded by @ref lazy_worker_lck
+        /** Recorded from the time when the job is queued, or its host thread starts, until it has ended.  Another
+            reader of the app waits for it (see waitForAppJob()); a reader that must not wait has a job that is not
+            recorded
+        */
+        static hash<string, string> lazy_app_jobs = {};
+
+        #! The readers that wait for the job of another reader for the same app: TID -> job ID
+        /** Set under @ref lazy_worker_lck; removed by the reader without it, however its wait ends
+        */
+        static hash<string, string> lazy_job_joined = {};
 
         #! Raised with each catalog worker that ended or could not register, with @ref lazy_worker_lck held; see
         #! runOnWorker()
@@ -2373,6 +2401,15 @@ public class DataProviderActionCatalog {
         */
         static hash<string, hash<string, string>> self_refused_apps = {};
 
+        #! The Programs whose code registered the apps of modules: app -> module path -> Program ID
+        /** The claim that the module of an app refuses it itself is compared with it (see checkClaimant()): the module
+            of a caller is known only while it is loaded or its deferred initialization runs, and the claim is also made
+            later.  It stays while the app waits for its next start, whoever removed the app after the failed start; it
+            ends with an ordinary removal of the app, and with the load of the module if that fails.  A Program ID is
+            never used again, and it keeps no Program.  Maintained under the catalog lock
+        */
+        static hash<string, hash<string, int>> app_programs = {};
+
         #! Whether sandboxed callers may use each registered app: app -> isSandboxAllowed()
         /** @ref False for an app that declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" and
             not @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware", @ref True for every other
@@ -2426,6 +2463,9 @@ public class DataProviderActionCatalog {
         #! The most catalog workers that a queued job can lose before it ran: the last worker ended with the job
         #! queued, and another one was started for it (see endLazyWorker())
         const MaxJobWorkerEnds = 2;
+
+        #! The result of runOnWorker() if another reader has a job for the app, and none was queued
+        const OtherAppJob = "other-app-job";
 
         #! The most catalog workers that run at once: @ref MaxLazyWorkers, or fewer for a test (debug builds only)
         static int max_lazy_workers = MaxLazyWorkers;
@@ -2553,6 +2593,7 @@ public class DataProviderActionCatalog {
         DataProviderSandboxState::checkDeferredInitOf("application", app, init);
         # the module that the app is attributed to: the caller's own, unless trusted code names another (qore#8245)
         *hash<string, string> owner = DataProviderActionCatalog::checkModuleContext(app, module_context);
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
         # now, on this thread, so that no code registered under a sandbox runs later on another thread, where it could
         # block other tenants or trusted code; for code that a sandbox governs, detached from it (see runInitNow());
@@ -2601,6 +2642,7 @@ public class DataProviderActionCatalog {
         # claim of an earlier removal ends first, also for the module that made it
         DataProviderActionCatalog::endRefusalClaim(app);
         if (owner.firstKey().val()) {
+            DataProviderActionCatalog::setAppProgram(app, owner.firstKey(), pgm_id);
             DataProviderSandboxState::setAppPending(owner.firstValue(), app, owner.firstKey(),
                 registration.sandbox_allowed);
         }
@@ -4977,8 +5019,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw APP-ERROR missing or invalid attributes, app already registered
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
         registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or the application
-        does not belong to exactly one module, or the initialization of this module failed, or the application is
-        registered already (since %DataProvider 3.79)
+        does not belong to exactly one module, or the application belongs to a module only from an earlier registration
+        and the caller is other code than that of the %Program that made it, or the initialization of this module
+        failed, or the application is registered already (since %DataProvider 3.79)
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -4987,6 +5030,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     static registerApp(hash<DataProviderAppInfo> app, bool refused_by_module = False) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
         DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app, NOTHING, True);
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
         # as for the statement in registerPendingApp(); before the registration is detached from a sandbox, as the
         # caller would not be known then
         if (refused_by_module && !DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -5066,6 +5110,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         # first, as below
                         DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
                         appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
+                        if (!exists app_programs{app.name}{owner.firstKey()}) {
+                            DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
+                        }
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
@@ -5116,6 +5163,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             if (refused_by_module) {
                 DataProviderActionCatalog::checkSelfRefusal(app.name, app_owners);
+                # a registration that the module makes itself is its own; another one can only be made for a module that
+                # has the app already
+                if (!owner.firstKey().val()) {
+                    DataProviderActionCatalog::checkClaimant(app.name, app_owners.firstKey(), pgm_id,
+                        "is not registered");
+                }
+            }
+            if (owner.firstKey().val()) {
+                DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
             }
             # before the claim is stored, so that no claim stays without its rollback
             DataProviderActionCatalog::addClaimRollback(app, app_owners);
@@ -5786,9 +5842,9 @@ connectToServer();
         @throw PERMISSION-DENIED if the app is not dynamic or the caller is restricted with
             @ref Qore::PO_NO_PROCESS_CONTROL
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
-        registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or more than one
-        module registered the app, so that the claim of one would decide for the objects of another; the app is not
-        removed
+        registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or other code than
+        that of the %Program that registered the app for its module, or the app belongs to no module, or more than one
+        module registered it, so that the claim of one would decide for the objects of another; the app is not removed
 
         @since %DataProvider 3.79
     */
@@ -5801,6 +5857,7 @@ connectToServer();
             throw "PERMISSION-DENIED", sprintf("Cannot remove app %y from a context with restricted process control",
                 name);
         }
+        int pgm_id = DataProviderActionCatalog::getDirectCallerProgramId();
 
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
@@ -5811,7 +5868,7 @@ connectToServer();
         }
 
         DataProviderActionCatalog::checkDynamicAppRemoval(name, needs_lock);
-        return DataProviderActionCatalog::removeFailedApp(name, (map {$1: True}, actions), refused_by_module);
+        return DataProviderActionCatalog::removeFailedApp(name, (map {$1: True}, actions), refused_by_module, pgm_id);
     }
 
     #! Waits for a publication of an app that is to be removed, and refuses one that is not dynamic; lck is held
@@ -5872,9 +5929,10 @@ connectToServer();
     /** @param name the name of the app
         @param own_actions the actions that the caller registers again
         @param refused_by_module the claim of the caller; see deregisterFailedApp()
+        @param pgm_id the Program of the caller's code
     */
     private:internal static *hash<DataProviderAppInfo> removeFailedApp(string name,
-            *hash<string, bool> own_actions, bool refused_by_module) {
+            *hash<string, bool> own_actions, bool refused_by_module, int pgm_id) {
         hash<string, string> app_modules = DataProviderActionCatalog::getPendingOwners(name) + appmodmap{name};
         # as for the statement in registerPendingApp()
         if (refused_by_module && !DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -5885,6 +5943,9 @@ connectToServer();
             throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y is not removed: modules %y registered it, and one of "
                 "them cannot claim for the others that the app is refused to sandboxed code", name,
                 sort(app_modules.values()));
+        }
+        if (refused_by_module) {
+            DataProviderActionCatalog::checkClaimant(name, app_modules.firstKey(), pgm_id, "is not removed");
         }
         hash<string, hash<auto>> pending = {};
         foreach hash<auto> i in (initactionmap{name}.pairIterator()) {
@@ -6119,6 +6180,7 @@ connectToServer();
         if (!awaited) {
             DataProviderSandboxState::clearAppPending(name);
             remove awaited_apps{name};
+            remove app_programs{name};
         }
         DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove output_type_retry{name};
@@ -8085,6 +8147,42 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
+    #! Raises an exception if other code than that of the app's module claims that the module refuses the app itself
+    /** The catalog lock is held
+
+        @param app the app
+        @param module_path the path of its only module; nothing if it belongs to no module
+        @param pgm_id the Program of the caller's code; 0 if it is not known
+        @param result what does not happen to the app, for the error text
+
+        @throw APP-REFUSAL-NOT-ACCEPTED the code is not the code that registered the app for this module
+    */
+    private:internal static checkClaimant(string app, *string module_path, int pgm_id, string result) {
+        if (!pgm_id || !module_path.val() || app_programs{app}{module_path} !== pgm_id) {
+            throw "APP-REFUSAL-NOT-ACCEPTED", sprintf("app %y %s: only the code that registered the app for its module "
+                "can claim that the module refuses the app to sandboxed code", app, result);
+        }
+    }
+
+    #! Records the Program whose code registers an app for a module; see @ref app_programs; the catalog lock is held
+    private:internal static setAppProgram(string app, string module_path, int pgm_id) {
+        # the catalog itself makes a registration that is detached from a sandbox (see registerApp()): the code that
+        # registers the app is not known here, so it is not recorded; what is recorded for the module already stays
+        if (pgm_id && pgm_id != get_caller_program_id(0)) {
+            app_programs{app}{module_path} = pgm_id;
+        }
+    }
+
+    #! Forgets which code registered an app for a module; the catalog lock is held
+    private:internal static removeAppProgram(string app, string module_path) {
+        if (exists app_programs{app}{module_path}) {
+            remove app_programs{app}{module_path};
+            if (!app_programs{app}) {
+                remove app_programs{app};
+            }
+        }
+    }
+
     #! Adds the rollback of a claim for a dynamic app and a module that is being loaded; the catalog lock is held
     /** A dynamic app stays registered if the load of its module fails, but a claim that the module refuses the app
         itself ends then: that of registerApp() and that of deregisterFailedApp().  Every registration of the app needs
@@ -8102,6 +8200,7 @@ if (SandboxManager::isRestricted()) {
             ImplicitModuleTransaction::add(sub () {
                 DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
                 DataProviderActionCatalog::endSelfRefusal(name, path);
+                DataProviderActionCatalog::removeAppProgram(name, path);
                 # the claim of deregisterFailedApp(), if the app waits for its next start: it still waits
                 if (awaited_apps{name}.modules{path}) {
                     DataProviderActionCatalog::endRefusalClaim(name);
@@ -10308,7 +10407,7 @@ if (SandboxManager::isRestricted()) {
             # the wait is registered for the cycle check of the waits, as for a job of this thread (see runOnWorker())
             {
                 AutoLock al(init_lck);
-                if (DataProviderActionCatalog::keyJobWaitsFor(id, gettid())) {
+                if (DataProviderActionCatalog::jobWaitsFor(id, gettid(), exists lazy_output_type_jobs{id})) {
                     throw "SHARED-INIT-CYCLE", sprintf("%s cannot be built: a catalog worker waits, directly or "
                         "through others, for this thread", DataProviderActionCatalog::describeJob(job));
                 }
@@ -10329,8 +10428,8 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
-    #! Returns @ref True if this thread must not wait for a job that attempts keys, as the wait would not end;
-    #! init_lck is held
+    #! Returns @ref True if this thread must not wait for a job of another reader, as the wait would not end; init_lck
+    #! is held
     /** Only the thread that runs the job counts: a worker or a host thread, which is this thread for a callback that
         needs its own result.  A host thread is found only by its job: it is no worker, and the thread that it was
         started for can have ended its wait.  For a job that no worker has taken yet, every worker could be the one that
@@ -10338,15 +10437,14 @@ if (SandboxManager::isRestricted()) {
 
         @param id the job
         @param tid the current thread
+        @param active if the job has not ended
     */
-    private:internal static bool keyJobWaitsFor(string id, int tid) {
+    private:internal static bool jobWaitsFor(string id, int tid, bool active) {
         if (exists (*int runner = lazy_job_running{id})) {
             return DataProviderActionCatalog::waitReaches((runner,), tid);
         }
         # a job that ended releases its keys before its thread is removed (see endJob())
-        return DataProviderActionCatalog::isLazyWorker()
-            ? exists lazy_output_type_jobs{id}
-            : DataProviderActionCatalog::lazyWorkerWaitsFor(tid);
+        return DataProviderActionCatalog::isLazyWorker() ? active : DataProviderActionCatalog::lazyWorkerWaitsFor(tid);
     }
 
     #! Drops the catalog worker's state in the child of a fork(); @ref lazy_worker_lck must be held
@@ -10377,12 +10475,21 @@ if (SandboxManager::isRestricted()) {
         lazy_output_type_jobs = {};
         lazy_job_worker_ends = {};
         lazy_jobs_withdrawn = {};
+        lazy_app_jobs = {};
+        lazy_job_joined = {};
         lazy_host_jobs = {};
         lazy_worker_fork_gen = fork_gen;
     }
 
-    #! Releases the output types of a job of the catalog worker that has ended; @ref lazy_worker_lck must be held
-    private:internal static releaseOutputTypes(string id) {
+    #! Releases the output types and the app of a job of the catalog worker that has ended; @ref lazy_worker_lck must be
+    #! held
+    /** Runs with the cancellation of the thread deferred, as all that ends a job
+    */
+    private:internal static releaseJobKeys(string id) {
+        if (*string app = (map $1.key, lazy_app_jobs.pairIterator(), $1.value == id)[0]) {
+            remove lazy_app_jobs{app};
+            lazy_job_cond.broadcast();
+        }
         if (*list<string> released = remove lazy_output_type_jobs{id}) {
             foreach string key in (released) {
                 if (lazy_output_types{key} == id) {
@@ -10399,7 +10506,7 @@ if (SandboxManager::isRestricted()) {
     private:internal static endWithdrawnJob(string id) {
         on_exit remove lazy_job_running{id};
         AutoLock al(lazy_worker_lck);
-        DataProviderActionCatalog::releaseOutputTypes(id);
+        DataProviderActionCatalog::releaseJobKeys(id);
     }
 
     #! Throws the \c ACTION-OUTPUT-TYPE-ERROR exception for the failures of output-type callbacks
@@ -11082,6 +11189,8 @@ if (SandboxManager::isRestricted()) {
         remove app_contributors{name}{path};
         if (!app_contributors{name}) {
             DataProviderActionCatalog::deregisterAppIntern(name);
+            # not in deregisterAppIntern(): it stays if the app waits for its next start (see removeDynamicAppIntern())
+            remove app_programs{name};
             return;
         }
 
@@ -11112,6 +11221,7 @@ if (SandboxManager::isRestricted()) {
                 remove actionmodmap{name};
             }
             DataProviderActionCatalog::endSelfRefusal(name, path);
+            DataProviderActionCatalog::removeAppProgram(name, path);
             if (*string module_name = remove appmodmap{name}{path}) {
                 if (!appmodmap{name}) {
                     remove appmodmap{name};
@@ -11519,8 +11629,10 @@ if (SandboxManager::isRestricted()) {
         interrupts (an object created while serving sandboxed code keeps that code's sandbox), and the module's own
         resources would be denied to it.  The catalog worker runs those for it: a thread of the %DataProvider Program
         that no sandbox governs, started by the first sandboxed reader that needs it (see initLazyWorker()).  The
-        reader waits for the worker; an interrupt or limit of the reader ends only its wait, and the registrations
-        run to their end for every reader.
+        reader waits for the worker; an interrupt or limit of the reader ends only its wait, and registrations that
+        have started run to their end for every reader; those that have not stay pending if no reader waits for them.
+        While another reader has a job for the app, or another thread initializes it, the reader waits for that on its
+        own thread, without a worker, and then looks again at what is pending (see waitForAppJob() and waitForInit()).
 
         Such a thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
         registrations are pending (since %DataProvider 3.14 also a thread whose creations record restrictions,
@@ -11544,17 +11656,31 @@ if (SandboxManager::isRestricted()) {
         # a reader that may not publish what it builds, as a sandboxed or restricted reader, runs no registration that
         # trusted code made: the catalog worker does (see initPending())
         if (!DataProviderActionCatalog::mayPublishBuiltValue()) {
-            if (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
+            hash<auto> job;
+            job.app = app;
+            job.what = what;
+            if (exists action) {
+                job.action = action;
+            }
+            # decided again after each wait; a job of this reader is the last step, as it has run what is pending then
+            while (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
                 if (get_module_context_path()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred registrations of application %y "
                         "have not run, and a thread that may not run them (a thread that a sandbox governs, or whose "
                         "creations record restrictions) cannot wait for them while it is loading a module", app);
                 }
-                hash<auto> job = {"app": app, "what": what};
-                if (exists action) {
-                    job.action = action;
+                DataProviderActionCatalog::checkSchemaLockFree(job);
+                # no worker is used for a wait that this thread can do itself: for the job of another reader, and for
+                # another thread that initializes the app
+                if (DataProviderActionCatalog::waitForAppJob(app, \job)
+                        || DataProviderActionCatalog::waitForInit(app)) {
+                    continue;
                 }
-                DataProviderActionCatalog::runOnWorker(job);
+                # another reader queued a job for the app meanwhile
+                if (DataProviderActionCatalog::runOnWorker(job) === OtherAppJob) {
+                    continue;
+                }
+                break;
             }
             filter = RunGoverned;
         }
@@ -11605,7 +11731,9 @@ if (SandboxManager::isRestricted()) {
             DataProviderActionCatalog::runGated(app, InitPendingApp, NOTHING, filter, named);
         }
         # the app has to wait for a publication: its actions, each of which would run its registration again, wait too
-        if (initmap{app}.left_out && DataProviderActionCatalog::isWaitRefused()) {
+        # or needs a job that no thread could run
+        if (initmap{app}.left_out && (DataProviderActionCatalog::isWaitRefused()
+                || DataProviderActionCatalog::isLeftOut(initmap{app}))) {
             return;
         }
         if (what & InitLazyActions) {
@@ -11636,7 +11764,8 @@ if (SandboxManager::isRestricted()) {
                 && !initactionmap{app}{action}.governed) {
             return True;
         }
-        # another thread initializes the app: the worker waits for it
+        # another thread initializes the app: the reader waits for it, or the worker, if it started after the job was
+        # queued
         return DataProviderActionCatalog::isInitRunning(app, what, action);
     }
 
@@ -11957,8 +12086,12 @@ if (SandboxManager::isRestricted()) {
     }
 
     #! Runs a job on the catalog worker and waits for it, starting the worker if needed
-    /** An interrupt or limit of the reader ends its wait, and leaves nothing behind; the worker runs the job to its
-        end, so that the registration it runs ends for every reader
+    /** An interrupt or limit of the reader ends its wait, and leaves nothing behind; a worker that has started the job
+        runs it to its end, so that the registration it runs ends for every reader.  A job that runs deferred
+        registrations and that no reader waits for any more is not started (see claimJob())
+
+        Deferred registrations of an app have one job at a time: if another reader has one, nothing is queued, and the
+        caller waits for that job, unless \c own_job is set (see waitForAppJob())
 
         A reader on the worker's own thread (code that may not publish what it builds, called by a registration or a
         callback that the worker runs) does not queue the job, which could wait for this worker: a host
@@ -11980,6 +12113,11 @@ if (SandboxManager::isRestricted()) {
         types or the actions that the job registers, and would wait for the reader, which waits for the worker, and
         every later job would wait behind it (qore#6947)
 
+        @param job the job
+
+        @return the result of the job; the keys attempted for output types; @ref OtherAppJob if another reader has a
+        job for the app, so that nothing was run or queued for this one
+
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started, or this thread holds
         the lock of a schema object
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
@@ -11988,11 +12126,7 @@ if (SandboxManager::isRestricted()) {
         ask again when that job has ended
     */
     private:internal static auto runOnWorker(hash<auto> job) {
-        if (DataProvider::holdsSchemaLock()) {
-            throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
-                "publish what it builds in a type build of a schema: the catalog worker can need the lock of the "
-                "schema, which this thread holds", DataProviderActionCatalog::describeJob(job));
-        }
+        DataProviderActionCatalog::checkSchemaLockFree(job);
         string tkey = gettid().toString();
         string id;
         int worker_ends;
@@ -12019,6 +12153,12 @@ if (SandboxManager::isRestricted()) {
         bool on_host_thread;
         # set when the job was withdrawn from the workers: a host thread runs it, so this happens once at most
         bool withdrawn;
+        # set where an error says that no thread could run the job; see runRegistration()
+        bool no_worker;
+        on_error if (no_worker && ($1.err === "DATA-PROVIDER-LAZY-INIT-ERROR"
+                || $1.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED")) {
+            Priv::_no_worker = $1.err;
+        }
         hash<auto> result;
         while (True) {
             on_host_thread = withdrawn || DataProviderActionCatalog::isLazyWorker();
@@ -12056,6 +12196,8 @@ if (SandboxManager::isRestricted()) {
 %endif
             {
                 AutoLock al(lazy_worker_lck);
+                no_worker = True;
+                on_success no_worker = False;
                 # output types that another job attempts already are not attempted again: the reader waits for that job;
                 # in the child of a fork(), the parent's jobs attempt none
                 DataProviderActionCatalog::resetLazyWorkerAfterFork();
@@ -12063,6 +12205,10 @@ if (SandboxManager::isRestricted()) {
                 if (withdrawn && lazy_worker_shutdown) {
                     hash<ExceptionInfo> stopped = DataProviderActionCatalog::stoppedError(job);
                     throw stopped.err, stopped.desc;
+                }
+                # one job for an app: the reader waits for the other one, unless it must not (see waitForAppJob())
+                if (job.what && !job.own_job && !withdrawn && exists lazy_app_jobs{job.app}) {
+                    return OtherAppJob;
                 }
                 if (job.output_keys) {
                     # a withdrawn job has kept its own
@@ -12093,6 +12239,9 @@ if (SandboxManager::isRestricted()) {
                     remove lazy_job_results{id};
                 }
                 lazy_job_waiting{id} = gettid();
+                if (job.what && !exists lazy_app_jobs{job.app}) {
+                    lazy_app_jobs{job.app} = id;
+                }
                 if (job.output_keys) {
                     map lazy_output_types{$1} = id, job.output_keys;
                     lazy_output_type_jobs{id} = job.output_keys;
@@ -12117,7 +12266,7 @@ if (SandboxManager::isRestricted()) {
             }
             {
                 AutoLock al(lazy_worker_lck);
-                # an interrupt or limit of the reader ends its wait; the worker runs the job to its end
+                # an interrupt or limit of the reader ends its wait; a worker that started the job runs it to its end
                 while (!exists lazy_job_results{id}) {
                     lazy_job_cond.wait(lazy_worker_lck);
                 }
@@ -12132,6 +12281,7 @@ if (SandboxManager::isRestricted()) {
         }
         # the worker delivered the changes that it made, or queued their delivery (see deliverCatalogChanges())
         if (result.error) {
+            no_worker = result.no_worker ?? False;
             throw result.error.err, result.error.desc, result.error.arg;
         }
         # an output-type job returns the keys that it attempted (see resolveOutputTypesOnWorker())
@@ -12139,6 +12289,100 @@ if (SandboxManager::isRestricted()) {
             return job.output_keys;
         }
         return result.value;
+    }
+
+    #! Refuses a reader that holds the lock of a schema object, which a job of the catalog worker can need
+    /** @throw DATA-PROVIDER-LAZY-INIT-ERROR this thread holds the lock of a schema object
+    */
+    private:internal static checkSchemaLockFree(hash<auto> job) {
+        if (DataProvider::holdsSchemaLock()) {
+            throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
+                "publish what it builds in a type build of a schema: the catalog worker can need the lock of the "
+                "schema, which this thread holds", DataProviderActionCatalog::describeJob(job));
+        }
+    }
+
+    #! Waits for the job of another reader that runs deferred registrations of the app, if there is one
+    /** The caller then looks again for what it needs, and does not get an error of the job, which belongs to its
+        reader.  An interrupt or limit of this reader ends only its wait
+
+        @param app the app
+        @param job the job of this reader: \c own_job is set if there is a job that this thread must not wait for, as
+        that job waits, directly or through others, for this thread, or needs a worker that does; the job of this
+        reader is then queued beside it, as each of the two can be the only one that ends
+
+        @return @ref True if the thread waited
+    */
+    private:internal static bool waitForAppJob(string app, reference<hash<auto>> job) {
+        remove job.own_job;
+        string tkey = gettid().toString();
+        *string id;
+        {
+            AutoLock al(lazy_worker_lck);
+            DataProviderActionCatalog::resetLazyWorkerAfterFork();
+            id = lazy_app_jobs{app};
+        }
+        if (!id) {
+            return False;
+        }
+        # removing the entries takes no lock and cannot fail, however the wait ends (see runOnWorker())
+        on_exit {
+            remove init_waits{tkey};
+            remove lazy_job_joined{tkey};
+        }
+        # the wait is registered for the cycle check of the waits, as in waitForKeyJobs()
+        {
+            AutoLock al(init_lck);
+            if (DataProviderActionCatalog::jobWaitsFor(id, gettid(), lazy_app_jobs{app} === id)) {
+                job.own_job = True;
+                return False;
+            }
+            init_waits{tkey} = LazyWorkerKey + id;
+%ifdef QoreDebug
+            init_wait_cond.broadcast();
+%endif
+        }
+        AutoLock al(lazy_worker_lck);
+        DataProviderActionCatalog::resetLazyWorkerAfterFork();
+        if (lazy_app_jobs{app} === id) {
+            # a worker that takes the job runs it for this reader, also if its own one is gone (see claimJob())
+            lazy_job_joined{tkey} = id;
+%ifdef QoreDebug
+            lazy_queue_cond.broadcast();
+%endif
+            while (lazy_app_jobs{app} === id) {
+                lazy_job_cond.wait(lazy_worker_lck);
+            }
+        }
+        return True;
+    }
+
+    #! Waits while another thread initializes the app, on the reader's own thread
+    /** As enterInit(), but this thread initializes nothing afterwards
+
+        @return @ref True if the thread waited; @ref False if no other thread initializes the app, or if that thread
+        waits, directly or through others, for this one
+    */
+    private:internal static bool waitForInit(string app) {
+        int tid = gettid();
+        string tkey = tid.toString();
+        Counter wait_for;
+        {
+            AutoLock al(init_lck);
+            *hash<auto> owner = init_owners{app};
+            if (!owner || owner.tid == tid || DataProviderActionCatalog::initWaitCycle(app, tid)) {
+                return False;
+            }
+            init_waits{tkey} = app;
+%ifdef QoreDebug
+            init_wait_cond.broadcast();
+%endif
+            wait_for = owner.done;
+        }
+        # removing the entry cannot fail
+        on_exit remove init_waits{tkey};
+        wait_for.waitForZero();
+        return True;
     }
 
     #! Returns the job of this reader that a host thread runs, if it has not ended; see @ref lazy_host_jobs
@@ -12335,6 +12579,28 @@ if (SandboxManager::isRestricted()) {
         while (!waits()) {
             if (init_wait_cond.wait(init_lck, timeout_ms)) {
                 return waits();
+            }
+        }
+        return True;
+    }
+
+    #! Waits until a reader waits for the job of another reader for the same app (debug builds only)
+    /** For tests of the readers of an app for which a job is queued or runs (see waitForAppJob())
+
+        @param tid the thread of the reader
+        @param timeout_ms the most to wait, in milliseconds
+
+        @return @ref True if the thread waits for the job of another reader, @ref False if the time ran out
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static bool waitForAppJobWait(int tid, timeout timeout_ms) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        string tkey = tid.toString();
+        AutoLock al(lazy_worker_lck);
+        while (!lazy_job_joined{tkey}) {
+            if (lazy_queue_cond.wait(lazy_worker_lck, timeout_ms)) {
+                return exists lazy_job_joined{tkey};
             }
         }
         return True;
@@ -12579,19 +12845,26 @@ if (SandboxManager::isRestricted()) {
     /** In one call, which runs with the cancellation of the thread deferred: a job that was claimed and has no thread
         would never end.  The two locks are not held together
 
-        @param id the job
+        @param job the job
         @param tid the worker
 
-        @return @ref False if the job was withdrawn from the workers (see settleBlockedJobs()): it is not run here, and
-        there is nothing to end
+        @return @ref False if the job was withdrawn from the workers (see settleBlockedJobs()), or if it runs deferred
+        registrations and no reader waits for it any more, neither its own nor another one of the app (see
+        waitForAppJob()): it is not run here, and there is nothing to end; the registrations stay pending
     */
-    private:internal static bool claimJob(string id, int tid) {
+    private:internal static bool claimJob(hash<auto> job, int tid) {
+        string id = job.id;
         {
             AutoLock al(lazy_worker_lck);
             if (remove lazy_jobs_withdrawn{id}) {
                 return False;
             }
             remove lazy_job_worker_ends{id};
+            if (job.what && !lazy_job_waiting{id} && !(map True, lazy_job_joined.iterator(), $1 == id)) {
+                --lazy_pending;
+                DataProviderActionCatalog::releaseJobKeys(id);
+                return False;
+            }
         }
         DataProviderActionCatalog::startJob(id, tid);
         return True;
@@ -12599,7 +12872,7 @@ if (SandboxManager::isRestricted()) {
 
     #! Delivers the result of a job, and then removes the thread that ran it; never throws
     /** In this order: a thread that finds no thread for a job whose keys are still attempted knows that none has taken
-        it (see keyJobWaitsFor())
+        it (see jobWaitsFor())
 
         @param id the job
         @param result the result for its reader
@@ -12639,6 +12912,7 @@ if (SandboxManager::isRestricted()) {
     */
     private:internal static *hash<auto> runJob(hash<auto> job) {
         hash<auto> result = {};
+        remove Priv::_no_worker;
         *hash<ExceptionInfo> failure = DataProviderActionCatalog::runForFailure(sub () {
             # each method takes the mark of its job (see takeOwnJob()); a method that has nothing to do can leave it
             on_exit remove Priv::_own_job;
@@ -12684,7 +12958,8 @@ if (SandboxManager::isRestricted()) {
         if (DataProviderActionCatalog::isWorkerStop(failure)) {
             return;
         }
-        return {"error": failure};
+        # a registration that the reader runs can then be run again too
+        return {"error": failure, "no_worker": Priv::_no_worker === failure.err};
     }
 
 %ifdef QoreDebug
@@ -13222,7 +13497,7 @@ if (SandboxManager::isRestricted()) {
 %endif
                 # with the cancellation of the thread deferred, as the block below, which releases the reader, is not
                 # set yet
-                if (!defer_thread_cancel(\DataProviderActionCatalog::claimJob(), job.id, tid)) {
+                if (!defer_thread_cancel(\DataProviderActionCatalog::claimJob(), job, tid)) {
                     continue;
                 }
                 # the reader is released however the job ends, also when a registration ends this thread
@@ -13288,7 +13563,7 @@ if (SandboxManager::isRestricted()) {
                 remove lazy_host_jobs{id};
                 lazy_job_cond.broadcast();
             }
-            DataProviderActionCatalog::releaseOutputTypes(id);
+            DataProviderActionCatalog::releaseJobKeys(id);
             if (lazy_job_waiting{id}) {
                 lazy_job_results{id} = result;
                 # the reader removes its wait, and then the result, without the lock (see runOnWorker()): a wait
@@ -13414,7 +13689,7 @@ if (SandboxManager::isRestricted()) {
             # the output types look again
             if (!lazy_job_waiting{id}) {
                 remove lazy_job_results{id};
-                DataProviderActionCatalog::releaseOutputTypes(id);
+                DataProviderActionCatalog::releaseJobKeys(id);
                 remove lazy_job_running{id};
             }
         }
@@ -13474,13 +13749,13 @@ if (SandboxManager::isRestricted()) {
         foreach hash<auto> job in (ended) {
             --lazy_pending;
             remove lazy_job_worker_ends{job.id};
-            DataProviderActionCatalog::releaseOutputTypes(job.id);
+            DataProviderActionCatalog::releaseJobKeys(job.id);
             if (lazy_job_waiting{job.id}) {
                 lazy_job_results{job.id} = {"error": refused ? <ExceptionInfo>{
                     "err": "DATA-PROVIDER-LAZY-INIT-ERROR",
                     "desc": sprintf("%s cannot be initialized: the catalog worker could not register",
                         DataProviderActionCatalog::describeJob(job)),
-                } : DataProviderActionCatalog::stoppedError(job)};
+                } : DataProviderActionCatalog::stoppedError(job), "no_worker": True};
                 # An interrupted reader removes its wait without this lock (see finishJob()).
                 if (!lazy_job_waiting{job.id}) {
                     remove lazy_job_results{job.id};
@@ -13936,21 +14211,19 @@ if (SandboxManager::isRestricted()) {
             }
         }
         # restored when this function ends
-        code leave = sub () {
+        code leave = sub (*bool no_worker) {
             bool log = !named && !h.left_out_logged;
             if (log) {
                 h.left_out_logged = True;
             }
-            DataProviderActionCatalog::leaveOut(h, named, log);
+            DataProviderActionCatalog::leaveOut(h, named, log, no_worker);
         };
         if (DataProviderActionCatalog::isLeftOut(h)) {
             leave();
             return;
         }
-        # the failure as plain data, with the original released (see runForFailure())
-        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
-            DataProviderActionCatalog::doInitIntern(h);
-        });
+        bool no_worker;
+        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runRegistration(h, \no_worker);
         # the app was removed meanwhile, as its start failed: the registration runs again after the next one; it is
         # restored when this function ends
         if (!(ex && DataProviderActionCatalog::isTransientFailure(ex))
@@ -13959,6 +14232,11 @@ if (SandboxManager::isRestricted()) {
         }
         if (!ex) {
             settled = True;
+            return;
+        }
+        # what the registration needs could not run now: the next request runs it again
+        if (no_worker && app_serials{h.app} == h.serial) {
+            leave(True);
             return;
         }
         if (DataProviderActionCatalog::isTransientFailure(ex)) {
@@ -14021,14 +14299,26 @@ if (SandboxManager::isRestricted()) {
         @param log @ref True if the reader of a list is the first one to read it without the registration, which is
         reported to the log at the debug level
 
+        @param no_worker @ref True if the registration needs a job that no thread could run (see runRegistration()); if
+        not given, the reason for which this read left it out before, if it did
+
         @throw SANDBOX-REGISTRATION-BUSY the reader asked for one app or action
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the same, if no thread could run the job that the registration needs
     */
-    private:internal static leaveOut(hash<auto> h, bool named, bool log) {
-        Priv::_left_out{DataProviderActionCatalog::leftOutKey(h)} = True;
+    private:internal static leaveOut(hash<auto> h, bool named, bool log, *bool no_worker) {
+        string key = DataProviderActionCatalog::leftOutKey(h);
+        no_worker = no_worker ?? Priv::_left_out{key} ?? False;
+        Priv::_left_out{key} = no_worker;
         string what = exists h.action ? sprintf("action %y of application %y", h.action, h.app)
             : sprintf("application %y", h.app);
         if (named) {
             # the text is not that of the host's code, which the reader may not see
+            if (no_worker) {
+                # a registration that made this read and ends with this error stays pending too
+                Priv::_no_worker = "DATA-PROVIDER-LAZY-INIT-ERROR";
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the registration of %s needs a job that no catalog "
+                    "worker and no other thread could run; the registration stays pending: read again later", what);
+            }
             throw "SANDBOX-REGISTRATION-BUSY", sprintf("the registration of %s has to wait for another thread, and %s",
                 what,
                 get_module_context_path()
@@ -14039,8 +14329,9 @@ if (SandboxManager::isRestricted()) {
         }
         if (log) {
             DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelDebug, "a list comes without %s: its "
-                "registration has to wait for a publication of another thread, for which the reader cannot wait, and "
-                "stays pending", what);
+                "registration %s, and stays pending", what, no_worker
+                    ? "needs a job that no catalog worker and no other thread could run"
+                    : "has to wait for a publication of another thread, for which the reader cannot wait");
         }
     }
 
@@ -14049,15 +14340,40 @@ if (SandboxManager::isRestricted()) {
         return sprintf("%s:%s/%s", h.kind, h.app, h.action ?? (h.reg_id ?? "").toString());
     }
 
-    #! Returns @ref True if the current read of this thread left a registration out, and the thread still cannot wait
+    #! Returns @ref True if the current read of this thread left a registration out, and is not to run it
+    /** One that needs a job that no thread could run is not run again by the same read, and one that has to wait for a
+        publication is not while the thread cannot wait
+    */
     private:internal static bool isLeftOut(hash<auto> h) {
-        return Priv::_left_out{DataProviderActionCatalog::leftOutKey(h)} && DataProviderActionCatalog::isWaitRefused();
+        *bool no_worker = Priv::_left_out{DataProviderActionCatalog::leftOutKey(h)};
+        return exists no_worker && (no_worker || DataProviderActionCatalog::isWaitRefused());
+    }
+
+    #! Runs a deferred registration, and returns its failure as plain data (see runForFailure())
+    /** @param h the registration
+        @param no_worker set to @ref True if the registration ended with the error of a read that it made, for which no
+        catalog worker and no other thread could run the job (see runOnWorker()): this is not its failure.  An error
+        of its own with the same error code after such a read is taken for that one
+    */
+    private:internal static *hash<ExceptionInfo> runRegistration(hash<auto> h, reference<bool> no_worker) {
+        # the mark of a registration that this one runs in is kept
+        *string outer = remove Priv::_no_worker;
+        on_exit Priv::_no_worker = outer;
+        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+            DataProviderActionCatalog::doInitIntern(h);
+        });
+        no_worker = ex && Priv::_no_worker === ex.err;
+        return ex;
     }
 
     #! Makes a registration pending again that has to wait, and ends the read of it; see leaveOut()
-    /** @return @ref False if it is not pending again, as what it registers is registered or pending
+    /** @param h the registration
+        @param named see leaveOut()
+        @param no_worker see leaveOut()
+
+        @return @ref False if it is not pending again, as what it registers is registered or pending
     */
-    private:internal static bool leavePending(hash<auto> h, bool named) {
+    private:internal static bool leavePending(hash<auto> h, bool named, *bool no_worker) {
         bool log = !named && !h.left_out_logged;
         if (log) {
             h.left_out_logged = True;
@@ -14066,7 +14382,7 @@ if (SandboxManager::isRestricted()) {
         if (!defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h)) {
             return False;
         }
-        DataProviderActionCatalog::leaveOut(h, named, log);
+        DataProviderActionCatalog::leaveOut(h, named, log, no_worker);
         return True;
     }
 
@@ -14080,7 +14396,8 @@ if (SandboxManager::isRestricted()) {
 
         A registration that has to wait for a publication where this thread cannot wait (see cannotWait()) has not
         failed either, and is restored in the same way, once for each read: a reader of a list reads it without what
-        the registration makes, and a reader that asked for one app or action gets the error
+        the registration makes, and a reader that asked for one app or action gets the error.  The same holds for one
+        that ended with the error of a read for which no thread could run the job (see runRegistration())
 
         @param h the registration
         @param now @ref True if the registration runs at once, on the registrant's thread
@@ -14094,10 +14411,8 @@ if (SandboxManager::isRestricted()) {
             DataProviderActionCatalog::leavePending(h, named);
             return;
         }
-        # the failure as plain data, with the original released (see runForFailure())
-        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
-            DataProviderActionCatalog::doInitIntern(h);
-        });
+        bool no_worker;
+        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runRegistration(h, \no_worker);
         # the initialization of the module can have failed meanwhile, on another thread
         if (DataProviderActionCatalog::dropFailed(h)) {
             return;
@@ -14109,8 +14424,8 @@ if (SandboxManager::isRestricted()) {
                 }
                 throw ex.err, ex.desc, ex.arg;
             }
-            if (!now && DataProviderActionCatalog::cannotWait(ex.err)
-                    && DataProviderActionCatalog::leavePending(h, named)) {
+            if (!now && (no_worker || DataProviderActionCatalog::cannotWait(ex.err))
+                    && DataProviderActionCatalog::leavePending(h, named, no_worker)) {
                 return;
             }
             # the app was removed meanwhile, as its start failed: the action waits for the next one
@@ -14156,6 +14471,7 @@ if (SandboxManager::isRestricted()) {
             DataProviderActionCatalog::removePendingActionsOf(app, path);
             DataProviderActionCatalog::removeAwaitedModule(app, path);
             DataProviderActionCatalog::endSelfRefusal(app, path);
+            DataProviderActionCatalog::removeAppProgram(app, path);
         }
         if (exists (*int serial = app_serials{app})) {
             DataProviderActionCatalog::rollbackContributor(app, serial, path);
@@ -14170,6 +14486,20 @@ if (SandboxManager::isRestricted()) {
         if (*string module_name = awaited_apps{app}.modules{path}) {
             remove awaited_apps{app}.modules{path};
             remove awaited_apps{app}.statement;
+            DataProviderActionCatalog::clearAwaitedPending(app, module_name);
+        }
+    }
+
+    #! An app that waits for its next start is no longer pending in a module; lck is held
+    /** @param app the app
+        @param module_name the name of the module; another file of a module with this name can still have the app
+    */
+    private:internal static clearAwaitedPending(string app, string module_name) {
+        hash<string, string> modules = awaited_apps{app}.modules;
+        if (*string path = (select keys modules, modules{$1} == module_name)[0]) {
+            # a module of the app with the same name: the declarations are not known, whatever the other one stated
+            DataProviderSandboxState::setAppPending(module_name, app, path, False);
+        } else {
             DataProviderSandboxState::clearAppPendingFor(module_name, app);
         }
     }
@@ -14245,15 +14575,8 @@ if (SandboxManager::isRestricted()) {
             DataProviderSandboxState::clearAppPending(app);
             return;
         }
-        if (!module_name.val()) {
-            return;
-        }
-        hash<string, string> modules = awaited_apps{app}.modules;
-        if (*string path = (select keys modules, modules{$1} == module_name)[0]) {
-            # a module of the app with the same name: the declarations are not known, whatever the other one stated
-            DataProviderSandboxState::setAppPending(module_name, app, path, False);
-        } else {
-            DataProviderSandboxState::clearAppPendingFor(module_name, app);
+        if (module_name.val()) {
+            DataProviderActionCatalog::clearAwaitedPending(app, module_name);
         }
     }
 
@@ -14526,7 +14849,12 @@ thread_local *bool _publishing_catalog_entry;
 #! wait for a publication (\c again); see DataProviderActionCatalog::registerPendingAppAction()
 thread_local *hash<auto> _app_init;
 
-#! The deferred registrations that the current read of this thread left out, while it runs any; see
+#! The error code of the last read of this thread for which no catalog worker and no other thread could run the job,
+#! while it runs a deferred registration or a job; see DataProviderActionCatalog::runRegistration(); module-private
+thread_local *string _no_worker;
+
+#! The deferred registrations that the current read of this thread left out, while it runs any: @ref True for one that
+#! needs a job that no thread could run, @ref False for one that has to wait for a publication; see
 #! DataProviderActionCatalog::leaveOut()
 thread_local *hash<string, bool> _left_out;
 

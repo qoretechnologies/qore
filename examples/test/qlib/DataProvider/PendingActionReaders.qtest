@@ -50,7 +50,7 @@ public class PendingActionReadersTest inherits QUnit::Test {
         on_exit held.cleanup();
         hash<auto> reader = startReader(held.app, "held", sandboxed);
         on_error cancel(reader);
-        assertTrue(waitsForThread(reader, held.app, sandboxed), "the reader waits for the thread");
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
         held.go.push();
         assertEq("held", getResult(reader), "the reader");
         assertEq(("first", "held", "last"), getResult(held.thread), "the thread that registers the actions");
@@ -67,7 +67,7 @@ public class PendingActionReadersTest inherits QUnit::Test {
         on_exit held.cleanup();
         hash<auto> reader = startReader(held.app, "held", sandboxed);
         on_error cancel(reader);
-        assertTrue(waitsForThread(reader, held.app, sandboxed), "the reader waits for the thread");
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
         held.go.push();
         assertEq("ACTION-ERROR", getResult(reader), "the reader");
         assertEq(("first",), getResult(held.thread), "the thread that registers the actions");
@@ -98,7 +98,7 @@ public class PendingActionReadersTest inherits QUnit::Test {
         assertEq(last ? 1 : 0, removed.size(), "premise: whether the empty entry was removed");
         hash<auto> reader = startReader(held.app, NOTHING, sandboxed);
         on_error cancel(reader);
-        assertTrue(waitsForThread(reader, held.app, sandboxed), "the reader waits for the thread");
+        assertTrue(waitsForThread(reader, held.app), "the reader waits for the thread");
         held.go.push();
         assertEq(names, getResult(reader), "the reader");
         assertEq("held", getResult(held.thread), "the thread that registers the action");
@@ -224,25 +224,17 @@ public class PendingActionReadersTest inherits QUnit::Test {
 
 %ifdef QoreDebug
     #! Returns if the reader waits for the thread that runs the held registration
-    /** A catalog worker waits for a sandboxed reader, whose job is then queued
+    /** Also a sandboxed reader waits on its own thread, without a catalog worker
     */
-    private bool waitsForThread(hash<auto> reader, string app, bool sandboxed) {
-        return sandboxed
-            ? DataProviderActionCatalog::waitForLazyInitsQueued(reader.queued + 1, Limit)
-            : DataProviderActionCatalog::waitForInitWait(reader.tid, app, Limit);
+    private bool waitsForThread(hash<auto> reader, string app) {
+        return DataProviderActionCatalog::waitForInitWait(reader.tid, app, Limit);
     }
 %endif
 
     #! Starts a thread that reads one action, or all if none is given
-    /** @return the thread, with the number of the jobs that had been queued for a catalog worker before in \c queued
-    */
     private hash<auto> startReader(string app, *string action, bool sandboxed) {
-        int queued;
-%ifdef QoreDebug
-        queued = DataProviderActionCatalog::getLazyInitsQueued();
-%endif
         if (!sandboxed) {
-            return start(auto sub () { return PendingActionReadersTest::read(app, action); }) + {"queued": queued};
+            return start(auto sub () { return PendingActionReadersTest::read(app, action); });
         }
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
         p.parse("%requires DataProvider
@@ -258,7 +250,7 @@ auto sub read(string app, *string action) {
 }
 ", "pending-action-reader");
         p.setSandboxManager(new SandboxManager());
-        return start(auto sub () { return p.callFunction("read", app, action); }) + {"queued": queued};
+        return start(auto sub () { return p.callFunction("read", app, action); });
     }
 
     #! Returns the name of the action, or the names of all, or the error
