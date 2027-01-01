@@ -116,6 +116,7 @@
     arguments and environment variables. See @ref porting_3_0_sandboxing "Sandboxing and Restricted Code".
 
     @par Binary Modules and Builds
+    External user module builds now report missing optional modules that can cause %Qore to load the source.
     Rebuild external binary modules for @ref module_api_version "module API 2.4"; some C++ APIs changed. Building %Qore
     needs CMake, a C++20 compiler, LLVM 16 and OpenSSL 3.5; the autotools build is removed. See
     @ref porting_3_0_building "Building, Embedding and the C++ API".
