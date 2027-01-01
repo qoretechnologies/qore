@@ -2834,7 +2834,8 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @throw INVALID-OPERATION the data provider does not support record creation
         @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
         or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
-        is raised with its own code
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -2853,7 +2854,8 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @throw INVALID-OPERATION the data provider does not support record creation
         @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
         or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
-        is raised with its own code
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
@@ -2861,9 +2863,9 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2876,6 +2878,10 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
         @throw CREATE-RECORD-ERROR no \c recs option was given; an empty list of records creates no records
@@ -2928,6 +2934,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
@@ -2935,9 +2945,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2954,6 +2964,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format
 
         @throw INVALID-OPERATION the data provider does not support record creation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
 
         @since DataProvider 3.5
     */
@@ -2961,9 +2975,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2979,15 +2993,20 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @return the data written to the data provider for each record in bulk format
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
+
         @since DataProvider 3.5
     */
     *hash<auto> createRecordsShape(auto recs, DataProviderShape shape, *hash<auto> create_options) {
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3006,6 +3025,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values); @ref nothing for an empty list, which creates no record
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
         @throw CREATE-RECORD-ERROR an element of \a recs is not a hash; no record is written then
@@ -3028,6 +3051,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -3037,9 +3064,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3061,6 +3088,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the data written to the data provider for each record in bulk format (keys are field names, values
         are lists of field values)
 
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        and an error that ended the work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) are raised
+        with their own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -3070,9 +3101,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkCreate();
         on_error {
             # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
-            # (qore#8947, qore#9135)
+            # (qore#8947, qore#9135), and so is an error that ends the work of the thread
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3715,7 +3746,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @returns @ref True if the record was updated, @ref False if not (no record found)
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3746,7 +3778,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3758,9 +3791,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_raise_unchanged($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3789,7 +3823,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3800,9 +3835,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_raise_unchanged($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3816,7 +3852,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the number of records updated
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3847,7 +3884,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3879,7 +3917,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3891,9 +3930,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_raise_unchanged($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3929,7 +3969,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
-        @throw UPDATE-RECORDS-ERROR error updating records
+        @throw UPDATE-RECORDS-ERROR error updating records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3940,9 +3981,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_raise_unchanged($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3960,7 +4002,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return the number of records deleted
 
         @throw INVALID-OPERATION the data provider does not support record deletion
-        @throw DELETE-RECORDS-ERROR error deleting records
+        @throw DELETE-RECORDS-ERROR error deleting records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -3989,7 +4032,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
-        @throw DELETE-RECORDS-ERROR error deleting records
+        @throw DELETE-RECORDS-ERROR error deleting records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -4019,7 +4063,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         the items if the list or hash is a field whose type describes them.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
-        @throw DELETE-RECORDS-ERROR error deleting records
+        @throw DELETE-RECORDS-ERROR error deleting records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -4031,9 +4076,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -4066,7 +4112,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
-        @throw DELETE-RECORDS-ERROR error deleting records
+        @throw DELETE-RECORDS-ERROR error deleting records; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
         @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
         \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
@@ -4077,9 +4124,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            # a sandbox or security policy denial (qore#8947) and an error that ends the work of the thread are raised
+            # unchanged
             if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
-                    && !dp_is_sandbox_denial_error($1.err)) {
+                    && !dp_raise_unchanged($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -4118,7 +4166,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         after getRequestTypeWithData(): a required value is missing (which getRequestTypeWithData() accepts, as data
         can be partial), or, for a data provider whose getRequestTypeWithDataImpl() does not check the request, any
         value that the request type does not accept; the description names the original error, which is the \c ex
-        key of the exception argument
+        key of the exception argument; an error that ended the work of the thread (see
+        @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
 
         @note data providers can raise other errors for requests that they check themselves
     */
@@ -4265,6 +4314,10 @@ if (provider.supportsRequestObservation()) {
             try {
                 req = request_type.acceptsValue(req);
             } catch (hash<ExceptionInfo> ex) {
+                # the work of the thread was ended while the request was checked; the request was not refused
+                if (dp_is_ended_error(ex.err)) {
+                    rethrow;
+                }
                 rethrow "INVALID-REQUEST", sprintf("invalid request argument for request %y: %s: %s", getName(),
                     ex.err, ex.desc), getWrappedExceptionArg(ex);
             }
@@ -4678,7 +4731,7 @@ if (provider.supportsRequestObservation()) {
         if (!fields) {
             throw "CREATE-CHILD-PROVIDER-ERROR", "at least one field must be present in the field hash";
         }
-        on_error if ($1.err != "CREATE-CHILD-PROVIDER-ERROR") {
+        on_error if ($1.err != "CREATE-CHILD-PROVIDER-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "CREATE-CHILD-PROVIDER-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         AbstractDataProvider child = createChildProviderImpl(name, fields, child_create_options);
@@ -4702,7 +4755,7 @@ if (provider.supportsRequestObservation()) {
     deleteChildProvider(string name, *hash<auto> child_delete_options) {
         checkDeleteChild();
         child_delete_options = validateChildDeleteOptions(child_delete_options);
-        on_error if ($1.err != "DELETE-CHILD-PROVIDER-ERROR") {
+        on_error if ($1.err != "DELETE-CHILD-PROVIDER-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "DELETE-CHILD-PROVIDER-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         return deleteChildProviderImpl(name, child_delete_options);
@@ -4721,7 +4774,7 @@ if (provider.supportsRequestObservation()) {
     addField(AbstractDataField field, *hash<auto> field_add_options) {
         checkAddField();
         field_add_options = validateFieldAddOptions(field_add_options);
-        on_error if ($1.err != "ADD-FIELD-ERROR") {
+        on_error if ($1.err != "ADD-FIELD-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "ADD-FIELD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         addFieldImpl(field, field_add_options);
@@ -4740,7 +4793,7 @@ if (provider.supportsRequestObservation()) {
     updateField(string name, AbstractDataField field, *hash<auto> field_update_options) {
         checkUpdateField();
         field_update_options = validateFieldUpdateOptions(field_update_options);
-        on_error if ($1.err != "UPDATE-FIELD-ERROR") {
+        on_error if ($1.err != "UPDATE-FIELD-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "UPDATE-FIELD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         return updateFieldImpl(name, field, field_update_options);
@@ -4758,7 +4811,7 @@ if (provider.supportsRequestObservation()) {
     deleteField(string name, *hash<auto> field_delete_options) {
         checkDeleteField();
         field_delete_options = validateFieldDeleteOptions(field_delete_options);
-        on_error if ($1.err != "DELETE-FIELD-ERROR") {
+        on_error if ($1.err != "DELETE-FIELD-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "DELETE-FIELD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
         }
         return deleteFieldImpl(name, field_delete_options);
@@ -4775,7 +4828,8 @@ if (provider.supportsRequestObservation()) {
         @throw SEND-MESSAGE-ERROR error sending the message; the exception that the provider raised is preserved
         under the \c "ex" key of this exception's argument, so a caller can recover the protocol-specific error
         code and any structured detail the provider attached to it - a protocol status code, for example -
-        without parsing the description text; see getWrappedExceptionArg()
+        without parsing the description text; see getWrappedExceptionArg(); an error that ended the work of the
+        thread (see @ref AbstractDataProviderType::isCheckEnded()) is raised with its own code
 
         @since DataProvider 2.5
     */
@@ -4783,7 +4837,7 @@ if (provider.supportsRequestObservation()) {
         checkMessages();
         send_message_options = validateSendMessageOptions(send_message_options);
         hash<DataProviderMessageInfo> message_info = getMessageInfoImpl(message_id);
-        on_error if ($1.err != "SEND-MESSAGE-ERROR") {
+        on_error if ($1.err != "SEND-MESSAGE-ERROR" && !dp_is_ended_error($1.err)) {
             rethrow "SEND-MESSAGE-ERROR", sprintf("%s: (message ID %y) %s", $1.err, message_id, $1.desc),
                 getWrappedExceptionArg($1);
         }
@@ -6457,8 +6511,10 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 3.0
     */
     *list<hash<AllowedValueInfo>> getReferenceData(string type, *hash<auto> action_opts) {
-        on_error rethrow "REFERENCE-DATA-ERROR", sprintf("Failed to retrieve reference data of type %y: %s: %s",
-            type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        on_error if (!dp_is_ended_error($1.err)) {
+            rethrow "REFERENCE-DATA-ERROR", sprintf("Failed to retrieve reference data of type %y: %s: %s",
+                type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        }
         return getReferenceDataImpl(type, action_opts);
     }
 
@@ -6547,8 +6603,10 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 3.0
     */
     *list<hash<AllowedValueInfo>> getElementReferenceData(string type, *hash<auto> action_opts) {
-        on_error rethrow "ELEMENT-REFERENCE-DATA-ERROR", sprintf("Failed to retrieve element reference data of "
-            "type %y: %s: %s", type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        on_error if (!dp_is_ended_error($1.err)) {
+            rethrow "ELEMENT-REFERENCE-DATA-ERROR", sprintf("Failed to retrieve element reference data of "
+                "type %y: %s: %s", type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        }
         return getElementReferenceDataImpl(type, action_opts);
     }
 
@@ -6636,8 +6694,10 @@ if (provider.supportsRequestObservation()) {
         @since DataProvider 3.0
     */
     auto getReferenceDataValue(string type, *hash<auto> action_opts) {
-        on_error rethrow "REFERENCE-DATA-ERROR", sprintf("Failed to retrieve reference data value of type %y: %s: %s",
-            type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        on_error if (!dp_is_ended_error($1.err)) {
+            rethrow "REFERENCE-DATA-ERROR", sprintf("Failed to retrieve reference data value of type %y: %s: %s",
+                type, $1.err, $1.desc), getWrappedExceptionArg($1);
+        }
         return getReferenceDataValueImpl(type, action_opts);
     }
 

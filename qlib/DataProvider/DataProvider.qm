@@ -2766,6 +2766,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       "DataProviderActionCatalog::getActionsNoInit()" gives such an action without \c options;
       <a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
+    @section dataprovider_v3_80 DataProvider v3.80
+    - an error that ends the work of the thread, such as \c THREAD-CANCELLED (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()"), is raised
+      with its own code by the operations of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", the
+      references in a condition and the DPQL actions
+
     @section dataprovider_v3_79 DataProvider v3.79
     - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
       @ref DataProvider::PipelineOptionInfo::max_block_bytes "max_block_bytes" and

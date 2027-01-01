@@ -78,6 +78,19 @@ bool sub dp_is_sandbox_denial_error(auto err) {
         || (err =~ /-SANDBOX-ERROR$/);
 }
 
+# returns True if err means that the work of the thread was ended (see AbstractDataProviderType::isCheckEnded()): the
+# thread was cancelled, for example; such an error says nothing about the operation that it ended
+/* takes auto as dp_is_sandbox_denial_error() does
+*/
+bool sub dp_is_ended_error(auto err) {
+    return err.typeCode() == NT_STRING && AbstractDataProviderType::isCheckEnded(err);
+}
+
+# returns True if err is raised unchanged by the operations that give other errors a code of their own
+bool sub dp_raise_unchanged(auto err) {
+    return dp_is_sandbox_denial_error(err) || dp_is_ended_error(err);
+}
+
 #! Indicates that @ref DpqlActionSession preserves typed sandbox and security policy denial exceptions
 /** When @ref True "True", any exception raised during app-action connection resolution, scheme lookup,
     provider acquisition, or child-provider traversal in @ref DpqlActionSession whose string \c err code is in
@@ -594,6 +607,9 @@ public class DpqlActionSession {
             try {
                 rec = provider.getExampleRecordData();
             } catch (hash<ExceptionInfo> ex) {
+                if (dp_is_ended_error(ex.err)) {
+                    rethrow;
+                }
                 # no example record available for this provider; skip the dry run
             }
         }
@@ -606,6 +622,11 @@ public class DpqlActionSession {
                     "result": eval_result,
                 };
             } catch (hash<ExceptionInfo> ex) {
+                # the end of the work of the thread says nothing about the expression; a stack that is too small for the
+                # nesting of the expression is an error of the expression, as in DpqlParser::isWorkEnded()
+                if (ex.err != "STACK-LIMIT-EXCEEDED" && dp_is_ended_error(ex.err)) {
+                    rethrow;
+                }
                 rv.evaluation = {
                     "executed": False,
                     "record": rec,
@@ -692,7 +713,8 @@ public class DpqlActionSession {
         try {
             dp_exp = DataProvider::deserializeExpressionFromJson(args.expression);
         } catch (hash<ExceptionInfo> ex) {
-            throw "INVALID-PARAMETER", sprintf("Invalid 'expression' value: %s", ex.desc);
+            throw dp_is_ended_error(ex.err) ? ex.err : "INVALID-PARAMETER",
+                sprintf("Invalid 'expression' value: %s", ex.desc);
         }
         string dpql = DataProvider::serializeDpqlExpression(dp_exp, expressions);
         return {
@@ -1144,8 +1166,9 @@ public class DpqlActionSession {
             try {
                 parsed = parse_to_qore_literal_value(opts);
             } catch (hash<ExceptionInfo> ex) {
-                throw "PARSE-ERROR", sprintf("the option string for @%s/%s cannot be parsed%s", app_name,
-                    action_name, ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
+                throw dp_is_ended_error(ex.err) ? ex.err : "PARSE-ERROR", sprintf(
+                    "the option string for @%s/%s cannot be parsed%s", app_name, action_name,
+                    ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
             # checked before the value is assigned to the hash
             if (exists parsed && parsed.typeCode() != NT_HASH) {
@@ -1172,7 +1195,7 @@ public class DpqlActionSession {
                 loadConnectionProvider();
                 conn = resolveConnection(connection);
             } catch (hash<ExceptionInfo> ex) {
-                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err) || dp_is_ended_error(ex.err)) {
                     rethrow;
                 }
                 rethrow "CONTEXT-ERROR", sprintf("unable to resolve connection %y: %s: %s", connection, ex.err,
@@ -1182,7 +1205,7 @@ public class DpqlActionSession {
             try {
                 scheme_info = resolveConnectionScheme(app.scheme);
             } catch (hash<ExceptionInfo> ex) {
-                if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+                if (DpqlActionSession::isSandboxDenialError(ex.err) || dp_is_ended_error(ex.err)) {
                     rethrow;
                 }
                 rethrow "CONTEXT-ERROR", sprintf("ConnectionProvider module is required for scheme %y: %s: %s",
@@ -1221,7 +1244,7 @@ public class DpqlActionSession {
                 prov = prov.getChildProviderEx(seg);
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (DpqlActionSession::isSandboxDenialError(ex.err)) {
+            if (DpqlActionSession::isSandboxDenialError(ex.err) || dp_is_ended_error(ex.err)) {
                 rethrow;
             }
             rethrow "CONTEXT-ERROR", sprintf("error acquiring data provider for app %y action: %y: %s: %s", app.name,
