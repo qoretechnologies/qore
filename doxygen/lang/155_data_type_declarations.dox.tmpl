@@ -714,7 +714,9 @@ while (it.next()) {
 
 hash<string, int> values = {"one": 1};
 HashPairIterator<int> pair_it(values);
-hash<KeyValueInfo<int>> pair = pair_it.getValue();
+while (pair_it.next()) {
+    hash<KeyValueInfo<int>> pair = pair_it.getValue();
+}
 
 AbstractPollOperation<auto> connect = sock.startPollConnect(target: "example.com:443");
     @endcode
@@ -2399,7 +2401,7 @@ IntOrString y = "world";
     @par Type Checking and Narrowing
     After a type check, the compiler narrows the type within that branch:
     @code{.py}
-sub process(union<int, string> val) {
+union<int, string> sub process(union<int, string> val) {
     if (val.typeCode() == NT_INT) {
         # val is treated as int here
         return val * 2;
