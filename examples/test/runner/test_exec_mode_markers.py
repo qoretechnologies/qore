@@ -350,6 +350,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         # - diag-format-execution (#10137): its checks run child processes of the qore interpreter started without an
         #   execution mode, as the checks are of which command-line options execute the program
+        # - diag-module-cli: its checks run child processes of the qore interpreter started without an execution mode
+        #   in parse-only diagnostic modes
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
@@ -403,6 +405,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
                                  "examples/test/qore/diagnostics/diag-format-execution.qtest",
+                                 "examples/test/qore/diagnostics/diag-module-cli.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
                                  "examples/test/qore/threads/fork-child-signal-thread.qtest",
