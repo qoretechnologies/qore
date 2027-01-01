@@ -66,6 +66,9 @@ module HttpClientStreamingIo {
       started it
     - added the \c delivery option of @ref HttpClientStreamingIo::SseObservable "SseObservable": the object whose
       threads call the observers
+    - if the start of a stream fails while the observers hear that it is connected, they hear of its end as well:
+      @ref HttpClientStreamingIo::EVENT_SSE_CLOSED "EVENT_SSE_CLOSED" has the \c reason \c "startup-error" and the
+      \c error, as for a REST stream
 
     @subsection httpclientstreamingio_v1_13 HttpClientStreamingIo v1.13
     - @ref HttpClientStreamingIo::SseObservable "SseObservable" honors the AsyncAPI document's \c x-qore-perspective
@@ -151,8 +154,9 @@ public namespace HttpClientStreamingIo {
 public const string EVENT_SSE_DATA = "sse-data-event";
 
 #! SSE connection closed event constant
-/** An observer should not wait in this event: if the thread that delivers it is cancelled already, the observer runs
-    with the cancellation deferred, and the wait cannot be cancelled.
+/** An observer should not wait in this event: if the thread that delivers it is cancelled already, or the sandboxed
+    code that it runs was interrupted or reached a limit, the observer runs with the cancellation deferred, and the
+    wait cannot be cancelled.
 */
 public const string EVENT_SSE_CLOSED = "sse-closed-event";
 
