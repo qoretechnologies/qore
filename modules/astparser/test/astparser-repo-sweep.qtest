@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires astparser
+
+%exec-class AstParserRepoSweepTest
+
+#! Regression sweep for issue #10481: verifies astparser parses Qore repository files without syntax errors.
+public class AstParserRepoSweepTest inherits QUnit::Test {
+    private {
+        string repoRoot;
+    }
+
+    const SweepFiles = (
+        "examples/test/ir/CleanupDestructorExceptions/probe.q",
+        "examples/test/ir/PipelineTempReleaseOrder/probe.q",
+        "examples/test/ir/UnassignedTypedLvalues/scopes.q",
+        "examples/test/ir/aot-constant-container-type/AOTConstantContainerType.q",
+        "examples/test/ir/aot-ir-value-ids/AotIrIdsMod.qm",
+        "examples/test/ir/aot-ref-global-decl/aot-ref-global-decl.q",
+        "examples/test/ir/aot-section-bounds/AotSectionBoundsMod.qm",
+        "examples/test/ir/arith-parse-result-types/arith-container-cases.q",
+        "examples/test/ir/arith-parse-result-types/arith-list-cases.q",
+        "examples/test/ir/foreach-source-lifetime/foreach-source-cases.q",
+        "examples/test/ir/handler-local-rows/rows-objects.q",
+        "examples/test/ir/implicit-argv-reuse/implicit-argv-reuse.q",
+        "examples/test/ir/implicit-fold-argv/implicit-fold-argv.q",
+        "examples/test/ir/ir-pointer-slot/ir-pointer-slot.q",
+        "examples/test/ir/loop-size-hoist/rows.q",
+        "examples/test/ir/lvalue-path-order/path-cases.q",
+        "examples/test/ir/map-implicit-context/map-implicit-context.q",
+        "examples/test/ir/remove-selector-list-value/selector-list-value-cases.q",
+        "examples/test/ir/remove-selectors-lock/remove-cases.q",
+        "examples/test/ir/remove-selectors-non-container/non-container-cases.q",
+        "examples/test/ir/selector-eval-once/once-cases.q",
+        "examples/test/ir/selector-range-nothing/ranges-negative-offsets.q",
+        "examples/test/ir/selector-range-nothing/ranges-plain.q",
+        "examples/test/ir/selector-segment-loop/segment-loose.q",
+        "examples/test/ir/selector-segment-loop/segment-shape.q",
+        "examples/test/ir/static-method-class/callee.qc",
+        "examples/test/module-cpp-api/builtin-ns-exports/BnsBadTl.qm",
+        "examples/test/module-cpp-api/builtin-ns-exports/BnsBin.qm",
+        "examples/test/module-cpp-api/builtin-ns-exports/BnsQore.qm",
+        "examples/test/module-cpp-api/builtin-ns-exports/BnsScoped.qm",
+        "examples/test/module-cpp-api/builtin-ns-exports/BnsVarOnly.qm",
+        "examples/test/module-cpp-api/columnar/columnar-driver-int-column.qtest",
+        "examples/test/modules/json/Cbor.qtest",
+        "examples/test/modules/json/JsonNumbers.qtest",
+        "examples/test/modules/json/json.qtest",
+        "examples/test/modules/yaml/YamlDocumentIterator.qtest",
+        "examples/test/modules/yaml/YamlScalarResolution.qtest",
+        "examples/test/modules/yaml/yaml.qtest",
+        "examples/test/qlib/AgUi/AgUi.qtest",
+        "examples/test/qlib/Connect/ConnectRefusedBody.qtest",
+        "examples/test/qlib/CsvUtil/CsvWriteValues.qtest",
+        "examples/test/qlib/DataProvider/DataProviderCondition.qtest",
+        "examples/test/qlib/DataProvider/DataProviderQuery.qtest",
+        "examples/test/qlib/DataProvider/Dpql.qtest",
+        "examples/test/qlib/DataProvider/DpqlListFunctions.qtest",
+        "examples/test/qlib/DataStreamClientIo/DataStreamClientIoUploadSource.qtest",
+        "examples/test/qlib/DbDataProvider/DbTableDataProviderQuery.qtest",
+        "examples/test/qlib/FixedLengthUtil/FixedLengthUtil.qtest",
+        "examples/test/qlib/FixedLengthUtil/FixedLengthWriteValues.qtest",
+        "examples/test/qlib/GraphQL/GraphQLScalars.qtest",
+        "examples/test/qlib/Logger/Logger.qtest",
+        "examples/test/qlib/Logger/LoggerMasking.qtest",
+        "examples/test/qlib/Logger/LoggerProgram.qtest",
+        "examples/test/qlib/QoreCrypto/QoreCrypto.qtest",
+        "examples/test/qlib/QoreGuardrails/QoreGuardrails.qtest",
+        "examples/test/qlib/Qorize/QorizeValues.qtest",
+        "examples/test/qlib/SqlUtil/BulkFreetdsSqlUtil.qtest",
+        "examples/test/qlib/SqlUtil/FirebirdBoundValues.qtest",
+        "examples/test/qlib/SqlUtil/FreetdsSqlUtil.qtest",
+        "examples/test/qlib/SqlUtil/JdbcMicrosoftSqlUtil.qtest",
+        "examples/test/qlib/SqlUtil/SqlUtilGeneratedSqlText.qtest",
+        "examples/test/qlib/SqlUtil/SqlUtilRecursiveInsertCreate.qtest",
+        "examples/test/qlib/TelnetClient/TelnetClientWire.qtest",
+        "examples/test/qlib/TextWrap/common.q",
+        "examples/test/qlib/Util/get_exception_string.qtest",
+        "examples/test/qlib/ValueMask/ValueMask.qtest",
+        "examples/test/qore/classes/ColumnarResult/ColumnarResultIntRange.qtest",
+        "examples/test/qore/classes/HTTPClient/HttpClientInterimResponsesMultiplexed.qtest",
+        "examples/test/qore/classes/Program/failed-parse-variables/rows-kept.q",
+        "examples/test/qore/classes/SandboxManager/tenant-dir-library-dependency.qtest",
+        "examples/test/qore/classes/Serializable/Serializable.qtest",
+        "examples/test/qore/classes/abstract-private-inheritance-impl/probe.q",
+        "examples/test/qore/classes/base-ctor-implicit-args/base-ctor-implicit-args.qtest",
+        "examples/test/qore/classes/deep-inheritance-chain/DeepInheritanceChain.q",
+        "examples/test/qore/classes/explicit-type-param-method-call/probes.q",
+        "examples/test/qore/classes/member-double-init/member-double-init-code.q",
+        "examples/test/qore/classes/outside-call-private-override/probe.q",
+        "examples/test/qore/classes/private-first-base-method-ref/PrivateFirstBaseMod.qm",
+        "examples/test/qore/classes/private-internal-redeclared-member/probes.q",
+        "examples/test/qore/enums/enum-or-nothing-types/EnumOrNothingScalar.q",
+        "examples/test/qore/enums/enum-or-nothing-types/EnumOrNothingTypes.q",
+        "examples/test/qore/functions/decimal-arithmetic.qtest",
+        "examples/test/qore/functions/decimal-buffer-arithmetic.qtest",
+        "examples/test/qore/functions/float-conversion-edges/probes.q",
+        "examples/test/qore/functions/generic-no-narrow/values.q",
+        "examples/test/qore/functions/single-variant-nothing-guard/single-variant-nothing-guard.qtest",
+        "examples/test/qore/functions/sprintf.qtest",
+        "examples/test/qore/functions/string-invalid-encoding.qtest",
+        "examples/test/qore/functions/type.qtest",
+        "examples/test/qore/functions/value_exceeds.qtest",
+        "examples/test/qore/functions/zero-arg-implicit-args/zero-arg-implicit-args.q",
+        "examples/test/qore/lists/typed-list-holes/holes.q",
+        "examples/test/qore/misc/TestListenerAddresses.qc",
+        "examples/test/qore/misc/break_continue.qtest",
+        "examples/test/qore/misc/char-type.qtest",
+        "examples/test/qore/misc/context.qtest",
+        "examples/test/qore/misc/dgc-remove-scan/DgcRemoveScanChecks.qm",
+        "examples/test/qore/misc/hash-element-call/hash-element-call-old-style.q",
+        "examples/test/qore/misc/hashdecl-comparison/hashdecl-comparison-cases.q",
+        "examples/test/qore/misc/lvalue-delete-semantics.qtest",
+        "examples/test/qore/misc/module-loader/A.qm",
+        "examples/test/qore/misc/module-loader/B.qm",
+        "examples/test/qore/misc/object.qtest",
+        "examples/test/qore/namespaces/namespace-copy-fault.qtest",
+        "examples/test/qore/namespaces/namespace-merge-fault/NsMergeFaultMod.qm",
+        "examples/test/qore/operators/background-implicit-args.qtest",
+        "examples/test/qore/operators/borrowed-operand-lifetime.qtest",
+        "examples/test/qore/operators/float-int-conversion/probes.q",
+        "examples/test/qore/operators/hashdecl-plus-inherited/hashdecl-plus-inherited-cases.q",
+        "examples/test/qore/operators/implicit-arg-enum-refs/implicit-arg-enum-refs.qtest",
+        "examples/test/qore/operators/implicit-argv-context/implicit-argv-context.q",
+        "examples/test/qore/operators/implicit-loop-context.qtest",
+        "examples/test/qore/operators/number-zero-divisor/number-zero-divisor-worker.q",
+        "examples/test/qore/operators/operand-read-snapshot.qtest",
+        "examples/test/qore/operators/operators.qtest",
+        "examples/test/qore/operators/regex.qtest",
+        "examples/test/qore/operators/remove-boxed-integer-leak/remove-boxed-integer-leak-worker.q",
+        "examples/test/qore/operators/selector-list-elements/list-elements.q",
+        "examples/test/qore/operators/undefined-arithmetic/probes.q",
+        "examples/test/qore/operators/weak-container-concurrent-read.qtest",
+        "examples/test/qore/operators/weak-container-ops/weak-container-ops.q",
+        "examples/test/qore/operators/weak-container-reader-inventory.qtest",
+        "examples/test/qore/operators/weak-reference-holder-counts/weak-reference-holder-counts.q",
+        "examples/test/qore/operators/weak-reference-object-operand/program.q",
+        "examples/test/qore/operators/weak-reference-remove/weak-reference-remove-own-entry.q",
+        "examples/test/qore/operators/weak-reference-remove/weak-reference-remove.q",
+        "examples/test/qore/parser/conditional_parsing.qtest",
+        "examples/test/qore/security/SandboxLongOperations.qc",
+        "examples/test/qore/security/module-public-var-readonly/FirstMod.qm",
+        "examples/test/qore/security/module-public-var-readonly/OurVarMod.qm",
+        "examples/test/qore/security/operator-element-limits/own.q",
+        "examples/test/qore/security/sandbox-registered-weak-aliases.qtest",
+        "examples/test/qore/security/sandbox-timezone-paths-library/lib/TzLibInit.qm",
+        "examples/test/qore/security/sandbox-timezone-paths/TzPathHelper.qm",
+        "examples/test/qore/statements/catch-scope-handlers/CatchScopeHandlers.q",
+        "examples/test/qore/statements/foreach-iterator-release/foreach-iterator-release-worker.q",
+        "examples/test/qore/statements/handler-exception-leaves-function/rows-catch.q",
+        "examples/test/qore/statements/handler-exception-leaves-function/rows-init.q",
+        "examples/test/qore/statements/loop-head-variables/again.q",
+        "examples/test/qore/statements/loop-head-variables/threads.q",
+        "examples/test/qore/statements/summarize/groups.q",
+        "examples/test/qore/statements/switch-default-order.qtest",
+        "examples/test/qore/statements/switch-string-value.qtest",
+        "examples/test/qore/strings/generic-utf-parts-bom.qtest",
+        "examples/test/qore/strings/short-string-selectors.qtest",
+        "examples/test/qore/threads/future-error-values.qtest",
+        "examples/test/qore/threads/generic-background-type-args/probes.q",
+        "examples/test/qore/threads/loop-cancellation-points/expression-try.q",
+        "examples/test/qore/threads/thread-object.qtest",
+        "examples/test/qore/values/reference-element-read/reference-element-read.q",
+        "examples/test/qore/vars/binary-alloc-failure.qtest",
+        "examples/test/qore/vars/date-iso8601-duration-literals.qtest",
+        "examples/test/qore/vars/date.qtest",
+        "examples/test/qore/vars/infnan.qtest",
+        "examples/test/qore/vars/numbers.qtest",
+        "examples/test/qore/vars/reference-reads/cases.q",
+        "examples/test/qore/vars/statement.qtest",
+        "examples/test/qore/vars/string.qtest",
+        "qlib/JotformDataProvider/JotformWebhookEventDataProvider.qc",
+        "qlib/WebUtil.qm",
+    );
+
+    constructor() : Test("AstParserRepoSweepTest", "1.0") {
+        repoRoot = normalize_dir(get_script_dir() + "/../../..");
+        addTestCase("repository files parse without astparser errors (qore#10481)", \testSweepFiles());
+        set_return_value(main());
+    }
+
+    testSweepFiles() {
+        AstParser parser();
+        int checked = 0;
+        list<string> failures = ();
+        foreach string rel in (SweepFiles) {
+            string path = repoRoot + "/" + rel;
+            if (!is_file(path)) {
+                continue;
+            }
+            ++checked;
+            parser.parseFile(path);
+            int errs = parser.getErrorCount();
+            if (errs > 0) {
+                list<hash<auto>> ds = parser.getDiagnostics();
+                push failures, sprintf("%s (%d errors; first at L%d:%d: %s)", rel, errs,
+                    ds[0].range.start.line + 1, ds[0].range.start.character + 1, ds[0].message);
+            }
+        }
+        assertGt(0, checked, "at least one repository file was checked");
+        assertEq((), failures, sprintf("astparser reported syntax errors in %d file(s)", failures.size()));
+    }
+}

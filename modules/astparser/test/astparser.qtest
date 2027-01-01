@@ -525,6 +525,8 @@ sub test() {
         addTestCase("copy methods and members outside a group (qore#10448)", \testCopyMethodsAndSingleMembers());
         addTestCase("code in copy methods (qore#10448)", \testCopyMethodScope());
         addTestCase("parameters with default values (qore#10448)", \testParametersWithDefaults());
+        addTestCase("core parser accepted forms (qore#10481)", \testCoreParserAcceptedForms());
+        addTestCase("conditional preprocessing with regexes and strings (qore#10481)", \testConditionalPreprocessWithRegexAndStrings());
 %endif
         set_return_value(main());
     }
@@ -5224,5 +5226,291 @@ class Sub5 inherits PlainBase, N::GenBase<hash<string, int>> {}
         assertEq(("::N::Base",), searcher.getSuperclassNames(tree, 9, 6), "::N::Base<int>");
         assertEq(("Base",), searcher.getSuperclassNames(tree, 10, 6), "Base<hash<string, int>>");
         assertEq(("PlainBase", "N::GenBase"), searcher.getSuperclassNames(tree, 11, 6), "mixed plain + nested generic");
+    }
+
+    #! issue #10481: forms accepted by Qore's own parser must parse without syntax errors in astparser
+    testCoreParserAcceptedForms() {
+        list<hash<auto>> cases = (
+            {
+                "label": "number NaN and Inf literals",
+                "code": "%modern\nauto sub f() { return (@nan@n, @inf@n, -@inf@n, @NAN@n, @INF@n); }\n",
+            },
+            {
+                "label": "parenthesized declaration list assignment in if condition",
+                "code": "%modern\nsub f(string line) {\n"
+                    + "    if ((*string name, *string member) = (line =~ x/return (\\w+)\\((.*)\\);/)) {\n"
+                    + "        string s = name + member;\n"
+                    + "    }\n"
+                    + "}\n",
+            },
+            {
+                "label": "mixed lvalue and declaration in parenthesized list assignment",
+                "code": "%modern\nsub f(hash<auto> h) {\n    (h.x, auto y) = (1, 2);\n}\n",
+            },
+            {
+                "label": "public global and thread_local variable declarations",
+                "code": "%modern\npublic our *hash<auto> g_data;\n"
+                    + "public thread_local *hash<auto> g_tl;\n"
+                    + "public namespace Ns { public our int g_ns; }\n",
+            },
+            {
+                "label": "out-of-line public scoped global variable declaration",
+                # astparser.qtest runs under %modern (PO_STRONG_ENCAPSULATION), which child Programs inherit
+                "skip_core": True,
+                "code": "%new-style\npublic namespace Ns {}\n"
+                    + "public our int Ns::g_scoped;\n",
+            },
+            {
+                "label": "multi-line map with filter and new list",
+                "code": "%modern\nauto sub f(list<auto> rows) {\n"
+                    + "    list<int> l = new list<int>();\n"
+                    + "    return map $1.value,\n"
+                    + "        rows,\n"
+                    + "        $1.kind === \"ok\";\n"
+                    + "}\n",
+            },
+            {
+                "label": "regex m/.../ with escaped slashes and flags",
+                "code": "%modern\nbool sub f(string text) {\n"
+                    + "    return (text =~ m/^db:\\/\\/host:/i) && (text !~ m/bad\\/path/i);\n"
+                    + "}\n",
+            },
+            {
+                "label": "multi-selector list and range indexing",
+                "code": "%modern\nauto sub f(list<int> l, string s, binary b) {\n"
+                    + "    auto a = l[0, 1, 3];\n"
+                    + "    auto c = l[0, 1..2];\n"
+                    + "    auto d = b[0..4, 5..10];\n"
+                    + "    auto e = s[-3..-1, 0];\n"
+                    + "    return (a, c, d, e);\n"
+                    + "}\n",
+            },
+            {
+                "label": "ISO-8601 duration with microseconds and short P-digit identifiers",
+                "code": "%modern\nclass P1 { public { int x; } constructor(int v) { x = v; } static int u() { return 1; } }\n"
+                    + "class P23 {}\n"
+                    + "auto sub f() {\n"
+                    + "    P1 v(1);\n"
+                    + "    P23 p = new P23();\n"
+                    + "    return (P2M3DT10H14u, PT1S100000u, PT4M551u, P1::u(), v, p);\n"
+                    + "}\n",
+            },
+            {
+                "label": "dash-separated datetime with fractional seconds and HH:MM time literal",
+                "code": "%modern\nauto sub f() {\n    return (2004-02-01-12:29:59.5, 12:45);\n}\n",
+            },
+            {
+                "label": "hex brace escape in double-quoted string",
+                "code": "%modern\nstring sub f() { return \"chars: \\x{1F680} \\x{f1} \\x{20ac}\"; }\n",
+            },
+            {
+                "label": "implicit $$ argv list expression",
+                "code": "%modern\nauto sub f(list<int> l) {\n"
+                    + "    auto a = map $$, l;\n"
+                    + "    auto b = foldl $1 + $$.size() + $2, l;\n"
+                    + "    return (a, b, $$);\n"
+                    + "}\n",
+            },
+            {
+                "label": "typed hashdecl with hex-like names vs binary literals",
+                "code": "%modern\nhashdecl D { int x = 1; }\nhashdecl D2 inherits D { int y = 2; }\n"
+                    + "auto sub f() {\n"
+                    + "    list<hash<D>> lh = (<D>{}, <D>{\"x\": 2}, <D2>{\"y\": 5});\n"
+                    + "    binary b = <deadbeef>;\n"
+                    + "    return (lh, b);\n"
+                    + "}\n",
+            },
+            {
+                "label": "tight less-than comparisons and generic method calls",
+                "code": "%modern\nclass GenHelper {\n"
+                    + "    auto two<A, B>(A a, B b) { return (a, b); }\n"
+                    + "    auto methodValue<T>() { return NOTHING; }\n"
+                    + "    static auto checkStatic<X>(auto v) { return v; }\n"
+                    + "}\n"
+                    + "auto sub f(list<int> l2, GenHelper u) {\n"
+                    + "    int s = 0;\n"
+                    + "    for (int i=0; i<10; ++i) { s += i; }\n"
+                    + "    for (int i = 0; i<l2.size()-2; i++) { s += l2[i]; }\n"
+                    + "    return (s, u.two<int, string>(1, \"a\"), u.methodValue<list<auto!>>());\n"
+                    + "}\n",
+            },
+            {
+                "label": "generic static method without return type",
+                "skip_core": True,
+                "code": "%new-style\nclass GenHelper2 {\n"
+                    + "    static checkStatic<X>(auto v) { return v; }\n"
+                    + "}\n",
+            },
+            {
+                "label": "cast as identifier and function reference",
+                "code": "%modern\nint sub cast() { return 1; }\n"
+                    + "auto sub f(string cast) { code c = \\cast(); return (cast, c()); }\n",
+            },
+            {
+                "label": "variable declarations in loop and expression contexts",
+                "code": "%modern\nclass T { constructor(auto v) {} }\n"
+                    + "sub f(auto m) {\n"
+                    + "    for (T t(\"x\"); False; ) {}\n"
+                    + "    for (int i = 0, int x; i < 1; ++i) { x = i; }\n"
+                    + "    for (int i; i < 1; ++i) {}\n"
+                    + "    while (!(int i)) { i = 1; break; }\n"
+                    + "    while (T t(m)) { break; }\n"
+                    + "    auto a = exists (int y) ? y : 0;\n"
+                    + "    auto list1 = list lx;\n"
+                    + "    for (int code = 0x20; code <= 0x21; ++code) {}\n"
+                    + "    if (True && (*string code = \"1\")) { code.toInt(); }\n"
+                    + "}\n",
+            },
+            {
+                "label": "switch case after default and comparison case",
+                "code": "%modern\nstring sub f(int v) {\n"
+                    + "    switch (v) {\n"
+                    + "        default: return \"d\";\n"
+                    + "        case == 1: return \"1\";\n"
+                    + "        case 2: return \"2\";\n"
+                    + "    }\n"
+                    + "}\n",
+            },
+            {
+                "label": "4-arg throw, 4-arg extract, and trailing comma after 3-arg extract",
+                "code": "%modern\nauto sub f(list<auto> l) {\n"
+                    + "    if (False) { throw 1, 2, 3, 4; }\n"
+                    + "    auto r = extract l, 0, 1, 99;\n"
+                    + "    hash<auto> h = {\n        \"x\": extract l, 0, 1,\n    };\n"
+                    + "    return (r, h);\n"
+                    + "}\n",
+            },
+            {
+                "label": "context qualified reference, summarize modifiers, and subcontext",
+                "skip_core": True,
+                "code": "%new-style\nsub f(hash rows) {\n"
+                    + "    hash h;\n"
+                    + "    context q (rows) sortBy (%a)\n"
+                    + "        context t (rows) where (%q:a == %a)\n"
+                    + "            h.%q:a = %t:a;\n"
+                    + "    summarize (rows) by (%a) where (%a != 2) sortBy (%b) {\n"
+                    + "        subcontext where (%b != \"y\") {\n"
+                    + "            auto x = %b;\n"
+                    + "        }\n"
+                    + "    }\n"
+                    + "}\n",
+            },
+            {
+                "label": "numeric and concatenated-string member access",
+                "code": "%modern\nsub f(hash<auto> h) {\n"
+                    + "    h.key.500.val = 1;\n"
+                    + "    h.\"part1 \" \"part2\" = 2;\n"
+                    + "}\n",
+            },
+            {
+                "label": "old-style member variables, parameters, and loops",
+                "skip_core": True,
+                "code": "%old-style\nclass C {\n"
+                    + "    public { $.a; }\n"
+                    + "    constructor($v) { $.a = $v; }\n"
+                    + "    auto getA() { return $.a; }\n"
+                    + "    auto callA() { return $.getA(); }\n"
+                    + "}\n"
+                    + "sub f($x) {\n"
+                    + "    my C $c($x);\n"
+                    + "    for (my $i = 0; $i < 1; $i++) {}\n"
+                    + "    foreach my $k in (keys (\"a\": 1)) {}\n"
+                    + "}\n",
+            },
+            {
+                "label": "conditional directives embedded in multi-line string literal",
+                "code": "%modern\nstring sub f() {\n"
+                    + "    return \"\n%ifdef SomeFlag\nint x = 1;\n%endif\t# trailing\n\";\n"
+                    + "}\n",
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            if (!c.skip_core) {
+                # Verify Qore's own parser accepts the code without error
+                Program prog(PO_NEW_STYLE);
+                prog.parse(c.code, "qore-10481-" + c.label);
+            }
+
+            AstParser parser();
+            *AstTree tree = parser.parseString(c.code);
+            assertTrue(exists tree, c.label + ": tree produced");
+            assertEq(0, parser.getErrorCount(),
+                sprintf("%s: expected 0 errors, got %y", c.label, parser.getDiagnostics()));
+        }
+
+        # Verify @nan@n and @inf@n infer type 'number' (not 'float')
+        AstParser np();
+        AstTree nt = np.parseString("%modern\nconst A = @nan@n;\nconst B = @inf@n;\n");
+        assertEq(0, np.getErrorCount());
+        string ntext = treeText(nt);
+        assertRegex("\\(number\\)", ntext, "@nan@n/@inf@n parsed as number literal");
+        assertTrue(ntext !~ /special_float/, "@nan@n/@inf@n not parsed as special_float");
+    }
+
+    #! issue #10481: quotes or '/*' inside regex literals must not suppress conditional directives that follow,
+    #! while directives inside real multi-line strings or block comments must not be preprocessed
+    testConditionalPreprocessWithRegexAndStrings() {
+        # Each regex form contains an unmatched quote or '/*' before a conditional block that declares
+        # active_var in the true branch and inactive_var in the false branch.
+        list<hash<auto>> regex_cases = (
+            {"label": "slash match double quote",   "stmt": "if (s =~ /\"/) {}"},
+            {"label": "slash nmatch single quote",  "stmt": "if (s !~ /'/) {}"},
+            {"label": "m-slash double quote",       "stmt": "if (s =~ m/\"/i) {}"},
+            {"label": "m-brace double quote",       "stmt": "if (s =~ m{\"})\n{}"},
+            {"label": "s-slash single quote",       "stmt": "s =~ s/'/ /;"},
+            {"label": "s-brace single quote",       "stmt": "s =~ s{'}{ };"},
+            {"label": "tr-slash quotes",            "stmt": "s =~ tr/'/\"/;"},
+            {"label": "tr-brace quotes",            "stmt": "s =~ tr{'}{\"};"},
+            {"label": "x-slash double quote",       "stmt": "auto r = (s =~ x/\"/);"},
+            {"label": "x-brace double quote",       "stmt": "auto r = (s =~ x{\"});"},
+            {"label": "slash match block-comment",  "stmt": "if (s =~ /\\/\\*/) {}"},
+            {"label": "m-brace block-comment",      "stmt": "if (s =~ m{/*}) {}"},
+            {"label": "case slash double quote",    "stmt": "switch (s) { case /\"/: break; }"},
+        );
+
+        foreach hash<auto> rc in (regex_cases) {
+            string code = "%modern\n"
+                + "%define COND_ACTIVE\n"
+                + "sub f(string s) {\n"
+                + "    " + rc.stmt + "\n"
+                + "%ifdef COND_ACTIVE\n"
+                + "    int active_var = 1;\n"
+                + "%else\n"
+                + "    int inactive_var = 2;\n"
+                + "%endif\n"
+                + "}\n";
+            AstParser p();
+            p.setConditionalParsing(True);
+            *AstTree tree = p.parseString(code);
+            assertTrue(exists tree, rc.label + ": tree produced");
+            assertEq(0, p.getErrorCount(), sprintf("%s: 0 errors, got %y", rc.label, p.getDiagnostics()));
+            string dump = sprintf("%y", tree.getNodesInfo());
+            assertTrue(dump =~ /active_var/, rc.label + ": active branch kept");
+            assertTrue(dump !~ /inactive_var/, rc.label + ": inactive branch stripped");
+        }
+
+        # Real multi-line double-quoted string, single-quoted string, and block comment containing directives:
+        # directives inside them must NOT be stripped or affect directives after them.
+        string str_code = "%modern\n"
+            + "string sub f() {\n"
+            + "    string a = \"\n%ifdef UNDEF_FLAG\nint kept_in_dq = 1;\n%else\nint also_in_dq = 2;\n%endif\n\";\n"
+            + "    string b = '\n%ifdef UNDEF_FLAG\nint kept_in_sq = 1;\n%endif\n';\n"
+            + "    /*\n%ifdef UNDEF_FLAG\n*/\n"
+            + "%ifdef UNDEF_FLAG\n"
+            + "    int should_be_stripped = 1;\n"
+            + "%else\n"
+            + "    int should_be_kept = 2;\n"
+            + "%endif\n"
+            + "    return a + b;\n"
+            + "}\n";
+        AstParser sp();
+        sp.setConditionalParsing(True);
+        *AstTree stree = sp.parseString(str_code);
+        assertTrue(exists stree, "multi-line string/comment directives: tree produced");
+        assertEq(0, sp.getErrorCount(), sprintf("multi-line string/comment directives: 0 errors, got %y", sp.getDiagnostics()));
+        string sdump = sprintf("%y", stree.getNodesInfo());
+        assertTrue(sdump =~ /should_be_kept/, "real directive after multi-line strings/comments kept active branch");
+        assertTrue(sdump !~ /should_be_stripped/, "real directive after multi-line strings/comments stripped inactive branch");
     }
 }
