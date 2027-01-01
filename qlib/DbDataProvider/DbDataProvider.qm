@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.29";
+    version = "2.30";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -602,14 +602,16 @@ while (*hash<auto> block = search.getValue()) {
 
     @section dbdataprovider_relnotes Release Notes
 
+    @subsection dbdataprovider_v2_30 DbDataProvider v2.30
+    - an error that ends the work of the thread (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()") while a
+      table or view is looked up is raised with its own code, not as \c CHILD-PROVIDER-ERROR
+
     @subsection dbdataprovider_v2_29 DbDataProvider v2.29
     - behaviour change: the part of a condition that is evaluated on the records read (see the search option
       \c allow_client_side_filter) is unknown for a missing value, as in the database, also for a calculation with a
       missing date on SQLite (see @ref dpql_missing_values)
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
-    - an error that ends the work of the thread (see
-      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()") while a
-      table or view is looked up is raised with its own code, not as \c CHILD-PROVIDER-ERROR
 
     @subsection dbdataprovider_v2_28 DbDataProvider v2.28
     - added support for the \c statement_time expression in database table queries

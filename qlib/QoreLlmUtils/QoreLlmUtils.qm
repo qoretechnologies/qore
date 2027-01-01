@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -267,6 +267,10 @@ hash<LlmCompletionResult> res = complete_with_failover((
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
 
+    @subsection qorellmutils_1_10 QoreLlmUtils Module Version 1.10
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": the text behind a placeholder, as in
+      <tt>password=\<credential-1\> and restart</tt>, is not looked at as part of the value any more
+
     @subsection qorellmutils_1_9 QoreLlmUtils Module Version 1.9
     - non-streaming \c complete() and \c chat() end-telemetry now emit @ref nothing for \c usage and \c raw_usage when
       the provider omits token usage, matching streaming and error telemetry
@@ -279,8 +283,6 @@ hash<LlmCompletionResult> res = complete_with_failover((
       synchronous, streaming, asynchronous, redirect, authentication-replay, retry, and tool-repair fallback LLM calls
       with single-writer transport merging and a zero-listener fast path
       (<a href="https://github.com/qoretechnologies/qore/issues/9838">issue 9838</a>)
-    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": the text behind a placeholder, as in
-      <tt>password=\<credential-1\> and restart</tt>, is not looked at as part of the value any more
 
     @subsection qorellmutils_1_7 QoreLlmUtils Module Version 1.7
     - @ref QoreLlmUtils::CitationValidator "CitationValidator" and

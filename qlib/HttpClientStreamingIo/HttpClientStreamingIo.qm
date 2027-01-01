@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.14";
+    version = "1.15";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -55,6 +55,11 @@ module HttpClientStreamingIo {
 
     @section httpclientstreamingioreleasenotes Release Notes
 
+    @subsection httpclientstreamingio_v1_15 HttpClientStreamingIo v1.15
+    - if the start of a stream fails while the observers hear that it is connected, they hear of its end as well:
+      @ref HttpClientStreamingIo::EVENT_SSE_CLOSED "EVENT_SSE_CLOSED" has the \c reason \c "startup-error" and the
+      \c error, as for a REST stream
+
     @subsection httpclientstreamingio_v1_14 HttpClientStreamingIo v1.14
     - the events of an @ref HttpClientStreamingIo::SseObservable "SseObservable" belong to the code that created it: if
       sandboxed code that the object is lent to starts the stream, the observers are called without the limits of that
@@ -66,9 +71,6 @@ module HttpClientStreamingIo {
       started it
     - added the \c delivery option of @ref HttpClientStreamingIo::SseObservable "SseObservable": the object whose
       threads call the observers
-    - if the start of a stream fails while the observers hear that it is connected, they hear of its end as well:
-      @ref HttpClientStreamingIo::EVENT_SSE_CLOSED "EVENT_SSE_CLOSED" has the \c reason \c "startup-error" and the
-      \c error, as for a REST stream
 
     @subsection httpclientstreamingio_v1_13 HttpClientStreamingIo v1.13
     - @ref HttpClientStreamingIo::SseObservable "SseObservable" honors the AsyncAPI document's \c x-qore-perspective
