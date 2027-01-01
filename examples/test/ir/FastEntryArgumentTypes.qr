@@ -461,6 +461,7 @@ class Source {
     private:internal string difference() {
         int a;
         int b;
+%disable-warning unassigned-variable
         try {
             return f_plain_int(a - b);
         } catch (hash<ExceptionInfo> ex) {
@@ -474,6 +475,7 @@ class Source {
             return f_plain_int(a * b);
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
+%enable-warning unassigned-variable
         }
     }
 
@@ -1125,6 +1127,7 @@ class Source {
             }
             case "int-both-unassigned": return sum(1, 2) + " " + sum() + " " + difference() + " " + product();
             case "int-one-unassigned": {
+%disable-warning unassigned-variable
                 int a;
                 return f_plain_int(a + 1) + f_plain_int(a - 1) + f_plain_int(1 - a) + f_plain_int(a * 2);
             }
@@ -1135,6 +1138,7 @@ class Source {
                     + f_plain_int(a << b) + f_plain_int(a >> b) + f_plain_int(a % 3);
             }
             case "int-optional": {
+%enable-warning unassigned-variable
                 *int a;
                 *int b = 3;
                 return f_plain_int(a + 1) + f_plain_int(b + 1);

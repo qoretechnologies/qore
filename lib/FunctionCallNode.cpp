@@ -2466,6 +2466,15 @@ int FunctionCallNode::parseInitFinalizedCall(QoreValue& val, QoreParseContext& p
     // parameters differently (see FunctionCallNode::evalImpl())
     allow_runtime_arg_names = true;
     int err = parseArgs(parse_context, func, fe->getNamespace());
+    if (!err && func && variant && !variant->getUserVariantBase() && !strcmp(func->getName(), "call_async")) {
+        if (parse_args && parse_args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, parse_args->get(0),
+                parse_args->size() - 1, loc, "call_async");
+        } else if (args && args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, args->retrieveEntry(0),
+                args->size() - 1, loc, "call_async");
+        }
+    }
     if (runtime_arg_names) {
         // the call is replaced with one of the class of named calls resolved at run time; this node is released
         assert(val.getInternalNode() == this);

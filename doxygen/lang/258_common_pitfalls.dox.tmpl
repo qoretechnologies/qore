@@ -43,9 +43,11 @@
     @subsection pitfalls_declaration Declaring a variable does not initialize it
     <tt>int i;</tt> leaves \c i with no value, not \c 0.  Reads mostly appear to work because
     @ref nothing converts to \c 0, \c "" or @ref False as needed, so the failure arrives only where
-    the declared type is actually required. The strict @ref warning-language-traps "language-traps"
-    warning reports a direct non-optional read that is not definitely assigned, while remaining quiet for
-    optional declarations, @ref exists checks, and reads after every control-flow branch assigns. See
+    the declared type is actually required. A read of a non-optional local variable that is proven to have
+    never been assigned is reported by default under @ref unassigned-variable (\c UNINITIALIZED-LOCAL-READ),
+    while reads that may be unassigned on some path or follow \c delete or \c remove are reported by the
+    strict @ref warning-language-traps "language-traps" warning. Optional declarations, @ref exists checks,
+    mutating operators, and reads after every control-flow branch assigns remain quiet. See
     @ref declaration_vs_initialization.
 
     @subsection pitfalls_narrowing Container types are narrowed by the first assignment
@@ -138,6 +140,16 @@
     See @ref private_methods.
 
     @section pitfalls_threading Threading
+
+    @anchor pitfalls_top_level_non_our_thread
+    @subsection pitfalls_top_level_non_our Top-level variables without our are not shared with other threads
+    Only top-level variables declared with @ref our "our" are shared across threads; a top-level local variable
+    without \c our has no value (@ref nothing) in another thread until that thread assigns it.  When a function
+    is started directly in another thread via @ref background "background",
+    @ref Qore::call_async() "call_async()", or @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"
+    and its body reads such a variable before any assignment in the function can run, the parser reports
+    @ref unassigned-variable (\c UNSHARED-TOP-LEVEL-VAR-IN-THREAD) by default.  Declare the variable with
+    \c our, pass it as an argument, or capture it in a closure (closures share captured variables across threads).
 
     @anchor pitfalls_background_lifetime
     @subsection pitfalls_background_callref A background thread keeps its object alive, but a call reference does not

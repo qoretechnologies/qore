@@ -229,6 +229,7 @@ static const char* qore_warnings_l[] = {
     "ambiguous-overload",
     "non-exhaustive-switch",
     "language-traps",
+    "unassigned-variable",
 };
 #define NUM_WARNINGS (sizeof(qore_warnings_l)/sizeof(const char* ))
 
@@ -4787,6 +4788,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the missing return checks of the code wait until all of the code is initialized, as they analyze the
             // code that it calls (issue #5940)
             QoreMissingReturnCheckHelper mrch(missing_return_checks);
+            ThreadTopLevelVarCheckHelper ttlh(*this);
 
             // code that runs from here on cannot parse in the Program; see commit_initializing
             struct CommitInitializingHelper {
@@ -4807,6 +4809,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 
             if (!parseSink->isEvent()) {
                 missing_return_checks.run(pgm);
+                runThreadTopLevelVarChecks();
             }
 
             printd(5, "QoreProgram::internParseCommit() this: %p RootNS: %p\n", pgm, RootNS);
@@ -11724,4 +11727,142 @@ QoreListNode* qore_program_check_values(AbstractPrivateData* pd) {
         }
     }
     return rv.release();
+}
+
+void qore_program_private::recordBackgroundThreadStart(QoreProgram* pgm, QoreValue exp,
+        const QoreProgramLocation* loc) {
+    if (!pgm || !loc) {
+        return;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!(qore_program_private::getParseWarningMask(*pgm) & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+    if (exp.getType() != NT_FUNCTION_CALL) {
+        return;
+    }
+    const FunctionCallNode* fcn = exp.get<const FunctionCallNode>();
+    const QoreFunction* func = fcn ? fcn->getFunction() : nullptr;
+    if (!func) {
+        return;
+    }
+    pp->thread_start_checks.push_back({func, fcn->getVariant(), 0, false, loc, "background"});
+}
+
+void qore_program_private::recordCallableThreadStart(QoreProgram* pgm, QoreValue arg0, size_t call_arg_count,
+        const QoreProgramLocation* loc, const char* spawn_kind) {
+    if (!pgm || !loc || !arg0.hasNode()) {
+        return;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!(qore_program_private::getParseWarningMask(*pgm) & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+    const ResolvedCallReferenceNode* rcr = dynamic_cast<const ResolvedCallReferenceNode*>(arg0.getInternalNode());
+    const QoreFunction* func = rcr ? rcr->getFunction() : nullptr;
+    if (!func) {
+        return;
+    }
+    pp->thread_start_checks.push_back({func, nullptr, call_arg_count, true, loc, spawn_kind});
+}
+
+void qore_program_private::runThreadTopLevelVarChecks() {
+    if (thread_start_checks.empty() || top_level_thread_reads.empty()
+            || !(pwo.getWarnMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+
+    struct WarnKey {
+        const UserVariantBase* uvb;
+        const LocalVar* lvar;
+        const QoreProgramLocation* loc;
+        bool operator==(const WarnKey& o) const {
+            return uvb == o.uvb && lvar == o.lvar && loc == o.loc;
+        }
+    };
+    struct WarnKeyHash {
+        size_t operator()(const WarnKey& k) const {
+            size_t h = std::hash<const void*>()(k.uvb);
+            h ^= std::hash<const void*>()(k.lvar) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<const void*>()(k.loc) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    std::unordered_set<WarnKey, WarnKeyHash> emitted;
+
+    for (const ThreadStartCheck& check : thread_start_checks) {
+        if (!check.func) {
+            continue;
+        }
+        const UserVariantBase* target_uvb = nullptr;
+        if (check.variant) {
+            target_uvb = check.variant->getUserVariantBase();
+        } else {
+            size_t matches = 0;
+            for (const AbstractQoreFunctionVariant* v : check.func->getVariantList()) {
+                const UserVariantBase* uv = v->getUserVariantBase();
+                if (!uv) {
+                    continue;
+                }
+                if (check.has_arg_count) {
+                    const AbstractFunctionSignature* sig = v->getSignature();
+                    if (sig) {
+                        size_t max_args = sig->numParams();
+                        size_t min_args = 0;
+                        for (size_t i = 0; i < max_args; ++i) {
+                            if (!sig->hasDefaultArg(i)) {
+                                ++min_args;
+                            }
+                        }
+                        if (check.call_arg_count < min_args
+                                || (check.call_arg_count > max_args && !(v->getFlags() & QCF_USES_EXTRA_ARGS))) {
+                            continue;
+                        }
+                    }
+                }
+                target_uvb = uv;
+                ++matches;
+                if (matches > 1) {
+                    target_uvb = nullptr;
+                    break;
+                }
+            }
+        }
+        if (!target_uvb) {
+            continue;
+        }
+        auto it = top_level_thread_reads.find(target_uvb);
+        if (it == top_level_thread_reads.end()) {
+            continue;
+        }
+        const char* fn_name = check.func->getName();
+        for (const TopLevelThreadRead& r : it->second) {
+            if (!r.lvar || !r.loc) {
+                continue;
+            }
+            if (!emitted.insert({target_uvb, r.lvar, r.loc}).second) {
+                continue;
+            }
+            const char* var_name = r.lvar->getName();
+            QoreStringMaker hint("declare top-level variable '%s' with 'our' to share it across threads, or pass "
+                "it as an argument to '%s()'", var_name, fn_name);
+            QoreDiagnosticMetadata metadata("UNSHARED-TOP-LEVEL-VAR-IN-THREAD", hint.c_str());
+            metadata.addFact("variable", var_name);
+            metadata.addFact("function", fn_name);
+            metadata.addFact("spawnKind", check.spawn_kind);
+            metadata.addFact("topLevelLocal", "true");
+            metadata.addSuggestion(QoreStringMaker("declare '%s' with 'our'", var_name).c_str());
+            metadata.addSuggestion(QoreStringMaker("pass '%s' as an argument to '%s()'", var_name, fn_name).c_str());
+            if (check.loc) {
+                metadata.addRelatedLocation("threadStart", *check.loc,
+                    "function started in another thread here");
+            }
+            QoreStringNode* desc = new QoreStringNodeMaker("function '%s()' started directly in another thread via "
+                "'%s' reads top-level local variable '%s' declared without 'our' before assigning it; in another "
+                "thread, non-'our' top-level variables have no value until assigned in that thread",
+                fn_name, check.spawn_kind, var_name);
+            qore_program_private::makeParseWarning(pgm, *r.loc, QP_WARN_UNASSIGNED_VARIABLE, "UNASSIGNED-VARIABLE",
+                desc, metadata);
+        }
+    }
 }

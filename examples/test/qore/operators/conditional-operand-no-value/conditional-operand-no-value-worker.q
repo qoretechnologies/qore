@@ -5,6 +5,7 @@
 # of the ?: operator, uses the result in expressions, and prints the type and value of each, which
 # conditional-operand-no-value.qtest checks
 %modern
+%disable-warning unassigned-variable
 
 auto sub list_deleted_int(bool n, int b) {
     int v = b;

@@ -1689,6 +1689,16 @@ const WARN_INVALID_CATCH = QP_WARN_INVALID_CATCH;
     @since %Qore 3.0
 */
 const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
+
+//! This warns when a local variable with a non-optional type is read before any assignment, or when a function started directly in another thread reads a top-level local variable declared without \c our before assigning it
+/** Included in @ref WARN_DEFAULT and @ref WARN_ALL, but excluded from @ref WARN_MODULES so that user modules with
+    such reads still load under \c %%requires and @ref Qore::load_module() "load_module()".
+
+    @see @ref unassigned-variable
+
+    @since %Qore 3.0
+*/
+const WARN_UNASSIGNED_VARIABLE = QP_WARN_UNASSIGNED_VARIABLE;
 ///@}
 
 //! Program objects allow %Qore programs to support subprograms with the option to restrict capabilities, for example, to support user-defined logic for application actions

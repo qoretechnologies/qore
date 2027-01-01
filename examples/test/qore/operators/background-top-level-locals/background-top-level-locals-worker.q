@@ -40,9 +40,11 @@ auto sub f(auto x) { rec("f", x); return x; }
 int sub asg(auto x) { l = (50, 60); i = 70; rec("asg", x); return x; }
 int sub asgl(auto x) { push l, x; s += "q"; rec("asgl", x); return x; }
 auto sub gref(reference<auto> r) { return r; }
+%disable-warning unassigned-variable
 int sub nest2(code f, auto x) { background w(int sub () { f(); return x[1]; }()); return 1; }
 int sub nest(auto x) { background w(l[0]); return 1; }
 h.cb = \w(); ho = {"o": t};
+%enable-warning unassigned-variable
 sub reset() { t = new T(1); t.o = new T(2); ho = {"o": t}; log = (); }
 sub state(string n) { c.waitForZero(); list<string> o = sort(log); printf("%s\n  %s\n", n, foldl $1 + "\n  " + $2, o);
     printf("  after l=%y i=%y j=%y s=%y h=%y cap=%y rt=%y t=%y\n", l, i, j, s, h - "cb", cap, rt, (t.x, t.l, t.h, t.s, t.o.x)); }
@@ -1353,11 +1355,13 @@ fn144();
 state("FN 144");
 
 # local variables of a function with no value despite their types
+%disable-warning unassigned-variable
 sub own() {
     int a; float b; bool e; int g = 5; delete g; softint si; softfloat sf; softbool sb; string t1; int k = 3;
     background w((a + a, b + b, g * g, a, b, e, g, si, sf, sb, t1, k + k));
 }
 reset(); c.inc();
+%enable-warning unassigned-variable
 own();
 state("OWN no value");
 

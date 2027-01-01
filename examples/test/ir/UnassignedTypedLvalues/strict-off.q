@@ -8,6 +8,7 @@
 %modern
 # the unassigned value is deliberate: its run-time handling is tested
 %no-strict-parse-errors
+%disable-warning unassigned-variable
 
 int sub get() {
     int x;

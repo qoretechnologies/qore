@@ -15304,6 +15304,10 @@ int UserFunctionVariant::parseInit(QoreFunction* f) {
     // noted (qore#5805)
     ParseFunctionBodyImplicitArgHelper pia(reads_implicit_args);
 
+    // Track reads of unshared top-level local variables inside user function bodies for direct thread starts (qore#10491)
+    qore_program_private::ActiveTopLevelReadTrackerScope ttl_tracker(getProgram(),
+        f->getClass() ? nullptr : this, parse_get_deferred_depth());
+
     // For AOT-compiled functions, statements is null (pre-compiled code)
     int err = statements ? statements->parseInit(this) : 0;
 
@@ -15364,6 +15368,9 @@ int UserClosureVariant::parseInit(QoreFunction* f) {
 
     // For AOT-compiled closures, statements is null (pre-compiled code)
     if (statements) {
+        // Closures capture and share top-level locals across threads; suspend any enclosing function's tracker (qore#10491)
+        qore_program_private::ActiveTopLevelReadTrackerScope suspend_ttl(getProgram(), nullptr, 0);
+
         if (statements->parseInitClosure(this, cf) && !err) {
             err = -1;
         }
