@@ -48,7 +48,7 @@
     @par Example:
     @code{.py}
 # Create a substitution to remove HTML tags
-RegexSubst strip_html("<[^>]+>", "");
+RegexSubst strip_html("<[^>]+>", "", RE_Global);
 
 # Use it on multiple strings
 list<string> texts = ("<b>bold</b>", "<i>italic</i>", "plain text");

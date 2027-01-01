@@ -449,7 +449,7 @@ HashKeyIterator <hash>::keyIterator() [flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-map printf("%s: %y\n", $1.key, $1.value), h.pairIterator());
+map printf("%s: %y\n", $1.key, $1.value), h.pairIterator();
     @endcode
 
     @note this pseudo-method is also implemented in Qore::zzz8nothingzzz9, so it's safe to use where the value could be a hash or @ref nothing (ex: @ref hash_or_nothing_type "*hash")
@@ -466,7 +466,7 @@ HashPairIterator <hash>::pairIterator() [flags=CONSTANT] {
     @par Example:
     @code{.py}
 *hash<auto> q = db.select("select * from table_name");
-map printf("+ %s\n", $1), h.contextIterator();
+map printf("+ %s\n", $1), q.contextIterator();
     @endcode
 
     @note

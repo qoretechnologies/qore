@@ -237,7 +237,7 @@ bool <buffer>::hostStorage() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-hash<auto> info = values.deviceInfo();
+*hash<auto> info = values.deviceInfo();
 if (info) {
     printf("buffer is on %s device %d\n", info.kind, info.device_id);
 }

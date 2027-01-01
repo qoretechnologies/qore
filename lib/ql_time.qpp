@@ -1515,7 +1515,7 @@ hash<IsoWeekInfo> get_iso_week_hash(date date_value) [flags=CONSTANT,NAMED_ARGS]
 
     @par Example:
     @code{.py}
-string str = getISOWeekString(2007-05-15); # returns "2007-W20-2"
+string str = get_iso_week_string(2007-05-15); # returns "2007-W20-2"
     @endcode
 
     @see get_iso_week_hash()
@@ -1592,7 +1592,7 @@ date getDateFromISOWeek(softint year, softint week, softint day = 1) [flags=RET_
 
     @par Example:
     @code{.py}
-date d = getDateFromISOWeek(2007, 3); # returns 2007-01-15
+date d = get_date_from_iso_week(2007, 3); # returns 2007-01-15
     @endcode
 
     @throw ISO-8601-INVALID-WEEK The week number is not valid for the given year
@@ -1940,7 +1940,7 @@ hash<DateTimeInfo> date_info() [flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-bool b = is_date_relative(dt)
+bool b = is_date_relative(dt);
     @endcode
 
     @see is_date_absolute()
@@ -1964,7 +1964,7 @@ bool is_date_relative() [flags=NOOP] {
 
     @par Example:
     @code{.py}
-bool b = is_date_absolute(dt)
+bool b = is_date_absolute(dt);
     @endcode
 
     @see is_date_relative()
@@ -2012,20 +2012,20 @@ date date(date value) [flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-# ISO-8601 formats
-date d = date("2001-01-01T15:35:23"); # returns 2001-01-01 15:35:23 Mon +01:00 (CET)
-date d = date("20010101 15:35:23Z"); # returns 2001-01-01 15:35:23 Mon Z (UTC)
-date d = date("20010101 153523Z"); # returns 2001-01-01 15:35:23 Mon Z (UTC)
-date d = date("20010101 153523-02"); # returns 2001-01-01 15:35:23 Mon -02:00 (-02:00)
-date d = date("20010101 153523-02:00:00"); # returns 2001-01-01 15:35:23 Mon -02:00 (-02:00)
-date d = date("2001-01-01-153523-020000"); # returns 2001-01-01 15:35:23 Mon -02:00 (-02:00)
-date d = date("20010101-153523"); # returns 2001-01-01 15:35:23 Mon +01:00 (CET)
+# ISO-8601 formats use the local time zone when no offset is given.
+date d = date("2001-01-01T15:35:23");
+d = date("20010101 15:35:23Z");
+d = date("20010101 153523Z");
+d = date("20010101 153523-02");
+d = date("20010101 153523-02:00:00");
+d = date("2001-01-01-153523-020000");
+d = date("20010101-153523");
 # RFC 7231 / HTTP date formats (always returns UTC)
-date d = date("Sun, 06 Nov 1994 08:49:37 GMT"); # IMF-fixdate
-date d = date("Sunday, 06-Nov-94 08:49:37 GMT"); # RFC 850
-date d = date("Sun Nov  6 08:49:37 1994");       # asctime
+d = date("Sun, 06 Nov 1994 08:49:37 GMT"); # IMF-fixdate
+d = date("Sunday, 06-Nov-94 08:49:37 GMT"); # RFC 850
+d = date("Sun Nov  6 08:49:37 1994");       # asctime
 # RFC 2822 email date (numeric offset converted to UTC)
-date d = date("Mon, 06 Nov 1994 08:49:37 +0500");
+d = date("Sun, 06 Nov 1994 08:49:37 +0500");
     @endcode
 
     A string starting with \c "P" is read as an ISO 8601 duration, in the format with designators

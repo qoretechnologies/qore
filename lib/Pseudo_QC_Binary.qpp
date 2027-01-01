@@ -304,7 +304,7 @@ string <binary>::toSHA1() [const;flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-string str = binary("hello").toSHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
+string str = binary("hello").toSHA224(); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
     @endcode
 
     @throw SHA224-DIGEST-ERROR error calculating digest (should not normally happen)
@@ -454,7 +454,7 @@ string <binary>::toHex() [const;flags=CONSTANT] {
     @par Example: C \c unsigned\ char[] literal body
     @code{.py}
 string body = b.toHexArray(" 0x", ",", 12, "\n ");
-# "\n  0x00, 0x01, ...\n  0x0c, 0x0d, ..."
+# " 0x00, 0x01, ...,\n  0x0c, 0x0d, ..."
     @endcode
 
     @par Example: Python bytes literal body
@@ -620,7 +620,7 @@ binary <binary>::substr(softint start) [const;flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-# get the last 5 bytes of the last 10 bytes of a binary object
+# get the first 5 bytes of the last 10 bytes of a binary object
 binary b1 = b0.substr(-10, 5);
     @endcode
 
