@@ -121,6 +121,7 @@ public class MailgunSendEmailRequestDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setRequiredGroups((("text", "html"),));
     }
 }
 
