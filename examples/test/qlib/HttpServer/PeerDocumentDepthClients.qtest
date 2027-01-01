@@ -214,6 +214,9 @@ const OtherReaders = {
             "hash<auto> document = parse_json(Priv::StabilitySchemaText);",
             "hash<auto> presentation = parse_json(Priv::StabilityPresentationText);",
         ),
+        "UnstructuredDataProvider/UnstructuredPlatformSchema.qc": (
+            "hash<auto> spec = parse_json(ReadOnlyFile::readTextFile(path));",
+        ),
     },
     "only the name of the function": {
         "DataProvider/AbstractDataProviderRecordIterator.qc": (
