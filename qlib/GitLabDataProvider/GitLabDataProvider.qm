@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -168,6 +168,9 @@ module GitLabDataProvider {
 */
 /** @page gitlabdataproviderrelnotes Release Notes
 
+
+    @section gitlabdataproviderv1_10 GitLabDataProvider v1.10
+    - options and response types of actions are built when they are first used
 
     @section gitlabdataproviderv1_9 GitLabDataProvider v1.9
     - a running event source takes over a changed connection with

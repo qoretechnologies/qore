@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,9 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_12 BedrockDataProvider v1.12
+    - options and response types of actions are built when they are first used
 
     @subsection bedrockdataprovider_v1_10 BedrockDataProvider v1.10
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

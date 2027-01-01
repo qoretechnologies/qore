@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.15";
+    version = "1.16";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,10 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_16 ProviderIndexUtil v1.16
+    - an action whose options have not been built yet is refused with a \c PROVIDER-INDEX-ERROR exception when it is
+      added to the index
 
     @section providerindexutil_v1_15 ProviderIndexUtil v1.15
     - @ref ProviderIndexUtil::ProviderIndexUtil::addActionToCache() keeps actions whose option types exceed the
