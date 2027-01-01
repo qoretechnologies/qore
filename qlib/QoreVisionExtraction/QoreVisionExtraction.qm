@@ -57,7 +57,6 @@ module QoreVisionExtraction {
 
     @par Example: Describe an image
     @code{.py}
-%modern
 %requires QoreVisionExtraction
 
 VisionLlmClient client(<VisionLlmConfig>{
