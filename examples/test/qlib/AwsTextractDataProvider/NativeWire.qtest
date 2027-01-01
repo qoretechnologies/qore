@@ -6,6 +6,7 @@
 %modern
 %allow-injection
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
 %requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires AwsTextractDataProvider
