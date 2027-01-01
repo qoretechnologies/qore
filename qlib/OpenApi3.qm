@@ -8687,7 +8687,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     excluded = i;
                     continue;
                 }
-                remove Priv::lenient_match;
+                # only a "oneOf" asks for a generous check
+                Priv::lenient_match = composition_keyword == "oneOf" ? 0 : NOTHING;
                 auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate,
                     exists multipart_wire_types);
                 int lenient = Priv::lenient_match ?? 0;
@@ -11140,9 +11141,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
-        if (!checks_all || (has_limits && isUnsureValue(value))) {
+        if (exists Priv::lenient_match && (!checks_all || (has_limits && isUnsureValue(value)))) {
             # as in checkIntern()
-            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
+            Priv::lenient_match = max(Priv::lenient_match, Priv::LenientPossible);
         }
         if (has_const && !isConst(serialize, value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
@@ -11156,8 +11157,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y is write-only and therefore cannot be "
                 "included in a response", method.upr(), path, name);
         }
-        if (nullable && (!exists value || value === NULL) && !isNullAccepted()) {
-            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
+        if (nullable && (!exists value || value === NULL) && exists Priv::lenient_match && !isNullAccepted()) {
+            Priv::lenient_match = max(Priv::lenient_match, Priv::LenientPossible);
         }
         if (!exists value && nullable) {
             return;
@@ -11286,7 +11287,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 int accepted_lenient = 0;
                 # set if it is not known whether an alternative accepts the value
                 bool unsure = False;
-                int lenient_before = Priv::lenient_match ?? 0;
+                *int lenient_before = Priv::lenient_match;
+                # also if the check fails, nothing is noted without a "oneOf" around this schema
+                *int lenient_after = lenient_before;
+                on_exit Priv::lenient_match = lenient_after;
                 auto checked = serialize ? value : given;
                 NotSchemaAlternatives alternatives(not_value, place);
                 int mode = budget.getMode(value, hasOneCheck());
@@ -11303,7 +11307,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         try {
                             auto candidate = checked;
                             NotSchemaValue::give(member, alternatives.getNotValue(self, keyword, $#, checked));
-                            remove Priv::lenient_match;
+                            if (keyword == "oneOf" || exists lenient_before) {
+                                Priv::lenient_match = 0;
+                            }
                             member.check(serialize, request, path, method, name, \candidate);
                             if (alternatives.isClear()) {
                                 int lenient = getLenient(keyword, $#);
@@ -11348,7 +11354,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     # another alternative could accept the value: for a "oneOf", it would be refused then
                     accepted_lenient = Priv::LenientPossible;
                 }
-                Priv::lenient_match = max(accepted_lenient, lenient_before);
+                if (exists lenient_before) {
+                    lenient_after = max(accepted_lenient, lenient_before);
+                }
                 if (!undecided && (!matches || multiple)) {
                     throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not satisfy %s",
                         method.upr(), path, name, keyword);
@@ -11992,7 +12000,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             NotSchemaValue::give(schema);
             Priv::lenient_match = lenient_before;
         }
-        remove Priv::lenient_match;
+        Priv::lenient_match = 0;
         try {
             auto candidate = value;
             NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
@@ -12268,8 +12276,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 converted = True;
             }
         }
-        if (!known) {
-            Priv::lenient_match = max(Priv::lenient_match ?? 0, Priv::LenientPossible);
+        if (!known && exists Priv::lenient_match) {
+            Priv::lenient_match = max(Priv::lenient_match, Priv::LenientPossible);
         }
 
         # check "oneOf" schemas, if any - value must match exactly one schema
@@ -12284,7 +12292,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int accepted_lenient = 0;
             # set if it is not known whether an alternative accepts the value
             bool unsure = False;
-            int lenient_before = Priv::lenient_match ?? 0;
+            *int lenient_before = Priv::lenient_match;
+            # also if the check fails, nothing is noted without a "oneOf" around this schema
+            *int lenient_after = lenient_before;
+            on_exit Priv::lenient_match = lenient_after;
             list<string> matched_schemas;
             NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
@@ -12307,7 +12318,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         # "matches multiple" and could never be satisfied - Intercom's search filter is exactly
                         # that, two objects differing only by their "operator" enum
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, checked), sender);
-                        remove Priv::lenient_match;
+                        Priv::lenient_match = 0;
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
@@ -12342,7 +12353,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 # if the other alternative accepts the value, it is refused
                 accepted_lenient = Priv::LenientPossible;
             }
-            Priv::lenient_match = max(accepted_lenient, lenient_before);
+            if (exists lenient_before) {
+                lenient_after = max(accepted_lenient, lenient_before);
+            }
             # an alternative that is not decided could accept the value without a generous check
             if (!alternatives.isUndecided(name, !matches || (matches > 1 && !possible && exact < 2))) {
                 if (!matches) {
@@ -12371,7 +12384,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             int accepted_lenient = 0;
             # set if an alternative before the one that is taken is not decided
             bool unsure = False;
-            int lenient_before = Priv::lenient_match ?? 0;
+            *int lenient_before = Priv::lenient_match;
             NotSchemaAlternatives alternatives(not_value, place);
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
@@ -12388,7 +12401,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         hash<auto> test_value = checked;
                         # the properties are checked, for the same reason as "oneOf" above
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, checked), sender);
-                        remove Priv::lenient_match;
+                        if (exists lenient_before) {
+                            Priv::lenient_match = 0;
+                        }
                         schema.checkIntern(serialize, request, schema.type ?? type, NOTHING, path, method, name, v,
                             \test_value, NOTHING, True);
                         if (alternatives.isClear()) {
@@ -12415,7 +12430,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                 }
             } while (alternatives.tryLists(matched));
-            Priv::lenient_match = max(accepted_lenient, lenient_before);
+            if (exists lenient_before) {
+                Priv::lenient_match = max(accepted_lenient, lenient_before);
+            }
             if (!alternatives.isUndecided(name, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y does not match any of the anyOf "
                     "schemas", method.upr(), path, name);
@@ -12457,8 +12474,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             # this schema says nothing about the property, which is not a reason to reject
                             # the value against it; additionalProperties=true explicitly allows it, and
                             # allow_unknown is used while selecting a composition alternative
-                            if (additionalProperties === False) {
-                                Priv::lenient_match = max(Priv::lenient_match ?? 0,
+                            if (additionalProperties === False && exists Priv::lenient_match) {
+                                Priv::lenient_match = max(Priv::lenient_match,
                                     checks_all ? Priv::LenientCertain : Priv::LenientPossible);
                             }
                             nv{key} += value{key};
@@ -12475,9 +12492,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         NotSchemaValue::give(prop, not_value.getPart(key));
                     }
                     prop.check(serialize, request, path, method, key, \nv{key});
-                } else if (!nullable_properties{key}) {
+                } else if (!nullable_properties{key} && exists Priv::lenient_match) {
                     # null is taken as missing, which the schema of the property does not say
-                    Priv::lenient_match = max(Priv::lenient_match ?? 0, prop.getLenientNull());
+                    Priv::lenient_match = max(Priv::lenient_match, prop.getLenientNull());
                 }
             }
             if (nv) {
@@ -13127,10 +13144,11 @@ namespace Priv {
     #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
     thread_local *NotSchemaHandOver not_hand_over;
 
-    #! If a value has been accepted only as the check is more generous than the schema, since this was cleared
+    #! If a value has been accepted only as the check is more generous than the schema, since this was set to 0
     /** The check takes \c null for an optional property that is not nullable as missing, and an alternative accepts a
         property that it does not know also with an \c additionalProperties that is \c false.  A \c oneOf with another
-        alternative that accepts the value without this takes that one.
+        alternative that accepts the value without this takes that one.  Not set if no \c oneOf waits for the answer:
+        then nothing is noted.
     */
     thread_local *int lenient_match;
 
@@ -13147,7 +13165,8 @@ namespace Priv {
     const DeepLevels = 64;
 
     #! Returns if a value is so deep that the check of an alternative can have ended without a result
-    /** Such an alternative looks as if it refused the value
+    /** Such an alternative looks as if it refused the value.  This looks at all parts of the value and is not counted as
+        a check (see @ref openapi3_check_limit), so it is asked only if the answer can change the result
     */
     bool sub is_deep(auto value, int level = 0) {
         switch (value.typeCode()) {
