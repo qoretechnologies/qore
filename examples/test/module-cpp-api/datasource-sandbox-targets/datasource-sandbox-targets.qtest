@@ -474,7 +474,10 @@ auto sub open_pool(string host) {
                 int thread_before = SandboxManager::getThreadAccessRefusals().filesystem;
                 string label = sprintf("%s, order %y", name, order);
                 assertThrows("FILESYSTEM-ACCESS-DENIED", \ds.open(), NOTHING, label);
-                assertEq((0, 1), (map $1.getAccessRefusals().filesystem - before[$#], policies), label);
+                # the second sandbox refuses; if it chose the host of the other one's datasource, it acts for both, and
+                # a refusal under a composition counts for each member
+                assertEq((order[0] ? 0 : 1, 1), (map $1.getAccessRefusals().filesystem - before[$#], policies),
+                    label);
                 assertEq(1, SandboxManager::getThreadAccessRefusals().filesystem - thread_before, label + ": thread");
             }
         }
