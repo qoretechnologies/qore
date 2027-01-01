@@ -55,8 +55,14 @@ class SchemaInputs inherits QUnit::Test {
         auto n = AbstractParameterObject::convertQueryArg("integer", NOTHING, NOTHING, "/", "GET", "n", "-17");
         assertEq(NT_INT, n.typeCode());
         assertEq(-17, n);
-        assertEq(125, AbstractParameterObject::convertQueryArg("number", NOTHING, NOTHING, "/", "GET", "n",
-            "1.25e2").toInt());
+        auto decimal = AbstractParameterObject::convertQueryArg("number", NOTHING, NOTHING, "/", "GET", "n",
+            "1.25e2");
+        assertEq(NT_NUMBER, decimal.typeCode());
+        assertEq(125n, decimal);
+        auto fractional = AbstractParameterObject::convertQueryArg("number", NOTHING, NOTHING, "/", "GET", "n",
+            "1.259e2");
+        assertEq(NT_NUMBER, fractional.typeCode());
+        assertEq(125.9n, fractional);
         assertFalse(AbstractParameterObject::convertQueryArg("boolean", NOTHING, NOTHING, "/", "GET", "b", "", True));
         foreach list<string> bad in ((("integer", "2.1"), ("number", "1e"), ("boolean", "sometimes"),
                 ("integer", ""), ("integer", "9223372036854775808"))) {
