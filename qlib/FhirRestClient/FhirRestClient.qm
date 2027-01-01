@@ -175,11 +175,11 @@ hash<auto> bundle = client.searchResources("Patient", {
     "_include": ("Patient:general-practitioner", "Patient:organization"),
 });
 
-foreach hash<auto> entry in (bundle.entry) {
+foreach hash<auto> entry in (bundle.entry ?? ()) {
     printf("Patient entry: %y\n", entry.resource);
 }
 
-string next = FhirRestClient::FhirRestClientBase::getBundleLinkUrl(bundle, "next");
+*string next = FhirRestClient::FhirRestClientBase::getBundleLinkUrl(bundle, "next");
 if (next) {
     printf("Next page: %s\n", next);
 }

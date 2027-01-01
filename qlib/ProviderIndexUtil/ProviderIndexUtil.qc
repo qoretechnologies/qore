@@ -2129,7 +2129,7 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
 
         @par Example:
         @code{.py}
-foreach hash<ProviderIndexFailureInfo> failure in (ProviderIndexUtil::getIndexedFailures()) {
+foreach *hash<ProviderIndexFailureInfo> failure in (ProviderIndexUtil::getIndexedFailures()) {
     printf("%s%s is unavailable: %s: %s\n", failure.app, failure.action ? "/" + failure.action : "",
         failure.error, failure.description);
 }

@@ -125,9 +125,9 @@ public namespace Qorize {
 
 @code{.py}
     string s = qorize(True);
-    # "bool var = True;"
+    # bool var = True;
     s = qorize(True, "foo", True);
-    # "bool foo = True;"
+    # bool foo = True;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -146,9 +146,9 @@ public string sub qorize(bool val, string name = "var", bool newstyle = True) {
 
 @code{.py}
     string s = qorize("lorem ipsum");
-    # "string var = \"lorem ipsum\";"
+    # string var = "lorem ipsum";
     s = qorize("lorem ipsum", "foo", True);
-    # "string foo = \"lorem ipsum\";"
+    # string foo = "lorem ipsum";
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -167,9 +167,9 @@ public string sub qorize(string val, string name = "var", bool newstyle = True) 
 
 @code{.py}
     string s = qorize(1);
-    # "int var = 1;"
+    # int var = 1;
     s = qorize(1, "foo", True);
-    # "int foo = 1;"
+    # int foo = 1;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -188,9 +188,9 @@ public string sub qorize(int val, string name = "var", bool newstyle = True) {
 
 @code{.py}
     string s = qorize(1.2);
-    # "float var = 1.2;"
+    # float var = 1.2;
     s = qorize(1.2, "foo", True);
-    # "float foo = 1.2;"
+    # float foo = 1.2;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -209,9 +209,9 @@ public string sub qorize(float val, string name = "var", bool newstyle = True) {
 
 @code{.py}
     string s = qorize(123n);
-    # "number var = 123n;"
+    # number var = 123n;
     s = qorize(123n, "foo", True);
-    # "number foo = 123n;"
+    # number foo = 123n;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -229,10 +229,10 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
     @retval string a generated code
 
 @code{.py}
-    string s = qorize(now());
-    # "date var = 2013-08-16T14:37:05.000+02:00;"
-    s = qorize(now_us(), "foo", True);
-    # "date foo = 2013-08-16T14:37:05.123456+02:00;"
+    string s = qorize(2026-01-02T03:04:05Z);
+    # date var = 2026-01-02T03:04:05.000Z;
+    s = qorize(2026-01-02T03:04:05.123456Z, "foo", True);
+    # date foo = 2026-01-02T03:04:05.123456Z;
 @endcode
 
     An absolute date is written with its UTC offset, and with microseconds if it has any, otherwise with milliseconds;
@@ -242,7 +242,7 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 
 @code{.py}
     string s = qorize(3h);
-    # date d = PT3H;
+    # date var = PT3H;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -262,11 +262,11 @@ public string sub qorize(date val, string name = "var", bool newstyle = True) {
     Binary values are encoded in hexadecimal strings.
 
 @code{.py}
-    binary bin = parseHexString("666f6f");
+    binary bin = <666f6f>;
     string s = qorize(bin);
-    # "binary var = parseHexString(\"666f6f\");"
+    # binary var = parseHexString("666f6f");
     s = qorize(bin, "foo", True);
-    # "binary foo = parseHexString(\"666f6f\");"
+    # binary foo = parseHexString("666f6f");
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -286,15 +286,15 @@ public string sub qorize(binary val, string name = "var", bool newstyle = True) 
     @retval string a generated code
 
 @code{.py}
-    list l =  (True, False, now(), 12, 12.1, ( 'a', 'b'), );
+    list l =  (True, False, 2026-01-02T03:04:05Z, 12, 12.1, ( 'a', 'b'), );
     string s = qorize(l);
-    # "list var =
-    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
-    #        ("a","b",),);"
+    # list var = (
+    #   True, False, 2026-01-02T03:04:05.000Z, 12, 12.1, ("a", "b")
+    # );
     s = qorize(l, "foo", True);
-    # "list foo =
-    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
-    #        ("a","b",),);"
+    # list foo = (
+    #   True, False, 2026-01-02T03:04:05.000Z, 12, 12.1, ("a", "b")
+    # );
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -317,33 +317,33 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
 @code{.py}
     hash h = (
         "foo" : "bar",
-        "key1" : now(),
+        "key1" : 2026-01-02T03:04:05Z,
         "key2" : 12,
         "key3" : ( 1, 2, 3 ),
         "key4" : ( "subkey1" : 1, "subkey2" : 2, ),
     );
     string s = qorize(h);
-    # "hash var = (
-    #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000+02:00,
-    #      "key2" : 12,
-    #      "key3" : (1,2,3,),
-    #      "key4" : (
-    #          "subkey1" : 1,
-    #          "subkey2" : 2,
-    #      ),
-    #  );"
+    # hash var = {
+    #   "foo": "bar",
+    #   "key1": 2026-01-02T03:04:05.000Z,
+    #   "key2": 12,
+    #   "key3": (1, 2, 3),
+    #   "key4": {
+    #     "subkey1": 1,
+    #     "subkey2": 2,
+    #   },
+    # };
     s = qorize(h, "foo", True);
-    # "hash foo = (
-    #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000+02:00,
-    #      "key2" : 12,
-    #      "key3" : (1,2,3,),
-    #      "key4" : (
-    #          "subkey1" : 1,
-    #          "subkey2" : 2,
-    #      ),
-    #  );"
+    # hash foo = {
+    #   "foo": "bar",
+    #   "key1": 2026-01-02T03:04:05.000Z,
+    #   "key2": 12,
+    #   "key3": (1, 2, 3),
+    #   "key4": {
+    #     "subkey1": 1,
+    #     "subkey2": 2,
+    #   },
+    # };
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -366,7 +366,7 @@ public string sub qorize(hash val, string name = "var", bool newstyle = True, in
 @code{.py}
     MyClass o();
     string s = qorize(o);
-    # "MyClass var = new MyClass();"
+    # MyClass var = new MyClass();
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -386,15 +386,15 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
 @code{.py}
     hash h = (
         "foo" : "bar",
-        "key1" : now(),
+        "key1" : 2026-01-02T03:04:05Z,
         "key2" : 12,
         "key3" : ( 1, 2, 3 ),
         "key4" : ( "subkey1" : 1, "subkey2" : 2, ),
     );
     string s = qorize_named(h);
-    # "hash name;
+    # hash var;
     # var."foo" = "bar";
-    # var."key1" = 2013-08-16T15:14:40.000+02:00;
+    # var."key1" = 2026-01-02T03:04:05.000Z;
     # var."key2" = 12;
     # var."key3"[0] = 1;
     # var."key3"[1] = 2;
@@ -402,15 +402,15 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
     # var."key4"."subkey1" = 1;
     # var."key4"."subkey2" = 2;
     s = qorize_named(h, "foo", True);
-    # "hash foo;
+    # hash foo;
     # foo."foo" = "bar";
-    # foo."key1" = 2013-08-16T15:14:40.000+02:00;
+    # foo."key1" = 2026-01-02T03:04:05.000Z;
     # foo."key2" = 12;
     # foo."key3"[0] = 1;
     # foo."key3"[1] = 2;
     # foo."key3"[2] = 3;
     # foo."key4"."subkey1" = 1;
-    # foo."key4"."subkey2" = 2;"
+    # foo."key4"."subkey2" = 2;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -448,12 +448,12 @@ public string sub qorize_named(hash val, string name = "var", bool newstyle = Tr
     o.s1 = "xyz";
     o.a = o;
     string s = qorize_named(o);
-    # "MyClass var;
+    # MyClass var;
     # var = new MyClass();
     # var."m3" = 3;
     # var."s1" = "xyz";
     # var."l" = NOTHING;
-    # var."a" = var;"
+    # var."a" = var;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -473,7 +473,7 @@ public string sub qorize_named(object val, string name = "var", bool newstyle = 
 @code{.py}
     list l = (1,2,3);
     string s = qorize_named(l);
-    # "list var;
+    # list var;
     # var[0] = 1;
     # var[1] = 2;
     # var[2] = 3;
@@ -505,9 +505,9 @@ public string sub qorize_named(auto val, string name = "var", bool newstyle = Tr
 
 @code{.py}
     auto s = qorize(NULL);
-    # "auto var = NULL;"
+    # any var = NULL;
     s = qorize(NULL, "foo", True);
-    # "auto foo = NULL;"
+    # any foo = NULL;
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
