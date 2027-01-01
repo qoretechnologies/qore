@@ -4931,6 +4931,7 @@ public class Http1BodyReader {
         @return the next part of the body, of at most @ref HttpServer::BodyStreamPartSize "BodyStreamPartSize" bytes,
         or @ref nothing when the whole body has been given
 
+        @throw HTTP-BODY-INCOMPLETE the HTTP/1.x request body ended before the declared length
         @throw HTTP-BODY-TOO-LARGE the body exceeds the maximum request body size
         @throw SOCKET-TIMEOUT, SOCKET-CLOSED or another socket error: the part could not be read
     */
@@ -7847,6 +7848,7 @@ public class CallbackInputStream inherits InputStream {
 
         @return the data read, or @ref nothing if the end of the stream has been reached
 
+        @throw CALLBACK-INPUT-STREAM-ERROR the callback returned an unsupported type
         @throw DATASTREAM-SEND-ERROR the callback returned trailers with a \c DataStream-Error field, which reports that
         its data is not complete (see @ref http_check_stream_trailers())
     */
@@ -13121,6 +13123,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the request body
 
+        @throw SOCKET-RECV-ERROR memory for the message body could not be allocated
         @throw HTTP-UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this
         request-only error with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
         @ref SupportedRequestContentEncodings
