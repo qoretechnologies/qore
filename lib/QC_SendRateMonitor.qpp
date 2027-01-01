@@ -80,6 +80,11 @@ SendRateMonitor::copy() {
     @param waiting @ref True if the sender waits for the peer from now on
 
     @return @ref True if the peer took less than the minimum rate over a whole window of waiting
+
+    @code{.py}
+    SendRateMonitor monitor(100, 1000);
+    bool slow = monitor.update(0, True);  # False, the first wait starts the window
+    @endcode
 */
 bool SendRateMonitor::update(int total_bytes, bool waiting) [flags=NAMED_ARGS] {
     return m->update(total_bytes, waiting, q_clock_getmicros_monotonic() / 1000);
@@ -92,6 +97,12 @@ bool SendRateMonitor::update(int total_bytes, bool waiting) [flags=NAMED_ARGS] {
     @param now_ms the current time on a monotonic clock in milliseconds
 
     @return @ref True if the peer took less than the minimum rate over a whole window of waiting
+
+    @code{.py}
+    SendRateMonitor monitor(100, 1000);
+    bool startedSlow = monitor.update(0, True, 1000);
+    bool slow = monitor.update(50, True, 2000);  # True, only 50 bytes in one second
+    @endcode
 */
 bool SendRateMonitor::update(int total_bytes, bool waiting, int now_ms) [flags=NAMED_ARGS] {
     return m->update(total_bytes, waiting, now_ms);
@@ -138,6 +149,11 @@ SendRateMonitor::setMaxWaitCharge(int ms) {
 
 //! Returns the minimum rate in bytes per second
 /** @return the minimum rate in bytes per second; 0 if the check is disabled
+
+    @code{.py}
+    SendRateMonitor monitor(100, 1000);
+    int bytesPerSecond = monitor.getMinRate();  # 100
+    @endcode
 */
 int SendRateMonitor::getMinRate() [flags=CONSTANT] {
     return m->get().getMinRate();
@@ -145,6 +161,11 @@ int SendRateMonitor::getMinRate() [flags=CONSTANT] {
 
 //! Returns the length of the window in milliseconds
 /** @return the length of the window in milliseconds
+
+    @code{.py}
+    SendRateMonitor monitor(100, 1000);
+    int milliseconds = monitor.getWindow();  # 1000
+    @endcode
 */
 int SendRateMonitor::getWindow() [flags=CONSTANT] {
     return m->get().getWindowMs();
@@ -152,6 +173,11 @@ int SendRateMonitor::getWindow() [flags=CONSTANT] {
 
 //! Returns the longest time in milliseconds that a waiting sender should wait before it calls @ref update() again
 /** @return the longest time to wait between updates in milliseconds, at least 1
+
+    @code{.py}
+    SendRateMonitor monitor(100, 1000);
+    int waitMs = monitor.getCheckInterval();  # call update() again within this time
+    @endcode
 */
 int SendRateMonitor::getCheckInterval() [flags=CONSTANT] {
     return m->get().getCheckIntervalMs();
@@ -159,6 +185,11 @@ int SendRateMonitor::getCheckInterval() [flags=CONSTANT] {
 
 //! Returns @ref True if the check is enabled
 /** @return @ref True if a minimum rate and a window are set
+
+    @code{.py}
+    SendRateMonitor monitor(0, 1000);
+    bool active = monitor.enabled();  # False because the minimum rate is zero
+    @endcode
 */
 bool SendRateMonitor::enabled() [flags=CONSTANT] {
     return m->get().enabled();
