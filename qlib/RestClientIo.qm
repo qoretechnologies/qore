@@ -325,7 +325,8 @@ try {
       The argument has the code of the error in \c cause
 
     Any other error means that nothing of the request was sent, such as a refused connection or a failed renewal of the
-    token.
+    token.  Only \c REST-SEND-OUTCOME-UNKNOWN says that the request may have been sent: a \c request_sent key in the
+    argument of any other error can be about the token request.
 
     The option cannot be used with \c error_passthru and \c redirect_passthru, and these options of the client have no
     effect on the call.  Other methods that take options for a call refuse it, as do clients of a subclass, before
@@ -336,8 +337,9 @@ try {
     server.  If the client can get a login itself (with a refresh token, with a grant that needs no person, or with the
     \c custom_token_* options), the next call with the option renews it before it sends its request.  It does not do
     so within a minute of the last login (@ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh").  If
-    this renewal fails, nothing is sent, and the calls with the option end with its error for a minute, without another
-    token request.  A response whose \c WWW-Authenticate header names another error than \c invalid_token, such as
+    this renewal fails, nothing is sent, and the calls with the option end with its error code for a minute, without
+    another token request; the argument of these errors has only the \c status_code of the token server, if it answered.
+    A response whose \c WWW-Authenticate header names another error than \c invalid_token, such as
     \c insufficient_scope, does not lead to a renewal.
 
     @note In all other cases, such as a fixed token or the \c authorization_code grant without a refresh token, each
@@ -6122,7 +6124,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         private:internal int ensureLoginOnce(*hash<auto> hdr) {
             if (!hasOwnAuthentication(hdr) && hasRefusedLogin() && renewLogin("marked")) {
-                # not renewed again in this call because of its expiry
+                # this thread has renewed the login, and does not renew it again in this call because of its expiry;
+                # if another thread has renewed it, the other branch checks the expiry too, before anything is sent
                 checkLogin();
             } else {
                 ensureTokenFor(hdr);
@@ -6180,7 +6183,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Returns @ref True if a refused login is to be renewed now; called by the thread that renews the login
-        /** @throw any the error of the last renewal made for the login, if it is too early for another one
+        /** @throw any the code of the last renewal's error, if it is too early for another one; see
+            keepRefusedLoginError()
         */
         private:internal bool refusedLoginNeedsRenewal() {
             {
@@ -6196,7 +6200,19 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Keeps the error of a renewal made for a refused login, unless the client has another login
-        private:internal keepRefusedLoginError(hash<auto> error) {
+        /** The error is raised again in other calls: only its code and the HTTP status are kept, as its description and
+            its argument can have parts of the answer of the token server
+        */
+        private:internal keepRefusedLoginError(hash<ExceptionInfo> ex) {
+            *int status = ex.arg.typeCode() == NT_HASH && ex.arg.status_code.typeCode() == NT_INT
+                ? ex.arg.status_code
+                : NOTHING;
+            hash<auto> error = {
+                "err": ex.err,
+                "desc": sprintf("the login that the server refused could not be renewed: %s%s; the next attempt is "
+                    "made in less than a minute", ex.err, status ? sprintf(", HTTP status %d", status) : ""),
+                "arg": status ? {"status_code": status} : NOTHING,
+            };
             AutoWriteLock al(config_lock);
             if (hasRefusedLoginIntern()) {
                 refused_login += {
@@ -6935,7 +6951,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
                 # every failure, before the next thread can renew; a stop of this thread is none
                 if (why == "marked" && !RestClient::RestClient::LoginStopErrors{ex.err}) {
-                    keepRefusedLoginError({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
+                    keepRefusedLoginError(ex);
                 }
                 rethrow;
             }

@@ -11408,6 +11408,7 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     static bool isRefusedRequestErrorStatic(string err) {
+        # the only place that names both codes: SendOnce.qtest (checkOneRefusal()) finds this line by its text
         return err == "HTTP2-STREAM-REFUSED" || err == "HTTP3-REQUEST-REJECTED";
     }
 

@@ -397,10 +397,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
             if (stream_id < 0) {
+                # not known if the session has the request
+                sent = True;
                 throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
                     stream_id, self.getState());
             }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            sent = sent || !http_client_is_submit_refused(ex, self.getError());
             # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
             rethrow;
@@ -474,10 +477,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
             if (stream_id < 0) {
+                # not known if the session has the request
+                sent = True;
                 throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
                     stream_id, self.getState());
             }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            sent = sent || !http_client_is_submit_refused(ex, self.getError());
             self.endSubmitFail();
             rethrow;
         }
@@ -554,10 +560,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
             if (stream_id < 0) {
+                # not known if the session has the request
+                sent = True;
                 throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
                     stream_id, self.getState());
             }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            sent = sent || !http_client_is_submit_refused(ex, self.getError());
             self.endSubmitFail();
             rethrow;
         }
@@ -632,10 +641,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
             if (stream_id < 0) {
+                # not known if the session has the request
+                sent = True;
                 throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
                     stream_id, self.getState());
             }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            sent = sent || !http_client_is_submit_refused(ex, self.getError());
             self.endSubmitFail();
             rethrow;
         }
