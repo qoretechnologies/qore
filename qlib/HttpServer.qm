@@ -612,7 +612,8 @@ log("started listener on %s", lh.desc);
 
     @section http1_48 HttpServer 1.48
     - a request for whose path the regular expression of a handler gives no result (a \c REGEX-ERROR exception) is
-      served by the other handlers and the default handler instead of ending with an error; the new method
+      served by another handler that matches it, also a less specific one, or by the default handler instead of ending
+      with an error, so each handler must check the access to what it serves; the new method
       @ref HttpServer::HttpServer::handlerPathFailed() "handlerPathFailed()" is called once for each such handler and
       logs its name
 
@@ -6670,7 +6671,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6680,7 +6686,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6696,7 +6707,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a dynamic request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6706,7 +6722,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a dynamic request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -7149,11 +7170,14 @@ http.setListenerLogOptionsID(0, HttpServer::LLO_RECV_HEADERS | HttpServer::LLO_S
     #! Called when the regular expression of a handler's path gave no result for the path of a request
     /** The regular expression engine ends a match that exceeds a limit of the engine or of the expression with a
         \c REGEX-ERROR exception.  The handler does not get such a request: the search goes on with the other handlers
-        and the default handler.
+        and the default handler.  So a handler must not rely on the path expression of another handler to keep requests
+        away from it: each handler checks the access to what it serves.  For a path that protects something, use a
+        literal path or an expression without nested repetition.
 
         The method is called once for each handler that is set, for the first such request, in the thread that searches
-        the handler.  It logs an error with the name of the handler; a subclass can reimplement it to tell the owner of
-        the handler.  An exception is logged and does not end the request.
+        for the handler.  This can be a thread that serves other connections as well, so the method must not wait.  It
+        logs an error with the name of the handler; a subclass can reimplement it to tell the owner of the handler.
+        An exception is logged and does not end the request.
 
         @param name the name of the handler
         @param handler the handler
