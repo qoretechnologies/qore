@@ -2454,8 +2454,9 @@ public class DataProviderActionCatalog {
             later.  It stays while the app waits for its next start, whoever removed the app after the failed start; it
             ends with an ordinary removal of the app, and with the load of the module if that fails.  Trusted code that
             names another module in \a module_context of registerPendingApp() becomes the recorded code for that module
-            only if none is recorded.  A Program ID is never used again, and it keeps no Program.  Maintained under the
-            catalog lock
+            only if none is recorded, and only until the module registers the app itself while it is loaded, also with
+            an equal definition.  A registration that runs at once is recorded when it registers the app, not before.  A
+            Program ID is never used again, and it keeps no Program.  Maintained under the catalog lock
         */
         static hash<string, hash<string, int>> app_programs = {};
 
@@ -5068,9 +5069,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw APP-ERROR missing or invalid attributes, app already registered
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
         registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or the application
-        does not belong to exactly one module, or the application belongs to a module only from an earlier registration
-        and the caller is other code than that of the %Program that made it, or the initialization of this module
-        failed, or the application is registered already (since %DataProvider 3.79)
+        does not belong to exactly one module, or the application belongs to a module only from an earlier registration,
+        or from the \a module_context of a pending one, and the caller is other code than that of the %Program that
+        registered it for the module, or the initialization of this module failed, or the application is registered
+        already (since %DataProvider 3.79)
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -5159,9 +5161,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         # first, as below
                         DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
                         appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
-                        if (!exists app_programs{app.name}{owner.firstKey()}) {
-                            DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
-                        }
+                        DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
@@ -5212,9 +5212,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             if (refused_by_module) {
                 DataProviderActionCatalog::checkSelfRefusal(app.name, app_owners);
-                # a registration that the module makes itself is its own; another one can only be made for a module that
-                # has the app already
-                if (!owner.firstKey().val()) {
+                # a registration that the module makes while it is loaded is its own; another one can only be made for a
+                # module that has the app already, and by the code that is recorded for it, if any
+                if (!owner.firstKey().val() || (!DataProviderActionCatalog::isOwnLoad(owner.firstKey())
+                        && exists app_programs{app.name}{owner.firstKey()})) {
                     DataProviderActionCatalog::checkClaimant(app.name, app_owners.firstKey(), pgm_id,
                         "is not registered");
                 }
@@ -8295,10 +8296,7 @@ if (SandboxManager::isRestricted()) {
         any other one, including a deferred initialization, the caller can be other code that named the module
     */
     private:internal static setAppProgram(string app, string module_path, int pgm_id) {
-        *string load_ctx = get_module_context_path();
-        # as in registrationOwner(): a deferred initialization that runs during a load is no load of its own module
-        bool loading = load_ctx === module_path && !(exists _mod_init_ctx && load_ctx == _mod_init_load_ctx);
-        if (!loading && exists app_programs{app}{module_path}) {
+        if (exists app_programs{app}{module_path} && !DataProviderActionCatalog::isOwnLoad(module_path)) {
             return;
         }
         # the catalog itself makes a registration that is detached from a sandbox (see registerApp()): the code that
@@ -8306,6 +8304,16 @@ if (SandboxManager::isRestricted()) {
         if (pgm_id && pgm_id != get_caller_program_id(0)) {
             app_programs{app}{module_path} = pgm_id;
         }
+    }
+
+    #! Returns @ref True if the registration in progress is made while the given module itself is loaded
+    /** As in registrationOwner(), a deferred initialization that runs during a load is no load of its own module; one
+        that runs at once is, if its registration was made in the load (see runRegistrationNow())
+    */
+    private:internal static bool isOwnLoad(*string module_path) {
+        *string load_ctx = get_module_context_path();
+        return exists load_ctx && load_ctx === module_path
+            && (_mod_init_own_load || !exists _mod_init_ctx || load_ctx != _mod_init_load_ctx);
     }
 
     #! Forgets which code registered an app for a module; the catalog lock is held
@@ -13532,6 +13540,7 @@ if (SandboxManager::isRestricted()) {
         never pending, so a stop that ends it is raised to the registrant, and it is not restored
     */
     private:internal static runRegistrationNow(hash<auto> h) {
+        h.own_load = DataProviderActionCatalog::isOwnLoad(h.module_context);
         DataProviderActionCatalog::runInitNow(sub () {
             DataProviderActionCatalog::doInit(h, True);
         });
@@ -14942,6 +14951,7 @@ if (SandboxManager::isRestricted()) {
         *string save_owner = _mod_init_owner;
         *string save_load = _mod_init_load_ctx;
         *string save_name = _mod_init_name;
+        *bool save_own_load = _mod_init_own_load;
         *int save_reg = _lazy_reg_id;
         *bool save_deferred = _trusted_deferred_init;
         *hash<auto> save_app = _app_init;
@@ -14951,6 +14961,7 @@ if (SandboxManager::isRestricted()) {
             _mod_init_owner = save_owner;
             _mod_init_load_ctx = save_load;
             _mod_init_name = save_name;
+            _mod_init_own_load = save_own_load;
             _lazy_reg_id = save_reg;
             _trusted_deferred_init = save_deferred;
         }
@@ -14972,6 +14983,8 @@ if (SandboxManager::isRestricted()) {
         # capture the module load context in effect here, so that a module loaded by the
         # closure below can be told apart from this one and own what it registers itself
         _mod_init_load_ctx = get_module_context_path();
+        # set only for a registration that runs at once
+        _mod_init_own_load = h.own_load;
         # the action definitions that the initializer builds can name their owner for its registrations (see
         # DataProvider::runRegistrationScope()); the record ends with the initializer
         if (h.registered) {
@@ -15080,6 +15093,10 @@ thread_local *string _mod_init_ctx;
 thread_local *string _mod_init_owner;
 #! The module load context in effect when the deferred initialization in progress was started
 thread_local *string _mod_init_load_ctx;
+#! @ref True if the initialization in progress runs at once, in the load of the module that it belongs to
+/** See DataProviderActionCatalog::isOwnLoad()
+*/
+thread_local *bool _mod_init_own_load;
 #! The name of the module that made the lazy action registration in progress
 thread_local *string _mod_init_name;
 
