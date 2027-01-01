@@ -293,6 +293,12 @@ nothing DebugProgram::waitForTerminationAndClear() {
 //! Get number of interrupted threads
 /**
  *
+    @code{.py}
+%allow-debugger
+sub showPausedThreads(DebugProgram dbg) {
+    printf("%d interrupted threads\n", dbg.getInterruptedCount());
+}
+    @endcode
  */
 int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
@@ -310,6 +316,13 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
  * it, or deleting it, leaves the other one attached.  It debugs the %Program again if the %Program is added to it once
  * more.
  *
+    @code{.py}
+%allow-debugger
+sub startDebugging(DebugProgram dbg, Program child) {
+    dbg.addProgram(child.getProgram());
+}
+    @endcode
+
  * @param program the program to add to debugging
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
  * sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
@@ -345,6 +358,13 @@ nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAM
 
 //! Remove program from debugging
 /**
+    @code{.py}
+%allow-debugger
+sub stopDebugging(DebugProgram dbg, ProgramControl target) {
+    dbg.removeProgram(target);
+}
+    @endcode
+
  * @param program the program to remove from debugging
  * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
  * sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
@@ -377,6 +397,12 @@ nothing DebugProgram::removeProgram(ProgramControl[QoreProgram] program) [flags=
 //! Get all programs being debugged
 /**
  *
+    @code{.py}
+%allow-debugger
+sub showTargets(DebugProgram dbg) {
+    printf("%d programs being debugged\n", dbg.getAllPrograms().size());
+}
+    @endcode
  */
 list DebugProgram::getAllPrograms() {
     ReferenceHolder<QoreListNode> l(xsink);
@@ -575,6 +601,15 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     the program, each with a snapshot of its own value; a thread that changes its value stops (see
     @ref debugging_data_breakpoints).
 
+    @code{.py}
+%allow-debugger
+sub watchTotal(DebugProgram dbg, ProgramControl target) {
+    # The target program declares a global variable named total.
+    int id = dbg.addDataBreakpoint(target, <DataBreakpointTarget>{"var": "total"});
+    printf("Watching total with breakpoint %d\n", id);
+}
+    @endcode
+
     @param program the program being debugged
     @param target the variable and the element of its value to watch
 
@@ -634,6 +669,15 @@ int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<Da
     variable (with \c frame) is looked up in the current thread, as for
     @ref Qore::DebugProgram::addDataBreakpoint() "addDataBreakpoint()".
 
+    @code{.py}
+%allow-debugger
+sub previewWatch(DebugProgram dbg, ProgramControl target) {
+    # Inspect the target program's global total before adding a watch.
+    hash<DataBreakpointInfo> info = dbg.checkDataBreakpoint(target, <DataBreakpointTarget>{"var": "total"});
+    printf("Variable kind: %s\n", info.kind);
+}
+    @endcode
+
     @param program the program being debugged
     @param target the variable and the element of its value to watch
 
@@ -670,6 +714,14 @@ hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QorePr
 
 //! Removes a data breakpoint of a program that the debugger debugs
 /** @param program the program being debugged
+
+    @code{.py}
+%allow-debugger
+sub stopWatching(DebugProgram dbg, ProgramControl target, int watchId) {
+    dbg.removeDataBreakpoint(target, watchId);
+}
+    @endcode
+
     @param id the ID of the data breakpoint
 
     @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger, or another debugger has replaced
@@ -713,6 +765,13 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
 //! Enables or disables a data breakpoint of a program that the debugger debugs
 /** A data breakpoint that is enabled takes the value at that time as its old value: a global variable now, a local
     variable at the next debugger event of its thread.
+
+    @code{.py}
+%allow-debugger
+sub muteWatch(DebugProgram dbg, ProgramControl target, int watchId) {
+    dbg.setDataBreakpointEnabled(target, watchId, False);
+}
+    @endcode
 
     @param program the program being debugged
     @param id the ID of the data breakpoint
@@ -762,6 +821,15 @@ nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] progr
 
 //! Returns the data breakpoints of a program that the debugger debugs
 /** @param program the program being debugged
+
+    @code{.py}
+%allow-debugger
+sub listWatches(DebugProgram dbg, ProgramControl target) {
+    foreach hash<DataBreakpointInfo> watch in (dbg.getDataBreakpoints(target)) {
+        printf("%d watches %s\n", watch.id, watch.target.var);
+    }
+}
+    @endcode
 
     @return the data breakpoints of the program, ordered by ID
 
@@ -1056,6 +1124,16 @@ int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [fl
 
 //! Break program, i.e. all threads
 /**
+    @code{.py}
+%allow-debugger
+sub pauseTarget(DebugProgram dbg, ProgramControl target) {
+    int status = dbg.breakProgram(target);
+    if (status != 0) {
+        printf("Pause request failed (%d)\n", status);
+    }
+}
+    @endcode
+
   * @param program the program to interrupt
   *
   * @return 0 if the operation was successful, returns -1 if the program does not allow debugging (i.e. @ref Qore::PO_NO_DEBUGGING is set), -2 if the program has not been set as a debug target, or -3 if no active target program thread can run debugger callbacks
