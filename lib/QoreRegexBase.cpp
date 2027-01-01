@@ -1196,13 +1196,16 @@ int QoreRegexBase::matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE 
     } else if (!use_windows && qore_regex_callout_has_start(codes.source)) {
         // PCRE2's interpreter looks for the next start up to the end of the subject, not up to the offset limit, so
         // windows would read the subject again and again; it does not have the disadvantage of a callout at the start
-        // of the pattern.  The callout tells which attempt needs many steps: only that one is made alone
+        // of the pattern.  The callout tells which attempt needs many steps: the code that can be cancelled at any
+        // time goes on there.  It tries twice as many start offsets each time, as each match of binary data reads the
+        // rest of the subject once to find what is not valid UTF-8
         if (const pcre2_code* start_code = getLimitedCode(codes.start_code)) {
             uint32_t steps = qore_regex_first_match_limit();
             if (many_steps) {
                 data.part_size = qore_regex_slow_part_size;
                 steps = get_steps();
             }
+            PCRE2_SIZE slow_window = 1;
             while (true) {
                 offset_limit = end;
                 int rc = run(start_code, steps);
@@ -1219,7 +1222,9 @@ int QoreRegexBase::matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE 
                     steps = get_steps();
                     continue;
                 }
-                const PCRE2_SIZE last = offset_limit = qore_regex_window_end(subject, length, end, start);
+                const PCRE2_SIZE last = offset_limit = end - start < slow_window ? end
+                    : qore_regex_window_end(subject, length, end, start + slow_window - 1);
+                slow_window *= 2;
                 rc = run_attempt(start_code);
                 if (rc != PCRE2_ERROR_NOMATCH || last >= end) {
                     return rc;

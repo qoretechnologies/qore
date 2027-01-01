@@ -74,6 +74,7 @@ class RegexCancelTest inherits QUnit::Test {
         addTestCase("a long match in code without a sandbox ends after the thread was cancelled", \hostTest());
         addTestCase("a match in code without a sandbox has the same results at all sizes", \hostResultTest());
         addTestCase("a match of binary data in code without a sandbox", \hostBinaryTest());
+        addTestCase("binary data with many slow attempts in code without a sandbox", \hostBinarySlowTest());
         addTestCase("a search in a large text takes linear time", \linearTest());
         addTestCase("a deferred request does not end a match", \deferredTest());
         addTestCase("a long match without the PCRE2 JIT ends after the thread was cancelled", \noJitTest());
@@ -135,11 +136,24 @@ class RegexCancelTest inherits QUnit::Test {
         # many steps for some start offsets only
         string steps = strmul("x", 1000) + strmul("a", 3000) + strmul("x", 70000) + "ac";
         assertEq(("ac",), regex_extract(steps, "((?:a|b)+[cd])"));
-        # the same with PCRE2's interpreter, which makes only those attempts alone: the others are made in one match
+        # the same with PCRE2's interpreter, which makes only those attempts apart from the others
         assertEq(("ac",), regex_extract(steps, "(*NO_JIT)((?:a|b)+[cd])"));
         assertFalse(regex("x" + strmul("a", 3000) + strmul("z", 3000000) + "x", "(*NO_JIT)x(?:a|b)+[cd]"));
         steps = strmul("é", 1000) + strmul("a", 150) + strmul("é", 70000) + "ac";
         assertEq(("a", "", ""), regex_extract(steps, "(*NO_JIT)(a*)(a*)(a*)[cd]"));
+        # many of them, with a match that is found with the first of them, with a later one or behind them
+        string slow = "x" + strmul("a", 2999);
+        foreach int count in ((1, 2, 3, 4, 7, 8, 40)) {
+            foreach string setting in (("(*NO_JIT)", "(*CRLF)(*NO_JIT)")) {
+                foreach string between in (("", "xad", "\r\nxad", "é\r\n" + strmul("z", 5000) + "xad")) {
+                    string desc = sprintf("%s: %d, %y", setting, count, between.substr(0, 10));
+                    assertEq((between ? "xad" : "xac",), regex_extract(strmul(slow, count) + between
+                        + strmul(slow, 30) + "xac", setting + "(x(?:a|b){1,2}[cd])"), desc);
+                    assertEq((between ? "xad" : slow + "c",), regex_extract(strmul(slow, count) + between
+                        + strmul(slow, 30) + "c", setting + "(x(?:a|b)+[cd])"), desc);
+                }
+            }
+        }
         # an attempt with many steps at CR: whether the next one starts at LF depends on the newline setting
         steps = "xx\r\n" + strmul("a", 150) + "\n";
         foreach hash<auto> i in ({"(*CRLF)": "aa", "(*ANYCRLF)": "aa", "(*LF)": "\na"}.pairIterator()) {
@@ -198,6 +212,23 @@ class RegexCancelTest inherits QUnit::Test {
                     sprintf("%d, %y", size, tail));
                 assertEq(findBinary("a*?$", binary("aaa") + tail), findBinary("a*?$", binary(strmul("a", size)) + tail),
                     sprintf("end: %d, %y", size, tail));
+            }
+        }
+    }
+
+    #! each match reads the rest of binary data once, so many attempts with many steps are made together
+    hostBinarySlowTest() {
+        string slow = "x" + strmul("a", 2999);
+        foreach int count in ((1, 3, 4, 40)) {
+            foreach binary tail in ((binary(), <ff>, <61ff>)) {
+                string desc = sprintf("%d, %y", count, tail);
+                binary data = binary(strmul(slow, count) + strmul("z", 70000));
+                assertFalse(findBinary("x(?:a|b)+[cd]", data + tail), desc);
+                assertTrue(findBinary("x(?:a|b)+[cd]", data + binary("xac") + tail), desc);
+                assertTrue(findBinary("x(?:a|b)+[cd]", binary("xac") + data + tail), desc);
+                # bytes that are not valid UTF-8 between the attempts
+                assertTrue(findBinary("x(?:a|b)+[cd]", data + <ff> + binary(slow + "c") + tail), desc);
+                assertFalse(findBinary("x(?:a|b)+[cd]", data + binary(slow) + <ff> + binary("c") + tail), desc);
             }
         }
     }

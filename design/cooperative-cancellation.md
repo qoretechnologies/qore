@@ -985,8 +985,11 @@ character that each match needs (`qore_pcre2_last_start()`), in sandboxed code a
 PCRE2's interpreter, which runs a pattern without JIT code (without the JIT, in the check step of a poll pipeline, or
 with a lookbehind assertion of variable length), does not have this disadvantage, but it looks for the next start up to
 the end of the subject, not only in the window.  Such a pattern is matched at once with a callout at its start, which
-also tells which attempt reached the limit: only that one is made alone, and the match goes on after it.  From the first
-attempt that needs more than 2000 steps on, the callout counts one part for every 10 bytes here as well.
+also tells which attempt reached the limit: from there on, the code with a callout before each item tries 1 start
+offset, then 2, 4 and so on, each time that this happens, and the match goes on after them.  So the number of matches
+grows only with the logarithm of the number of such attempts: each match of binary data reads the rest of the subject
+once, as PCRE2 looks for what is not valid UTF-8.  From the first attempt that needs more than 2000 steps on, the
+callout counts one part for every 10 bytes here as well.
 
 A pattern with `\G`, `(*NOTEMPTY_ATSTART)` or a backtracking verb cannot be matched in windows, as its result can depend
 on where the search starts.  It is matched at once, with a callout at the start of the pattern (behind settings such as
