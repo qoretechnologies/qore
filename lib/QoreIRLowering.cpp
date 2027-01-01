@@ -7963,9 +7963,12 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
     size_t unwound_temp_depth = builder.getTempScopeDepth();
     // The code lowered after an entry's cleanup has left it: its exceptions go to the handlers outside the entry, not
     // to those of the blocks, implicit elements and loops that the exit has already closed, whose handlers would
-    // close them again (qore#6643).  The exception stack is cut back to its size when the entry was pushed, if it
-    // still holds the same targets there (a walk from the code of a handler lowered inline has a stack of its own,
-    // see lowerHandlersAtExit()), and restored once the walk ends, for the code that follows it in the lowering.
+    // close them again (qore#6643).  The exception stack is cut back to its size when the entry was pushed, and
+    // restored once the walk ends, for the code that follows it in the lowering.
+    // A walk from the code of a handler lowered inline has a stack of its own, which starts with the cleanup of the
+    // handler's block (see lowerHandlerAtExit()): it does not hold the targets of the entries below the handler's
+    // barrier, so the target outside of such an entry replaces it.  Without this, code lowered for the blocks and
+    // loops around the handler's block kept the cleanup of that block as its target, whose scope the walk has closed.
     struct ExceptionStackRestore {
         std::vector<QoreIRBasicBlock*>& stack;
         std::vector<QoreIRBasicBlock*> saved;
@@ -7976,16 +7979,28 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
             }
         }
         void cutTo(const BlockCleanupEntry& entry) {
-            if (entry.exception_depth >= stack.size()
-                    || (entry.exception_depth ? stack[entry.exception_depth - 1] : nullptr)
-                        != entry.outer_exception_target) {
+            // a barrier is no block that the walk leaves: the scope of its handler is still open after it
+            if (entry.type == BlockCleanupEntry::HandlerBarrier) {
+                return;
+            }
+            const size_t depth = entry.exception_depth;
+            const bool same_stack = depth <= stack.size()
+                && (depth ? stack[depth - 1] : nullptr) == entry.outer_exception_target;
+            if (same_stack && depth == stack.size()) {
                 return;
             }
             if (!cut) {
                 saved = stack;
                 cut = true;
             }
-            stack.resize(entry.exception_depth);
+            if (same_stack) {
+                stack.resize(depth);
+                return;
+            }
+            stack.clear();
+            if (entry.outer_exception_target) {
+                stack.push_back(entry.outer_exception_target);
+            }
         }
     } exception_stack_restore{exception_stack, {}};
     for (size_t i = top_depth; i > target_depth; --i) {
