@@ -130,11 +130,6 @@
     @ref openaidataproviderintro "OpenAiDataProvider" has no providers and actions for the retired Assistants API; use
     Responses and Conversations. See @ref openaidataprovidermigration "Migrating to the Responses API".
 
-    @par Buffered Writes After a Pipeline Error
-    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
-    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
-    transaction is rolled back.
-
     @par Clearing Fields in DataProvider Updates
     @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" and
     @ref DataProvider::AbstractDataProvider::updateSingleRecord() "updateSingleRecord()" empty a field given as

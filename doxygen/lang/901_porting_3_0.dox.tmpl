@@ -1801,10 +1801,11 @@
     \c currentThreadInTransaction() return @ref True until then.
 
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
-    the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
-    argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
-    of its own as well.  The driver's exception for the loss itself can be without it: to decide if a transaction can be
-    repeated, call \c get_restart_transaction_reason() in the \c SqlUtil module.
+    the lost connection and goes on must call \c rollback() first and repeat the whole transaction.
+
+    The exception's argument is a hash with the key \c transaction_lost set to @ref True. The driver's own exception for
+    the loss can be without it: to decide if a transaction can be repeated, call \c get_restart_transaction_reason() in
+    the \c SqlUtil module.
     @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error
@@ -2081,6 +2082,11 @@
     inherited writer to a writer class such as \c CsvFileWriter, or call \c getFileName() on it; see
     @ref csvutil_v1_16 "CsvUtil 1.16", @ref fixedlengthutil_v1_8 "FixedLengthUtil 1.8" and @ref edifactutil_v1_2 "EdifactUtil 1.2" for alternatives
     (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
+
+    @par Buffered Writes After a Pipeline Error
+    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
+    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
+    transaction is rolled back.
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
