@@ -16766,6 +16766,13 @@ void QoreIRToLLVM::spillPinnedCallTarget(const QoreIRInstruction* pin, llvm::Fun
     }
     llvm::IRBuilder<> entry_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
     llvm::AllocaInst* slot = entry_builder.CreateAlloca(i64_type, nullptr, "call.target.slot");
+    // a pin in a try block (an Invoke) has ended its LLVM block with the branch of its exception check: the store goes
+    // before the branch, as nothing can follow it in the block; on the edge of an exception, nothing reads the slot
+    // (qore#10490)
+    llvm::IRBuilderBase::InsertPointGuard insert_point_guard(*builder);
+    if (llvm::Instruction* term = qoreGetTerminator(builder->GetInsertBlock())) {
+        builder->SetInsertPoint(term);
+    }
     // volatile: the optimizer would otherwise replace the value read from the slot by the value stored in it
     llvm::StoreInst* store = builder->CreateStore(i->second, slot, true);
     call_target_spills[id] = {check_count, slot, store};
@@ -28498,6 +28505,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
                 return false;
             }
+#ifdef DEBUG
+            // the block that the instruction ended, if it did: no code of the instruction can follow its end
+            const llvm::BasicBlock* ended_block = qoreGetTerminator(builder->GetInsertBlock())
+                ? builder->GetInsertBlock() : nullptr;
+#endif
             endCallTargetReload(inst);
             if (call_target_pin_inst == inst) {
                 spillPinnedCallTarget(inst, llvm_func);
@@ -28626,6 +28638,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     }
                 }
             }
+#ifdef DEBUG
+            assert(!ended_block || qoreGetTerminator(ended_block));
+#endif
         }
 
         // Record the final block after lowering all instructions.
