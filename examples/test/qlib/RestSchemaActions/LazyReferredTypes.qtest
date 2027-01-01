@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
@@ -26,6 +27,7 @@ class LazyReferredTypesTest inherits QUnit::Test {
         addTestCase("Rule 4: every HashDataType method goes through the lazy hook", \everyHashDataTypeMethodTest());
         addTestCase("Rule 5: deep and self-referring schemas keep shallow stack", \deepAndSelfRefTest());
         addTestCase("Rule 6: shipped large schemas walk getInfoGraph cleanly", \shippedSchemasInfoGraphTest());
+        addTestCase("Schema GC: document, schema object, and types freed after drop", \schemaWeakRefGcTest());
         set_return_value(main());
     }
 
@@ -184,6 +186,7 @@ class LazyReferredTypesTest inherits QUnit::Test {
         p.loadModule("DataProvider");
         p.parse("
 %modern
+%allow-weak-references
 list<string> sub read_nested(AbstractDataProviderType t) {
     *hash<string, AbstractDataField> fa = t.getFields();
     *hash<string, AbstractDataField> fb = fa.b.getType().getFields();
@@ -363,5 +366,72 @@ list<string> sub read_nested(AbstractDataProviderType t) {
             }
             assertTrue(checked > 0, sprintf("%s checked %d response graphs", entry.name, checked));
         }
+    }
+
+    private static bool isObjectAlive(*object o) {
+        if (!exists o) {
+            return False;
+        }
+        try {
+            o.uniqueHash();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    private schemaWeakRefGcTest() {
+        string yaml = "openapi: 3.0.0\ninfo:\n  title: GC Test\n  version: 1.0.0\npaths: {}\ncomponents:\n"
+            "  schemas:\n    NodeA:\n      type: object\n      properties:\n        name:\n          type: string\n"
+            "        b:\n          $ref: \"#/components/schemas/NodeB\"\n    NodeB:\n      type: object\n"
+            "      properties:\n        id:\n          type: integer\n        a:\n          $ref: \"#/components/schemas/NodeA\"\n";
+
+        code check_phase = sub (string label, *code step) {
+            *OpenApi3Schema wdoc;
+            *object wobj;
+            *object wtype;
+            {
+                OpenApi3Schema doc = OpenApi3Loader::fromString(yaml);
+                wdoc := doc;
+                if (step) {
+                    hash<auto> r = step(doc);
+                    if (r.obj) {
+                        wobj := r.obj;
+                    }
+                    if (r.type) {
+                        wtype := r.type;
+                    }
+                }
+            }
+            assertFalse(isObjectAlive(wdoc), sprintf("%s: document freed", label));
+            assertFalse(isObjectAlive(wobj), sprintf("%s: schema object freed", label));
+            assertFalse(isObjectAlive(wtype), sprintf("%s: type freed", label));
+        };
+
+        check_phase("parse", NOTHING);
+        check_phase("getDataType", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            return {"obj": obj, "type": t};
+        });
+        check_phase("getFields", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            t.getFields();
+            return {"obj": obj, "type": t};
+        });
+        check_phase("forResponse_unbuilt", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            auto rt = OpenApi3HashDataType::forResponse(t);
+            return {"obj": obj, "type": rt};
+        });
+        check_phase("forResponse_built", hash<auto> sub (OpenApi3Schema d) {
+            auto obj = d.components.schemas.NodeA;
+            auto t = d.getTypeForReference("NodeA");
+            auto rt = OpenApi3HashDataType::forResponse(t);
+            rt.getFields();
+            return {"obj": obj, "type": rt};
+        });
     }
 }

@@ -5084,9 +5084,7 @@ public namespace RestSchemaValidator {
                     }
                     return tmp;
                 });
-                code runner = auto sub (LazySharedValue v) {
-                    return build_schema.runTypeBuild(auto sub () { return v.get(); });
-                };
+                code runner = AbstractRestSchemaValidator::makeLazyFieldsRunner(build_schema);
                 t.setLazyFields(lv, runner);
                 return t;
             }
@@ -7452,6 +7450,23 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.5
         */
+        #! Returns a static (non-object) runner closure holding a weak reference to @p schema (qore#10474)
+        /** Capturing @p schema weakly in a static closure keeps both the schema document and the schema object out
+            of the type's strong reference graph (preventing cycles through opaque type caches and avoiding walking
+            the schema object tree during publication) while preserving the type_build_lock -> LazySharedValue lock
+            order whenever the schema is alive.
+        */
+        static code makeLazyFieldsRunner(AbstractRestSchemaValidator schema) {
+            *AbstractRestSchemaValidator wschema;
+            wschema := schema;
+            return auto sub (LazySharedValue v) {
+                if (*AbstractRestSchemaValidator s = wschema) {
+                    return s.runTypeBuild(auto sub () { return v.get(); });
+                }
+                return v.get();
+            };
+        }
+
         stopOpaqueTypeCaches() {
             if (type_build_lock.lockOwner()) {
                 if (opaque_type_caches) {
