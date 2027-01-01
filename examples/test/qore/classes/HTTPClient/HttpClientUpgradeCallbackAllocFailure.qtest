@@ -784,9 +784,9 @@ sub setup() {
                 gate.dec();
                 call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetPoolStopDoneHook");
             }
-            HashAllocFailureSweep::settleIo();
             assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
                 "prior background threads joined before pool-stop hold check");
+            HashAllocFailureSweep::settleIo();
             int h0 = call_function("dbg_live_hash_count");
             {
                 HttpServer srv(<HttpServerOptionInfo>{
@@ -816,6 +816,11 @@ sub setup() {
                 assertEq(200, op.getOutput().code, "HTTP/2 request before held pool-stop succeeds");
             }
             assertEq(0, entered.waitForZero(5s), "background pool-stop thread is held right after signaling done");
+            # Wait for all other background threads (notably HttpServer::runStopThread, which wakes srv.stop() before
+            # returning and freeing its StopWaiter/StopTicket/TLD hashes) to finish exiting, leaving only the held
+            # pool-stop thread (thread_counter == 1).
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 1, 10000),
+                "other background threads joined while pool-stop thread is held");
             HashAllocFailureSweep::settleIo();
             int h1 = call_function("dbg_live_hash_count");
             assertLe(h0, h1, sprintf("HttpServer stop leaves no hashes while pool-stop thread is exiting "
@@ -841,9 +846,9 @@ sub setup() {
                 call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook");
             }
             Counter logger_destroyed(1);
-            HashAllocFailureSweep::settleIo();
             assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
                 "prior background threads joined before streams-closed check");
+            HashAllocFailureSweep::settleIo();
             int h0 = call_function("dbg_live_hash_count");
             {
                 HttpServer srv(<HttpServerOptionInfo>{
@@ -874,15 +879,15 @@ sub setup() {
                 # endSseStreams() -> notifyH2StreamsEnded() runs deterministically on the live connection.
                 srv.stopImmediate();
             }
-            HashAllocFailureSweep::settleIo();
             assertEq(0, streams_closed_calls,
                 "plain HTTP/2 stop spawns no background startStreamsClosed thread");
             assertEq(0, logger_destroyed.getCount(),
                 "server Logger is destroyed once plain HTTP/2 server is stopped and destroyed");
-            int h1 = call_function("dbg_live_hash_count");
-            assertLe(h0, h1, sprintf("plain HTTP/2 stop leaves no hashes (before=%d after=%d)", h0, h1));
             assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
                 "background threads joined after plain HTTP/2 stop");
+            HashAllocFailureSweep::settleIo();
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("plain HTTP/2 stop leaves no hashes (before=%d after=%d)", h0, h1));
         }
 
         # 4b. Verify Http2PollOperation::needsStreamCloseNotification() returns False when empty (closing future
@@ -945,9 +950,9 @@ sub setup() {
                 call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook");
             }
             Counter logger_destroyed(1);
-            HashAllocFailureSweep::settleIo();
             assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
                 "prior background threads joined before HTTP/3 streams-closed check");
+            HashAllocFailureSweep::settleIo();
             int h0 = call_function("dbg_live_hash_count");
             {
                 HttpServer srv(<HttpServerOptionInfo>{
@@ -977,15 +982,15 @@ sub setup() {
                 # deterministically on the live Http3ServerPollOperation.
                 srv.stopImmediate();
             }
-            HashAllocFailureSweep::settleIo();
             assertEq(0, streams_closed_calls,
                 "plain HTTP/3 stop spawns no background startStreamsClosed thread");
             assertEq(0, logger_destroyed.getCount(),
                 "server Logger is destroyed once plain HTTP/3 server is stopped and destroyed");
-            int h1 = call_function("dbg_live_hash_count");
-            assertLe(h0, h1, sprintf("plain HTTP/3 stop leaves no hashes (before=%d after=%d)", h0, h1));
             assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
                 "background threads joined after plain HTTP/3 stop");
+            HashAllocFailureSweep::settleIo();
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("plain HTTP/3 stop leaves no hashes (before=%d after=%d)", h0, h1));
         }
 
         # 5. HttpAsyncSocketIoController::getPoolStopWait() must still wake waitPoolStop() even when the logger's
