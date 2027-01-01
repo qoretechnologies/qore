@@ -434,7 +434,6 @@ int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
 int tid = background run_helper();
 # ... signal the helper to stop ...
 thread_join(tid);
-assert(!thread_list().find(tid));
     @endcode
 
     @throw THREAD-JOIN-ERROR the TID is the TID of the calling thread
@@ -943,6 +942,7 @@ hash<string, list<hash<CallStackInfo>>> get_all_thread_call_stacks() [dom=THREAD
     @par Example:
     @code{.py}
 list<hash<CallStackInfo>> cs = get_thread_call_stack();
+int i = 0;
 foreach hash<CallStackInfo> l in (cs) {
     if (l.type != "new-thread") {
         printf(" %d: %s() called at %s:%d (%s function)\n", ++i, l.function, l.file, l.line, l.type);
@@ -1113,7 +1113,7 @@ try {
     # the last call to mark_thread_resources() will be cleaned up and associated
     # exceptions will be thrown
     throw_thread_resource_exceptions_to_mark();
-} catch (hash<<ExceptionInfo> ex) {
+} catch (hash<ExceptionInfo> ex) {
     # ... log or handle exceptions
 }
     @endcode
@@ -1334,7 +1334,7 @@ bool remove_thread_resource(AbstractThreadResource[AbstractQoreThreadResource] r
 //! sets a callable thread resource for the current thread with an optional argument
 /** @par Example:
     @code{.py}
-set_thread_resource(\func(), code);
+set_thread_resource(\func(), argument);
     @endcode
 
     @param resource the thread resource handler to set
@@ -1780,7 +1780,7 @@ int active_exception_count() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     @code{.py}
     int tid = background process_data(dataset);
     # Wait up to 30 seconds, then cancel
-    if (!done.waitForZero(30000)) {
+    if (done.waitForZero(30000)) {
         cancel_thread(tid, "processing timeout after 30s");
     }
     @endcode
@@ -1789,7 +1789,7 @@ int active_exception_count() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     @code{.py}
     # a request handler that called into user code in a child Program and blocked there;
     # the handler thread is cancelled even though it is not currently executing in this program
-    if (!handlers_done.waitForZero(grace_period)) {
+    if (handlers_done.waitForZero(grace_period)) {
         map cancel_thread($1, "shutdown drain timeout"), stuck_handler_tids;
     }
     @endcode
@@ -2226,25 +2226,25 @@ nothing check_thread_callable(object o, string api) {
 
     @par Example: Simple async computation
     @code{.py}
-Future f = call_async(sub() { return 42; });
+Future f = call_async(int sub() { return 42; });
 auto result = f.get();  # returns 42
     @endcode
 
     @par Example: With arguments
     @code{.py}
 Future f = call_async(int sub(int x, int y) { return x + y; }, 20, 22);
-assertEq(42, f.get());
+int result = f.get();  # returns 42
     @endcode
 
     @par Example: Async I/O with error handling
     @code{.py}
 Future f = call_async(auto sub(string url) {
-    return HttpClient({"url": url}).get("");
+    return (new HTTPClient({"url": url})).get("");
 }, "https://example.com/api/data");
 
 try {
     auto response = f.get(30s);  # wait up to 30 seconds
-    printf("response: %y\n", response.body);
+    printf("response: %y\n", response);
 } catch (hash<ExceptionInfo> ex) {
     if (ex.err == "FUTURE-TIMEOUT") {
         printf("request timed out\n");
