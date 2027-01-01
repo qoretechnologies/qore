@@ -204,6 +204,8 @@ class DpqlStructuredKeywordsTest inherits QUnit::Test {
                 {"null": NOTHING, "true": "true", "false": False, "TRUE": "TRUE"}),
             ('@a == (a=null, b=TRUE, c=FALSE, null=1)',
                 {"a": NOTHING, "b": True, "c": False, "null": 1}),
+            ('@a == (a, b=null)',
+                ("a", {"b": NOTHING})),
             ('@a == {outer={inner=(null, "null", TRUE, "TRUE", nullable, TRUEST), null=1}}',
                 {"outer": {"inner": (NOTHING, "null", True, "TRUE", "nullable", "TRUEST"), "null": 1}}),
         );
@@ -212,6 +214,14 @@ class DpqlStructuredKeywordsTest inherits QUnit::Test {
             assertExactValue(c[1], exp.args[1], c[0]);
             assertRoundTrip(exp, c[0]);
         }
+
+        # Malformed chained '=' with a keyword keeps the structured-literal parse error (never quoted-fragment error)
+        assertThrows("DPQL-PARSE-ERROR", "This list can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == (x=y=null)');
+        assertThrows("DPQL-PARSE-ERROR", "These key-value pairs can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == {x=y=null}');
+        assertThrows("DPQL-PARSE-ERROR", "This list can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == (x=null=y)');
 
         # %STR= values stay text everywhere (top-level, inside lists, inside hashes, with nested parens)
         list<list<auto>> str_cases = (

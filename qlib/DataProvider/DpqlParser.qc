@@ -3503,6 +3503,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @return the literal text with unquoted keyword values replaced by placeholder words
     */
     private static string substituteStructuredKeywords(string text, string prefix, reference<list<auto>> values) {
+        if (text !~ /\b(?:null|true|false)\b/i) {
+            return text;
+        }
         list<string> chars = map $1, text.iterator();
         int len = chars.size();
         string out = "";
@@ -3610,6 +3613,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
     */
     private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<auto> values) {
+        if (!values) {
+            return value;
+        }
         switch (value.typeCode()) {
             case NT_STRING: return restoreQuotedValue(tok, value, prefix, values);
             case NT_LIST: {
