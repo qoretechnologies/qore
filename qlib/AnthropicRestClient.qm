@@ -78,8 +78,6 @@ module AnthropicRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires AnthropicRestClient
 %requires ConnectionProvider
 

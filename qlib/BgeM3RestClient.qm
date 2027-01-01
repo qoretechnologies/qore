@@ -109,8 +109,6 @@ module BgeM3RestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires BgeM3RestClient
 
 BgeM3RestClient rest({"url": "http://localhost:30680"});

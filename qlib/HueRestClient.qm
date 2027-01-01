@@ -76,8 +76,6 @@ module HueRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires HueRestClient
 %requires ConnectionProvider
 
