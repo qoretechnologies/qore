@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires json
+%requires ApolloRestClient
+%requires ApolloDataProvider
+
+%exec-class ApolloQueryRequestsTest
+
+class ApolloQueryRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<auto> answer;
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {
+            "method": hdr.method,
+            "path": cx.raw_path,
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        return <HttpResponseInfo>{
+            "code": status,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer),
+        };
+    }
+}
+
+class ApolloQueryRequestsTest inherits QUnit::Test {
+    # Routes and parameter placement from https://docs.apollo.io/reference/
+    private {
+        const Cases = (
+            # search-for-accounts
+            {"action": "accounts", "path": "accounts/search",
+                "input": {"name": "Beryl", "domain": "ignored.invalid", "limit": 1},
+                "body": {"q_organization_name": "Beryl", "page": 1, "per_page": 1},
+                "field": "accounts", "value": ({"id": "a1"},)},
+            # people-enrichment, people-api-search and bulk-organization-enrichment
+            {"action": "enrichment/person", "path": "people/match?domain=beryl.invalid",
+                "input": {"domain": "beryl.invalid"}, "field": "person", "value": {"id": "p1"}},
+            {"action": "search/people",
+                "path": "mixed_people/api_search?q_keywords=C%2B%2B%26QA&page=2&per_page=3"
+                    + "&person_titles%5B%5D=CEO&person_titles%5B%5D=CTO&q_organization_domains_list%5B%5D=beryl.invalid",
+                "input": {"q_keywords": "C++&QA", "page": 2, "per_page": 3, "person_titles": ("CEO", "CTO"),
+                    "organization_domains": ("beryl.invalid",)},
+                "field": "people", "value": ({"id": "p1"},)},
+            {"action": "enrichment/bulk-organizations",
+                "path": "organizations/bulk_enrich?domains%5B%5D=beryl.invalid&domains%5B%5D=onyx.invalid",
+                "input": {"domains": ("beryl.invalid", "onyx.invalid")},
+                "field": "organizations", "value": ({"id": "o1"}, {"id": "o2"})},
+            {"action": "enrichment/bulk-organizations", "path": "organizations/bulk_enrich",
+                "input": {"details": ({"name": "Beryl"},), "domains": ("ignored.invalid",)},
+                "body": {"details": ({"name": "Beryl"},)}, "field": "organizations", "value": ({"id": "o1"},)},
+        );
+    }
+
+    constructor() : Test("Apollo query requests", "1.0", \ARGV) {
+        foreach hash<auto> row in (Cases) {
+            addTestCase("POST " + row.path, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    private checkAction(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ApolloQueryRecorder handler();
+        server.setDefaultHandler("fixture", handler);
+        ApolloDataProvider::ApolloDataProvider provider({
+            "apollorestclient_options": {"url": "http://127.0.0.1:" + port + "/api/v1", "token": "fixture"},
+        });
+        AbstractDataProvider dp = provider.getChildProviderPath(row.action);
+        handler.answer = {row.field: row.value};
+        hash<auto> input = row.input;
+        if (row.action == "enrichment/bulk-organizations") {
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx("Apollo",
+                "bulk-enrich-organizations");
+            foreach string key in ("domains", "details") {
+                assertTrue(exists info.options{key});
+                assertFalse(info.options{key}.required ?? False);
+            }
+            foreach hash<auto> bad in ({}, {"domains": ()}, {"domains": (" ",)}, {"details": ({},)},
+                    {"details": ({"name": " "},)}, {"details": ({"website": 2},)},
+                    {"domains": ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")}) {
+                assertThrows("INVALID-REQUEST", \dp.doRequest(), (bad,));
+            }
+        }
+        if (row.action == "accounts") {
+            assertFalse(dp.searchRecords(NOTHING, input + {"limit": 0}).next());
+            assertEq(0, handler.requests.size());
+            AbstractDataProviderRecordIterator iter = dp.searchRecords(NOTHING, input);
+            assertTrue(iter.next());
+            assertEq(row.value[0], iter.getValue());
+            assertEq(row.value[0], (new ApolloDataProvider::ApolloAccountDataType()).acceptsValue(iter.getValue()));
+            assertFalse(iter.next());
+        } else {
+            assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unexpected_option": True}));
+            assertEq(0, handler.requests.size());
+            auto result = dp.doRequest(input);
+            assertEq(row.value, result);
+            assertEq(row.value, dp.getResponseType().acceptsValue(result));
+        }
+        assertEq(1, handler.requests.size());
+        hash<auto> sent = handler.requests[0];
+        assertEq("POST", sent.method);
+        assertEq(row.body, sent.body);
+        assertEq("/api/v1/" + row.path, sent.path);
+
+        handler.answer = {"error": "fixture rejected"};
+        handler.status = 422;
+        if (row.action == "accounts") {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.searchRecords(), (NOTHING, input));
+        } else {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.doRequest(), (input,));
+        }
+        assertEq(2, handler.requests.size());
+        assertEq(sent, handler.requests[1]);
+    }
+}
