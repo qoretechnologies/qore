@@ -367,14 +367,20 @@ protected:
     }
 
     DLLLOCAL bool shouldReleaseBuilderLocked() override {
-        ++built_count;
-        return max_size > 0 && built_count >= max_size;
+        if (max_size <= 0) {
+            return false;
+        }
+        int64 built_in_map = 0;
+        for (const auto& i : entries) {
+            if (i.second->built) {
+                ++built_in_map;
+            }
+        }
+        return built_in_map >= max_size;
     }
 
     //! the most entries, 0 for no limit
     int64 max_size;
-    //! number of entries whose builds have succeeded (protected by l)
-    int64 built_count = 0;
 
     DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) override;
 

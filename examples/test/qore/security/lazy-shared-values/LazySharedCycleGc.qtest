@@ -3,7 +3,9 @@
 
 %modern
 
+%prepend-module-path "${SCRIPT_DIR}/../../.."
 %requires QUnit
+%requires TestInterpreter
 
 %exec-class LazySharedCycleGcTest
 
@@ -425,14 +427,24 @@ public class LazySharedCycleGcTest inherits QUnit::Test {
 %endif
         # Run each fork case in a clean single-threaded subprocess so background threads from earlier
         # test cases cannot affect fork().
-        for (int fail_orig = 0; fail_orig <= 1; ++fail_orig) {
+        # mode 0: child thread T2 completes k1, then original builder T returns
+        # mode 1: child thread T2 completes k1, then original builder T throws
+        # mode 2: original builder T throws WHILE child thread T2 is held inside the builder, then T2 completes k1
+        string qore_bin = qore_interpreter();
+        string child_opts = quoted_child_interpreter_options();
+        for (int fmode = 0; fmode <= 2; ++fmode) {
             string code_str = sprintf("
 %%modern
-int fail_orig = %d;
+int fmode = %d;
 *LazySharedMap lm;
 bool forked_child = False;
 int calls = 0;
 *hash<PipeInfo> pipe;
+Counter t2_in_build(1);
+Counter t_failed(1);
+Counter t2_done(1);
+auto child_t2_val;
+*hash<ExceptionInfo> child_t2_ex;
 lm = new LazySharedMap(auto sub (string k) {
     ++calls;
     if (k == 'k1' && calls == 1) {
@@ -441,23 +453,24 @@ lm = new LazySharedMap(auto sub (string k) {
         if (pid == 0) {
             forked_child = True;
             pipe.read.close();
-            Counter done(1);
-            auto child_t2_val;
-            *hash<ExceptionInfo> child_t2_ex;
             background sub () {
-                on_exit done.dec();
+                on_exit t2_done.dec();
                 try {
                     child_t2_val = lm.get('k1');
                 } catch (hash<ExceptionInfo> ex) {
                     child_t2_ex = ex;
                 }
             }();
-            done.waitForZero();
+            if (fmode == 2) {
+                t2_in_build.waitForZero();
+                throw 'ORIG-FAIL-WHILE-T2', 'original builder fails while child thread is building';
+            }
+            t2_done.waitForZero();
             if (child_t2_ex || child_t2_val != 'v:k1:2') {
                 pipe.write.write('ERR:child_t2');
                 Qore::exit(0);
             }
-            if (fail_orig) {
+            if (fmode == 1) {
                 throw 'ORIG-FAIL', 'original builder fails after child thread published';
             }
             return 'v:k1:orig';
@@ -472,6 +485,10 @@ lm = new LazySharedMap(auto sub (string k) {
         }
         return 'v:k1:parent';
     }
+    if (forked_child && fmode == 2 && k == 'k1' && calls == 2) {
+        t2_in_build.dec();
+        t_failed.waitForZero();
+    }
     return 'v:' + k + ':' + calls;
 }, 2);
 try {
@@ -483,12 +500,21 @@ try {
         }
     }
 } catch (hash<ExceptionInfo> ex) {
-    if (!forked_child || !fail_orig || ex.err != 'ORIG-FAIL') {
-        if (forked_child) {
-            pipe.write.write('ERR:ex=' + ex.err);
+    if (!forked_child) {
+        rethrow;
+    }
+    if (fmode == 1 && ex.err == 'ORIG-FAIL') {
+        # expected
+    } else if (fmode == 2 && ex.err == 'ORIG-FAIL-WHILE-T2') {
+        t_failed.dec();
+        t2_done.waitForZero();
+        if (child_t2_ex || child_t2_val != 'v:k1:2') {
+            pipe.write.write('ERR:fmode2_t2');
             Qore::exit(0);
         }
-        rethrow;
+    } else {
+        pipe.write.write('ERR:ex=' + ex.err);
+        Qore::exit(0);
     }
 }
 if (forked_child) {
@@ -507,11 +533,13 @@ if (forked_child) {
 if (lm.get('k2') != 'v:k2:2') {
     throw 'PARENT-ERR', 'unexpected k2 in parent';
 }
-", fail_orig);
-            string qore_bin = ENV.QORE_TEST_BIN ?? (is_file("/proc/self/exe") ? "/proc/self/exe" : "qore");
+", fmode);
             string quoted = "'" + replace(code_str, "'", "'\\''") + "'";
-            int rc = system(sprintf("%s -e %s", qore_bin, quoted));
-            assertEq(0, rc, sprintf("fork double completion (fail_orig=%d) must exit 0", fail_orig));
+            string cmd = child_opts
+                ? sprintf("'%s' %s -e %s", replace(qore_bin, "'", "'\\''"), child_opts, quoted)
+                : sprintf("'%s' -e %s", replace(qore_bin, "'", "'\\''"), quoted);
+            int rc = system(cmd);
+            assertEq(0, rc, sprintf("fork double completion (fmode=%d) must exit 0", fmode));
         }
     }
 

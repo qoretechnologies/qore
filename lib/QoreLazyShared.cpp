@@ -740,6 +740,13 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     // during the build, and release it outside l before re-acquiring l.
     ResolvedCallReferenceNode* call_raw = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
     assert(call_raw);
+    if (!call_raw) {
+        entry->builder_tid.store(0, std::memory_order_release);
+        buildFailed(entry);
+        cond.broadcast();
+        xsink->raiseException("SHARED-INIT-ERROR", "cannot build %s: builder has already been released", what);
+        return -1;
+    }
     call_raw->ref();
     sl.unlock();
     ValueHolder value(xsink);
@@ -782,29 +789,36 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         unpublished.discard(xsink);
     }
     sl.lock();
-    if (entry->builder_tid.load(std::memory_order_relaxed) == tid && entry->builder_pid == pid) {
+    const bool is_owner = (entry->builder_tid.load(std::memory_order_relaxed) == tid && entry->builder_pid == pid);
+    if (is_owner) {
         entry->builder_tid.store(0, std::memory_order_release);
     }
     if (entry->built) {
         // Another thread (for example, a second builder started in a child after fork()) already completed and
         // published this entry: keep the published value, never double-count or remove it, and release our redundant
-        // value outside l.
+        // value outside l before taking rv (so an exception from discarding redundant never leaks rv).
         QoreValue redundant = value.release();
-        rv = *xsink ? QoreValue() : entry->value.refSelf();
         cond.broadcast();
         if (redundant) {
             sl.unlock();
             redundant.discard(xsink);
             sl.lock();
         }
-        return *xsink ? -1 : 1;
+        if (*xsink) {
+            return -1;
+        }
+        rv = entry->value.refSelf();
+        return 1;
     }
     if (*xsink) {
-        // nothing is published: the waiters build the value again, or fail on their own
+        // nothing is published: only the active builder removes the entry (a superseded post-fork builder failing
+        // while a child thread is building the same entry must not erase the entry the child thread is building)
         if (process_shared && qore_value_check_stops() == check_stops) {
             keepFailure(entry->key, xsink);
         }
-        buildFailed(entry);
+        if (is_owner) {
+            buildFailed(entry);
+        }
         cond.broadcast();
         return -1;
     }
@@ -972,9 +986,9 @@ QoreValue QoreLazySharedMap::get(const QoreStringNode* key, int64 timeout_ms, Ex
 
 void QoreLazySharedMap::buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) {
     // a key whose build fails leaves no entry, so that keys that callers give cannot make the map grow; removed by key,
-    // and only if the entry is still the one of the key and has not already been built (e.g., by another thread after a
-    // fork)
-    if (entry->built) {
+    // and only if the entry is still the one of the key and is neither built nor actively being built by another thread
+    // (e.g., after a fork or a kept-failure rejection while another thread builds)
+    if (entry->built || entry->builder_tid.load(std::memory_order_relaxed) != 0) {
         return;
     }
     auto i = entries.find(entry->key);
