@@ -37,7 +37,7 @@
 %requires Util
 
 module QoreApiMetadata {
-    version = "1.1";
+    version = "1.2";
     desc = "structured API metadata extraction for Qore";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -91,6 +91,11 @@ module QoreApiMetadata {
     which is described in the documentation of the \c Qdx module.
 
     @section qoreapimetadata_relnotes Release Notes
+
+    @subsection qoreapimetadata_v1_2 v1.2
+    - @ref QoreApiMetadata::QppDocIndex::buildFromDirectory() "QppDocIndex::buildFromDirectory()" and
+      @ref QoreApiMetadata::SymbolMerger::merge() "SymbolMerger::merge()" accept an optional callback
+      that can stop a build between symbols by raising an exception
 
     @subsection qoreapimetadata_v1_1 v1.1
     - added the @ref QoreApiMetadata::DocumentationChecker "DocumentationChecker" class, which finds public declarations

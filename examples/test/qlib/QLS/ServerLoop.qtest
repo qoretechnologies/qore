@@ -62,6 +62,7 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("main loop ends at the end of the input", \testMainLoopEof());
         addTestCase("main loop exits cleanly on broken output pipe", \testMainLoopBrokenPipe());
         addTestCase("hover does not block on standard module indexing in background mode", \testNonBlockingStdModuleHover());
+        addTestCase("shutdown stops unfinished metadata indexing", sub () { testColdMetadata(True); });
         addTestCase("initialize replies during cold metadata loading", \testColdMetadata());
         addTestCase("failed background metadata start rolls back counter and pending key",
             \testFailedMetadataBackgroundStart());
@@ -578,7 +579,7 @@ class ServerLoopTest inherits QUnit::Test {
         assertFalse(server.getIndexInfo().stdModulesLoaded);
     }
 
-    testColdMetadata() {
+    testColdMetadata(bool stopEarly = False) {
         ColdServer server();
         server.clearCache();
         StreamPipe input(False);
@@ -603,8 +604,23 @@ class ServerLoopTest inherits QUnit::Test {
         assertEq(1, init.id);
         assertTrue(exists init.result.capabilities);
         assertTrue(server.loading(), "initialize replied before the cold metadata build completed");
+        if (stopEarly) {
+            client.send(makeRequest("workspace/symbol", {"query": "example"}, 2));
+            hash<auto> response = replies.get(30s);
+            assertEq(2, response.id);
+            assertEq(NT_LIST, response.result.typeCode());
+            client.send(makeRequest("shutdown", NOTHING, 3));
+            assertEq(3, replies.get(30s).id);
+            client.send(makeNotification("exit"));
+            server.releaseLoader();
+            assertEq(0, done.waitForZero(30s));
+            assertEq(0, status);
+            assertFalse(server.hasCachedMetadata(), "an unfinished build must not publish the process cache");
+            return;
+        }
         server.releaseLoader();
         server.waitForMetadata();
+        assertTrue(server.hasCachedMetadata(), "a completed build publishes its index");
         client.send(makeNotification("initialized"));
         string uri = QLS::Document::getFileUri(makeTmpDir() + "/sample.qc");
         client.send(makeNotification("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1,
@@ -710,6 +726,10 @@ class ColdServer inherits QLS::QLSServer {
         if (gate.getCount()) {
             gate.dec();
         }
+    }
+
+    bool hasCachedMetadata() {
+        return exists builtinMetadataCache.builtinMetadata;
     }
 
     waitForMetadata() {
