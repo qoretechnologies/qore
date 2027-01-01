@@ -41,6 +41,7 @@
 class DeleteServer inherits AbstractHttpRequestHandler {
     public {
         list<hash<auto>> requests = ();
+        int status = 204;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -49,9 +50,13 @@ class DeleteServer inherits AbstractHttpRequestHandler {
         }
         # hdr.path includes the query string.
         requests += {"method": hdr.method, "path": hdr.path, "bytes": body ? body.size() : 0};
-        if (hdr.path =~ /\/missing$/) {
-            return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": "application/json"},
-                "body": make_json({"type": "NOT_FOUND", "message": "missing product child"})};
+        if (hdr.authorization != "Bearer test" || !trim(hdr."user-agent" ?? "").val()) {
+            return <HttpResponseInfo>{"code": 400};
+        }
+        if (status != 204) {
+            return <HttpResponseInfo>{"code": status,
+                "hdr": {"Content-Type": "application/json", "Retry-After": "1"},
+                "body": make_json({"message": "product child error"})};
         }
         return <HttpResponseInfo>{"code": 204, "hdr": {}};
     }
@@ -85,6 +90,12 @@ class SquarespaceDeletes inherits QUnit::Test {
             assertThrows("INVALID-REQUEST", "product_id", sub () { op.doRequest({}); });
             assertThrows("INVALID-REQUEST", row.field, sub () { op.doRequest({"product_id": "prod-1"}); });
             assertEq((), handler.requests, row.field);
+            foreach string bad in ("", " ", ".", "..", "a/b", "a?b", "a#b", "a%2Fb") {
+                assertThrows("INVALID-REQUEST", sub () { op.doRequest(req + {"product_id": bad}); });
+                assertThrows("INVALID-REQUEST", sub () { op.doRequest(req + {row.field: bad}); });
+            }
+            assertEq((), handler.requests);
+            handler.status = 204;
             # A normal identifier and a single-character identifier. A 204 has no payload.
             foreach string id in (row.id, "0") {
                 req{row.field} = id;
@@ -94,17 +105,23 @@ class SquarespaceDeletes inherits QUnit::Test {
                 assertEq({}, op.getResponseType().acceptsValue(result), row.field);
                 assertEq(({"method": "DELETE", "path": row.path + id, "bytes": 0},), handler.requests);
             }
-            handler.requests = ();
             req{row.field} = "missing";
-            try {
-                op.doRequest(req);
-                assertTrue(False, row.field);
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("REST-RESPONSE-ERROR", ex.err);
-                assertEq(404, ex.arg.status_code);
-                assertEq("missing product child", ex.arg.body.message);
+            foreach int code in (row.field == "variant_id" ? (404, 405, 409, 429) : (404,)) {
+                handler.requests = ();
+                handler.status = code;
+                try {
+                    op.doRequest(req);
+                    fail("Expected an HTTP error");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err);
+                    assertEq(code, ex.arg.status_code);
+                    assertEq("product child error", ex.arg.body.message);
+                }
+                assertEq(code == 429 ? 4 : 1, handler.requests.size());
+                foreach hash<auto> sent in (handler.requests) {
+                    assertEq({"method": "DELETE", "path": row.path + "missing", "bytes": 0}, sent);
+                }
             }
-            assertEq(({"method": "DELETE", "path": row.path + "missing", "bytes": 0},), handler.requests);
         }
     }
 }
