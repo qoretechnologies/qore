@@ -5043,6 +5043,53 @@ public namespace RestSchemaValidator {
             }
 
             setCachedDataType(required, t);
+            *AbstractRestSchemaValidator build_schema = getTypeBuildSchema();
+            if (build_schema && !def_body && !buildsTenantTypesOfSchema()
+                    && (properties || hasSchemaCompositionFeatures())) {
+                # Defer populating object schema fields until first read via LazySharedValue (qore#10474).
+                # Lock order invariant: build_schema.runTypeBuild() is ALWAYS acquired BEFORE LazySharedValue::get(),
+                # never inside the LazySharedValue builder, preventing any lock-order cycle between concurrent threads.
+                Type base_t = required ? AutoHashType : AutoHashOrNothingType;
+                *hash<DataTypeConstraintInfo> saved_constraints = getConstraintInfo();
+                bool is_shared = SandboxManager::isSharedObject(self);
+                LazySharedValue lv(HashDataType sub () {
+                    HashDataType tmp = createHashDataType(base_t, typename);
+                    if (schema_identity) {
+                        tmp.setSchemaIdentity(schema_identity);
+                    }
+                    if (saved_constraints) {
+                        tmp = cast<HashDataType>(tmp.copyWithConstraints(saved_constraints));
+                    }
+                    tmp.beginBuildingFields();
+                    bool built = False;
+                    on_exit {
+                        foreach HashDataType follower in (tmp.finishBuildingFields(built)) {
+                            tmp.syncBuiltDataTo(follower);
+                        }
+                    }
+                    getSchemaObjectFields(tmp, path, NOTHING);
+                    auto other = getMapValueSchema();
+                    if (other === True) {
+                        tmp.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+                    } else if (other) {
+                        tmp.setDefaultOtherFieldType(other.getDataType(!other.nullable));
+                    } else if (hasCompositionKeywords()) {
+                        tmp.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
+                    } else {
+                        tmp.setDefaultOtherFieldType();
+                    }
+                    built = True;
+                    if (is_shared) {
+                        tmp.freezeForCaller();
+                    }
+                    return tmp;
+                });
+                code runner = auto sub (LazySharedValue v) {
+                    return build_schema.runTypeBuild(auto sub () { return v.get(); });
+                };
+                t.setLazyFields(lv, runner);
+                return t;
+            }
             t.beginBuildingFields();
             bool built = False;
             on_exit {
