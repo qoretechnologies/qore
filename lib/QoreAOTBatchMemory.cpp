@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
+#include "qore/intern/QoreAOTBatchPeaks.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -966,3 +967,31 @@ void QoreAOTBatchMemoryGovernor::dbgWaitForGrowWaiters(unsigned n) {
     dbg_cond.wait(g, [&]() { return dbg_grow_waiting >= n; });
 }
 #endif
+
+QoreAOTBatchSample qore_aot_batch_sample() noexcept {
+    QoreAOTBatchSample s;
+#if defined(__linux__)
+    char buf[8192];
+    if (qore_aot_mem_read_file("/proc/self/status", buf, sizeof buf) > 0) {
+        qore_aot_mem_find_key(buf, "RssAnon:", s.anon);
+        qore_aot_mem_find_key(buf, "RssFile:", s.file);
+        qore_aot_mem_find_key(buf, "VmHWM:", s.hwm);
+    }
+    char rel[512];
+    bool v2 = qore_aot_mem_self_cgroup(true, rel, sizeof rel);
+    if ((v2 || qore_aot_mem_self_cgroup(false, rel, sizeof rel)) && rel[0] == '/') {
+        char path[640];
+        snprintf(path, sizeof path, "%s%s/memory.stat", v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory", rel);
+        if (qore_aot_mem_read_file(path, buf, sizeof buf) > 0) {
+            uint64_t bytes;
+            if (qore_aot_mem_find_key(buf, v2 ? "anon" : "total_rss", bytes)) {
+                s.group_anon = bytes / 1024;
+            }
+            if (qore_aot_mem_find_key(buf, v2 ? "file" : "total_cache", bytes)) {
+                s.group_file = bytes / 1024;
+            }
+        }
+    }
+#endif
+    return s;
+}
