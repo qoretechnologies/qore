@@ -977,6 +977,8 @@ static std::vector<std::string> parse_defines;
 //! Sets the parse defines (--define NAME[=VALUE]) on \a pgm before it parses: a define without a value is True, and a
 //! value is read as by qore's -D (QoreProgram::parseCmdLineDefines()); an invalid value is raised in \a xsink
 //! (issue #6564)
+static int extra_warn_mask = 0;
+
 static void qcc_apply_parse_defines(QoreProgram* pgm, ExceptionSink& xsink, ExceptionSink& wsink) {
     // the last definition of a name counts, in declaration order: a name without a value is True
     std::map<std::string, std::pair<bool, std::string>> last;
@@ -997,7 +999,7 @@ static void qcc_apply_parse_defines(QoreProgram* pgm, ExceptionSink& xsink, Exce
         }
     }
     if (!values.empty()) {
-        pgm->parseCmdLineDefines(xsink, wsink, QP_WARN_DEFAULT, values);
+        pgm->parseCmdLineDefines(xsink, wsink, QP_WARN_DEFAULT | extra_warn_mask, values);
     }
 }
 // --parse-option=NAME OR's a `PO_*` flag into the
@@ -1041,7 +1043,6 @@ static bool include_source = false;
 static const char* metadata_compression = nullptr;
 static bool verbose = false;
 static bool warnings_are_errors = false;
-static int extra_warn_mask = 0;
 //! the form of the parse diagnostics: "json" (--diag-format=json), or nullptr (issue #6555)
 static const char* diag_format = nullptr;
 //! true for --code-frames (issue #6555)

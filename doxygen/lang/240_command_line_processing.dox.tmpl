@@ -146,6 +146,7 @@
     |<tt>--big-fn-threshold=</tt><em>N</em>|Compile very large functions with \c OptimizeNone, default 200
     |<tt>-e</tt>, <tt>\--entry=</tt><em>fn</em>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default: the class of <tt>%exec-class</tt>, or \c main() without one). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |<tt>-r</tt>, <tt>--warnings-are-errors</tt>|Treat Qore parser warnings as fatal compile errors
+    |<tt>-w</tt>, <tt>--enable-warning=</tt><em>name</em>|Enable %Qore parser warning <em>name</em> (repeatable); a warning enabled with \c -w stops the compilation of a module (\c -m), where warnings are errors, whereas for a script it is only reported unless \c -r is given
     |<tt>--diag-format=json</tt>|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of @ref diag_json_format "qore --diag-format=json" (also \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |<tt>--code-frames</tt>|Report the parse errors and warnings of the compiled code as @ref diag_code_frames "code frames" on stderr (also \c QORE_CODE_FRAMES)
     |<tt>--dump-info</tt>|Inspect embedded AOT metadata without executing the artifact

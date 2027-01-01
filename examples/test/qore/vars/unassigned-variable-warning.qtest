@@ -337,5 +337,78 @@ class UnassignedVariableWarningTest inherits QUnit::Test {
         assertEq(0, run_res.rc, "compiled executable ran: " + run_res.stderr);
         assertEq("1,42", trim(run_res.stdout), "compiled executable output");
         assertEq("", trim(run_res.stderr), "no unexpected stderr from compiled executable");
+
+        # qcc -w with a warning outside the default mask (language-traps) on a single script:
+        # reported and rc == 0 without -r; fatal with -r
+        string lt_src = tmp.path + "/lt_single.qr";
+        string lt_exe = tmp.path + "/lt_single";
+        {
+            File f();
+            f.open2(lt_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub f(bool b) { int x; if (b) { x = 1; } printf(\"%y\\n\", x); }\nf(True);\n");
+        }
+        out = backquote(sprintf("%s %s -w language-traps -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(lt_exe), shellQuote(lt_src)), \rc);
+        assertEq(0, rc, "qcc -w language-traps single script succeeds without -r: " + out);
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w language-traps single script reports warning: " + out);
+        out = backquote(sprintf("%s %s -w language-traps -r -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(lt_exe), shellQuote(lt_src)), \rc);
+        assertNeq(0, rc, "qcc -w language-traps -r single script fails");
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w language-traps -r reports warning: " + out);
+
+        # qcc -w with two scripts in one -c call
+        string batch_a = tmp.path + "/batch_a.qr";
+        string batch_b = tmp.path + "/batch_b.qr";
+        string batch_out = tmp.path + "/batch_out";
+        mkdir(batch_out);
+        {
+            File f();
+            f.open2(batch_a, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub fa(bool b) { int ax; if (b) { ax = 1; } printf(\"%y\\n\", ax); }\n");
+            f.open2(batch_b, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub fb(bool b) { int bx; if (b) { bx = 1; } printf(\"%y\\n\", bx); }\n");
+        }
+        out = backquote(sprintf("%s %s -c -w language-traps --output-dir=%s %s %s 2>&1",
+            env, qcc_bin, shellQuote(batch_out), shellQuote(batch_a), shellQuote(batch_b)), \rc);
+        assertEq(0, rc, "qcc -c -w language-traps two scripts succeeds without -r: " + out);
+        assertRegex("local variable 'ax'", out, "qcc -c reports warning for first script: " + out);
+        assertRegex("local variable 'bx'", out, "qcc -c reports warning for second script: " + out);
+        out = backquote(sprintf("%s %s -c -w language-traps -r --output-dir=%s %s %s 2>&1",
+            env, qcc_bin, shellQuote(batch_out), shellQuote(batch_a), shellQuote(batch_b)), \rc);
+        assertNeq(0, rc, "qcc -c -w language-traps -r two scripts fails");
+
+        # qcc -w on a module (-m): stops compilation even without -r
+        string mod_src = tmp.path + "/WarnMod.qm";
+        string mod_out = tmp.path + "/WarnMod.qmod";
+        {
+            File f();
+            f.open2(mod_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\nmodule WarnMod { version = \"1.0\"; desc = \"t\"; author = \"Qore\"; license = \"MIT\"; }\n"
+                "public auto sub probe() { int x; return x; }\n");
+        }
+        out = backquote(sprintf("%s %s -m -w unassigned-variable -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(mod_out), shellQuote(mod_src)), \rc);
+        assertNeq(0, rc, "qcc -m -w unassigned-variable fails without -r");
+        assertRegex("UNASSIGNED-VARIABLE", out, "qcc -m -w unassigned-variable reports warning: " + out);
+
+        # qcc -w repeated twice enables both warnings
+        string both_src = tmp.path + "/both.qr";
+        string both_exe = tmp.path + "/both";
+        {
+            File f();
+            f.open2(both_src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("sub f(bool b) { int u; int c; if (b) { c = 1; } printf(\"%y %y\\n\", u, c); }\nf(True);\n");
+        }
+        out = backquote(sprintf("%s %s -w unassigned-variable -w language-traps -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(both_exe), shellQuote(both_src)), \rc);
+        assertEq(0, rc, "qcc -w twice succeeds without -r: " + out);
+        assertRegex("UNASSIGNED-VARIABLE", out, "qcc -w twice reports UNASSIGNED-VARIABLE: " + out);
+        assertRegex("LANGUAGE-TRAP", out, "qcc -w twice reports LANGUAGE-TRAP: " + out);
+
+        # qcc -w with unknown warning name fails with error
+        out = backquote(sprintf("%s %s -w no-such-warning -o %s %s 2>&1",
+            env, qcc_bin, shellQuote(both_exe), shellQuote(src)), \rc);
+        assertNeq(0, rc, "qcc -w unknown warning fails");
+        assertRegex("unknown warning name", out, "qcc -w unknown warning error message: " + out);
     }
 }

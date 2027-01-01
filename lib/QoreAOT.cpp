@@ -34164,7 +34164,7 @@ bool QoreAOT::compileScriptFilesBatch(
         AOTPreloadedSourceGuard preloaded_source_guard(
             &sibling_preload.source_labels);
         AOTParseSourceGuard parse_source_guard(&batch_target_set);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_preload.mdes);
@@ -34846,7 +34846,7 @@ bool QoreAOT::compileScriptAggregate(
                 AOTBatchParseOptionGuard parse_option_guard(*qpgm);
                 if (!applyAOTSourceModernDefault(*qpgm, e.canon, &xsink)) {
                     qore_program_private::get(*qpgm)->parsePending(e.source, e.canon.c_str(),
-                        &xsink, &wsink, QP_WARN_DEFAULT);
+                        &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
                 }
                 file_po = qpgm->getParseOptions();
             }
@@ -34861,7 +34861,7 @@ bool QoreAOT::compileScriptAggregate(
                 return false;
             }
         }
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             // the warnings of the parse, then its errors (issue #6555)
             qoreAotReportParseDiagnostics(wsink, true);
@@ -35468,7 +35468,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         // only the target source's %exec-class counts, not one of a stub file
         aotTakeExecClass(**qpgm);
         qore_program_private::get(**qpgm)->parsePending(source_text, target_canon.c_str(), &xsink,
-            &wsink, QP_WARN_DEFAULT);
+            &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     const std::string exec_class_name = aotTakeExecClass(**qpgm);
     if (xsink.isException()) {
@@ -35518,7 +35518,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTSourceSymbolGuard source_symbol_guard(source_symbols);
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_mdes);
