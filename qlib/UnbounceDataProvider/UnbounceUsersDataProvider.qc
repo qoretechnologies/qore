@@ -81,8 +81,8 @@ public class UnbounceUsersDataProvider inherits UnbounceDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         string path;
-        if (search_options.user_id) {
-            path = "users/" + search_options.user_id;
+        if (exists search_options.user_id) {
+            path = "users/" + pathId(search_options.user_id);
         } else {
             path = "users/self";
         }

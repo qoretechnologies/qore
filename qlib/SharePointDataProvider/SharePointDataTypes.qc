@@ -129,19 +129,20 @@ public class SharePointSiteDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time the site was created",
                 "desc": "Date and time the site was created",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the site was last modified",
                 "desc": "Date and time the site was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
         };
     }
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
     }
 }
 
@@ -186,19 +187,20 @@ public class SharePointDriveDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time the library was created",
                 "desc": "Date and time the library was created",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the library was last modified",
                 "desc": "Date and time the library was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
         };
     }
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
     }
 }
 
@@ -250,19 +252,20 @@ public class SharePointListDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time the list was created",
                 "desc": "Date and time the list was created",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the list was last modified",
                 "desc": "Date and time the list was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
         };
     }
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
     }
 }
 
@@ -295,13 +298,13 @@ public class SharePointListItemDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time the item was created",
                 "desc": "Date and time the item was created",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the item was last modified",
                 "desc": "Date and time the item was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "fields": {
                 "display_name": "Column values",
@@ -314,6 +317,7 @@ public class SharePointListItemDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
     }
 }
 
@@ -372,6 +376,7 @@ public class SharePointColumnDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
     }
 }
 

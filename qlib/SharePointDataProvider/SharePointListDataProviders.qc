@@ -90,9 +90,13 @@ public class SharePointListsDataProvider inherits SharePointDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
         }
         string path = getSiteBasePath(search_options) + "/lists?" + ListSelect + "&$top=" + MaxPageSize;
-        list<hash<auto>> all = getAllPages(path);
         bool want_system = search_options.include_system ?? False;
         bool want_libs = search_options.include_document_libraries ?? True;
+        # Early-stop pagination when no post-fetch system/library filtering can drop matched entries
+        *int target = (want_system && want_libs)
+            ? SharePointDataProviderBase::getMatchTarget(search_options)
+            : NOTHING;
+        list<hash<auto>> all = getAllPages(path, NOTHING, NOTHING, target ? where_cond : NOTHING, target);
         list<hash<auto>> rv = map $1, all,
             (want_system || !exists $1.system)
                 && (want_libs || !DocumentLibraryTemplates{$1.list.template});
@@ -379,9 +383,11 @@ public class SharePointColumnsDataProvider inherits SharePointDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
         }
+        *int target = SharePointDataProviderBase::getMatchTarget(search_options);
         list<hash<auto>> cols = (search_options.writable_only ?? False)
             ? getListColumns(search_options)
-            : getAllPages(getListBasePath(search_options) + "/columns?$top=" + MaxPageSize);
+            : getAllPages(getListBasePath(search_options) + "/columns?$top=" + MaxPageSize,
+                NOTHING, NOTHING, where_cond, target);
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(cols), where_cond, search_options);
     }
 }

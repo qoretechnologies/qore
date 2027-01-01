@@ -158,6 +158,12 @@ public class AnthropicBatchResponseDataType inherits HashDataType {
                 "desc": "Tallies of requests by their status within the batch",
                 "type": new AnthropicBatchRequestCountsDataType(AutoHashOrNothingType),
             },
+            "archived_at": {
+                "display_name": "Archived at",
+                "short_desc": "When the message batch was archived",
+                "desc": "When the message batch was archived",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
             "ended_at": {
                 "display_name": "Ended at",
                 "short_desc": "When the batch ended processing",

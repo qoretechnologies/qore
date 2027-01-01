@@ -31,7 +31,7 @@ public class SegmentLabelsDataProvider inherits SegmentDataProviderBase {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "labels",
-            "desc": "Segment labels data provider - list labels with cursor-based pagination",
+            "desc": "Segment labels data provider - list all labels",
             "type": "SegmentLabelsDataProvider",
             "supports_read": True,
             "supports_native_search": True,
@@ -44,9 +44,9 @@ public class SegmentLabelsDataProvider inherits SegmentDataProviderBase {
         const SearchOptions = {
             "count": <DataProviderOptionInfo>{
                 "display_name": "Count",
-                "short_desc": "Number of results per page",
+                "short_desc": "Legacy page size",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
-                "desc": "Number of results per page (`1`-`1000`, default: `100`)",
+                "desc": "Legacy page size. Segment returns all labels in one response.",
             },
         };
     }
@@ -82,7 +82,8 @@ public class SegmentLabelsDataProvider inherits SegmentDataProviderBase {
     #! Searches for labels
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        list<auto> records = doPaginatedGet("labels", search_options.count);
+        # Segment returns the entire collection. The legacy page size does not limit the result.
+        list<auto> records = doGet("labels").data.labels;
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,
             recordType.getFields());
     }

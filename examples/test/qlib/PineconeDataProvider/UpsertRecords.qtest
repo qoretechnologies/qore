@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Pinecone NDJSON requests over loopback HTTP
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestClientIo
+%requires RestSchemaActions
+%requires PineconeDataProvider
+%requires json
+%requires ../../TestConnectionCount.qm
+%exec-class UpsertRecordsTest
+
+# Route the index to our listener without looking up a real index host.
+class LocalIndexRouter inherits RestSchemaHostRouter {
+    constructor(AbstractRestClient client) : RestSchemaHostRouter(client) {
+    }
+
+    AbstractRestClient getClient(hash<RestSchemaHostSourceInfo> src, string key, code<string()> resolve) {
+        return getParentClient();
+    }
+}
+
+class RecordHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests.push({"method": hdr.method, "path": cx.raw_path, "type": hdr."content-type",
+            "body": body.toString()});
+        return makeResponse(201, NOTHING);
+    }
+}
+
+class UpsertRecordsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Pinecone record upsert", "1.0", \ARGV) {
+        addTestCase("index text field and metadata", \upsert());
+        set_return_value(main());
+    }
+
+    private upsert() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        RecordHandler handler();
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d", port), "http_version": "1.1",
+            "headers": {"X-Pinecone-Api-Version": "2026-07"}});
+        RestSchemaActionSet actions = PineconeSchema::getDataActionSet();
+        RestSchemaActionOperation op = actions.getOperationEx("upsert-records");
+        RestSchemaActionDataProvider provider(actions, op, client, new LocalIndexRouter(client));
+        hash<auto> target = {"index": "library", "namespace": "shelf"};
+        list<auto> records = (
+            {"_id": "a", "excerpt": "one\ntwo", "edition": 3, "tags": ("green", "blue")},
+            {"_id": "b", "excerpt": "three", "available": True},
+        );
+        provider.doRequest(target + {"records": records});
+        hash<auto> req = handler.requests.get(5s);
+        assertEq("POST", req.method);
+        assertEq("/records/namespaces/shelf/upsert", req.path);
+        assertRegex("^application/x-ndjson", req.type);
+        assertEq(records, map parse_json($1), split("\n", trim(req.body)));
+        assertThrows("TYPE-VALUE-ERROR", \provider.doRequest(), (target + {"records": ({"excerpt": "no id"},)},));
+    }
+}

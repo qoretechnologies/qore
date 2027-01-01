@@ -33,6 +33,9 @@ public const GitLabMinPollInterval = 10;
 #! The default polling interval in seconds
 public const GitLabDefaultPollInterval = 60;
 
+#! Maximum number of pages fetched in a single event poll
+public const GitLabMaxPaginationPages = 1000;
+
 #! Base class for GitLab polling watch data providers
 /** GitLab's REST API has no event stream, so every event provider here polls a listing positioned by a
     record timestamp.
@@ -190,13 +193,27 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
     private *hash<auto> getWatchFilterIdentity() {
     }
 
+    #! Returns a validated, percent-encoded path segment
+    private static string encodePathSegment(string value, string what) {
+        if (!value.val()) {
+            throw "GITLAB-EVENT-ERROR", sprintf("invalid %s: value is empty", what);
+        }
+        if (!value.isEncodingValid()) {
+            throw "GITLAB-EVENT-ERROR", sprintf("%s is not valid in its encoding (%s)", what, value.encoding());
+        }
+        if (value == "." || value == ".." || value.find(chr(0)) >= 0) {
+            throw "GITLAB-EVENT-ERROR", sprintf("invalid %s %y", what, value);
+        }
+        return encode_url(value, True);
+    }
+
     #! Returns the project path segment, URL-encoded
     /** A project given as \c "group/project" has to be encoded, or the slash addresses a path segment that
         is not there.
     */
     private string getProjectSegment() {
         checkWatchOptions();
-        return encode_url(project, True);
+        return GitLabWatchDataProviderBase::encodePathSegment(project, "project");
     }
 
     #! Fetches every page of a GitLab listing
@@ -206,10 +223,12 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
         @return every record the listing returned
 
         @note GitLab reports paging in response <b>headers</b> rather than in the body, and the body is the
-        bare array, so paging ends when a page comes back shorter than the page size.
+        bare array, so paging ends when \c X-Next-Page is explicitly empty or a page comes back shorter
+        than the page size.
     */
     private list<hash<auto>> getAllPages(string path, *hash<auto> params) {
-        if (!rest) {
+        *GitLabRestClient::GitLabRestClientIo client = getActiveRestClient();
+        if (!client) {
             throw "GITLAB-EVENT-ERROR", "no REST client is available; this data provider was created "
                 "without one";
         }
@@ -219,13 +238,17 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
             if (isStopping()) {
                 break;
             }
+            if (page > GitLabMaxPaginationPages) {
+                throw "GITLAB-EVENT-ERROR", sprintf("pagination exceeded maximum of %d pages for %y",
+                    GitLabMaxPaginationPages, path);
+            }
             hash<auto!> args = (params ?? {}) + {
                 "page": page,
                 "per_page": GitLabRestClient::GitLabRestClientBase::MaxPerPage,
             };
             string query = foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, encode_url($1.value.toString(),
                 True)), args.pairIterator(), exists $1.value);
-            hash<RestClient::RestResponseInfo> resp = getActiveRestClient().restGet(path + "?" + query);
+            hash<RestClient::RestResponseInfo> resp = client.restGet(path + "?" + query);
             auto body = resp.body;
             if (body.typeCode() != NT_LIST) {
                 throw "GITLAB-EVENT-ERROR", sprintf("expected a list from %y, but got type %y", path,
@@ -235,6 +258,9 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
                 if (rec.typeCode() == NT_HASH) {
                     rv += rec;
                 }
+            }
+            if (resp.headers.hasKey("x-next-page") && !resp.headers."x-next-page".val()) {
+                break;
             }
             if (body.size() < GitLabRestClient::GitLabRestClientBase::MaxPerPage) {
                 break;
@@ -590,7 +616,7 @@ public class GitLabNewCommitCommentDataProvider inherits GitLabWatchDataProvider
     private list<hash<auto>> fetchRecords(date since) {
         string segment = getProjectSegment();
         return getAllPages(sprintf("/api/v4/projects/%s/repository/commits/%s/comments", segment,
-            encode_url(commit, True)));
+            GitLabWatchDataProviderBase::encodePathSegment(commit, "commit")));
     }
 
     #! Returns a comment's stable identity

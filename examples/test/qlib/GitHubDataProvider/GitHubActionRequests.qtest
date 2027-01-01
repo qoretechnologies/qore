@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. — MIT License
+%modern
+%exec-class GitHubActionRequests
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestConnectionCount.qm
+%requires GitHubDataProvider
+%requires GitHubRestClient
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+
+class GitHubRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        auto reply;
+        int status;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        calls += {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "version": hdr."x-github-api-version", "body": body ? parse_json(body.toString()) : NOTHING};
+        return status == 204 ? makeResponse(204, NOTHING)
+            : makeResponse(status, make_json(reply), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class GitHubActionRequests inherits QUnit::Test {
+    private {
+        GitHubRecorder handler();
+        AbstractDataProvider root;
+    }
+
+    constructor() : Test("GitHub action requests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("fixture", handler);
+        root = new GitHubDataProvider::GitHubDataProvider(new GitHubRestClient::GitHubRestClientIo({
+            "token": "fixture", "url": "http://127.0.0.1:" + port,
+        }));
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.name, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    # GitHub REST API 2022-11-28, https://docs.github.com/en/rest
+    private list<hash<auto>> cases() {
+        hash<auto> scope = {"owner": "sample", "repo": "demo"};
+        string repo = "repos/sample/demo";
+        # Use the vendor's complete response examples rather than rebuilding the nested repository and pull types.
+        hash<auto> examples = parse_json(File::readTextFile(GitHubSchema::getSchemaPath())).components.examples;
+        # Some examples predate required fields or include full repository fields in summary objects.
+        # Build fixtures before sending HTTP. Never filter the response returned by the provider.
+        hash<auto> full = examples."full-repository".value;
+        full.has_discussions = False;
+        full = full - ("parent", "source", "template_repository");
+        hash<auto> summary = repository(examples."repository-items-default-response".value[0]);
+        hash<auto> issue = examples."issue-with-repo-items".value[0];
+        issue.repository = repository(issue.repository);
+        hash<auto> reviewers = examples."simple-pull-request-review-request".value;
+        reviewers.teams[0].type = "organization";
+        hash<auto> pull = pullFixture(examples."pull-request".value, False);
+        hash<auto> simple = pullFixture(examples."pull-request-simple".value, True);
+        hash<auto> key = scope + {"pull_number": 7};
+        string reviews = repo + "/pulls/7/requested_reviewers";
+        # The branch sample has the legacy contexts but lacks the required checks array.
+        hash<auto> branch = examples."short-branch-with-protection-items".value[0];
+        branch.protection.required_status_checks.checks = ();
+        foreach string check_name in (branch.protection.required_status_checks.contexts) {
+            branch.protection.required_status_checks.checks += {"context": check_name, "app_id": NULL};
+        }
+        string sha = "0123456789abcdef0123456789abcdef01234567";
+        return (
+            {"name": "repos-get", "input": scope, "path": repo, "reply": full},
+            {"name": "repos-update", "input": scope + {"has_issues": False}, "method": "PATCH", "path": repo,
+                "body": {"has_issues": False}, "reply": full + {"has_issues": False}},
+            {"name": "repos-delete", "input": scope, "method": "DELETE", "path": repo, "status": 204},
+            {"name": "repos-list-for-authenticated-user", "input": {"visibility": "private", "page": 2},
+                "path": "user/repos", "query": {"visibility": "private", "page": "2"}, "reply": (summary,)},
+            {"name": "repos-list-for-user", "input": {"username": "sample", "sort": "updated"},
+                "path": "users/sample/repos", "query": {"sort": "updated"},
+                "reply": examples."minimal-repository-items".value},
+            {"name": "repos-list-for-org", "input": {"org": "sample", "type": "public"},
+                "path": "orgs/sample/repos", "query": {"type": "public"},
+                "reply": examples."minimal-repository-items".value},
+            {"name": "repos-list-contributors", "input": scope + {"per_page": 5}, "path": repo + "/contributors",
+                "query": {"per_page": "5"},
+                "reply": examples."contributor-items-response-if-repository-contains-content".value},
+            {"name": "repos-get-content", "input": scope + {"path": "guide.md", "ref": "main"},
+                "path": repo + "/contents/guide.md", "query": {"ref": "main"},
+                "reply": examples."content-file-response-if-content-is-a-file".value},
+            {"name": "repos-create-or-update-file-contents", "method": "PUT", "status": 201,
+                "input": scope + {"path": "guide.md", "message": "Save", "content": "SGk="},
+                "path": repo + "/contents/guide.md", "body": {"message": "Save", "content": "SGk="},
+                "reply": examples."file-commit-example-for-creating-a-file".value},
+            {"name": "repos-delete-file", "method": "DELETE", "path": repo + "/contents/guide.md",
+                "input": scope + {"path": "guide.md", "message": "Remove", "sha": "abc"},
+                "body": {"message": "Remove", "sha": "abc"}, "reply": examples."file-commit".value},
+            {"name": "issues-list-for-repo", "input": scope + {"state": "open", "labels": "bug,help"},
+                "path": repo + "/issues", "query": {"state": "open", "labels": "bug,help"},
+                "reply": examples."issue-items".value},
+            {"name": "issues-list", "input": {"filter": "assigned"}, "path": "issues",
+                "query": {"filter": "assigned"}, "reply": (issue,)},
+            {"name": "issues-list-labels-for-repo", "input": scope + {"page": 1}, "path": repo + "/labels",
+                "query": {"page": "1"}, "reply": examples."label-items".value},
+            {"name": "pulls-list", "input": scope + {"head": "sample:fix", "base": "main"}, "path": repo + "/pulls",
+                "query": {"head": "sample:fix", "base": "main"}, "reply": (simple,)},
+            {"name": "pulls-get", "input": key, "path": repo + "/pulls/7", "reply": pull},
+            {"name": "pulls-create", "method": "POST", "status": 201, "path": repo + "/pulls",
+                "input": scope + {"head": "fix", "base": "main", "title": "Fix", "draft": False},
+                "body": {"head": "fix", "base": "main", "title": "Fix", "draft": False}, "reply": pull},
+            {"name": "pulls-update", "method": "PATCH", "path": repo + "/pulls/7",
+                "input": key + {"title": "Revised"}, "body": {"title": "Revised"}, "reply": pull},
+            {"name": "pulls-list-requested-reviewers", "input": key, "path": reviews,
+                "reply": reviewers},
+            {"name": "pulls-request-reviewers", "method": "POST", "status": 201, "path": reviews,
+                "input": key + {"reviewers": ("reader",)}, "body": {"reviewers": ("reader",)}, "reply": simple},
+            {"name": "pulls-remove-requested-reviewers", "method": "DELETE", "path": reviews,
+                "input": key + {"reviewers": ("reader",)}, "body": {"reviewers": ("reader",)}, "reply": simple},
+            {"name": "repos-list-branches", "input": scope + {"protected": True}, "path": repo + "/branches",
+                "query": {"protected": "true"}, "reply": (branch,)},
+            {"name": "repos-get-branch", "input": scope + {"branch": "main"}, "path": repo + "/branches/main",
+                "reply": examples."branch-get".value},
+            {"name": "git-create-ref", "method": "POST", "status": 201, "path": repo + "/git/refs",
+                "input": scope + {"ref": "refs/heads/fix", "sha": sha},
+                "body": {"ref": "refs/heads/fix", "sha": sha}, "reply": examples."git-ref".value},
+            {"name": "repos-list-commits", "input": scope + {"path": "docs/user guide.md", "sha": "main"},
+                "path": repo + "/commits", "query": {"path": "docs/user guide.md", "sha": "main"},
+                "reply": examples."commit-items".value},
+            {"name": "repos-list-releases", "input": scope + {"per_page": 2}, "path": repo + "/releases",
+                "query": {"per_page": "2"}, "reply": examples."release-items".value},
+            {"name": "repos-create-release", "method": "POST", "status": 201, "path": repo + "/releases",
+                "input": scope + {"tag_name": "v1.0", "draft": False}, "body": {"tag_name": "v1.0", "draft": False},
+                "reply": examples.release.value},
+            {"name": "orgs-list-for-authenticated-user", "input": {"page": 1}, "path": "user/orgs",
+                "query": {"page": "1"}, "reply": examples."organization-simple-items".value},
+            {"name": "orgs-list-members", "input": {"org": "sample", "role": "admin"}, "path": "orgs/sample/members",
+                "query": {"role": "admin"}, "reply": examples."simple-user-items".value},
+            {"name": "search-repos", "input": {"q": "guide in:name", "sort": "stars"}, "path": "search/repositories",
+                "query": {"q": "guide in:name", "sort": "stars"},
+                "reply": examples."repo-search-result-item-paginated".value},
+            {"name": "search-issues-and-pull-requests", "input": {"q": "repo:sample/demo is:issue"},
+                "path": "search/issues", "query": {"q": "repo:sample/demo is:issue"},
+                "reply": examples."issue-search-result-item-paginated".value},
+            {"name": "actions-list-repo-workflows", "input": scope + {"per_page": 3},
+                "path": repo + "/actions/workflows", "query": {"per_page": "3"},
+                "reply": examples."workflow-paginated".value},
+        );
+    }
+
+    private hash<auto> repository(hash<auto> repo) {
+        return repo - ("template_repository", "subscribers_count", "network_count");
+    }
+
+    private hash<auto> pullFixture(hash<auto> pull, bool simple) {
+        pull.labels[0].archived_at = NULL;
+        pull.labels[0].archived_by = NULL;
+        pull.requested_teams[0].type = "organization";
+        if (simple) {
+            pull.head.repo = repository(pull.head.repo);
+            pull.base.repo = repository(pull.base.repo);
+        }
+        return pull;
+    }
+
+    private checkAction(hash<auto> row) {
+        handler.calls = ();
+        handler.reply = row.reply;
+        handler.status = row.status ?? 200;
+        AbstractDataProvider dp = root.getChildProviderEx(row.name);
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        assertEq(0, handler.calls.size());
+        auto result = dp.doRequest(row.input);
+        assertEq(1, handler.calls.size());
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method ?? "GET", call.method);
+        assertEq(row.path, call.path);
+        assertEq(row.query ?? {}, call.query);
+        assertEq(row.body, call.body);
+        assertEq("2022-11-28", call.version);
+        # Nullable JSON fields can become NOTHING. Compare the full serialized values.
+        assertEq(make_json(row.reply), make_json(result));
+        if (handler.status == 204) {
+            assertNothing(dp.getResponseType());
+        } else {
+            dp.getResponseType().acceptsValue(result);
+        }
+        handler.reply = {"message": "Not Found"};
+        handler.status = 404;
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        assertEq(2, handler.calls.size());
+        assertEq(call, handler.calls[1]);
+    }
+}

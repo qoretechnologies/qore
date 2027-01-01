@@ -41,7 +41,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.14";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -105,7 +105,6 @@ module MailgunDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 MailgunSendEmailRequestDataType::Fields{"from", "to", "subject"}, {
                     "preselected": True,
-                    "required": True,
                 }
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 # one of the two is required
@@ -316,6 +315,11 @@ module MailgunDataProvider {
                 return new ListDataType("RouteList", new MailgunRouteDataType(), True);
             },
             "options": {
+                "skip": <ActionOptionInfo>{
+                    "display_name": "Skip",
+                    "short_desc": "Number of routes to skip",
+                    "type": AbstractDataProviderTypeMap."*int",
+                },
                 "limit": <ActionOptionInfo>{
                     "display_name": "Limit",
                     "short_desc": "Maximum results",
@@ -638,9 +642,13 @@ printf("Sent: %s\n", result.id);
 
     @section mailgundataproviderrelnotes Release Notes
 
-    @subsection mailgundataproviderv1_12 MailgunDataProvider v1.12
+    @subsection mailgundataproviderv1_14 MailgunDataProvider v1.14
     - the form of the action \c send-email asks for a text or an HTML text; it required both
     - a request to send an email with neither of the two is refused before anything is sent
+    - Email and member creation use multipart forms. Email requires a text or HTML body.
+    - Domain lists use v4. Member requests encode addresses and use boolean subscription filters.
+    - Mailing list requests reject blank addresses and dot segments before sending a request.
+    - Route searches expose the skip option and response types accept additional Mailgun fields.
 
     @subsection mailgundataproviderv1_11 MailgunDataProvider v1.11
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger

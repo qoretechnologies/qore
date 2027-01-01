@@ -96,6 +96,12 @@ public class KitPurchaseDataType inherits HashDataType {
                 "short_desc": "When the transaction occurred",
                 "desc": "The timestamp when the transaction occurred",
             },
+            "products": {
+                "type": new ListDataType("Products", new KitProductDataType(), True),
+                "display_name": "Products",
+                "short_desc": "Purchased products",
+                "desc": "The line items in this purchase",
+            },
             "subscriber_id": {
                 "type": SoftIntOrNothingType,
                 "display_name": "Subscriber ID",

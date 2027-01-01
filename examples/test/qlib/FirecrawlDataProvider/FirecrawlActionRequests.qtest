@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+%requires DataProvider
+%requires FirecrawlDataProvider
+%requires ../../TestConnectionCount.qm
+%exec-class FirecrawlActionRequests
+
+class FirecrawlJobHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<auto> answer;
+        bool submit = False;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "application/json"},
+            "body": make_json(submit && hdr.method == "POST" ? {"success": True, "id": "j1"} : answer)};
+    }
+}
+
+class FirecrawlActionRequests inherits QUnit::Test {
+    # https://docs.firecrawl.dev/api-reference/v2-introduction
+    # Scrape, map, search, extract and get-crawl-status have request coverage in
+    # FirecrawlDataProvider.qtest. FirecrawlParseMultipartHeaders.qtest calls parse.
+    constructor() : Test("FirecrawlActionRequests", "1.0", \ARGV) {
+        string url = "https://example.invalid/";
+        # The crawl and batch status and cancellation replies omit success.
+        hash<auto> completed = {"status": "completed", "total": 0, "completed": 0, "creditsUsed": 0, "data": ()};
+        hash<auto> cancelled = {"status": "cancelled"};
+        hash<auto> agent = {"success": True, "status": "completed", "data": {"count": 0}};
+        foreach hash<auto> row in ((
+            {"name": "crawl", "path": "crawl", "input": {"url": url, "limit": 1}, "result": completed},
+            {"name": "agent", "path": "agent", "input": {"prompt": "Count links", "urls": (url,)},
+                "result": agent},
+            {"name": "batch-scrape", "path": "batch/scrape", "input": {"urls": (url,)},
+                "result": completed},
+            {"name": "get-batch-scrape-status", "path": "batch/scrape", "result": completed},
+            {"name": "get-crawl-status", "path": "crawl", "result": completed},
+            {"name": "get-agent-status", "path": "agent", "result": agent},
+            {"name": "get-extract-status", "path": "extract",
+                "result": {"success": True, "status": "completed", "data": {}}},
+            {"name": "cancel-agent", "path": "agent", "result": {"success": True}},
+            {"name": "cancel-crawl", "path": "crawl", "result": cancelled},
+            {"name": "cancel-batch-scrape", "path": "batch/scrape", "result": cancelled},
+        )) {
+            addTestCase(row.name, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    private checkAction(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FirecrawlJobHandler handler();
+        server.setDefaultHandler("firecrawl", handler);
+        FirecrawlDataProvider::FirecrawlDataProvider root({"apikey": "invented",
+            "restclient_options": {"url": "http://127.0.0.1:" + port + "/v2"}});
+        AbstractDataProvider provider = root.getChildProviderEx(row.name);
+        hash<auto> request = row.input ?? {"id": "j1"};
+        string path = "/v2/" + row.path;
+        string method = row.input ? "POST" : (row.name.startsWith("cancel-") ? "DELETE" : "GET");
+        assertThrows("INVALID-REQUEST", \provider.doRequest(), ({},));
+        assertThrows("REQUEST-OPTION-ERROR", \provider.doRequest(), (request, {"unknown_option": True}));
+        assertEq(0, handler.requests.size());
+        hash<auto> expected = {"method": method, "path": method == "POST" ? path : path + "/j1",
+            "body": row.input};
+        handler.submit = method == "POST";
+        handler.answer = row.result;
+        auto result = provider.doRequest(request);
+        assertEq(row.result, result);
+        assertEq(result, provider.getResponseType().acceptsValue(result));
+        assertEq(handler.submit ? 2 : 1, handler.requests.size());
+        assertEq(expected, handler.requests[0]);
+        if (handler.submit) {
+            assertEq({"method": "GET", "path": path + "/j1", "body": NOTHING}, handler.requests[1]);
+        }
+        if (row.path != "agent" && row.path != "extract" && method != "DELETE") {
+            handler.answer = {"status": "failed", "error": "job stopped", "duration": 1.5,
+                "createdAt": "2026-01-01T10:00:00Z", "completedAt": "2026-01-01T10:00:01.500Z"};
+            if (handler.submit) {
+                assertThrows("FIRECRAWL-JOB-FAILED", "job stopped", \provider.doRequest(), (request,));
+            } else {
+                auto failure = provider.doRequest(request);
+                assertEq(handler.answer, failure);
+                hash<auto> typed = provider.getResponseType().acceptsValue(failure);
+                assertEq("job stopped", typed.error);
+                assertEq(1.5, typed.duration);
+            }
+        }
+        handler.submit = False;
+        handler.answer = {"success": False, "error": "job unavailable"};
+        int count = handler.requests.size();
+        assertThrows("FIRECRAWL-API-ERROR", \provider.doRequest(), (request,));
+        assertEq(count + 1, handler.requests.size());
+        assertEq(expected, handler.requests[count]);
+    }
+}

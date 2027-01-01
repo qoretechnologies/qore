@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires HttpServer
+%requires HttpServerUtil
+
+%try-module json
+%define NO_JSON
+%endtry
+
+%exec-class CdsRestActionRequests
+
+#! An entity with its metadata, so that nothing is read for them
+class OfflineAccounts inherits ODataEntityDataProvider {
+    constructor(CdsRestClientIo rest) : ODataEntityDataProvider(rest, "accounts", {
+            "Key": {"PropertyRef": {"^attributes^": {"Name": "id"}}},
+            "Property": map ("^attributes^": {"Name": $1.key, "Type": $1.value}), {
+                "id": "Edm.Guid",
+                "name": "Edm.String",
+                "state": "Edm.String",
+            }.pairIterator(),
+        }) {
+    }
+
+    private setEntitySetName() {
+        record_info.entity_name = "accounts";
+    }
+}
+%ifndef NO_JSON
+class ActionRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        hash<auto> record;
+        *string fail;
+        bool omit_tag;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = decode_url(cx.raw_path);
+        push calls, {"method": hdr.method, "path": path, "match": hdr."if-match",
+            "body": body ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : NOTHING};
+        bool prefetch = hdr.method == "GET" && path =~ /\)$/;
+        if (fail == hdr.method) {
+            return makeResponse(400, make_json({"error": {"code": "BadInput", "message": "bad input"}}),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.method == "DELETE" || hdr.method == "PATCH") {
+            return makeResponse(204, NOTHING);
+        }
+        hash<auto> reply = hdr.method == "POST" ? record : prefetch
+            ? record + (omit_tag ? {} : {"@odata.etag": "tag"}) : {"value": (record,)};
+        return makeResponse(hdr.method == "POST" ? 201 : 200, make_json(reply), {"Content-Type": MimeTypeJson});
+    }
+}
+%endif
+
+class CdsRestActionRequests inherits QUnit::Test {
+%ifndef NO_JSON
+    private {
+        ActionRecorder handler();
+        CdsRestClientIo rest;
+        BusinessCentralRestClientIo central;
+        const Company = "11111111-1111-1111-1111-111111111111";
+        const Key = {"id": "22222222-2222-2222-2222-222222222222"};
+        const Fields = {"name": "Test"};
+    }
+%endif
+
+    constructor() : Test("CdsRestActionRequests", "1.0", \ARGV) {
+%ifdef NO_JSON
+        addTestCase("json", sub () { testSkip("json unavailable"); });
+%else
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("odata", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("odata", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        hash<auto> opts = {"url": "http://127.0.0.1:" + port, "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret", "token": "token"};
+        rest = new CdsRestClientIo(opts);
+        central = new BusinessCentralRestClientIo(opts + {"url": opts.url + "/v2.0/production/api/v2.0/",
+            "instance_type": "production", "tenant": "test"});
+        handler.record = Key + Fields;
+        addTestCase("company ID stays in its segment", sub () {
+            handler.calls = ();
+            foreach string id in ("", "c)/other", "x?y", "x#y", "x%2Fy") {
+                assertThrows("BC-COMPANY-ERROR", sub () {
+                    ODataEntityDataProvider invalid(central, id, "customers");
+                });
+            }
+            assertEq(0, handler.calls.size());
+        });
+        foreach string method in ("POST", "single", "list", "PATCH", "DELETE") {
+            addTestCase("Business Central " + method, \checkAction(), (method, True));
+            if (method == "single" || method == "PATCH" || method == "DELETE") {
+                addTestCase("Dataverse " + method, \checkAction(), (method, False));
+            }
+        }
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NO_JSON
+    private auto invoke(AbstractDataProvider dp, string method, *hash<auto> opts) {
+        switch (method) {
+            case "POST": return dp.createRecord(Fields, opts);
+            case "PATCH": return dp.updateRecords(Fields, Key, opts);
+            case "DELETE": return dp.deleteRecords(Key, opts);
+            case "single": return dp.searchSingleRecord(Key, opts);
+            default: return map $1, dp.searchRecords(Key, opts);
+        }
+    }
+
+    private checkAction(string method, bool bc) {
+        remove handler.fail;
+        handler.omit_tag = False;
+        AbstractDataProvider dp = bc ? new ODataEntityDataProvider(central, Company, "customers")
+            : new OfflineAccounts(rest);
+        dp.getRecordType();
+        handler.calls = ();
+        bool change = method == "DELETE" || method == "PATCH";
+        bool read = method == "list" || method == "single";
+        string base = bc ? "companies(" + Company + ")/customers" : "accounts";
+        string target = base + "(" + Key.id + ")";
+        auto result = invoke(dp, method);
+        assertEq(change ? 1 : method == "list" ? (handler.record,) : handler.record, result);
+        hash<auto> last = handler.calls[-1];
+        assertEq(read ? "GET" : method, last.method);
+        assertEq((bc ? "/v2.0/production/api/v2.0/" : "/api/data/v9.2/") + (change ? target : read ? base + "?$filter=id eq " + Key.id : base), last.path);
+        assertEq(method == "PATCH" || method == "POST" ? Fields : NOTHING, last.body);
+        assertEq(change && bc ? "tag" : method == "PATCH" ? "*" : NOTHING, last.match);
+        if (!bc && method == "DELETE") {
+            assertEq(("GET", "DELETE"), map $1.method, handler.calls);
+            assertEq("/api/data/v9.2/accounts?$filter=id eq " + Key.id, handler.calls[0].path);
+        }
+        handler.fail = last.method;
+        string error = method == "POST" ? "CREATE-RECORD-ERROR" : method == "PATCH" ? "UPDATE-RECORDS-ERROR"
+            : method == "DELETE" ? "DELETE-RECORDS-ERROR" : "BadInput";
+        assertThrows(error, \invoke(), (dp, method));
+        handler.calls = ();
+        assertThrows(method == "POST" ? "CREATE-RECORD-ERROR" : "SEARCH-OPTION-ERROR",
+            \invoke(), (dp, method, {"unknown_option": True}));
+        assertEq(0, handler.calls.size());
+        if (bc && change) {
+            remove handler.fail;
+            handler.omit_tag = True;
+            assertThrows(error, "ETag", \invoke(), (dp, method));
+            foreach hash<auto> call in (handler.calls) {
+                assertEq("GET", call.method);
+            }
+        }
+    }
+%endif
+}

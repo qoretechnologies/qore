@@ -32,6 +32,7 @@ public class AftershipCouriersDataProvider inherits AftershipDataProviderBase {
             "type": "AftershipCouriersDataProvider",
             "constructor_options": ConstructorOptions,
             "supports_read": True,
+            "search_options": GenericRecordSearchOptions,
             "has_record": True,
         };
 

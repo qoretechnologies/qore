@@ -64,6 +64,8 @@ public class GeminiBatchEmbedContentsDataProvider inherits GeminiDataProviderBas
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string model = remove req.model;
         string path = buildModelPath(model, "batchEmbedContents");
+        string resource = "models/" + geminiResourceId("models", model);
+        req.requests = map geminiEmbedRequest($1) + {"model": resource}, req.requests;
         return doRestCommand("POST", path, req).body;
     }
 

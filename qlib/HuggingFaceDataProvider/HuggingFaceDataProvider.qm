@@ -35,7 +35,7 @@
 module HuggingFaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for Hugging Face services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -463,8 +463,11 @@ module HuggingFaceDataProvider {
 
     @section HuggingFaceDataProviderRelnotes Release Notes
 
-    @subsection HuggingFaceDataProviderv1_9 HuggingFaceDataProvider v1.9
+    @subsection HuggingFaceDataProviderv1_10 HuggingFaceDataProvider v1.10
     - made \c usage optional on \c HuggingFaceChatCompletionsResponseDataType
+    - model, dataset and Space replies now accept ISO 8601 creation and modification times
+    - repository creation replies accept \c name, \c id and \c filesCopyPending, and chat completion choices
+      accept \c logprobs
 
     @subsection HuggingFaceDataProviderv1_8 HuggingFaceDataProvider v1.8
     - the \c setLogger() method of the data providers gives the logger to their REST clients (for the

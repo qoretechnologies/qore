@@ -263,7 +263,8 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         }
         int count = 0;
         foreach string id in (getMatchingIds(cond, search_options)) {
-            doRestCommand("PATCH", getListBasePath(getListOptions()) + "/items/" + id + "/fields", body);
+            doRestCommand("PATCH", getListBasePath(getListOptions()) + "/items/"
+                + SharePointDataProviderBase::getListItemPathSegment(id) + "/fields", body);
             ++count;
         }
         return count;
@@ -274,7 +275,8 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         *DataProviderCondition cond = prepareCondition(where_cond, search_options);
         int count = 0;
         foreach string id in (getMatchingIds(cond, search_options)) {
-            doRestCommand("DELETE", getListBasePath(getListOptions()) + "/items/" + id);
+            doRestCommand("DELETE", getListBasePath(getListOptions()) + "/items/"
+                + SharePointDataProviderBase::getListItemPathSegment(id));
             ++count;
         }
         return count;

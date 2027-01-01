@@ -36,6 +36,38 @@
 
 %exec-class KlaviyoRequestsTest
 
+class TestLoopbackKlaviyoNewProfileProvider inherits KlaviyoDataProvider::KlaviyoNewProfileDataProvider {
+    public { list<hash<auto>> notified = (); }
+    constructor(KlaviyoRestClient::KlaviyoRestClientIo rest, *hash<auto> options)
+            : KlaviyoNewProfileDataProvider(rest, options) {}
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackKlaviyoNewEventProvider inherits KlaviyoDataProvider::KlaviyoNewEventDataProvider {
+    public { list<hash<auto>> notified = (); }
+    constructor(KlaviyoRestClient::KlaviyoRestClientIo rest, *hash<auto> options)
+            : KlaviyoNewEventDataProvider(rest, options) {}
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackKlaviyoNewListProfileProvider inherits KlaviyoDataProvider::KlaviyoNewListProfileDataProvider {
+    public { list<hash<auto>> notified = (); }
+    constructor(KlaviyoRestClient::KlaviyoRestClientIo rest, *hash<auto> options)
+            : KlaviyoNewListProfileDataProvider(rest, options) {}
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackKlaviyoNewSegmentProfileProvider inherits KlaviyoDataProvider::KlaviyoNewSegmentProfileDataProvider {
+    public { list<hash<auto>> notified = (); }
+    constructor(KlaviyoRestClient::KlaviyoRestClientIo rest, *hash<auto> options)
+            : KlaviyoNewSegmentProfileDataProvider(rest, options) {}
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
 #! The requests of the campaign actions, as a server receives them (all values are made up)
 public class KlaviyoRequestsTest inherits QUnit::Test {
     private {
@@ -66,6 +98,11 @@ public class KlaviyoRequestsTest inherits QUnit::Test {
         addTestCase("a new campaign", \createTest());
         addTestCase("the change of a campaign", \updateTest());
         addTestCase("the campaigns as records", \recordTest());
+        addTestCase("all remaining manifest actions over loopback HTTP", \remainingManifestActionsTest());
+        addTestCase("all 6 relationship actions over loopback HTTP", \relationshipActionsTest());
+        addTestCase("create_event, subscribe_profile, and unsubscribe_profile over loopback HTTP", \writtenActionsTest());
+        addTestCase("all 4 polling events and cursor loop detection over loopback HTTP", \eventsLoopbackTest());
+        addTestCase("path validation, smsSubscriptionType validation, and HTTP errors", \validationAndErrorsTest());
         set_return_value(main());
     }
 
@@ -176,5 +213,242 @@ public class KlaviyoRequestsTest inherits QUnit::Test {
         table.createRecord({"name": "Spring", "send_settings": {"send_strategy": "simple"}});
         assertEq({"name": "Spring", "send_settings": {"send_strategy": "simple"}},
             parse_json(server.takeRequest().body).data.attributes.definition);
+    }
+
+    private remainingManifestActionsTest() {
+        # Covers the 27 manifest actions not already exercised by the campaign tests above
+        list<hash<auto>> cases = (
+            {"action": "list_profiles", "key": "GET /api/profiles", "args": {"filter": {"email": ("a@b.com",)}},
+                "resp": {"data": ({"type": "profile", "id": "P1", "attributes": {"email": "a@b.com"}},)}, "list": True},
+            {"action": "get_profile", "key": "GET /api/profiles/P1", "args": {"id": "P1"},
+                "resp": {"data": {"type": "profile", "id": "P1", "attributes": {"email": "a@b.com"}}}},
+            {"action": "create_profile", "key": "POST /api/profiles", "args": {"email": "new@b.com"}, "code": 201,
+                "resp": {"data": {"type": "profile", "id": "P2", "attributes": {"email": "new@b.com"}}}},
+            {"action": "create_or_update_profile", "key": "POST /api/profile-import", "args": {"email": "up@b.com"},
+                "code": 201, "resp": {"data": {"type": "profile", "id": "P3", "attributes": {"email": "up@b.com"}}}},
+            {"action": "update_profile", "key": "PATCH /api/profiles/P1", "args": {"id": "P1", "firstName": "Ada"},
+                "resp": {"data": {"type": "profile", "id": "P1", "attributes": {"first_name": "Ada"}}}},
+            {"action": "list_lists", "key": "GET /api/lists", "args": {"filter": {"name": ("VIP",)}},
+                "resp": {"data": ({"type": "list", "id": "L1", "attributes": {"name": "VIP"}},)}, "list": True},
+            {"action": "create_list", "key": "POST /api/lists", "args": {"name": "VIP"}, "code": 201,
+                "resp": {"data": {"type": "list", "id": "L1", "attributes": {"name": "VIP"}}}},
+            {"action": "get_list", "key": "GET /api/lists/L1", "args": {"id": "L1"},
+                "resp": {"data": {"type": "list", "id": "L1", "attributes": {"name": "VIP"}}}},
+            {"action": "update_list", "key": "PATCH /api/lists/L1", "args": {"id": "L1", "name": "VIP2"},
+                "resp": {"data": {"type": "list", "id": "L1", "attributes": {"name": "VIP2"}}}},
+            {"action": "delete_list", "key": "DELETE /api/lists/L1", "args": {"id": "L1"}, "code": 204, "empty": True},
+            {"action": "list_segments", "key": "GET /api/segments", "args": {"filter": {"id": ("S1",)}},
+                "resp": {"data": ({"type": "segment", "id": "S1", "attributes": {"name": "Active"}},)}, "list": True},
+            {"action": "get_segment", "key": "GET /api/segments/S1", "args": {"id": "S1"},
+                "resp": {"data": {"type": "segment", "id": "S1", "attributes": {"name": "Active"}}}},
+            {"action": "create_segment", "key": "POST /api/segments",
+                "args": {"name": "Active", "definition": {"condition_groups": ()}}, "code": 201,
+                "resp": {"data": {"type": "segment", "id": "S1", "attributes": {"name": "Active"}}}},
+            {"action": "update_segment", "key": "PATCH /api/segments/S1", "args": {"id": "S1", "name": "Active2"},
+                "resp": {"data": {"type": "segment", "id": "S1", "attributes": {"name": "Active2"}}}},
+            {"action": "delete_segment", "key": "DELETE /api/segments/S1", "args": {"id": "S1"}, "code": 204, "empty": True},
+            {"action": "list_tags", "key": "GET /api/tags", "args": {"filter": {"name": "promo"}},
+                "resp": {"data": ({"type": "tag", "id": "T1", "attributes": {"name": "promo"}},)}, "list": True},
+            {"action": "get_tag", "key": "GET /api/tags/T1", "args": {"id": "T1"},
+                "resp": {"data": {"type": "tag", "id": "T1", "attributes": {"name": "promo"}}}},
+            {"action": "create_tag", "key": "POST /api/tags", "args": {"name": "promo"}, "code": 201,
+                "resp": {"data": {"type": "tag", "id": "T1", "attributes": {"name": "promo"}}}},
+            {"action": "update_tag", "key": "PATCH /api/tags/T1", "args": {"id": "T1", "name": "promo2"},
+                "code": 204, "empty": True},
+            {"action": "delete_tag", "key": "DELETE /api/tags/T1", "args": {"id": "T1"}, "code": 204, "empty": True},
+            {"action": "get_campaign", "key": "GET /api/campaigns/01CAMPAIGN", "args": {"id": "01CAMPAIGN"},
+                "resp": {"data": Campaign}},
+            {"action": "delete_campaign", "key": "DELETE /api/campaigns/01CAMPAIGN", "args": {"id": "01CAMPAIGN"},
+                "code": 204, "empty": True},
+            {"action": "send_campaign", "key": "POST /api/campaign-send-jobs", "args": {"id": "01CAMPAIGN"},
+                "code": 202, "resp": {"data": {"type": "campaign-send-job", "id": "01CAMPAIGN",
+                    "attributes": {"status": "queued"}}}},
+            {"action": "list_events", "key": "GET /api/events", "args": {},
+                "resp": {"data": ({"type": "event", "id": "E1", "attributes": {"timestamp": 1700000000}},)}, "list": True},
+            {"action": "get_event", "key": "GET /api/events/E1", "args": {"id": "E1"},
+                "resp": {"data": {"type": "event", "id": "E1", "attributes": {"timestamp": 1700000000}}}},
+            {"action": "list_metrics", "key": "GET /api/metrics", "args": {},
+                "resp": {"data": ({"type": "metric", "id": "M1", "attributes": {"name": "Placed Order"}},)}, "list": True},
+            {"action": "get_metric", "key": "GET /api/metrics/M1", "args": {"id": "M1"},
+                "resp": {"data": {"type": "metric", "id": "M1", "attributes": {"name": "Placed Order"}}}},
+        );
+
+        foreach hash<auto> c in (cases) {
+            server.handler.setAnswer(c.key, c.resp, c.code ?? 200);
+            auto res = klaviyo.getChildProviderEx(c.action).doRequest(c.args);
+            hash<ReceivedRequest> req = server.takeRequest();
+            assertEq("2026-10-15", req.hdr.revision, c.action + ": revision header");
+            if (c.empty) {
+                assertNothing(res, c.action + ": empty 204 response");
+            } else if (c."list") {
+                assertEq(1, res.data.size(), c.action + ": list response");
+            } else {
+                assertTrue(res.id.val(), c.action + ": single object response");
+            }
+        }
+    }
+
+    private relationshipActionsTest() {
+        list<hash<auto>> cases = (
+            {"action": "add_profile_to_list", "key": "POST /api/lists/L1/relationships/profiles",
+                "args": {"list": "L1", "profile": "P1"}, "type": "profile", "id": "P1"},
+            {"action": "remove_profile_from_list", "key": "DELETE /api/lists/L1/relationships/profiles",
+                "args": {"list": "L1", "profile": "P1"}, "type": "profile", "id": "P1"},
+            {"action": "add_tag_to_list", "key": "POST /api/tags/T1/relationships/lists",
+                "args": {"tag": "T1", "list": "L1"}, "type": "list", "id": "L1"},
+            {"action": "remove_tag_from_list", "key": "DELETE /api/tags/T1/relationships/lists",
+                "args": {"tag": "T1", "list": "L1"}, "type": "list", "id": "L1"},
+            {"action": "add_tag_to_segment", "key": "POST /api/tags/T1/relationships/segments",
+                "args": {"tag": "T1", "segment": "S1"}, "type": "segment", "id": "S1"},
+            {"action": "remove_tag_from_segment", "key": "DELETE /api/tags/T1/relationships/segments",
+                "args": {"tag": "T1", "segment": "S1"}, "type": "segment", "id": "S1"},
+        );
+
+        foreach hash<auto> c in (cases) {
+            server.handler.setAnswer(c.key, NOTHING, 204);
+            assertNothing(klaviyo.getChildProviderEx(c.action).doRequest(c.args), c.action);
+            hash<ReceivedRequest> req = server.takeRequest();
+            assertEq({"data": ({"type": c.type, "id": c.id},)}, parse_json(req.body), c.action + ": JSON:API body");
+        }
+    }
+
+    private writtenActionsTest() {
+        # 1. create_event
+        server.handler.setAnswer("POST /api/events", NOTHING, 202);
+        klaviyo.getChildProviderEx("create_event").doRequest({
+            "metric": "Placed Order",
+            "profile": "P1",
+            "email": "a@b.com",
+            "time": 2026-04-01T12:00:00Z,
+            "value": 49.95n,
+            "customId": "ord-1",
+            "customProperties": {"sku": "X1"},
+        });
+        hash<auto> ev_body = parse_json(server.takeRequest().body);
+        assertEq("event", ev_body.data.type);
+        assertEq("Placed Order", ev_body.data.attributes.metric.data.attributes.name);
+        assertEq("P1", ev_body.data.attributes.profile.data.id);
+        assertEq("2026-04-01T12:00:00Z", ev_body.data.attributes.time);
+        assertEq("ord-1", ev_body.data.attributes.unique_id);
+
+        # 2. subscribe_profile (both channels + both SMS types + list)
+        server.handler.setAnswer("POST /api/profile-subscription-bulk-create-jobs", NOTHING, 202);
+        klaviyo.getChildProviderEx("subscribe_profile").doRequest({
+            "consentToSubscribeToChannel": "both",
+            "email": "a@b.com",
+            "phoneNumber": "+15005550006",
+            "smsSubscriptionType": "both",
+            "list": "L1",
+        });
+        hash<auto> sub_body = parse_json(server.takeRequest().body);
+        assertEq("profile-subscription-bulk-create-job", sub_body.data.type);
+        assertEq("SUBSCRIBED", sub_body.data.attributes.profiles.data[0].attributes.subscriptions.email.marketing.consent);
+        assertEq("SUBSCRIBED", sub_body.data.attributes.profiles.data[0].attributes.subscriptions.sms.marketing.consent);
+        assertEq("SUBSCRIBED", sub_body.data.attributes.profiles.data[0].attributes.subscriptions.sms.transactional.consent);
+        assertEq("L1", sub_body.data.relationships."list".data.id);
+
+        # 3. unsubscribe_profile
+        server.handler.setAnswer("POST /api/profile-subscription-bulk-delete-jobs", NOTHING, 202);
+        klaviyo.getChildProviderEx("unsubscribe_profile").doRequest({
+            "email": "a@b.com",
+            "phoneNumber": "+15005550006",
+            "smsSubscriptionType": "transactional",
+        });
+        hash<auto> unsub_body = parse_json(server.takeRequest().body);
+        assertEq("profile-subscription-bulk-delete-job", unsub_body.data.type);
+        assertEq("UNSUBSCRIBED", unsub_body.data.attributes.profiles.data[0].attributes.subscriptions.email.marketing.consent);
+        assertEq("UNSUBSCRIBED", unsub_body.data.attributes.profiles.data[0].attributes.subscriptions.sms.transactional.consent);
+    }
+
+    private eventsLoopbackTest() {
+        KlaviyoRestClientIo client({"token": "made-up", "url": server.url});
+
+        # 1. new_profile
+        server.handler.setAnswer("GET /api/profiles", {
+            "data": ({"type": "profile", "id": "P1", "attributes": {"email": "a@b.com", "created": "2026-04-02T00:00:00Z"}},),
+        });
+        TestLoopbackKlaviyoNewProfileProvider np(client, {"since": 2026-04-01T00:00:00Z});
+        np.poll();
+        assertEq(1, np.notified.size());
+        assertEq("new_profile", np.notified[0].event_id);
+        assertEq("a@b.com", np.notified[0].data.email);
+        server.takeRequest();
+
+        # 2. new_event
+        server.handler.setAnswer("GET /api/events", {
+            "data": ({"type": "event", "id": "E1", "attributes": {"datetime": "2026-04-02T01:00:00Z"}},),
+        });
+        TestLoopbackKlaviyoNewEventProvider ne(client, {"metric": "M1", "since": 2026-04-01T00:00:00Z});
+        ne.poll();
+        assertEq(1, ne.notified.size());
+        assertEq("new_event", ne.notified[0].event_id);
+        assertRegex("equals\\(metric_id,\"M1\"\\)", server.takeRequest().query.filter);
+
+        # 3. new_list_profile
+        server.handler.setAnswer("GET /api/lists/L1/profiles", {
+            "data": ({"type": "profile", "id": "P1", "attributes": {"joined_group_at": "2026-04-02T02:00:00Z"}},),
+        });
+        TestLoopbackKlaviyoNewListProfileProvider nlp(client, {"list": "L1", "since": 2026-04-01T00:00:00Z});
+        nlp.poll();
+        assertEq(1, nlp.notified.size());
+        assertEq("new_list_profile", nlp.notified[0].event_id);
+        server.takeRequest();
+
+        # 4. new_segment_profile + repeated cursor loop detection
+        server.handler.setAnswer("GET /api/segments/S1/profiles", {
+            "data": ({"type": "profile", "id": "P2", "attributes": {"joined_group_at": "2026-04-02T03:00:00Z"}},),
+        });
+        TestLoopbackKlaviyoNewSegmentProfileProvider nsp(client, {"segment": "S1", "since": 2026-04-01T00:00:00Z});
+        nsp.poll();
+        assertEq(1, nsp.notified.size());
+        assertEq("new_segment_profile", nsp.notified[0].event_id);
+        server.takeRequest();
+
+        # Repeated page[cursor] link raises KLAVIYO-EVENT-ERROR instead of looping max_pages times
+        server.handler.setAnswer("GET /api/profiles", {
+            "data": ({"type": "profile", "id": "P1", "attributes": {"created": "2026-04-02T00:00:00Z"}},),
+            "links": {"next": "https://a.klaviyo.com/api/profiles?page%5Bcursor%5D=LOOP"},
+        });
+        TestLoopbackKlaviyoNewProfileProvider loop_p(client, {"since": 2026-04-01T00:00:00Z});
+        assertThrows("KLAVIYO-EVENT-ERROR", "pagination loop", \loop_p.poll());
+        assertEq(2, server.handler.takeRequests().size(), "repeated cursor stops after 2 requests");
+    }
+
+    private validationAndErrorsTest() {
+        server.handler.takeRequests();
+
+        # Relationship actions reject dot segments, NUL, and invalid UTF-8 with 0 HTTP requests
+        AbstractDataProvider add_p = klaviyo.getChildProviderEx("add_profile_to_list");
+        foreach string bad in ((".", "..", "a" + chr(0) + "b")) {
+            assertThrows("KLAVIYO-ACTION-ERROR", "invalid list", \add_p.doRequest(), {"list": bad, "profile": "P1"});
+        }
+        assertThrows("KLAVIYO-ACTION-ERROR", "not valid in its encoding", \add_p.doRequest(), {
+            "list": binary_to_string(<41ff>, "UTF-8"), "profile": "P1",
+        });
+
+        # Event providers reject dot segments, NUL, and invalid UTF-8 with 0 HTTP requests
+        KlaviyoRestClientIo client({"token": "made-up", "url": server.url});
+        foreach string bad in ((".", "..", "a" + chr(0) + "b")) {
+            TestLoopbackKlaviyoNewListProfileProvider bad_lp(client, {"list": bad, "since": 2026-04-01T00:00:00Z});
+            assertThrows("KLAVIYO-EVENT-ERROR", "invalid list", \bad_lp.poll());
+        }
+        TestLoopbackKlaviyoNewSegmentProfileProvider bad_sp(client, {
+            "segment": binary_to_string(<41ff>, "UTF-8"), "since": 2026-04-01T00:00:00Z,
+        });
+        assertThrows("KLAVIYO-EVENT-ERROR", "not valid in its encoding", \bad_sp.poll());
+
+        # Invalid smsSubscriptionType rejected with 0 HTTP requests
+        assertThrows("KLAVIYO-ACTION-ERROR", "smsSubscriptionType",
+            \klaviyo.getChildProviderEx("subscribe_profile").doRequest(), {
+                "consentToSubscribeToChannel": "sms",
+                "phoneNumber": "+15005550006",
+                "smsSubscriptionType": "bogus",
+            });
+        assertEq((), server.handler.takeRequests(), "rejected inputs make zero HTTP requests");
+
+        # Real HTTP 403 error propagates cleanly
+        server.handler.setAnswer("GET /api/lists/L403", {"errors": ({"detail": "Forbidden"},)}, 403);
+        assertThrows("REST-RESPONSE-ERROR", "403", \klaviyo.getChildProviderEx("get_list").doRequest(), {"id": "L403"});
+        assertEq(1, server.handler.takeRequests().size());
     }
 }

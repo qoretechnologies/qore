@@ -72,12 +72,11 @@ public class MailgunSendEmailDataProvider inherits MailgunDataProviderBase {
 
         @return the response with message ID
 
-        Mailgun expects multipart/form-data for sending emails with potential attachments.
-        For simple emails without attachments, we use form-encoded POST.
+        Mailgun expects multipart/form-data for sending email.
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # Get the domain to use
-        string domain = api_domain;
+        *string domain = api_domain;
         if (!domain) {
             throw "MAILGUN-ERROR", "api_domain is required to send emails";
         }
@@ -112,7 +111,6 @@ public class MailgunSendEmailDataProvider inherits MailgunDataProviderBase {
             }
         }
 
-        # Body content (at least one of text/html enforced by MailgunSendEmailRequestDataType)
         if (req.text) {
             body.text = req.text;
         }
@@ -144,9 +142,8 @@ public class MailgunSendEmailDataProvider inherits MailgunDataProviderBase {
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: sending email via domain %s with %d fields", domain,
             body.size()));
 
-        # Send using form-encoded POST (Mailgun's preferred format)
         string path = sprintf("%s/%s/messages", ApiV3, domain);
-        hash<auto> response = doPostFormEncoded(path, body);
+        hash<auto> response = doPostMultipart(path, body, NOTHING);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));
 

@@ -122,8 +122,8 @@ public class UnbounceDomainsDataProvider inherits UnbounceDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         # If domain_id provided, get single record
-        if (search_options.domain_id) {
-            hash<auto> result = doGet("domains/" + search_options.domain_id);
+        if (exists search_options.domain_id) {
+            hash<auto> result = doGet("domains/" + pathId(search_options.domain_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }
@@ -145,7 +145,7 @@ public class UnbounceDomainsDataProvider inherits UnbounceDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages(
-            "sub_accounts/" + search_options.sub_account_id + "/domains",
+            "sub_accounts/" + pathId(search_options.sub_account_id) + "/domains",
             "domains", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);

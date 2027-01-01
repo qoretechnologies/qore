@@ -34,7 +34,7 @@
 module JinaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing Jina AI search and content processing actions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -294,8 +294,9 @@ hash<auto> vectors = provider.getChildProvider("create-embeddings").doRequest({
 
     @section JinaDataProviderRelnotes Release Notes
 
-    @subsection JinaDataProviderv1_7 JinaDataProvider v1.7
+    @subsection JinaDataProviderv1_8 JinaDataProvider v1.8
     - options and response types of actions are built when they are first used
+    - Model, classifier and batch requests reject blank IDs and dot segments before sending a request.
 
     @subsection JinaDataProviderv1_6 JinaDataProvider v1.6
     - declared reciprocal \c exclusive_with with \c classifier_id on \c classify (\c model, \c labels) and

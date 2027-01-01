@@ -42,7 +42,7 @@
 module ShippoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Shippo shipping services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -260,7 +260,7 @@ module ShippoDataProvider {
             "groups": "Orders",
             "display_name": "List orders",
             "short_desc": "List and search orders",
-            "desc": "Retrieve a list of orders from Shippo with optional filtering by creation date, "
+            "desc": "Retrieve a list of orders from Shippo with optional filtering by "
                 "shop app, or order status.",
             "action_code": DPAT_FIND,
             "data_provider_info": ShippoOrdersDataProvider::ProviderInfo,
@@ -456,6 +456,12 @@ if (shipment.rates) {
     @endcode
 
     @section shippodataproviderrelnotes Release Notes
+
+    @subsection shippodataproviderv1_8 ShippoDataProvider v1.8
+    - Order searches apply the status filter and omit unsupported object creation filters.
+    - Shipment results include the carrier account IDs used to obtain rates.
+    - Shipments can omit the return address and orders can omit the sender address.
+    - Shipment, order and label lookups reject invalid IDs before sending the request.
 
     @subsection shippodataproviderv1_7 ShippoDataProvider v1.7
     - a running event source takes over a changed connection with

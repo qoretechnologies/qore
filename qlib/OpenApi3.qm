@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.25";
+    version = "1.28";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -539,6 +539,26 @@ or a date, and a \c date-time string property of an object alternative a date
     A header parameter with the name \c Accept, \c Content-Type or \c Authorization is ignored, as the OpenAPI
     Specification requires: its value is not checked, and a request without it is not refused.
 
+    @section openapi3_repeated_files Multipart file arrays
+
+    A client sends one part per file in a binary array. By default the name of each part ends in
+    \c [], for example \c images[]. For a service expecting the field name unchanged, set
+    \c x-qore-repeat-file-name to the boolean \c true in that property's Encoding Object.
+    This example sends each file under \c images and preserves its own filename and contents.
+
+    @code{.yaml}
+    multipart/form-data:
+      schema:
+        type: object
+        properties:
+          images:
+            type: array
+            items: {type: string, format: binary}
+      encoding:
+        images:
+          x-qore-repeat-file-name: true
+    @endcode
+
     @section openapi3_sensitive_schemas Credentials in Values
 
     The \c x-qore-sensitive extension in the schema of a property declares that the value of the property is a
@@ -578,12 +598,16 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
-    @section openapi3_1_25 OpenApi3 v1.25
+    @section openapi3_1_28 OpenApi3 v1.28
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
       range in schema validation, schema object caching, and generated data provider types
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - the number formats of union types are resolved
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - the multipart Encoding Object option \c x-qore-repeat-file-name sends file arrays as repeated parts
+      with the original field name in @ref OpenApi3::OperationObject::serializeMultipartBody()
+    - @ref OperationObject::getRequestBody() sends an array for \c application/x-ndjson as one JSON value
+      per line, including a final newline for a nonempty array
 
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
@@ -4950,6 +4974,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
         @throw SERIALIZATION-ERROR a structured part encoding is unsupported
 
+        By default file arrays append \c [] to the field name. Set \c x-qore-repeat-file-name to
+        \c true in the property's Encoding Object to repeat the field name unchanged for each file.
         Text parameters precede file parts so APIs can read their options before streaming an upload.
     */
     static hash<MessageInfo> serializeMultipartBody(hash<auto> body,
@@ -4963,8 +4989,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     || entry.value.typeCode() == NT_BINARY) {
                 bool array = entry.value.typeCode() == NT_LIST;
                 list<auto> values = array ? entry.value : (entry.value,);
+                bool repeat = encoding{entry.key}."x-qore-repeat-file-name" === True;
+                string name = array && !repeat ? entry.key + "[]" : entry.key;
                 foreach auto value in (values) {
-                    string name = entry.key + (array ? "[]" : "");
                     if (value.typeCode() == NT_HASH) {
                         hash<auto> file = FileDataType.acceptsValue(value);
                         files += <FormDataMessageInfo>{"name": name, "filename": file.name,
@@ -5034,7 +5061,10 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     }
 
     #! Processes a generated request
-    /** @param pio the path item object
+    /** For an array sent as \c application/x-ndjson each element is encoded as compact JSON followed by
+        a newline. An empty array sends zero bytes.
+
+        @param pio the path item object
         @param body the request body
         @param headers reference to headers
         @param freeform if \c True, allow freeform validation (optional)
@@ -5074,6 +5104,15 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         if (ct == MimeTypeFormUrlEncoded && body.typeCode() == NT_HASH) {
             headers."Content-Type" = ct;
             return getFormUrlEncodedBody(body, content_encoding{ct});
+        }
+
+        if (ct == "application/x-ndjson" && body.typeCode() == NT_LIST) {
+            headers."Content-Type" = ct;
+            string lines = "";
+            foreach auto item in (body) {
+                lines += make_json(item) + "\n";
+            }
+            return lines;
         }
 
         if (MimeDataTypes{ct}) {

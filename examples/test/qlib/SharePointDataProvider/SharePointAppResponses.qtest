@@ -1,0 +1,889 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SharePointAppResponses.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+%requires json
+
+%exec-class SharePointAppResponsesTest
+
+#! Loopback mock Microsoft Graph HTTP handler for SharePointDataProvider
+class MockSharePointGraphHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        #! Optional per-test override: code<*hash<auto>(hash<auto> cx, hash<auto> hdr, *data body)>
+        *code handler;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string raw_path = hdr.path;
+        string path_only = raw_path ?? "";
+        *string query;
+        int qpos = path_only.find("?");
+        if (qpos >= 0) {
+            query = path_only.substr(qpos + 1);
+            path_only = path_only.substr(0, qpos);
+        }
+        if (path_only !~ /^\//) {
+            path_only = "/" + path_only;
+        }
+        auto parsed_body;
+        if (exists body) {
+            if (body.typeCode() == NT_STRING && hdr."content-type" =~ /json/i) {
+                parsed_body = parse_json(body);
+            } else {
+                parsed_body = body;
+            }
+        }
+        hash<auto> rec = {
+            "method": hdr.method,
+            "path": path_only,
+            "raw_path": raw_path,
+            "query": query,
+            "headers": hdr,
+            "body": parsed_body,
+            "raw_body": body,
+        };
+        push requests, rec;
+
+        if (handler) {
+            *hash<auto> rv = handler(rec);
+            if (exists rv) {
+                return rv;
+            }
+        }
+        return makeJsonResponse(404, {
+            "error": {
+                "code": "itemNotFound",
+                "message": sprintf("unhandled mock Graph request %s %s", hdr.method, raw_path),
+            },
+        });
+    }
+
+    static hash<auto> makeJsonResponse(int code, auto body, *hash<auto> hdr) {
+        hash<auto> rhdr = {"Content-Type": "application/json"} + (hdr ?? {});
+        return {
+            "code": code,
+            "body": make_json(body),
+            "hdr": rhdr,
+        };
+    }
+
+    static hash<auto> makeNoContentResponse(*hash<auto> hdr) {
+        return {
+            "code": 204,
+            "body": "",
+            "hdr": hdr ?? {},
+        };
+    }
+}
+
+class TestLoopbackNewRowDataProvider inherits SharePointDataProvider::SharePointNewRowDataProvider {
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+            : SharePointNewRowDataProvider(rest, options) {
+    }
+    poll() { pollOnce(); }
+    *string link() { return delta_link; }
+}
+
+class TestEventCollector inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push events, {"event_id": event_id, "data": data_};
+    }
+}
+
+public class SharePointAppResponsesTest inherits QUnit::Test {
+    public {
+        const TestSite = "contoso.sharepoint.com,4a1b2c3d-1111-2222-3333-444455556666,"
+            "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
+        const TestDrive = "b!AbCdEf0123456789";
+        const TestList = "6091260c-c6eb-454e-82d9-93b62dde7358";
+    }
+
+    private {
+        HttpServer server;
+        MockSharePointGraphHandler graph_handler;
+        int port;
+    }
+
+    constructor() : Test("SharePointAppResponsesTest", "1.0", \ARGV) {
+        addTestCase("sites and drives over loopback HTTP", \sitesAndDrivesTest());
+        addTestCase("drive item actions over loopback HTTP", \driveItemActionsTest());
+        addTestCase("lists and columns over loopback HTTP", \listsAndColumnsTest());
+        addTestCase("list item actions over loopback HTTP", \listItemActionsTest());
+        addTestCase("record table CRUD over loopback HTTP", \recordsCrudTest());
+        addTestCase("path validation and HTTP error handling", \pathValidationAndErrorsTest());
+        addTestCase("delta event polling and 410 restart over loopback HTTP", \eventsDeltaTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        graph_handler = new MockSharePointGraphHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        server.setDefaultHandler("graph", graph_handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        });
+        port = linfo.port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private RestClientIo::RestClientIo makeClient() {
+        return new RestClientIo::RestClientIo({
+            "url": sprintf("http://127.0.0.1:%d/v1.0", port),
+            "data": "json",
+        });
+    }
+
+    private SharePointDataProvider::SharePointDataProvider makeProvider(*hash<auto> opts) {
+        return new SharePointDataProvider::SharePointDataProvider(makeClient(), opts);
+    }
+
+    private resetMock(*code h) {
+        graph_handler.requests = ();
+        graph_handler.handler = h;
+    }
+
+    sitesAndDrivesTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider();
+
+        # 1. list-sites (root + 2 pages of subsites) & SharePointSiteDataType validation on JSON ISO-8601 dates
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/v1.0/sites/root") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": TestSite,
+                    "name": "root",
+                    "displayName": "Contoso Root",
+                    "webUrl": "https://contoso.sharepoint.com",
+                    "createdDateTime": "2026-01-01T10:00:00Z",
+                    "lastModifiedDateTime": "2026-02-01T12:30:00Z",
+                });
+            }
+            if (req.path == "/v1.0/sites/root/sites" && !(req.query =~ /page=2/)) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({
+                        "id": "contoso.sharepoint.com,11111111-1111-1111-1111-111111111111,"
+                            "22222222-2222-2222-2222-222222222222",
+                        "name": "eng",
+                        "displayName": "Engineering",
+                        "createdDateTime": "2026-01-05T08:00:00Z",
+                        "lastModifiedDateTime": "2026-01-06T09:00:00Z",
+                    },),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/root/sites?page=2",
+                });
+            }
+            if (req.path == "/v1.0/sites/root/sites" && req.query =~ /page=2/) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({
+                        "id": "contoso.sharepoint.com,33333333-3333-3333-3333-333333333333,"
+                            "44444444-4444-4444-4444-444444444444",
+                        "name": "sales",
+                        "displayName": "Sales",
+                        "createdDateTime": "2026-01-10T08:00:00Z",
+                        "lastModifiedDateTime": "2026-01-11T09:00:00Z",
+                    },),
+                });
+            }
+            if (req.path == "/v1.0/sites/" + TestSite) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": TestSite,
+                    "name": "root",
+                    "displayName": "Contoso Root",
+                    "createdDateTime": "2026-01-01T10:00:00Z",
+                    "lastModifiedDateTime": "2026-02-01T12:30:00Z",
+                });
+            }
+        });
+
+        list<hash<auto>> sites = map $1, prov.getChildProvider("sites").searchRecords();
+        assertEq(3, sites.size());
+        assertEq(("root", "eng", "sales"), (map $1.name, sites));
+        foreach hash<auto> s in (sites) {
+            hash<auto> accepted = SharePointSiteDataType.acceptsValue(s);
+            assertEq(NT_DATE, accepted.createdDateTime.typeCode(), "site createdDateTime converts to date");
+            assertEq(NT_DATE, accepted.lastModifiedDateTime.typeCode(), "site lastModifiedDateTime converts to date");
+        }
+
+        # limit: 0 makes 0 HTTP requests
+        graph_handler.requests = ();
+        assertEq((), map $1, prov.getChildProvider("sites").searchRecords(NOTHING, {"limit": 0}));
+        assertEq(0, graph_handler.requests.size());
+
+        # get-site
+        hash<auto> site = prov.getChildProvider("get-site").doRequest({"site_id": TestSite});
+        assertEq("Contoso Root", site.displayName);
+        assertEq(NT_DATE, SharePointSiteDataType.acceptsValue(site).createdDateTime.typeCode());
+
+        # 2. list-drives: multi-page early-stop on where_cond + limit (must skip page 3)
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/v1.0/sites/" + TestSite + "/drives") {
+                if (req.query =~ /page=3/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({"id": "b!p3", "name": "Hit", "driveType": "documentLibrary"},),
+                    });
+                }
+                if (req.query =~ /page=2/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({
+                            "id": TestDrive,
+                            "name": "Hit",
+                            "driveType": "documentLibrary",
+                            "createdDateTime": "2026-01-02T00:00:00Z",
+                            "lastModifiedDateTime": "2026-01-03T00:00:00Z",
+                        },),
+                        "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite
+                            + "/drives?page=3",
+                    });
+                }
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({"id": "b!p1", "name": "Miss", "driveType": "documentLibrary"},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite
+                        + "/drives?page=2",
+                });
+            }
+            if (req.path == "/v1.0/drives/" + TestDrive) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": TestDrive,
+                    "name": "Documents",
+                    "driveType": "documentLibrary",
+                    "quota": {"total": 1000, "used": 100, "remaining": 900},
+                });
+            }
+        });
+
+        list<hash<auto>> drives = map $1, prov.getChildProvider("drives").searchRecords(
+            {"name": "Hit"}, {"site_id": TestSite, "limit": 1});
+        assertEq(1, drives.size());
+        assertEq(TestDrive, drives[0].id);
+        assertEq(2, graph_handler.requests.size(), "drives early-stops after page 2, never fetching page 3");
+        assertEq(NT_DATE, SharePointDriveDataType.acceptsValue(drives[0]).createdDateTime.typeCode());
+
+        hash<auto> dinfo = prov.getChildProvider("get-drive-info").doRequest({
+            "site_id": TestSite, "drive_id": TestDrive});
+        assertEq(TestDrive, dinfo.id);
+        assertEq("documentLibrary", dinfo.driveType);
+    }
+
+    driveItemActionsTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider();
+        hash<auto> base = {"site_id": TestSite, "drive_id": TestDrive};
+        *binary uploaded_bytes;
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/v1.0/drives/" + TestDrive + "/root/children") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({"id": "ITEM1", "name": "spec.docx", "size": 42},),
+                });
+            }
+            if (req.method == "GET" && req.path == "/v1.0/drives/" + TestDrive + "/items/ITEM1") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": "ITEM1",
+                    "name": "spec.docx",
+                    "size": 42,
+                    "file": {"mimeType": "application/octet-stream"},
+                    "@microsoft.graph.downloadUrl": "https://download.example.com/ITEM1?sig=abc",
+                });
+            }
+            if (req.method == "POST" && req.path == "/v1.0/drives/" + TestDrive + "/root/children") {
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "FOLDER1",
+                    "name": req.body.name,
+                    "folder": {"childCount": 0},
+                });
+            }
+            if (req.method == "PUT" && req.path == "/v1.0/drives/" + TestDrive + "/root:/bin.dat:/content") {
+                uploaded_bytes = req.raw_body.typeCode() == NT_BINARY ? req.raw_body : req.raw_body.toBinary();
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "BIN1",
+                    "name": "bin.dat",
+                    "size": uploaded_bytes.size(),
+                });
+            }
+            if (req.method == "POST"
+                    && req.path == "/v1.0/drives/" + TestDrive + "/root:/big.zip:/createUploadSession") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "uploadUrl": "https://upload.example.com/session1",
+                    "expirationDateTime": "2026-05-01T00:00:00Z",
+                });
+            }
+            if (req.method == "PATCH" && req.path == "/v1.0/drives/" + TestDrive + "/items/ITEM1") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": "ITEM1",
+                    "name": req.body.name,
+                });
+            }
+            if (req.method == "POST" && req.path == "/v1.0/drives/" + TestDrive + "/items/ITEM1/copy") {
+                return {
+                    "code": 202,
+                    "body": "",
+                    "hdr": {"Location": "https://monitor.example.com/copy/1"},
+                };
+            }
+            if (req.method == "POST" && req.path == "/v1.0/drives/" + TestDrive + "/items/ITEM1/createLink") {
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "LINK1",
+                    "link": {"type": req.body.type, "webUrl": "https://contoso.sharepoint.com/s/LINK1"},
+                });
+            }
+            if (req.method == "DELETE" && req.path == "/v1.0/drives/" + TestDrive + "/items/ITEM1") {
+                return MockSharePointGraphHandler::makeNoContentResponse();
+            }
+        });
+
+        list<hash<auto>> items = map $1, prov.getChildProvider("items").searchRecords(NOTHING, base);
+        assertEq(1, items.size());
+        assertEq("ITEM1", items[0].id);
+
+        hash<auto> got = prov.getChildProvider("get-item").doRequest(base + {"id": "ITEM1"});
+        assertEq("spec.docx", got.name);
+
+        hash<auto> folder = prov.getChildProvider("create-folder").doRequest(base + {"name": "Contracts"});
+        assertEq("FOLDER1", folder.id);
+        assertEq("Contracts", folder.name);
+
+        # Real wire binary upload: NUL + high bytes must arrive intact
+        binary payload = <00017f80ff>;
+        hash<auto> up = prov.getChildProvider("upload-file").doRequest(base + {
+            "file": {
+                "name": "bin.dat",
+                "content": make_base64_string(payload),
+                "mime_type": "application/octet-stream",
+            },
+        });
+        assertEq(payload, uploaded_bytes, "exact binary bytes received over loopback HTTP");
+        assertEq(payload.size(), up.size);
+
+        hash<auto> sess = prov.getChildProvider("create-upload-session").doRequest(base + {"filename": "big.zip"});
+        assertEq("https://upload.example.com/session1", sess.uploadUrl);
+
+        hash<auto> dl = prov.getChildProvider("download-file").doRequest(base + {"id": "ITEM1"});
+        assertEq("https://download.example.com/ITEM1?sig=abc", dl.download_url);
+
+        hash<auto> upd = prov.getChildProvider("update-item").doRequest(base + {"id": "ITEM1", "name": "v2.docx"});
+        assertEq("v2.docx", upd.name);
+
+        hash<auto> cp = prov.getChildProvider("copy-item").doRequest(base + {"id": "ITEM1", "name": "copy.docx"});
+        assertEq("https://monitor.example.com/copy/1", cp.monitor_url);
+
+        hash<auto> link = prov.getChildProvider("create-sharing-link").doRequest(base + {
+            "id": "ITEM1", "type": "view"});
+        assertEq("LINK1", link.id);
+
+        hash<auto> del = prov.getChildProvider("delete-item").doRequest(base + {"id": "ITEM1"});
+        assertEq("ITEM1", del.id);
+    }
+
+    listsAndColumnsTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/v1.0/sites/" + TestSite + "/lists") {
+                if (req.query =~ /page=2/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({
+                            "id": "L3",
+                            "displayName": "Page2List",
+                            "list": {"template": "genericList"},
+                            "createdDateTime": "2026-01-03T00:00:00Z",
+                            "lastModifiedDateTime": "2026-01-03T01:00:00Z",
+                        },),
+                    });
+                }
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": (
+                        {
+                            "id": TestList,
+                            "displayName": "Orders",
+                            "list": {"template": "genericList"},
+                            "createdDateTime": "2026-01-01T00:00:00Z",
+                            "lastModifiedDateTime": "2026-01-02T00:00:00Z",
+                        },
+                        {
+                            "id": "SYS1",
+                            "displayName": "TaxonomyHiddenList",
+                            "system": {},
+                            "list": {"template": "genericList"},
+                        },
+                        {
+                            "id": "DOC1",
+                            "displayName": "Documents",
+                            "list": {"template": "documentLibrary"},
+                        },
+                    ),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists?page=2",
+                });
+            }
+            if (req.method == "GET" && req.path == "/v1.0/sites/" + TestSite + "/lists/" + TestList) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": TestList,
+                    "displayName": "Orders",
+                    "list": {"template": "genericList"},
+                    "createdDateTime": "2026-01-01T00:00:00Z",
+                    "lastModifiedDateTime": "2026-01-02T00:00:00Z",
+                });
+            }
+            if (req.method == "POST" && req.path == "/v1.0/sites/" + TestSite + "/lists") {
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "NEWLIST",
+                    "displayName": req.body.displayName,
+                    "description": req.body.description,
+                    "list": req.body."list",
+                    "createdDateTime": "2026-03-01T00:00:00Z",
+                    "lastModifiedDateTime": "2026-03-01T00:00:00Z",
+                });
+            }
+            if (req.method == "DELETE" && req.path == "/v1.0/sites/" + TestSite + "/lists/" + TestList) {
+                return MockSharePointGraphHandler::makeNoContentResponse();
+            }
+            if (req.method == "GET" && req.path == "/v1.0/sites/" + TestSite + "/lists/" + TestList + "/columns") {
+                if (req.query =~ /page=2/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({"id": "c3", "name": "Notes", "displayName": "Notes", "text": {}},),
+                    });
+                }
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": (
+                        {"id": "c1", "name": "Title", "displayName": "Title", "text": {}, "required": True},
+                        {"id": "c2", "name": "Modified", "displayName": "Modified", "dateTime": {}, "readOnly": True},
+                    ),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/" + TestList
+                        + "/columns?page=2",
+                });
+            }
+        });
+
+        # Default excludes system lists, includes document libraries
+        list<hash<auto>> lists = map $1, prov.getChildProvider("lists").searchRecords(NOTHING, {
+            "site_id": TestSite});
+        assertEq((TestList, "DOC1", "L3"), (map $1.id, lists));
+        assertEq(NT_DATE, SharePointListDataType.acceptsValue(lists[0]).createdDateTime.typeCode());
+
+        # include_system + include_document_libraries with limit=1 early-stops after page 1
+        graph_handler.requests = ();
+        lists = map $1, prov.getChildProvider("lists").searchRecords(NOTHING, {
+            "site_id": TestSite,
+            "include_system": True,
+            "include_document_libraries": True,
+            "limit": 1,
+        });
+        assertEq(1, lists.size());
+        assertEq(1, graph_handler.requests.size(), "lists early-stops on page 1 when no post-filter applies");
+
+        hash<auto> got_list = prov.getChildProvider("get-list").doRequest({
+            "site_id": TestSite, "list_id": TestList});
+        assertEq("Orders", got_list.displayName);
+        assertEq(NT_DATE, SharePointListDataType.acceptsValue(got_list).lastModifiedDateTime.typeCode());
+
+        hash<auto> created_list = prov.getChildProvider("create-list").doRequest({
+            "site_id": TestSite,
+            "display_name": "Invoices",
+            "description": "Billing",
+            "template": "genericList",
+        });
+        assertEq("NEWLIST", created_list.id);
+        assertEq("Invoices", created_list.displayName);
+
+        hash<auto> del_list = prov.getChildProvider("delete-list").doRequest({
+            "site_id": TestSite, "list_id": TestList});
+        assertEq({"status": "deleted", "id": TestList}, del_list);
+
+        # columns: writable_only=False with limit=1 early-stops after page 1
+        graph_handler.requests = ();
+        list<hash<auto>> cols = map $1, prov.getChildProvider("columns").searchRecords(NOTHING, {
+            "site_id": TestSite, "list_id": TestList, "limit": 1});
+        assertEq(1, cols.size());
+        assertEq("Title", cols[0].name);
+        assertEq(1, graph_handler.requests.size(), "columns early-stops on page 1");
+        assertEq("Title", SharePointColumnDataType.acceptsValue(cols[0]).name);
+
+        # columns: writable_only=True filters out readOnly
+        cols = map $1, prov.getChildProvider("columns").searchRecords(NOTHING, {
+            "site_id": TestSite, "list_id": TestList, "writable_only": True});
+        assertEq(("Title", "Notes"), (map $1.name, cols));
+    }
+
+    listItemActionsTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider();
+        string lpath = "/v1.0/sites/" + TestSite + "/lists/" + TestList;
+        *hash<auto> last_post_body;
+        *hash<auto> last_patch_body;
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == lpath + "/items") {
+                if (req.query =~ /page=3/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({"id": "5", "fields": {"Title": "ShouldNotReach"}},),
+                    });
+                }
+                if (req.query =~ /page=2/) {
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({
+                            "id": "3",
+                            "createdDateTime": "2026-01-03T00:00:00Z",
+                            "lastModifiedDateTime": "2026-01-03T01:00:00Z",
+                            "fields": {"Title": "Hit"},
+                        },),
+                        "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                            + TestList + "/items?page=3",
+                    });
+                }
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({"id": "1", "fields": {"Title": "Miss"}},),
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                        + TestList + "/items?page=2",
+                });
+            }
+            if (req.method == "GET" && req.path == lpath + "/items/3") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": "3",
+                    "webUrl": "https://contoso.sharepoint.com/Lists/Orders/3_.000",
+                    "createdDateTime": "2026-01-03T00:00:00Z",
+                    "lastModifiedDateTime": "2026-01-03T01:00:00Z",
+                    "fields": {"Title": "Hit"},
+                });
+            }
+            if (req.method == "POST" && req.path == lpath + "/items") {
+                last_post_body = req.body;
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "10",
+                    "createdDateTime": "2026-03-01T00:00:00Z",
+                    "lastModifiedDateTime": "2026-03-01T00:00:00Z",
+                    "fields": req.body."fields",
+                });
+            }
+            if (req.method == "PATCH" && req.path == lpath + "/items/10/fields") {
+                last_patch_body = req.body;
+                return MockSharePointGraphHandler::makeJsonResponse(200, req.body);
+            }
+            if (req.method == "DELETE" && req.path == lpath + "/items/10") {
+                return MockSharePointGraphHandler::makeNoContentResponse();
+            }
+            if (req.method == "GET" && req.path == lpath + "/columns") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": (
+                        {"name": "Title", "displayName": "Title", "text": {}},
+                        {"name": "Due", "displayName": "Due", "dateTime": {}},
+                    ),
+                });
+            }
+        });
+
+        # list-items with local where_cond + limit=1 must early-stop after page 2 (never fetching page 3)
+        list<hash<auto>> rows = map $1, prov.getChildProvider("list-items").searchRecords(
+            {"id": "3"}, {"site_id": TestSite, "list_id": TestList, "limit": 1, "filter": "fields/Title ne 'X'"});
+        assertEq(1, rows.size());
+        assertEq("3", rows[0].id);
+        assertEq(2, graph_handler.requests.size(), "list-items early-stops after page 2, never fetching page 3");
+        assertEq("HonorNonIndexedQueriesWarningMayFailRandomly", graph_handler.requests[0].headers.prefer);
+        assertEq(NT_DATE, SharePointListItemDataType.acceptsValue(rows[0]).createdDateTime.typeCode());
+
+        # get-list-item
+        hash<auto> item = prov.getChildProvider("get-list-item").doRequest({
+            "site_id": TestSite, "list_id": TestList, "item_id": "3"});
+        assertEq("Hit", item."fields".Title);
+        assertEq(NT_DATE, SharePointListItemDataType.acceptsValue(item).lastModifiedDateTime.typeCode());
+
+        # create-list-item strips read-only fields & annotates multi-value list
+        hash<auto> created = prov.getChildProvider("create-list-item").doRequest({
+            "site_id": TestSite,
+            "list_id": TestList,
+            "fields": {"Title": "New", "Tags": ("a", "b"), "id": "ignored", "webUrl": "ignored"},
+        });
+        assertEq("10", created.id);
+        assertEq("Collection(Edm.String)", last_post_body."fields"."Tags@odata.type");
+        assertFalse(last_post_body."fields".hasKey("id"));
+
+        # update-list-item
+        hash<auto> updated = prov.getChildProvider("update-list-item").doRequest({
+            "site_id": TestSite, "list_id": TestList, "item_id": "10", "fields": {"Title": "Edited"}});
+        assertEq("Edited", updated.Title);
+        assertEq({"Title": "Edited"}, last_patch_body);
+
+        # delete-list-item
+        hash<auto> deleted = prov.getChildProvider("delete-list-item").doRequest({
+            "site_id": TestSite, "list_id": TestList, "item_id": "10"});
+        assertEq({"status": "deleted", "id": "10"}, deleted);
+
+        # getRequestTypeWithOptions: dateTime column accepts a date value
+        AbstractDataProvider create_dp = prov.getChildProvider("create-list-item");
+        AbstractDataProviderType req_type = create_dp.getRequestTypeWithOptions({
+            "site_id": TestSite, "list_id": TestList});
+        hash<auto> accepted_req = req_type.acceptsValue({
+            "site_id": TestSite,
+            "list_id": TestList,
+            "fields": {"Title": "Order 1", "Due": 2026-06-15T12:00:00Z},
+        });
+        assertEq(NT_DATE, accepted_req."fields".Due.typeCode(), "dateTime column accepts date value");
+    }
+
+    recordsCrudTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider({"site_id": TestSite});
+        string lpath = "/v1.0/sites/" + TestSite + "/lists/" + TestList;
+        list<string> mutations = ();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/v1.0/sites/" + TestSite) {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": TestSite, "displayName": "Root", "name": "root",
+                });
+            }
+            if (req.method == "GET" && req.path == "/v1.0/sites/" + TestSite + "/lists") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": (
+                        {"id": TestList, "displayName": "Orders", "list": {"template": "genericList"}},
+                        {"id": "D1", "displayName": "Documents", "list": {"template": "documentLibrary"}},
+                    ),
+                });
+            }
+            if (req.method == "GET" && req.path == lpath + "/columns") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": (
+                        {"name": "Title", "displayName": "Title", "text": {}},
+                        {"name": "Amount", "displayName": "Amount", "number": {}},
+                        {"name": "Due", "displayName": "Due", "dateTime": {}},
+                    ),
+                });
+            }
+            if (req.method == "POST" && req.path == lpath + "/items") {
+                push mutations, "POST " + req.path;
+                return MockSharePointGraphHandler::makeJsonResponse(201, {
+                    "id": "42",
+                    "webUrl": "https://contoso.sharepoint.com/Lists/Orders/42_.000",
+                    "createdDateTime": "2026-04-01T10:00:00Z",
+                    "lastModifiedDateTime": "2026-04-01T10:00:00Z",
+                    "fields": req.body."fields",
+                });
+            }
+            if (req.method == "GET" && req.path == lpath + "/items/42") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "id": "42",
+                    "createdDateTime": "2026-04-01T10:00:00Z",
+                    "lastModifiedDateTime": "2026-04-01T10:00:00Z",
+                    "fields": {"Title": "Widget", "Amount": 99, "Due": "2026-05-01T00:00:00Z"},
+                });
+            }
+            if (req.method == "GET" && req.path == lpath + "/items/999") {
+                return MockSharePointGraphHandler::makeJsonResponse(404, {
+                    "error": {"code": "itemNotFound", "message": "Item not found"},
+                });
+            }
+            if (req.method == "GET" && req.path == lpath + "/items") {
+                return MockSharePointGraphHandler::makeJsonResponse(200, {
+                    "value": ({
+                        "id": "42",
+                        "createdDateTime": "2026-04-01T10:00:00Z",
+                        "lastModifiedDateTime": "2026-04-01T10:00:00Z",
+                        "fields": {"Title": "Widget", "Amount": 99, "Due": "2026-05-01T00:00:00Z"},
+                    },),
+                });
+            }
+            if (req.method == "PATCH" && req.path == lpath + "/items/42/fields") {
+                push mutations, "PATCH " + req.path;
+                return MockSharePointGraphHandler::makeJsonResponse(200, req.body);
+            }
+            if (req.method == "DELETE" && req.path == lpath + "/items/42") {
+                push mutations, "DELETE " + req.path;
+                return MockSharePointGraphHandler::makeNoContentResponse();
+            }
+        });
+
+        AbstractDataProvider records = prov.getChildProvider("records");
+        assertEq(("Orders",), (select records.getChildProviderNames(),
+            $1 != AbstractDataProvider::GenericApiCallChildName));
+
+        AbstractDataProvider table = records.getChildProvider("Orders");
+        hash<string, AbstractDataField> rt = table.getRecordType();
+        assertEq(NT_DATE, rt.createdDateTime.getType().getBaseTypeCode());
+        assertEq(NT_DATE, rt.Due.getType().getBaseTypeCode());
+
+        hash<auto> rec = table.createRecord({"Title": "Widget", "Amount": 99});
+        assertEq("42", rec.id);
+        assertEq("Widget", rec.Title);
+
+        # Direct key lookup (found and 404 not found)
+        list<hash<auto>> found = map $1, table.searchRecords({"id": "42"});
+        assertEq(1, found.size());
+        assertEq(99, found[0].Amount);
+
+        list<hash<auto>> missing = map $1, table.searchRecords({"id": "999"});
+        assertEq(0, missing.size(), "HTTP 404 on direct key lookup returns 0 rows");
+
+        # Update & delete
+        assertEq(1, table.updateRecords({"Amount": 100}, {"Title": "Widget"}));
+        assertEq(1, table.deleteRecords({"id": "42"}));
+        assertEq(("POST " + lpath + "/items", "PATCH " + lpath + "/items/42/fields",
+            "DELETE " + lpath + "/items/42"), mutations);
+    }
+
+    pathValidationAndErrorsTest() {
+        SharePointDataProvider::SharePointDataProvider prov = makeProvider();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            return MockSharePointGraphHandler::makeJsonResponse(403, {
+                "error": {"code": "accessDenied", "message": "Access denied"},
+            });
+        });
+
+        # Dot segments, NUL, and invalid UTF-8 in list_id are rejected with 0 HTTP requests
+        foreach string bad_list in ((".", "..")) {
+            assertThrows("SHAREPOINT-LIST-ERROR", "not a valid list ID",
+                \prov.getChildProvider("get-list").doRequest(),
+                ({"site_id": TestSite, "list_id": bad_list},));
+        }
+        assertThrows("VALUE-ERROR", "NUL", \prov.getChildProvider("get-list").doRequest(),
+            ({"site_id": TestSite, "list_id": "abc" + chr(0) + "def"},));
+        assertThrows("VALUE-ERROR", "not valid in its encoding", \prov.getChildProvider("get-list").doRequest(),
+            ({"site_id": TestSite, "list_id": binary_to_string(<41ff>, "UTF-8")},));
+
+        # Dot segments, NUL, and invalid UTF-8 in item_id are rejected with 0 HTTP requests
+        foreach string bad_item in ((".", "..")) {
+            assertThrows("SHAREPOINT-ITEM-ERROR", "not a valid list item ID",
+                \prov.getChildProvider("get-list-item").doRequest(),
+                ({"site_id": TestSite, "list_id": TestList, "item_id": bad_item},));
+            assertThrows("SHAREPOINT-ITEM-ERROR", "not a valid list item ID",
+                \prov.getChildProvider("update-list-item").doRequest(),
+                ({"site_id": TestSite, "list_id": TestList, "item_id": bad_item, "fields": {"Title": "x"}},));
+            assertThrows("SHAREPOINT-ITEM-ERROR", "not a valid list item ID",
+                \prov.getChildProvider("delete-list-item").doRequest(),
+                ({"site_id": TestSite, "list_id": TestList, "item_id": bad_item},));
+        }
+        assertThrows("VALUE-ERROR", "NUL", \prov.getChildProvider("get-list-item").doRequest(),
+            ({"site_id": TestSite, "list_id": TestList, "item_id": "1" + chr(0)},));
+        assertThrows("VALUE-ERROR", "not valid in its encoding", \prov.getChildProvider("get-list-item").doRequest(),
+            ({"site_id": TestSite, "list_id": TestList, "item_id": binary_to_string(<31ff>, "UTF-8")},));
+        assertEq(0, graph_handler.requests.size(), "rejected path segments make zero HTTP requests");
+
+        # Real HTTP 403 error propagates cleanly
+        assertThrows("REST-RESPONSE-ERROR", "403", \prov.getChildProvider("get-list").doRequest(),
+            ({"site_id": TestSite, "list_id": TestList},));
+        assertEq(1, graph_handler.requests.size());
+    }
+
+    eventsDeltaTest() {
+        # SharePointEventExamples::getListItemExample() must validate against SharePointListItemDataType
+        hash<auto> ex_item = SharePointEventExamples::getListItemExample();
+        assertEq(NT_DATE, SharePointListItemDataType.acceptsValue(ex_item).createdDateTime.typeCode());
+
+        int stage = 0;
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/v1.0/sites/" + TestSite + "/lists/" + TestList + "/items/delta") {
+                if (stage == 0) {
+                    # Initial seed poll
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": ({"id": "1", "createdDateTime": "2026-01-01T00:00:00Z",
+                            "lastModifiedDateTime": "2026-01-01T00:00:00Z", "fields": {"Title": "Old"}},),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                            + TestList + "/items/delta?token=t1",
+                    });
+                }
+                if (stage == 1) {
+                    if (req.query =~ /page=2/) {
+                        return MockSharePointGraphHandler::makeJsonResponse(200, {
+                            "value": ({
+                                "id": "2",
+                                "createdDateTime": "2026-04-01T12:00:00Z",
+                                "lastModifiedDateTime": "2026-04-01T12:00:00Z",
+                                "fields": {"Title": "Fresh Row"},
+                            },),
+                            "@odata.deltaLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                                + TestList + "/items/delta?token=t2",
+                        });
+                    }
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": (),
+                        "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                            + TestList + "/items/delta?page=2",
+                    });
+                }
+                if (stage == 2) {
+                    if (req.query =~ /token=t2/) {
+                        # Expired delta token -> 410 Gone
+                        return MockSharePointGraphHandler::makeJsonResponse(410, {
+                            "error": {"code": "resyncRequired", "message": "Delta token expired"},
+                        });
+                    }
+                    # Re-seed after 410
+                    return MockSharePointGraphHandler::makeJsonResponse(200, {
+                        "value": (),
+                        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/sites/" + TestSite + "/lists/"
+                            + TestList + "/items/delta?token=t3",
+                    });
+                }
+            }
+        });
+
+        TestLoopbackNewRowDataProvider nr(makeClient(), {"site_id": TestSite, "list_id": TestList});
+        TestEventCollector collector();
+        nr.registerObserver(collector);
+        list<string> restart_reasons = ();
+        nr.setWatchRestartedHandler(sub (hash<auto> info) {
+            push restart_reasons, string(info.reason);
+        });
+
+        # Stage 0: seed poll -> no events, delta link saved
+        nr.poll();
+        assertEq(0, collector.events.size());
+        assertRegex("token=t1$", nr.link());
+
+        # Stage 1: paged delta -> 1 new-row event, validated against SharePointListItemDataType
+        stage = 1;
+        nr.poll();
+        assertEq(1, collector.events.size());
+        assertEq(EVENT_NEW_ROW, collector.events[0].event_id);
+        assertEq("Fresh Row", collector.events[0].data."fields".Title);
+        assertEq(NT_DATE, SharePointListItemDataType.acceptsValue(collector.events[0].data).createdDateTime.typeCode());
+        assertRegex("token=t2$", nr.link());
+
+        # Stage 2: 410 Gone triggers restart handler and re-seeds to token=t3
+        stage = 2;
+        nr.poll();
+        assertEq(1, restart_reasons.size(), "410 Gone triggers watch restarted handler");
+        assertRegex("token=t3$", nr.link(), "delta link re-seeded after 410 Gone");
+    }
+}

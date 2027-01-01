@@ -1207,6 +1207,12 @@ public class GeminiCachedContentUpdateRequestDataType inherits HashDataType {
                 "desc": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
+            "updateMask": {
+                "display_name": "Update mask",
+                "short_desc": "Update mask",
+                "desc": "Comma-separated fields to update, such as ttl or expireTime.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
         };
     }
 
@@ -1406,6 +1412,12 @@ public class GeminiFileSearchStoreDeleteRequestDataType inherits HashDataType {
                 "attr": {
                     "ref_data": "file_search_stores",
                 },
+            },
+            "force": {
+                "display_name": "Force deletion",
+                "short_desc": "Force deletion",
+                "desc": "Delete the store even if it contains documents. This also deletes its documents.",
+                "type": AbstractDataProviderTypeMap."*softbool",
             },
         };
     }

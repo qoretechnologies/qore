@@ -67,7 +67,7 @@ public class UnbounceCreateLeadDataProvider inherits UnbounceDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         hash<auto> body = {} + req;
         string page_id = remove body.page_id;
-        return doPost("pages/" + page_id + "/leads", body);
+        return doPost("pages/" + pathId(page_id) + "/leads", body);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

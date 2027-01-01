@@ -1,0 +1,529 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  GitLabAppResponses.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires GitLabRestClient
+%requires GitLabDataProvider
+%requires json
+
+%exec-class GitLabAppResponsesTest
+
+#! Loopback mock GitLab HTTP handler
+class MockGitLabHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        *code handler;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string raw_path = cx.raw_path ?? hdr.path;
+        string path_only = raw_path ?? "";
+        *string query;
+        int qpos = path_only.find("?");
+        if (qpos >= 0) {
+            query = path_only.substr(qpos + 1);
+            path_only = path_only.substr(0, qpos);
+        }
+        if (path_only !~ /^\//) {
+            path_only = "/" + path_only;
+        }
+        auto parsed_body;
+        if (exists body) {
+            if (body.typeCode() == NT_STRING && hdr."content-type" =~ /json/i) {
+                parsed_body = parse_json(body);
+            } else {
+                parsed_body = body;
+            }
+        }
+        hash<auto> rec = {
+            "method": hdr.method,
+            "path": path_only,
+            "raw_path": raw_path,
+            "query": query,
+            "headers": hdr,
+            "body": parsed_body,
+        };
+        push requests, rec;
+
+        if (handler) {
+            *hash<auto> rv = handler(rec);
+            if (exists rv) {
+                return rv;
+            }
+        }
+        return makeJsonResponse(404, {"message": sprintf("unhandled mock GitLab %s %s", hdr.method, raw_path)});
+    }
+
+    static hash<auto> makeJsonResponse(int code, auto body, *hash<auto> hdr) {
+        return {
+            "code": code,
+            "body": make_json(body),
+            "hdr": {"Content-Type": "application/json"} + (hdr ?? {}),
+        };
+    }
+
+    static hash<auto> makeNoContentResponse(*hash<auto> hdr) {
+        return {
+            "code": 204,
+            "body": "",
+            "hdr": hdr ?? {},
+        };
+    }
+}
+
+class TestLoopbackNewCommitProvider inherits GitLabDataProvider::GitLabNewCommitDataProvider {
+    public {
+        list<hash<auto>> notified = ();
+    }
+    constructor(GitLabRestClient::GitLabRestClientIo rest, *hash<auto> options)
+            : GitLabNewCommitDataProvider(rest, options) {
+    }
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackNewCommitCommentProvider inherits GitLabDataProvider::GitLabNewCommitCommentDataProvider {
+    public {
+        list<hash<auto>> notified = ();
+    }
+    constructor(GitLabRestClient::GitLabRestClientIo rest, *hash<auto> options)
+            : GitLabNewCommitCommentDataProvider(rest, options) {
+    }
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackNewIssueProvider inherits GitLabDataProvider::GitLabNewIssueDataProvider {
+    public {
+        list<hash<auto>> notified = ();
+    }
+    constructor(GitLabRestClient::GitLabRestClientIo rest, *hash<auto> options)
+            : GitLabNewIssueDataProvider(rest, options) {
+    }
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+class TestLoopbackNewMergeRequestProvider inherits GitLabDataProvider::GitLabNewMergeRequestDataProvider {
+    public {
+        list<hash<auto>> notified = ();
+    }
+    constructor(GitLabRestClient::GitLabRestClientIo rest, *hash<auto> options)
+            : GitLabNewMergeRequestDataProvider(rest, options) {
+    }
+    poll() { pollOnce(); }
+    notifyObservers(string event_id, hash<auto> data) { push notified, {"event_id": event_id, "data": data}; }
+}
+
+public class GitLabAppResponsesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MockGitLabHandler mock;
+        int port;
+    }
+
+    constructor() : Test("GitLabAppResponsesTest", "1.0", \ARGV) {
+        addTestCase("all 68 manifest actions over loopback HTTP", \allManifestActionsTest());
+        addTestCase("hand-written commit and project-url actions over loopback HTTP", \handWrittenActionsTest());
+        addTestCase("all 4 polling events and X-Next-Page handling over loopback HTTP", \eventsLoopbackTest());
+        addTestCase("record tables CRUD over loopback HTTP", \recordTablesLoopbackTest());
+        addTestCase("path validation, empty commit actions, and HTTP errors", \validationAndErrorsTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        mock = new MockGitLabHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("gitlab", mock);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        });
+        port = linfo.port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private GitLabRestClient::GitLabRestClientIo makeClient() {
+        return new GitLabRestClient::GitLabRestClientIo({
+            "hostname": sprintf("http://127.0.0.1:%d", port),
+            "token": "glpat-loopback-test",
+        });
+    }
+
+    private GitLabDataProvider::GitLabDataProvider makeProvider() {
+        return new GitLabDataProvider::GitLabDataProvider(makeClient());
+    }
+
+    private resetMock(*code h) {
+        mock.requests = ();
+        mock.handler = h;
+    }
+
+    #! Exercises every single one of the 68 manifest-generated actions end-to-end over loopback HTTP
+    allManifestActionsTest() {
+        GitLabDataProvider::GitLabDataProvider dp = makeProvider();
+        RestSchemaActionSet aset = GitLabSchema::getActionSet();
+
+        # Representative request args for every one of the 68 operations
+        hash<string, hash<auto>> action_args = {
+            "getApiV4ProjectsIdRepositoryBranches": {"id": "acme/web"},
+            "postApiV4ProjectsIdRepositoryBranches": {"id": "acme/web", "branch": "feat-1", "ref": "main"},
+            "getApiV4ProjectsIdRepositoryBranchesBranch": {"id": "acme/web", "branch": "main"},
+            "deleteApiV4ProjectsIdRepositoryBranchesBranch": {"id": "acme/web", "branch": "feat-1"},
+            "deleteApiV4ProjectsIdRepositoryMergedBranches": {"id": "acme/web"},
+            "getApiV4ProjectsIdRepositoryCommits": {"id": "acme/web"},
+            "getApiV4ProjectsIdRepositoryCommitsSha": {"id": "acme/web", "sha": "abc1234"},
+            "getApiV4ProjectsIdRepositoryCommitsShaComments": {"id": "acme/web", "sha": "abc1234"},
+            "postApiV4ProjectsIdRepositoryCommitsShaComments": {"id": "acme/web", "sha": "abc1234", "note": "LGTM"},
+            "getApiV4ProjectsIdDeployKeys": {"id": "acme/web"},
+            "postApiV4ProjectsIdDeployKeys": {"id": "acme/web", "title": "ci", "key": "ssh-ed25519 AAAA"},
+            "getApiV4ProjectsIdDeployKeysKeyId": {"id": "acme/web", "key_id": 11},
+            "putApiV4ProjectsIdDeployKeysKeyId": {"id": "acme/web", "key_id": 11, "title": "ci-2"},
+            "deleteApiV4ProjectsIdDeployKeysKeyId": {"id": "acme/web", "key_id": 11},
+            "postApiV4ProjectsIdDeployKeysKeyIdEnable": {"id": "acme/web", "key_id": 11},
+            "getApiV4Groups": {},
+            "postApiV4Groups": {"name": "Acme", "path": "acme"},
+            "getApiV4GroupsId": {"id": "acme"},
+            "putApiV4GroupsId": {"id": "acme", "name": "Acme Corp"},
+            "deleteApiV4GroupsId": {"id": "acme"},
+            "getApiV4Issues": {},
+            "getApiV4ProjectsIdIssues": {"id": "acme/web"},
+            "postApiV4ProjectsIdIssues": {"id": "acme/web", "title": "Bug"},
+            "getApiV4ProjectsIdIssuesIssueIid": {"id": "acme/web", "issue_iid": 5},
+            "putApiV4ProjectsIdIssuesIssueIid": {"id": "acme/web", "issue_iid": 5, "title": "Bug fixed"},
+            "deleteApiV4ProjectsIdIssuesIssueIid": {"id": "acme/web", "issue_iid": 5},
+            "getApiV4ProjectsIdIssuesIssueIidTimeStats": {"id": "acme/web", "issue_iid": 5},
+            "getApiV4ProjectsIdMilestones": {"id": "acme/web"},
+            "getApiV4Users": {},
+            "getApiV4ProjectsIdUsers": {"id": "acme/web"},
+            "getApiV4ProjectsIdMembers": {"id": "acme/web"},
+            "postApiV4ProjectsIdMembers": {"id": "acme/web", "user_id": 7, "access_level": 30},
+            "getApiV4ProjectsIdMembersUserId": {"id": "acme/web", "user_id": 7},
+            "putApiV4ProjectsIdMembersUserId": {"id": "acme/web", "user_id": 7, "access_level": 40},
+            "deleteApiV4ProjectsIdMembersUserId": {"id": "acme/web", "user_id": 7},
+            "getApiV4GroupsIdMembers": {"id": "acme"},
+            "postApiV4GroupsIdMembers": {"id": "acme", "user_id": 7, "access_level": 30},
+            "getApiV4GroupsIdMembersUserId": {"id": "acme", "user_id": 7},
+            "putApiV4GroupsIdMembersUserId": {"id": "acme", "user_id": 7, "access_level": 40},
+            "deleteApiV4GroupsIdMembersUserId": {"id": "acme", "user_id": 7},
+            "getApiV4ProjectsIdMergeRequests": {"id": "acme/web"},
+            "postApiV4ProjectsIdMergeRequests": {"id": "acme/web", "title": "MR", "source_branch": "feat-1", "target_branch": "main"},
+            "getApiV4ProjectsIdMergeRequestsMergeRequestIid": {"id": "acme/web", "merge_request_iid": 3},
+            "putApiV4ProjectsIdMergeRequestsMergeRequestIid": {"id": "acme/web", "merge_request_iid": 3, "title": "MR2"},
+            "deleteApiV4ProjectsIdMergeRequestsMergeRequestIid": {"id": "acme/web", "merge_request_iid": 3},
+            "postApiV4ProjectsIdMergeRequestsMergeRequestIidApprove": {"id": "acme/web", "merge_request_iid": 3},
+            "postApiV4ProjectsIdMergeRequestsMergeRequestIidUnapprove": {"id": "acme/web", "merge_request_iid": 3},
+            "getApiV4Projects": {},
+            "postApiV4Projects": {"name": "web"},
+            "getApiV4ProjectsId": {"id": "acme/web"},
+            "putApiV4ProjectsId": {"id": "acme/web", "name": "web2"},
+            "deleteApiV4ProjectsId": {"id": "acme/web"},
+            "getApiV4Topics": {},
+            "getApiV4ProjectsIdVariables": {"id": "acme/web"},
+            "postApiV4ProjectsIdVariables": {"id": "acme/web", "key": "CI_KEY", "value": "secret"},
+            "getApiV4ProjectsIdVariablesKey": {"id": "acme/web", "key": "CI_KEY"},
+            "putApiV4ProjectsIdVariablesKey": {"id": "acme/web", "key": "CI_KEY", "value": "secret2"},
+            "deleteApiV4ProjectsIdVariablesKey": {"id": "acme/web", "key": "CI_KEY"},
+            "getApiV4GroupsIdVariables": {"id": "acme"},
+            "postApiV4GroupsIdVariables": {"id": "acme", "key": "GRP_KEY", "value": "secret"},
+            "getApiV4GroupsIdVariablesKey": {"id": "acme", "key": "GRP_KEY"},
+            "putApiV4GroupsIdVariablesKey": {"id": "acme", "key": "GRP_KEY", "value": "secret2"},
+            "deleteApiV4GroupsIdVariablesKey": {"id": "acme", "key": "GRP_KEY"},
+            "getApiV4ProjectsIdWikis": {"id": "acme/web"},
+            "postApiV4ProjectsIdWikis": {"id": "acme/web", "title": "Home", "content": "Hello"},
+            "getApiV4ProjectsIdWikisSlug": {"id": "acme/web", "slug": "home"},
+            "putApiV4ProjectsIdWikisSlug": {"id": "acme/web", "slug": "home", "title": "Home2"},
+            "deleteApiV4ProjectsIdWikisSlug": {"id": "acme/web", "slug": "home"},
+        };
+
+        assertEq(GitLabManifest::Manifest.size(), action_args.size(), "every manifest action has loopback test args");
+
+        int checked = 0;
+        foreach hash<RestSchemaActionInfo> info in (GitLabManifest::Manifest) {
+            RestSchemaActionOperation op = aset.getOperationEx(info.action);
+            *AbstractDataProviderType resp_type = op.getResponseType();
+            bool is_delete = info.method.upr() == "DELETE";
+            bool is_list = resp_type && resp_type.getBaseTypeCode() == NT_LIST;
+
+            resetMock(*hash<auto> sub (hash<auto> req) {
+                if (is_delete) {
+                    return MockGitLabHandler::makeNoContentResponse();
+                }
+                if (is_list) {
+                    return MockGitLabHandler::makeJsonResponse(200, ({"id": 1, "name": "item1"},));
+                }
+                int code = info.method.upr() == "POST" ? 201 : 200;
+                return MockGitLabHandler::makeJsonResponse(code, {"id": 1, "name": "item1", "ok": True});
+            });
+
+            auto res = dp.getChildProviderEx(info.action).doRequest(action_args{info.action});
+            assertEq(1, mock.requests.size(), info.action + ": sent 1 HTTP request");
+            assertEq(info.method.upr(), mock.requests[0].method, info.action + ": HTTP method");
+            assertEq("Bearer glpat-loopback-test", mock.requests[0].headers.authorization,
+                info.action + ": bearer token");
+            if (action_args{info.action}.id == "acme/web") {
+                assertRegex("/api/v4/projects/acme%2Fweb", mock.requests[0].path,
+                    info.action + ": project path segment percent-encoded");
+            }
+            if (is_delete) {
+                assertNothing(res, info.action + ": 204 returns NOTHING");
+            } else if (is_list) {
+                assertEq(1, res.size(), info.action + ": list response");
+            } else {
+                assertEq(1, res.id, info.action + ": object response");
+            }
+            ++checked;
+        }
+        assertEq(68, checked, "all 68 manifest actions verified over loopback HTTP");
+    }
+
+    handWrittenActionsTest() {
+        GitLabDataProvider::GitLabDataProvider dp = makeProvider();
+
+        # 1. postApiV4ProjectsIdRepositoryCommits over loopback HTTP
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "POST" && req.path == "/api/v4/projects/acme%2Fweb/repository/commits") {
+                return MockGitLabHandler::makeJsonResponse(201, {
+                    "id": "deadbeef",
+                    "title": req.body.commit_message,
+                    "author_name": req.body.author_name ?? "Test",
+                });
+            }
+        });
+
+        hash<auto> commit = dp.getChildProviderEx(GitLabDataProvider::CreateCommitAction).doRequest({
+            "id": "acme/web",
+            "branch": "main",
+            "commit_message": "feat: loopback commit",
+            "actions": ({"action": "create", "file_path": "a.txt", "content": "hi"},),
+        });
+        assertEq("deadbeef", commit.id);
+        assertEq("feat: loopback commit", commit.title);
+        assertEq(1, mock.requests.size());
+        assertEq("create", mock.requests[0].body.actions[0].action);
+
+        # allow_empty: True works with no actions
+        hash<auto> empty_commit = dp.getChildProviderEx(GitLabDataProvider::CreateCommitAction).doRequest({
+            "id": "acme/web",
+            "branch": "main",
+            "commit_message": "chore: empty",
+            "allow_empty": True,
+        });
+        assertEq("deadbeef", empty_commit.id);
+
+        # 2. get_project_id_by_url over loopback HTTP + catalog declares output_type
+        hash<DataProviderActionInfo> pu_act = (select DataProviderActionCatalog::getActions("Gitlab"),
+            $1.action == GitLabDataProvider::ProjectIdByUrlAction)[0];
+        assertTrue(exists pu_act.output_type, "get_project_id_by_url declares output_type in catalog");
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/api/v4/projects/acme%2Fsub%2Fweb") {
+                return MockGitLabHandler::makeJsonResponse(200, {
+                    "id": 9001,
+                    "path_with_namespace": "acme/sub/web",
+                });
+            }
+        });
+        hash<auto> resolved = dp.getChildProviderEx(GitLabDataProvider::ProjectIdByUrlAction).doRequest({
+            "project_url": "https://gitlab.example.com/acme/sub/web/-/issues/42",
+        });
+        assertEq(9001, resolved.id);
+        assertEq("acme/sub/web", resolved.path_with_namespace);
+        assertEq("acme%2Fsub%2Fweb", resolved.encoded_path_with_namespace);
+    }
+
+    eventsLoopbackTest() {
+        # 1. new_commit with X-Next-Page: "" on a full 100-item page stops after 1 HTTP request
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/api/v4/projects/acme%2Fweb/repository/commits") {
+                list<hash<auto>> page = ();
+                for (int i = 1; i <= 100; ++i) {
+                    push page, {
+                        "id": sprintf("sha%03d", i),
+                        "title": sprintf("commit %d", i),
+                        "created_at": sprintf("2026-03-01T10:00:%02dZ", (i % 50) + 1),
+                    };
+                }
+                return MockGitLabHandler::makeJsonResponse(200, page, {"X-Next-Page": ""});
+            }
+        });
+        TestLoopbackNewCommitProvider cp(makeClient(), {"project": "acme/web", "since": 2026-03-01T00:00:00Z});
+        cp.poll();
+        assertEq(1, mock.requests.size(), "X-Next-Page: \"\" stops after 1 GET even on a 100-item page");
+        assertEq(100, cp.notified.size());
+        assertEq("new_commit", cp.notified[0].event_id);
+
+        # 2. new_commit_comment over loopback HTTP
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/api/v4/projects/acme%2Fweb/repository/commits/abc123/comments") {
+                return MockGitLabHandler::makeJsonResponse(200, ({
+                    "note": "Nice change",
+                    "author": {"id": 7, "username": "alice"},
+                    "created_at": "2026-03-02T12:00:00Z",
+                },), {"X-Next-Page": ""});
+            }
+        });
+        TestLoopbackNewCommitCommentProvider ccp(makeClient(), {
+            "project": "acme/web", "commit": "abc123", "since": 2026-03-01T00:00:00Z,
+        });
+        ccp.poll();
+        assertEq(1, ccp.notified.size());
+        assertEq("new_commit_comment", ccp.notified[0].event_id);
+        assertEq("Nice change", ccp.notified[0].data.note);
+
+        # 3. new_issue over loopback HTTP
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/api/v4/projects/acme%2Fweb/issues") {
+                return MockGitLabHandler::makeJsonResponse(200, ({
+                    "id": 101, "iid": 1, "title": "Loopback issue", "created_at": "2026-03-03T08:00:00Z",
+                },), {"X-Next-Page": ""});
+            }
+        });
+        TestLoopbackNewIssueProvider ip(makeClient(), {"project": "acme/web", "since": 2026-03-01T00:00:00Z});
+        ip.poll();
+        assertEq(1, ip.notified.size());
+        assertEq("new_issue", ip.notified[0].event_id);
+
+        # 4. new_merge_request over loopback HTTP
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/api/v4/projects/acme%2Fweb/merge_requests") {
+                return MockGitLabHandler::makeJsonResponse(200, ({
+                    "id": 201, "iid": 2, "title": "Loopback MR", "created_at": "2026-03-04T09:00:00Z",
+                },), {"X-Next-Page": ""});
+            }
+        });
+        TestLoopbackNewMergeRequestProvider mrp(makeClient(), {
+            "project": "acme/web", "target_branch": "main", "since": 2026-03-01T00:00:00Z,
+        });
+        mrp.poll();
+        assertEq(1, mrp.notified.size());
+        assertEq("new_merge_request", mrp.notified[0].event_id);
+        assertRegex("target_branch=main", mock.requests[0].query);
+    }
+
+    recordTablesLoopbackTest() {
+        GitLabDataProvider::GitLabDataProvider dp = makeProvider();
+        AbstractDataProvider tables = dp.getChildProviderEx(GitLabDataProvider::TablesChildName);
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/api/v4/projects/acme%2Fweb/issues") {
+                return MockGitLabHandler::makeJsonResponse(200, ({
+                    "id": 500, "iid": 9, "title": "First issue", "state": "opened",
+                },));
+            }
+            if (req.method == "POST" && req.path == "/api/v4/projects/acme%2Fweb/issues") {
+                return MockGitLabHandler::makeJsonResponse(201, {
+                    "id": 501, "iid": 10, "title": req.body.title, "state": "opened",
+                });
+            }
+            if (req.method == "GET" && req.path == "/api/v4/projects/acme%2Fweb/issues/10") {
+                return MockGitLabHandler::makeJsonResponse(200, {
+                    "id": 501, "iid": 10, "title": "Created", "state": "opened",
+                });
+            }
+            if (req.method == "PUT" && req.path == "/api/v4/projects/acme%2Fweb/issues/10") {
+                return MockGitLabHandler::makeJsonResponse(200, {
+                    "id": 501, "iid": 10, "title": req.body.title, "state": "opened",
+                });
+            }
+            if (req.method == "DELETE" && req.path == "/api/v4/projects/acme%2Fweb/issues/10") {
+                return MockGitLabHandler::makeNoContentResponse();
+            }
+        });
+
+        AbstractDataProvider issues = tables.getChildProviderEx("issues");
+        list<hash<auto>> rows = map $1, issues.searchRecords(NOTHING, {"id": "acme/web"});
+        assertEq(1, rows.size());
+        assertEq(9, rows[0].iid);
+
+        hash<auto> created = issues.createRecord({"title": "Created"}, {"id": "acme/web"});
+        assertEq(10, created.iid);
+
+        assertEq(1, issues.updateRecords({"title": "Updated"}, {"iid": 10}, {"id": "acme/web"}));
+        assertEq(1, issues.deleteRecords({"iid": 10}, {"id": "acme/web"}));
+    }
+
+    validationAndErrorsTest() {
+        GitLabDataProvider::GitLabDataProvider dp = makeProvider();
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            return MockGitLabHandler::makeJsonResponse(403, {"message": "403 Forbidden"});
+        });
+
+        # Empty actions list without allow_empty is rejected before any HTTP call
+        AbstractDataProvider cc = dp.getChildProviderEx(GitLabDataProvider::CreateCommitAction);
+        assertThrows("INVALID-REQUEST", "actions", \cc.doRequest(), {
+            "id": "acme/web", "branch": "main", "commit_message": "x", "actions": (),
+        });
+
+        # Dot segments, NUL, and invalid UTF-8 in create-commit project ID are rejected with 0 HTTP calls
+        foreach string bad_id in ((".", "..", "a" + chr(0) + "b")) {
+            assertThrows("GITLAB-CREATE-COMMIT-ERROR", "invalid project identifier", \cc.doRequest(), {
+                "id": bad_id, "branch": "main", "commit_message": "x", "allow_empty": True,
+            });
+        }
+        assertThrows("GITLAB-CREATE-COMMIT-ERROR", "not valid in its encoding", \cc.doRequest(), {
+            "id": binary_to_string(<41ff>, "UTF-8"), "branch": "main", "commit_message": "x", "allow_empty": True,
+        });
+
+        # Dot segments and NUL (%00) in get_project_id_by_url are rejected with 0 HTTP calls
+        AbstractDataProvider pu = dp.getChildProviderEx(GitLabDataProvider::ProjectIdByUrlAction);
+        foreach string bad_url in (("https://gitlab.example.com/.", "https://gitlab.example.com/..",
+                "https://gitlab.example.com/acme%00/web")) {
+            assertThrows("GITLAB-PROJECT-URL-ERROR", "not name a valid GitLab project path", \pu.doRequest(),
+                {"project_url": bad_url});
+        }
+
+        # Dot segments in event project and commit options are rejected with 0 HTTP calls
+        foreach string bad_seg in ((".", "..")) {
+            TestLoopbackNewIssueProvider bad_ip(makeClient(), {"project": bad_seg, "since": 2026-03-01T00:00:00Z});
+            assertThrows("GITLAB-EVENT-ERROR", "invalid project", \bad_ip.poll());
+
+            TestLoopbackNewCommitCommentProvider bad_ccp(makeClient(), {
+                "project": "acme/web", "commit": bad_seg, "since": 2026-03-01T00:00:00Z,
+            });
+            assertThrows("GITLAB-EVENT-ERROR", "invalid commit", \bad_ccp.poll());
+        }
+        assertEq(0, mock.requests.size(), "rejected inputs make zero HTTP requests");
+
+        # Real HTTP 403 error propagates cleanly
+        assertThrows("REST-RESPONSE-ERROR", "403", \dp.getChildProviderEx("getApiV4Projects").doRequest(), {});
+        assertEq(1, mock.requests.size());
+    }
+}

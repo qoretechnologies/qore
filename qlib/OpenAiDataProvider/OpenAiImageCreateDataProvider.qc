@@ -64,8 +64,11 @@ public class OpenAiImageCreateDataProvider inherits OpenAiDataProviderCommon {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # make the request and hardcode a base64-encoded JSON response
-        return doRestCommand("POST", "images/generations", req + {"response_format": "b64_json"}).body;
+        # GPT image models always return base64 and reject the legacy response_format parameter.
+        if (req.model == "dall-e-2" || req.model == "dall-e-3") {
+            req.response_format = "b64_json";
+        }
+        return doRestCommand("POST", "images/generations", req).body;
     }
 
     #! Returns the description of a successful request message, if any
@@ -366,6 +369,12 @@ public class OpenAiCreateImageResponseType inherits HashDataType {
     public {
         #! fields
         const Fields = {
+            "usage": {
+                "display_name": "Usage",
+                "short_desc": "Token counts for image generation",
+                "desc": "The input and output token counts reported by GPT image models",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
             "created": {
                 "display_name": "Created timestamp",
                 "short_desc": "The date and time the image was created",

@@ -457,7 +457,6 @@ public class OpenAiModelInputItemContentDataType inherits HashDataType {
                         "value": "high",
                     },
                 ),
-                "default_value": "auto",
             },
             "audio": {
                 "display_name": "Audio data",
@@ -2164,7 +2163,7 @@ public class OpenAiModelUsageDataType inherits HashDataType {
     }
 
     #! Creates the object from the arguments
-    constructor() : HashDataType("OpenAiModelUsage") {
+    constructor() : HashDataType(AutoHashOrNothingType, "OpenAiModelUsage") {
         addQoreFields(Fields);
     }
 }
@@ -2474,6 +2473,8 @@ public class OpenAiModelCreateResponseResponseDataType inherits HashDataType {
                 "desc": "The status of the model response",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
+                    <AllowedValueInfo>{"display_name": "Cancelled", "value": "cancelled"},
+                    <AllowedValueInfo>{"display_name": "Queued", "value": "queued"},
                     <AllowedValueInfo>{
                         "display_name": "Completed",
                         "value": "completed",

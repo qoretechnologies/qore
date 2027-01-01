@@ -77,7 +77,7 @@ public class SmartSheetFoldersDataProvider inherits SmartSheetDataProviderBase {
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
         if (search_options.folderId) {
-            hash<auto> result = doGet("folders/" + search_options.folderId);
+            hash<auto> result = doGet("folders/" + encode_url(search_options.folderId, True) + "/metadata");
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }

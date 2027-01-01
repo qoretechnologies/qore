@@ -37,8 +37,27 @@ UCUR_RE = re.compile(
 ENTRY_RE = re.compile(r"^(swap|webhook|position|client|no-client)\s+([A-Za-z0-9_]+)::([A-Za-z0-9_]+)$")
 
 
+def _skip_regex_after_match_op(src: str, i: int) -> int:
+    """If src[i] == '/' follows '=~' or '!~', returns the index after the closing '/'; otherwise returns i."""
+    j = i - 1
+    while j >= 0 and src[j] in " \t":
+        j -= 1
+    if j < 1 or src[j - 1:j + 1] not in ("=~", "!~"):
+        return i
+    n = len(src)
+    k = i + 1
+    while k < n:
+        if src[k] == "\\":
+            k += 2
+            continue
+        if src[k] == "/":
+            return k + 1
+        k += 1
+    return n
+
+
 def strip_comments_and_strings(src: str) -> str:
-    """Replaces Qore comments with whitespace and string contents with empty quotes, preserving `$#`."""
+    """Replaces Qore comments with whitespace and string/regex contents with empty delimiters, preserving `$#`."""
     out = []
     i = 0
     n = len(src)
@@ -50,6 +69,12 @@ def strip_comments_and_strings(src: str) -> str:
             out.append("\n" * src[i:j].count("\n"))
             i = j
             continue
+        if c == "/":
+            j = _skip_regex_after_match_op(src, i)
+            if j > i:
+                out.append("//")
+                i = j
+                continue
         if c == "#" and (i == 0 or src[i - 1] != "$"):
             end = src.find("\n", i)
             i = n if end == -1 else end
@@ -91,6 +116,11 @@ def find_class_bodies(src: str):
                 end = src.find("*/", i + 2)
                 i = n if end == -1 else end + 2
                 continue
+            if c == "/":
+                j = _skip_regex_after_match_op(src, i)
+                if j > i:
+                    i = j
+                    continue
             if c == "#" and (i == 0 or src[i - 1] != "$"):
                 end = src.find("\n", i)
                 i = n if end == -1 else end + 1

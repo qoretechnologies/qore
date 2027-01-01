@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%requires json
+%requires RestActionTestServer
+%requires FreshBooksDataProvider
+%requires FreshBooksRestClient
+
+%exec-class FreshBooksActionRequests
+
+class FreshBooksActionRequests inherits QUnit::Test {
+    private {
+        RestActionServer server();
+        AbstractDataProvider provider;
+    }
+
+    constructor() : Test("FreshBooksActionRequests", "1.0", \ARGV) {
+        provider = new FreshBooksDataProvider::FreshBooksDataProvider({
+            "freshbooksrestclient": new FreshBooksRestClient::FreshBooksRestClientIo({
+                "url": server.url, "token": "invented",
+            }),
+        });
+        # https://www.freshbooks.com/api/ (Clients, Estimates, Expenses, Invoices, Items, Payments, Services)
+        # Each row gives the resource, path, create fields and update fields. create-client is already covered.
+        hash<auto> amount = {"amount": "12.50", "code": "USD"};
+        list<list<auto>> rows = (
+            ("client", "users/clients", NOTHING, {"organization": "Paper & Ink"}),
+            ("estimate", "estimates/estimates", {"customerid": 8, "create_date": "2026-03-02"}, {"notes": "Draft"}),
+            ("expense", "expenses/expenses", {"staffid": 4, "amount": amount, "date": "2026-03-02",
+                "categoryid": 9}, {"vendor": "Paper & Ink"}),
+            ("invoice", "invoices/invoices", {"customerid": 8, "create_date": "2026-03-02"}, {"notes": "Net 30"}),
+            ("item", "items/items", {"name": "Paper"}, {"description": "Recycled"}),
+            ("payment", "payments/payments", {"invoiceid": 3, "amount": amount, "date": "2026-03-02"},
+                {"note": "Received"}),
+            ("service", "service", {"name": "Research"}, NOTHING)
+        );
+        foreach list<auto> row in (rows) {
+            if (exists row[2]) {
+                addTestCase("create-" + row[0], \exercise(), (row[0], row[1], row[2], False));
+            }
+            if (exists row[3]) {
+                addTestCase("update-" + row[0], \exercise(), (row[0], row[1], row[3], True));
+            }
+        }
+        set_return_value(main());
+    }
+
+    private exercise(string resource, string suffix, hash<auto> fields, bool update) {
+        bool service = resource == "service";
+        string path = (service ? "/comments/business/25/" : "/accounting/account/a2/") + suffix;
+        hash<auto!> scope = service ? {"business_id": "25"} : {"account_id": "a2"};
+        if (update) {
+            path += "/7";
+            scope.id = 7;
+        }
+        string method = update ? "PUT" : "POST";
+        string route = method + " " + path;
+        AbstractDataProvider dp = provider.getChildProviderPath((update ? "update-" : "create-") + resource);
+        hash<auto> input = scope + fields;
+        hash<auto!> expected = fields + {"id": 7};
+        if (!service && resource != "client") {
+            expected{resource + "id"} = 7;
+        }
+        hash<auto> money = {"amount": "12.50", "code": "USD"};
+        if (resource == "invoice" || resource == "estimate") {
+            expected += {"customerid": 8, "amount": money};
+            if (resource == "invoice") {
+                expected.outstanding = money;
+            }
+        } else if (resource == "item") {
+            expected += {"name": "Paper", "unit_cost": money};
+        } else if (resource == "expense" || resource == "payment") {
+            expected.amount = money;
+        }
+        if (service) {
+            expected += {"business_id": 25, "billable": False, "vis_state": 0};
+        }
+        hash<auto> body = {};
+        body{resource} = fields;
+        hash<auto> result = {};
+        result{resource} = expected;
+        server.handler.setAnswer(route, service ? result : {"response": {"result": result}});
+        auto answer = dp.doRequest(input);
+        checkWire(method, path, body);
+        assertEq(expected, answer);
+        assertEq(expected, dp.getResponseType().acceptsValue(answer));
+
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unknown_option": 1}));
+        assertEq((), server.handler.takeRequests());
+
+        hash<auto> error = {"response": {"errors": ({"message": "Invalid value", "errno": 1001},)}};
+        server.handler.setAnswer(route, error, 400);
+        try {
+            dp.doRequest(input);
+            fail("expected HTTP 400");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(400, ex.arg.status_code);
+            assertEq(error, ex.arg.body);
+        }
+        checkWire(method, path, body);
+    }
+
+    private checkWire(string method, string path, *hash<auto> body) {
+        hash<ReceivedRequest> req = server.takeRequest();
+        assertEq(method, req.method);
+        assertEq(path, req.path);
+        assertEq({}, req.query ?? {});
+        if (exists body) {
+            assertRegex("^application/json", req.hdr."content-type");
+            assertEq(body, parse_json(req.body));
+        } else {
+            assertFalse(req.body.val());
+        }
+    }
+}

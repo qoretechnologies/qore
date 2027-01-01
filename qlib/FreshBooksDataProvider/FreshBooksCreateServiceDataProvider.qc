@@ -68,7 +68,7 @@ public class FreshBooksCreateServiceDataProvider inherits FreshBooksDataProvider
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string business_id = getBusinessIdFromReq(\req);
-        return doPost(businessPath("/service", business_id), {"service": req}).service;
+        return doPost(commentsPath("/service", business_id), {"service": req}).service;
     }
 
     #! Returns static provider info

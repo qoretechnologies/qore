@@ -52,6 +52,36 @@ public class AnthropicModelDataType inherits HashDataType {
                 "desc": "RFC 3339 datetime string when the model was created",
                 "type": AbstractDataProviderTypeMap."*string",
             },
+            "capabilities": {
+                "display_name": "Capabilities",
+                "short_desc": "Features supported by this model",
+                "desc": "Features supported by this model",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+            "lifecycle": {
+                "display_name": "Lifecycle",
+                "short_desc": "Current availability of the model",
+                "desc": "Current availability of the model",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "line": {
+                "display_name": "Model line",
+                "short_desc": "The family this model belongs to",
+                "desc": "The family this model belongs to",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "deprecated_at": {
+                "display_name": "Deprecated at",
+                "short_desc": "When this model was deprecated",
+                "desc": "When this model was deprecated",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "retires_at": {
+                "display_name": "Retires at",
+                "short_desc": "When this model retires",
+                "desc": "When this model retires",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
             "max_input_tokens": {
                 "display_name": "Max input tokens",
                 "short_desc": "Maximum input context window size",
@@ -222,7 +252,7 @@ public class AnthropicModelGetDataProvider inherits AnthropicDataProviderCommon 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "models/" + req.model_id).body;
+        return doRestCommand("GET", "models/" + resourceId(req.model_id)).body;
     }
 }
 }

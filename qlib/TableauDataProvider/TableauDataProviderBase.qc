@@ -283,11 +283,12 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
     /** @param method the HTTP method
         @param path the API path
         @param body optional request body
-        @return the response body hash
+        @param download return the entire response with a bounded binary body for a datasource download
+        @return the response body hash, or the full response for a download
 
         @throw TABLEAU-API-ERROR if the response indicates an error
     */
-    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, bool download = False) {
         int retries = 0;
         while (True) {
             try {
@@ -295,7 +296,18 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
                 if (!exists send_body) {
                     throw "TABLEAU-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
+                TableauRestClient::TableauRestClientIo client = getActiveRestClient();
+                if (download) {
+                    int limit = client.getConnectionManager().getMaxResponseBodySize();
+                    if (!limit || limit > 64 * 1024 * 1024) {
+                        limit = 64 * 1024 * 1024;
+                    }
+                    hash<auto> file = client.restDoRequestWithOptions(method, path, NOTHING, NOTHING,
+                        {"raw_response": True, "max_response_body_size": limit});
+                    checkResponse(file);
+                    return file;
+                }
+                hash<auto> response = client.restDoRequest(method, path, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};
@@ -375,7 +387,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         @throw TABLEAU-API-ERROR if the response contains an error or has an error status
     */
     private checkResponse(hash<auto> response) {
-        if (response.body.error) {
+        if (response.body.typeCode() == NT_HASH && response.body.error) {
             hash<auto> error = response.body.error;
             string err_msg = error.detail ?? error.summary ?? "Unknown error";
             if (error.code.val()) {

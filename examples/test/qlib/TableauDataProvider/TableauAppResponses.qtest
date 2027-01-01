@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires TableauRestClient
+%requires TableauDataProvider
+%exec-class TableauAppResponsesTest
+
+# The action supplies the site-relative request. Give the fixture a fixed site
+# so the only traffic is the action under test.
+class LocalTableauClient inherits TableauRestClient::TableauRestClientIo {
+    constructor(int port) : TableauRestClient::TableauRestClientIo({
+        "url": sprintf("http://127.0.0.1:%d/api/3.27/sites/demo", port),
+        "token_name": "fixture",
+        "token_secret": "fixture",
+        "error_passthru": True,
+    }) {}
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        return RestClientIo::RestClientIo::restDoRequest(method, path, body, hdr);
+    }
+}
+
+class TableauActionRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        *hash<auto> answer;
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {
+            "method": hdr.method,
+            "target": cx.raw_path,
+            "bytes": body ? body.size() : 0,
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        if (status == 204) {
+            return <HttpResponseInfo>{"code": 204};
+        }
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(answer)};
+    }
+}
+
+class TableauAppResponsesTest inherits QUnit::Test {
+    private {
+        # https://help.tableau.com/current/api/rest_api/en-us/REST/rest_api_ref_projects.htm
+        # https://help.tableau.com/current/api/rest_api/en-us/REST/rest_api_ref_data_sources.htm
+        # https://help.tableau.com/current/api/rest_api/en-us/REST/rest_api_ref_extract_and_encryption.htm
+        const Rows = {
+            "projects/update": {
+                "input": {"project_id": "p1", "name": "North", "description": "First", "parent_project_id": "p2"},
+                "path": "projects/p1",
+                "body": {"project": {"name": "North", "description": "First", "parentProjectId": "p2"}},
+                "key": "project",
+                "result": {"id": "p1", "name": "North", "description": "First", "parentProjectId": "p2"},
+                "minimal": {"id": "p1", "name": "North", "description": ""},
+            },
+            "projects/delete": {
+                "input": {"project_id": "p1"},
+                "path": "projects/p1",
+            },
+            "datasources/update": {
+                "input": {"datasource_id": "d1", "name": "Orders", "project_id": "p1", "is_certified": False},
+                "path": "datasources/d1",
+                "body": {"datasource": {"name": "Orders", "project": {"id": "p1"}, "isCertified": False}},
+                "key": "datasource",
+                "result": {"id": "d1", "name": "Orders", "project": {"id": "p1"}, "isCertified": False},
+                "minimal": {"id": "d1", "name": "Orders", "description": ""},
+            },
+            "datasources/delete-tag": {
+                "input": {"datasource_id": "d1", "tag_name": "East"},
+                "path": "datasources/d1/tags/East",
+            },
+            "datasources/delete": {
+                "input": {"datasource_id": "d1"},
+                "path": "datasources/d1",
+            },
+            "extract-refresh-tasks/delete": {
+                "input": {"task_id": "t1"},
+                "path": "tasks/extractRefreshes/t1",
+            },
+        };
+    }
+
+    constructor() : Test("TableauAppResponsesTest", "1.0", \ARGV) {
+        foreach string name in (keys Rows) {
+            addTestCase(name, \checkAction(), (name,));
+        }
+        set_return_value(main());
+    }
+
+    private checkRequest(TableauActionRecorder handler, hash<auto> row) {
+        assertEq(1, handler.requests.size());
+        hash<auto> request = handler.requests[0];
+        assertEq(exists row.body ? "PUT" : "DELETE", request.method);
+        # Comparing the entire target also rejects unexpected query parameters.
+        assertEq("api/3.27/sites/demo/" + row.path, regex_subst(request.target, "^/", ""));
+        if (exists row.body) {
+            assertEq(row.body, request.body);
+        } else {
+            assertEq(0, request.bytes);
+        }
+    }
+
+    private checkAction(string name) {
+        hash<auto> row = Rows{name};
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        TableauActionRecorder handler();
+        server.setHandler("tableau", "", NOTHING, handler);
+        server.setDefaultHandler("tableau", handler);
+        LocalTableauClient client(port);
+        on_exit client.getConnectionManager().closeAll();
+        TableauDataProvider::TableauDataProvider provider(client);
+        AbstractDataProvider action = provider.getChildProviderPath(name);
+        AbstractDataProviderType response = action.getResponseType();
+
+        assertThrows("REQUEST-OPTION-ERROR", sub () {
+            action.doRequest(row.input, {"unknown_option": True});
+        });
+        assertEq((), handler.requests);
+        assertThrows("TYPE-VALUE-ERROR", "unknown_option", sub () {
+            action.doRequest(row.input + {"unknown_option": 1});
+        });
+        assertEq((), handler.requests);
+        assertThrows("INVALID-REQUEST", "MISSING-VALUE-ERROR", sub () {
+            action.doRequest({});
+        });
+        assertEq((), handler.requests);
+
+        list<hash<auto>> results = exists row.body ? (row.result, row.minimal) : ({},);
+        foreach hash<auto> expected in (results) {
+            handler.requests = ();
+            handler.status = exists row.body ? 200 : 204;
+            handler.answer = exists row.key ? {row.key: expected} : expected;
+            auto actual = action.doRequest(row.input);
+            checkRequest(handler, row);
+            assertEq(expected, actual);
+            assertEq(expected, response.acceptsValue(actual));
+        }
+
+        handler.requests = ();
+        handler.status = 404;
+        handler.answer = {"error": {"code": "404000", "summary": "Site not found", "detail": "Missing demo site"}};
+        assertThrows("TABLEAU-API-ERROR", "Missing demo site.*404000", sub () {
+            action.doRequest(row.input);
+        });
+        checkRequest(handler, row);
+    }
+}

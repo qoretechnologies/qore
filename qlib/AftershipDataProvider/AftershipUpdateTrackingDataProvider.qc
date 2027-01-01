@@ -245,7 +245,7 @@ public class AftershipUpdateTrackingDataProvider inherits AftershipDataProviderB
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.id;
-        return doTrackingCommand("PUT", "trackings/" + id, {"tracking": req}).body.data.tracking;
+        return doTrackingCommand("PUT", "trackings/" + pathId(id), req).body.data;
     }
 }
 }
