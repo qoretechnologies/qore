@@ -56,6 +56,7 @@ const M_PI = 3;
 # has the name of a builtin variable
 const QORE_ARGV = 7;
 const Limit = 3;
+namespace N { our int value; const Limit = 3; class C { public { const Limit = 3; static int value = 1; } } }
 class Queue {
     public { static string text = "own static"; }
     string name() { return "own Queue"; }
@@ -95,6 +96,8 @@ sub assign_limit() { ::Limit = 4; }
 sub add_limit() { ::Limit += 1; }
 sub increment_limit() { ::Limit++; }
 sub drop_limit() { remove ::Limit; }
+sub assign_namespace() { N::Limit = 4; }
+sub assign_namespace_value() { N::value = 5; }
 sub limit_by_reference() { reference<auto> r = \::Limit; r = 4; }
 
 string sub change(code f) {
@@ -114,7 +117,7 @@ sub write_constant() {
         "++": \increment(),
         "remove": \drop(),
         "reference": \by_reference(),
-        # the code of a closure is read separately
+        # a closure has serialized code, too (see testDeclaredLast())
         "closure": sub () { ::QORE_ARGV += 1; },
         "Limit =": \assign_limit(),
         "Limit +=": \add_limit(),
@@ -122,9 +125,17 @@ sub write_constant() {
         "Limit remove": \drop_limit(),
         "Limit reference": \limit_by_reference(),
         "Limit closure": sub () { ::Limit += 1; },
+        # names in a namespace and in a class
+        "N::Limit": \assign_namespace(),
+        "N::Limit closure": sub () { N::Limit = 4; },
+        "N::C::Limit closure": sub () { N::C::Limit = 4; },
+        "N::value": \assign_namespace_value(),
+        "N::value closure": sub () { N::value += 1; },
+        "N::C::value closure": sub () { N::C::value += 1; },
     };
     map printf("%s: %s\n", $1.key, change($1.value)), changes.pairIterator();
     printf("%y, %y, %y\n", ::QORE_ARGV, Qore::QORE_ARGV.typeCode() == NT_LIST, ::Limit);
+    printf("%y, %y, %y, %y\n", N::Limit, N::C::Limit, N::value, N::C::value);
 }
 ';
         const FunctionSource = '%modern
@@ -170,7 +181,14 @@ Limit ++: CONSTANT-ERROR: cannot assign to constant 'Limit'
 Limit remove: CONSTANT-ERROR: cannot remove constant 'Limit'
 Limit reference: CONSTANT-ERROR: cannot assign to constant 'Limit'
 Limit closure: CONSTANT-ERROR: cannot assign to constant 'Limit'
+N::Limit: CONSTANT-ERROR: cannot assign to constant 'N::Limit'
+N::Limit closure: CONSTANT-ERROR: cannot assign to constant 'N::Limit'
+N::C::Limit closure: CONSTANT-ERROR: cannot assign to constant 'N::C::Limit'
+N::value: changed
+N::value closure: changed
+N::C::value closure: changed
 7, True, 3
+3, 3, 6, 2
 ";
     }
 
@@ -283,7 +301,10 @@ Limit closure: CONSTANT-ERROR: cannot assign to constant 'Limit'
         list<string> order = ("values", "constant", "declaring", "types", "main");
         check("declared last", compileObjects("last", order), ExpectedConstantOutput + ExpectedObjectsOutput);
         # the declarations are also linked after the sources that use them
-        check("declared and linked last", compileObjects("linked", order, True),
+        string prog = compileObjects("linked", order, True);
+        check("declared and linked last", prog, ExpectedConstantOutput + ExpectedObjectsOutput);
+        # closures run from their serialized code, as while a debugger is attached
+        check("closures without native code", "QORE_DISABLE_AOT_NATIVE_CLOSURES=1 " + prog,
             ExpectedConstantOutput + ExpectedObjectsOutput);
     }
 
