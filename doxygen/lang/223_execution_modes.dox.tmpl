@@ -531,7 +531,8 @@ int sub bump() {
     by an object compiled later; the link of the objects into an executable fails with an
     <tt>unresolved reference</tt> error that names it, the source file and the object that refers to it if no linked
     object defines it, as a parse of the sources in one %Program refuses it (since %Qore 3.0; before, the reference
-    failed only when the code ran).\n\n
+    failed only when the code ran).  A change of such a name that is the name of a constant raises a
+    \c CONSTANT-ERROR exception when the code runs.\n\n
 
     For incremental per-file builds, use \c -L to preload sibling <tt>.qo</tt>
     declarations before parsing the changed source:

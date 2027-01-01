@@ -7536,9 +7536,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                 } else if ((step.kind == LVPathStepKind::GlobalVar
                         || step.kind == LVPathStepKind::ThreadLocalVar)
                         && !step.name.empty()) {
-                    const qore_ns_private* vns = nullptr;
-                    step.ref_ptr = qore_root_ns_private::runtimeFindGlobalVarByPath(
-                        *pp->RootNS, step.name.c_str(), vns);
+                    // a name that the parse left to the link can be that of a constant: no variable is bound then, also
+                    // not a builtin one with the name, and LValueHelper::navigatePath() refuses the change
+                    const ConstantEntry* ce = nullptr;
+                    step.ref_ptr = qore_root_ns_private::runtimeFindGlobalVarOrConstant(
+                        *pp->RootNS, step.name.c_str(), ce);
                 } else if (step.kind == LVPathStepKind::StaticVar
                         && !step.name.empty()) {
                     // Keep the symbolic path. Standalone-compiled fragments can

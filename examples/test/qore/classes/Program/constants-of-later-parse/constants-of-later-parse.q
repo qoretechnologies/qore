@@ -12,7 +12,6 @@
 our list<string> Log;
 # the Program that parse_more() parses code in
 our *Program Target;
-our Queue Never();
 
 string sub note(string name) {
     Log += name;
@@ -64,9 +63,18 @@ nothing sub leave_pending(string source) {
     Target.parsePending(source, "pending");
 }
 
-# raises the cancellation of the thread, if there is one: each iteration of a loop checks for it
+# the thread whose initializers are cancelled when they call check_thread(), or 0; the request stays set, and a thread
+# that has one before it parses does not parse at all
+our int CancelledTid = 0;
+# gets a value when such an initializer waits
+our Queue Waiting();
+our Queue Never();
+
+# waits for the cancellation of the thread if it is that one
 nothing sub check_thread() {
-    for (int i = 0; i < 1; ++i) {
+    if (gettid() == CancelledTid) {
+        Waiting.push(True);
+        Never.get();
     }
 }
 
@@ -162,7 +170,7 @@ sub main() {
     {
         Program p = get_program();
         printf("inner static variable, fails: %s, %y\n", do_parse(p, "const A = parse_more('class XK { public { "
-            "static string s = fail(\"s\"); } }'); const B = note(\"B\");"), take());
+            "static auto s = fail(\"s\"); } }'); const B = note(\"B\");"), take());
         printf("after the failure: %s, %y\n", do_parse(p, "const C = note(\"C\");"), take());
     }
     # the initializer of a static class variable parses other code
@@ -216,7 +224,8 @@ sub main() {
             "auto sub get_x() { return (N::NK::V, N::NK::s, P::PK::W); }'); return note(\"A\"); } "
             "namespace N { const B = note(\"B\"); }"), take());
         p.parseCommit();
-        printf("committed: %y\n", take());
+        # the order of the namespaces is not defined
+        printf("committed: %y\n", sort(take()));
         printf("values: %y, %y\n", call(p, "get_x"), take());
     }
     # an initializer that was interrupted is run by the next read, not by the next parse
@@ -224,15 +233,13 @@ sub main() {
         Program p = get_program();
         Queue result();
         code parser = sub () {
-            # the request stays set
-            try {
-                Never.get();
-            } catch (hash<ExceptionInfo> ex) {
-            }
+            CancelledTid = gettid();
+            on_exit CancelledTid = 0;
             result.push(do_parse(p, "const A = f(); string sub f() { check_thread(); return note(\"A\"); } "
                 "auto sub get() { return A; }"));
         };
         int tid = background parser();
+        Waiting.get(60s);
         cancel_thread(tid, "test");
         string rv = result.get(60s);
         printf("cancelled: %y, %y\n", rv =~ /^THREAD-CANCELLED/, take());

@@ -22,10 +22,19 @@ nothing sub fail(string name) {
     throw "FAILS", name;
 }
 
-# called first by the initializers of the constants that parse_unread() parses: raises the cancellation of the thread,
-# if there is one; each iteration of a loop checks for it
+# the thread whose initializers are cancelled when they call check_thread(), or 0; the request stays set, and a thread
+# that has one before it parses does not parse at all
+our int CancelledTid = 0;
+# gets a value when such an initializer waits
+our Queue Waiting();
+our Queue Never();
+
+# called first by the initializers of the constants that parse_unread() parses: waits for the cancellation of the
+# thread that parses them
 nothing sub check_thread() {
-    for (int i = 0; i < 1; ++i) {
+    if (gettid() == CancelledTid) {
+        Waiting.push(True);
+        Never.get();
     }
 }
 
@@ -46,17 +55,14 @@ Program sub get_child(Program parent, int po = 0) {
     return c;
 }
 
-# parses the code in a thread that has been cancelled: the initializer of each constant ends with the error of the
-# thread, which is not that of the constant, so the constants have no values, and their first read runs the initializers
+# parses the code in a thread that is cancelled in the first initializer: the initializer of each constant ends with the
+# error of the thread, which is not that of the constant, so the constants have no values, and their first read runs the
+# initializers
 nothing sub parse_unread(Program p, string source) {
-    Queue never();
     Queue result();
     code parser = sub () {
-        # the request stays set
-        try {
-            never.get();
-        } catch (hash<ExceptionInfo> ex) {
-        }
+        CancelledTid = gettid();
+        on_exit CancelledTid = 0;
         try {
             p.parse(source, "later");
             result.push("parsed");
@@ -65,8 +71,10 @@ nothing sub parse_unread(Program p, string source) {
         }
     };
     int tid = background parser();
+    Waiting.get(60s);
     cancel_thread(tid, "constant initializer test");
     string err = result.get(60s);
+    Waiting.clear();
     if (err != "THREAD-CANCELLED") {
         throw "TEST-ERROR", err;
     }
