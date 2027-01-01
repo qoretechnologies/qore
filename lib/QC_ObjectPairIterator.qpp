@@ -108,15 +108,15 @@ ObjectPairIterator::copy() {
    self->setPrivate(CID_OBJECTPAIRITERATOR, p.release());
 }
 
-//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
 map printf("%s: %y\n", $1.key, $1.value), object.pairIterator();
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 0.8.6.2

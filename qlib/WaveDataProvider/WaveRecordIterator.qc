@@ -128,7 +128,7 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
     #! Returns the current record value
     /** @return the current record as a hash
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     hash<auto> getValue() {
         return WaveDataProviderBase::flattenEdges(i.getValue());
@@ -139,7 +139,7 @@ public class WaveRecordIterator inherits DataProvider::AbstractDataProviderRecor
 
         @return the field value
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     auto memberGate(string key) {
         return getValue(){key};

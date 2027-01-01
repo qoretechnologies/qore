@@ -192,7 +192,7 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
     }
 
     #! Returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     */
     hash<auto> getValue() {
         # value may be NOTHING in case referenced columns do not exist; copy into hash<auto!> so
