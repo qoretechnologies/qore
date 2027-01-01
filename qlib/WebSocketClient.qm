@@ -511,7 +511,7 @@ BufferedDebugInfoCollector collector();
 provider.setDebugCollector(collector);
 
 # Connect and send messages
-provider.connect();
+provider.observersReady();
 provider.sendMessage(MESSAGE_WS_DATA, {"message": "Hello"});
 
 # Analyze debug info
@@ -10079,7 +10079,7 @@ WebSocketClientWithSerialization ws({
     "url": "ws://example.com:8080/path",
 });
 MyObserver observer();
-prov.registerObserver(observer);
+ws.registerObserver(observer);
 ws.observersReady();
 
 class MyObserver inherits Observer {
