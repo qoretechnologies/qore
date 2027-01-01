@@ -1,0 +1,767 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# An authentication challenge is answered also for a request whose response is streamed: to a receive callback, to an
+# output stream or to later reads of the client.  A request whose body is read from a callback or a stream cannot be
+# sent again: its challenge is the response.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataStreamClient
+%requires yaml
+
+%exec-class HttpClientStreamedChallengeTest
+
+#! a hang guard only, long enough for a run under valgrind
+const Timeout = 120s;
+
+#! a request that the server received
+hashdecl ReceivedRequest {
+    string line;
+    *string authorization;
+    *string proxy_authorization;
+    string body;
+}
+
+#! a server on 127.0.0.1 that records its requests with their bodies; each response closes its connection
+/** As a proxy, it is also the server at the end of a CONNECT tunnel
+*/
+class ChallengeServer {
+    public {
+        int port;
+        #! the \c Proxy-Authorization values of the CONNECT requests; read after stop()
+        list<*string> tunnels();
+        #! the errors of the server; read after stop()
+        list<string> errors();
+    }
+
+    private {
+        Socket s();
+        Queue requests();
+        Counter running(1);
+        #! the responses in order; an empty one closes the connection without a response
+        list<string> responses;
+        bool stopped = False;
+    }
+
+    constructor(list<string> responses) {
+        self.responses = responses;
+        s.bind("127.0.0.1:0", True);
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl(string user_info = "user:pass@") {
+        return sprintf("http://%s127.0.0.1:%d", user_info, port);
+    }
+
+    #! ends the server and returns all requests that were not read yet
+    list<hash<ReceivedRequest>> stop() {
+        if (!stopped) {
+            stopped = True;
+            Socket c();
+            c.connect(sprintf("127.0.0.1:%d", port), Timeout);
+            c.send("STOP\r\n\r\n");
+            c.close();
+            running.waitForZero();
+            s.close();
+        }
+        list<hash<ReceivedRequest>> rv();
+        while (requests.size()) {
+            rv += requests.get();
+        }
+        return rv;
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket c = s.accept();
+            on_exit c.close();
+            try {
+                if (!serveConnection(c)) {
+                    return;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors += sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+    }
+
+    #! returns False if the server ends
+    private bool serveConnection(Socket c) {
+        string data = readTo(c, "", "\r\n\r\n");
+        if (data =~ /^STOP\r\n/) {
+            return False;
+        }
+        if (!data.size() || TestConnectionCount::rejectForeign(c)) {
+            return True;
+        }
+        if (data =~ /^CONNECT /) {
+            tunnels += (data =~ x/\r\nproxy-authorization: *([^\r]*)\r\n/i)[0];
+            c.send("HTTP/1.1 200 Connection established\r\n\r\n");
+            c.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            c.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            c.upgradeServerToSSL(Timeout);
+            data = readTo(c, "", "\r\n\r\n");
+        }
+        int end = data.find("\r\n\r\n") + 4;
+        string head = data.substr(0, end);
+        string rest = data.substr(end);
+        string body = "";
+        if (head =~ /\r\ntransfer-encoding: *chunked\r\n/i) {
+            while (True) {
+                rest = readTo(c, rest, "\r\n");
+                int eol = rest.find("\r\n");
+                int size = strtoint(rest.substr(0, eol), 16);
+                rest = readSize(c, rest.substr(eol + 2), size + 2);
+                if (!size) {
+                    break;
+                }
+                body += rest.substr(0, size);
+                rest = rest.substr(size + 2);
+            }
+        } else if (*list<*string> len = (head =~ x/\r\ncontent-length: *(\d+)\r\n/i)) {
+            body = readSize(c, rest, int(len[0])).substr(0, int(len[0]));
+        }
+        requests.push(<ReceivedRequest>{
+            "line": head.split("\r\n")[0],
+            "authorization": (head =~ x/\r\nauthorization: *([^\r]*)\r\n/i)[0],
+            "proxy_authorization": (head =~ x/\r\nproxy-authorization: *([^\r]*)\r\n/i)[0],
+            "body": body,
+        });
+        if (!responses) {
+            errors += "unexpected request: " + head.split("\r\n")[0];
+            return True;
+        }
+        string response = shift responses;
+        if (response.val()) {
+            c.send(response);
+        }
+        return True;
+    }
+
+    private static string readTo(Socket c, string data, string end) {
+        while (data.find(end) < 0) {
+            string chunk = c.recv(-1, Timeout);
+            if (!chunk.size()) {
+                return "";
+            }
+            data += chunk;
+        }
+        return data;
+    }
+
+    private static string readSize(Socket c, string data, int size) {
+        while (data.size() < size) {
+            string chunk = c.recv(-1, Timeout);
+            if (!chunk.size()) {
+                throw "SERVER-ERROR", "the body ended early";
+            }
+            data += chunk;
+        }
+        return data;
+    }
+}
+
+#! challenges each request without credentials
+class ChallengeHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! for each request the method, if it had an answer, and its body
+        Queue requests();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        bool answered = (hdr.authorization ?? "") =~ /^Digest /;
+        requests.push({
+            "method": hdr.method,
+            "answered": answered,
+            "version": hdr.http_version,
+            "body": body.typeCode() == NT_BINARY ? body.toString() : body,
+        });
+        return answered
+            ? <HttpResponseInfo>{"code": 200, "body": "welcome", "hdr": {"Content-Type": "text/plain"}}
+            : <HttpResponseInfo>{
+                "code": 401,
+                "body": "who are you?",
+                "hdr": {
+                    "Content-Type": "text/plain",
+                    "WWW-Authenticate": "Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"",
+                },
+            };
+    }
+}
+
+#! Uses the Connect protocol, as with an HTTP/2 connection
+class ConnectClient inherits DataStreamClient {
+    constructor(string url) : DataStreamClient({"url": url, "data": "yaml", "timeout": Timeout,
+        "protocol": "connect"}, True) {
+    }
+}
+
+class HttpClientStreamedChallengeTest inherits QUnit::Test {
+    private {
+        #! a challenge with a body, which the caller gets only if the challenge is not answered
+        const Challenge = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", "
+            "qop=\"auth\"\r\nContent-Type: text/plain\r\nContent-Length: 12\r\nConnection: close\r\n\r\nwho are you?";
+        const ProxyChallenge = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Digest "
+            "realm=\"p\", nonce=\"n2\", qop=\"auth\"\r\nContent-Type: text/plain\r\nContent-Length: 12\r\n"
+            "Connection: close\r\n\r\nwho are you?";
+        const Welcome = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 7\r\nConnection: close\r\n\r\n"
+            "welcome";
+
+        #! the ways to get a streamed response to a request with a body in one piece
+        const Ways = ("callback", "output stream", "later reads");
+    }
+
+    constructor() : Test("HttpClientStreamedChallenge", "1.0", \ARGV) {
+        addTestCase("a challenge is answered", \answeredTest());
+        addTestCase("a challenge of a proxy is answered", \proxyTest());
+        addTestCase("a proxy challenge of another server", \otherProxyChallengeTest());
+        addTestCase("a challenge is answered once", \onceTest());
+        addTestCase("a challenge that is not answered", \unansweredTest());
+        addTestCase("the challenge that is answered", \choiceTest());
+        addTestCase("a body that cannot be sent again", \streamedBodyTest());
+        addTestCase("a redirect without the streamed body", \redirectTest());
+        addTestCase("a challenge of another origin", \otherOriginTest());
+        addTestCase("a redirect to another origin after a challenge", \answerRedirectTest());
+        addTestCase("a connection that is used again", \serverTest());
+        addTestCase("a data stream after a challenge", \dataStreamTest());
+        addTestCase("the request with the answer fails", \failedAnswerTest());
+        addTestCase("a polled request that fails after a redirect", \pollTest());
+        set_return_value(main());
+    }
+
+    #! Sends a request in the given way; returns the headers that a callback got, and the body
+    private static hash<auto> request(HTTPClient hc, string way, string body = "question") {
+        switch (way) {
+            case "callback": {
+                list<hash<auto>> headers();
+                string received;
+                hc.sendWithRecvCallback(sub (hash<auto> h) {
+                    if (h.hdr.status_code) {
+                        headers += {"status": h.hdr.status_code, "answered": h.challenge_answered};
+                    } else if (exists h.data) {
+                        received += h.data.typeCode() == NT_BINARY ? h.data.toString() : h.data;
+                    }
+                }, body, "POST", "/a");
+                return {"headers": headers, "body": received};
+            }
+            case "output stream": {
+                StringOutputStream os();
+                hc.send(os, body, "POST", "/a");
+                return {"body": os.getData()};
+            }
+            case "later reads": {
+                hash<auto> h = hc.sendAndStream("POST", "/a", body);
+                string received;
+                while (*data chunk = hc.readHTTPChunk(Timeout).body) {
+                    received += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+                }
+                return {"status": h.status_code, "body": received};
+            }
+        }
+        throw "TEST-ERROR", way;
+    }
+
+    private static HTTPClient getClient(string url, *hash<auto> opts) {
+        return new HTTPClient({"url": url, "timeout": Timeout} + opts);
+    }
+
+    answeredTest() {
+        foreach string way in (Ways) {
+            ChallengeServer srv((Challenge, Welcome));
+            on_exit srv.stop();
+            hash<auto> h = request(getClient(srv.getUrl()), way);
+            assertEq("welcome", h.body, way);
+            if (way == "callback") {
+                assertEq(({"status": 401, "answered": True}, {"status": 200, "answered": NOTHING}), h.headers, way);
+            }
+            list<hash<ReceivedRequest>> l = srv.stop();
+            assertEq(("POST /a HTTP/1.1", "POST /a HTTP/1.1"), (map $1.line, l), way);
+            assertEq(("question", "question"), (map $1.body, l), way);
+            # the client sends its credentials with the first request already, in the simple form
+            assertRegex("^Basic ", l[0].authorization, way);
+            assertRegex("^Digest .*username=\"user\"", l[1].authorization, way);
+            assertEq((), srv.errors, way);
+        }
+    }
+
+    proxyTest() {
+        # the request for a UNIX socket URL is sent to the proxy as well
+        foreach string host in (("other.invalid:81", "socket=%2Fother.sock")) {
+            foreach string way in (Ways) {
+                string label = host + ": " + way;
+                ChallengeServer proxy((ProxyChallenge, Welcome));
+                on_exit proxy.stop();
+                hash<auto> h = request(getClient("http://" + host, {"proxy": proxy.getUrl("puser:ppass@")}), way);
+                assertEq("welcome", h.body, label);
+                list<hash<ReceivedRequest>> l = proxy.stop();
+                assertEq(2, l.size(), label);
+                assertEq(("question", "question"), (map $1.body, l), label);
+                assertRegex("^Digest .*username=\"puser\"", l[1].proxy_authorization, label);
+                # the answer names the target of the request as it is sent
+                assertEq(l[1].line.split(" ")[1], (l[1].proxy_authorization =~ x/, uri="([^"]*)"/)[0], label);
+                assertEq((), proxy.errors, label);
+            }
+        }
+    }
+
+    #! a 407 response that is not from the proxy is not answered: the request is sent once
+    otherProxyChallengeTest() {
+        # the server in a tunnel through the proxy, and one without a proxy
+        foreach bool tunnel in ((True, False)) {
+            foreach string way in (Ways + "send") {
+                string label = sprintf("tunnel %y: %s", tunnel, way);
+                ChallengeServer srv((ProxyChallenge,));
+                on_exit srv.stop();
+                HTTPClient hc = tunnel
+                    ? getClient("https://user:pass@other.invalid:444", {"proxy": srv.getUrl("puser:ppass@")})
+                    : getClient(srv.getUrl());
+                hc.acceptAllCertificates(True);
+                if (way == "callback" || way == "output stream") {
+                    hash<auto> h = request(hc, way);
+                    assertEq("who are you?", h.body, label);
+                    if (way == "callback") {
+                        assertEq(({"status": 407, "answered": NOTHING},), h.headers, label);
+                    }
+                } else {
+                    hash<ExceptionInfo> ex = getError(sub () {
+                        if (way == "send") {
+                            hc.send("question", "POST", "/a");
+                        } else {
+                            HttpClientStreamedChallengeTest::request(hc, way);
+                        }
+                    });
+                    assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label);
+                    assertEq(407, ex.arg.status_code, label);
+                }
+                list<hash<ReceivedRequest>> l = srv.stop();
+                assertEq(("question",), (map $1.body, l), label);
+                assertNothing(l[0].proxy_authorization, label);
+                assertEq(tunnel ? 1 : 0, srv.tunnels.size(), label);
+                assertEq((), srv.errors, label);
+            }
+        }
+    }
+
+    #! Returns the error of a request
+    private static hash<ExceptionInfo> getError(code request) {
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "the request has no error";
+    }
+
+    #! a server that refuses the answer: the second challenge is the response
+    /** an error status is no error for a request with a receive callback or an output stream, which get the response
+    */
+    onceTest() {
+        foreach string way in (Ways) {
+            ChallengeServer srv((Challenge, replace(Challenge, "n1", "n9")));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            if (way == "later reads") {
+                hash<ExceptionInfo> ex = getError(sub () { HttpClientStreamedChallengeTest::request(hc, way); });
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, way);
+                assertEq(401, ex.arg.status_code, way);
+            } else {
+                hash<auto> h = request(hc, way);
+                # the body of the second one only
+                assertEq("who are you?", h.body, way);
+                if (way == "callback") {
+                    assertEq(({"status": 401, "answered": True}, {"status": 401, "answered": NOTHING}), h.headers,
+                        way);
+                }
+            }
+            assertEq(2, srv.stop().size(), way);
+            assertEq((), srv.errors, way);
+        }
+    }
+
+    unansweredTest() {
+        # no credentials
+        {
+            ChallengeServer srv((Challenge,));
+            on_exit srv.stop();
+            hash<auto> h = request(getClient(srv.getUrl("")), "callback");
+            assertEq({"headers": ({"status": 401, "answered": NOTHING},), "body": "who are you?"}, h);
+            assertEq(1, srv.stop().size());
+        }
+        # the caller wants the response as it is
+        foreach string way in (Ways) {
+            ChallengeServer srv((Challenge,));
+            on_exit srv.stop();
+            hash<auto> h = request(getClient(srv.getUrl(), {"error_passthru": True}), way);
+            assertEq("who are you?", h.body, way);
+            if (way == "callback") {
+                assertEq(({"status": 401, "answered": NOTHING},), h.headers, way);
+            }
+            assertEq(1, srv.stop().size(), way);
+        }
+        # the caller gave the header
+        {
+            ChallengeServer srv((Challenge,));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            hash<ExceptionInfo> ex = getError(sub () {
+                hc.sendAndStream("POST", "/a", "question", {"Authorization": "Custom x"});
+            });
+            assertEq(401, ex.arg.status_code);
+            assertEq(("Custom x",), (map $1.authorization, srv.stop()));
+        }
+    }
+
+    #! the first Digest challenge that the client can answer is used, in one field or in several
+    choiceTest() {
+        const string Sha = "WWW-Authenticate: Digest realm=\"r\", nonce=\"n8\", algorithm=SHA-512-256\r\n";
+        hash<string, hash<auto>> cases = {
+            "several fields": {
+                "fields": "WWW-Authenticate: Negotiate\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\"\r\n"
+                    "WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\"\r\n",
+                "answer": "realm=\"r\".*nonce=\"n1\"",
+            },
+            "one field": {
+                "fields": "WWW-Authenticate: Negotiate abc==, Basic realm=\"b\", Digest realm=\"r\", nonce=\"n1\", "
+                    "Other realm=\"o\", nonce=\"n3\"\r\n",
+                "answer": "realm=\"r\".*nonce=\"n1\"",
+            },
+            "separators in a quoted value and spaces": {
+                "fields": "WWW-Authenticate: digest realm = \"a, Basic x=y\" ,nonce= \"n1\"\r\n",
+                "answer": "realm=\"a, Basic x=y\".*nonce=\"n1\"",
+            },
+            "another algorithm first": {
+                "fields": Sha + "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=SHA-256\r\n",
+                "answer": "nonce=\"n1\"",
+            },
+            "another algorithm only": {"fields": Sha},
+            "another protection first": {
+                "fields": "WWW-Authenticate: Digest realm=\"r\", nonce=\"n8\", qop=\"auth-int\"\r\n"
+                    "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth-int, auth\", algorithm=\"\"\r\n",
+                "answer": "nonce=\"n1\".*qop=auth,",
+            },
+            "another protection only": {
+                "fields": "WWW-Authenticate: Digest realm=\"r\", nonce=\"n8\", qop=\"auth-int\"\r\n",
+            },
+            "a quoted value without an end": {"fields": "WWW-Authenticate: Digest realm=\"r, nonce=n1\\\r\n"},
+            # these credentials were already sent
+            "Basic": {"fields": "WWW-Authenticate: Basic realm=\"r\"\r\n"},
+            "other schemes": {"fields": "WWW-Authenticate: Negotiate\r\nWWW-Authenticate: Bearer realm=\"r\"\r\n"},
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string way in (Ways + "send") {
+                string label = i.key + ": " + way;
+                ChallengeServer srv(("HTTP/1.1 401 Unauthorized\r\n" + i.value.fields
+                    + "Content-Length: 0\r\nConnection: close\r\n\r\n", Welcome));
+                on_exit srv.stop();
+                HTTPClient hc = getClient(srv.getUrl());
+                string err = "none";
+                try {
+                    if (way == "send") {
+                        hc.send("question", "POST", "/a");
+                    } else {
+                        request(hc, way);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                    assertEq(401, ex.arg.status_code, label);
+                }
+                # with a receive callback or an output stream, the error status is no error
+                assertEq(i.value.answer || way == "callback" || way == "output stream" ? "none"
+                    : "HTTP-CLIENT-RECEIVE-ERROR", err, label);
+                list<hash<ReceivedRequest>> l = srv.stop();
+                assertEq(i.value.answer ? 2 : 1, l.size(), label);
+                if (i.value.answer) {
+                    assertRegex("^Digest .*" + i.value.answer, l[1].authorization, label);
+                }
+                assertEq((), srv.errors, label);
+            }
+        }
+    }
+
+    #! the credentials are those of the client's origin: another origin does not get them, also not as an answer
+    otherOriginTest() {
+        foreach string way in (("callback", "output stream")) {
+            ChallengeServer other((Challenge,));
+            on_exit other.stop();
+            ChallengeServer srv((sprintf("HTTP/1.1 307 Temporary Redirect\r\nLocation: %s/b\r\nContent-Length: 0\r\n"
+                "Connection: close\r\n\r\n", other.getUrl("")),));
+            on_exit srv.stop();
+            hash<auto> h = request(getClient(srv.getUrl()), way);
+            assertEq("who are you?", h.body, way);
+            if (way == "callback") {
+                assertEq({"status": 401, "answered": NOTHING}, h.headers.last(), way);
+            }
+            assertEq(1, srv.stop().size(), way);
+            list<hash<ReceivedRequest>> l = other.stop();
+            assertEq(("POST /b HTTP/1.1",), (map $1.line, l), way);
+            assertNothing(l[0].authorization, way);
+            assertEq((), srv.errors + other.errors, way);
+        }
+    }
+
+    #! the answer to a challenge does not go to the target of a redirect at another origin
+    answerRedirectTest() {
+        foreach string way in (Ways + "send") {
+            ChallengeServer other((Welcome,));
+            on_exit other.stop();
+            ChallengeServer srv((Challenge, sprintf("HTTP/1.1 307 Temporary Redirect\r\nLocation: %s/b\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n", other.getUrl(""))));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            string body = way == "send"
+                ? hc.send("question", "POST", "/a").body
+                : request(hc, way).body;
+            assertEq("welcome", body, way);
+            list<hash<ReceivedRequest>> l = srv.stop();
+            assertEq(2, l.size(), way);
+            assertRegex("^Digest ", l[1].authorization, way);
+            l = other.stop();
+            assertEq(("POST /b HTTP/1.1",), (map $1.line, l), way);
+            assertEq(("question",), (map $1.body, l), way);
+            assertNothing(l[0].authorization, way);
+            assertEq((), srv.errors + other.errors, way);
+        }
+    }
+
+    streamedBodyTest() {
+        foreach string way in (("callback", "callback and receive callback", "input stream")) {
+            ChallengeServer srv((Challenge,));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            int calls = 0;
+            code send_callback = *string sub () {
+                return ++calls == 1 ? "question" : NOTHING;
+            };
+            list<hash<auto>> headers();
+            string received;
+            StringOutputStream os();
+            code request = sub () {
+                switch (way) {
+                    case "callback":
+                        hc.sendWithSendCallback(send_callback, "POST", "/a");
+                        break;
+                    case "input stream":
+                        hc.sendChunked(os, new StringInputStream("question"), "POST", 4096, "/a");
+                        break;
+                    default:
+                        hc.sendWithCallbacks(send_callback, sub (hash<auto> h) {
+                            if (h.hdr.status_code) {
+                                headers += {"status": h.hdr.status_code, "answered": h.challenge_answered};
+                            } else if (exists h.data) {
+                                received += h.data.typeCode() == NT_BINARY ? h.data.toString() : h.data;
+                            }
+                        }, "POST", "/a");
+                        break;
+                }
+            };
+            if (way == "callback") {
+                hash<ExceptionInfo> ex = getError(request);
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, way);
+                assertEq(401, ex.arg.status_code, way);
+            } else {
+                request();
+                assertEq("who are you?", way == "input stream" ? os.getData() : received, way);
+            }
+            if (way == "callback and receive callback") {
+                assertEq(({"status": 401, "answered": NOTHING},), headers, way);
+            }
+            if (way != "input stream") {
+                assertEq(2, calls, way + ": the body is read once");
+            }
+            assertEq(("question",), (map $1.body, srv.stop()), way);
+            assertEq((), srv.errors, way);
+        }
+    }
+
+    #! the target of the redirect is requested without the body, so its challenge can be answered
+    redirectTest() {
+        ChallengeServer srv((
+            "HTTP/1.1 303 See Other\r\nLocation: /b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            Challenge,
+            Welcome,
+        ));
+        on_exit srv.stop();
+        int calls = 0;
+        hash<auto> h = getClient(srv.getUrl()).sendWithSendCallback(*string sub () {
+            return ++calls == 1 ? "question" : NOTHING;
+        }, "POST", "/a");
+        assertEq("welcome", h.body);
+        list<hash<ReceivedRequest>> l = srv.stop();
+        assertEq(("POST /a HTTP/1.1", "GET /b HTTP/1.1", "GET /b HTTP/1.1"), (map $1.line, l));
+        assertEq(("question", "", ""), (map $1.body, l));
+        assertRegex("^Digest ", l[2].authorization);
+        assertEq((), srv.errors);
+    }
+
+    #! a server that keeps its connections, for each version of HTTP
+    serverTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("challenge", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        ChallengeHandler handler();
+        server.setDefaultHandler("challenge", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        # the version that a client asks for, and the one that the server reports
+        hash<string, string> versions = {"1.1": "1.1", "2.0": "HTTP/2", "3.0": "HTTP/3"};
+        foreach string version in (keys versions) {
+            foreach string way in (Ways) {
+                string label = sprintf("HTTP/%s %s", version, way);
+                HTTPClient hc = getClient(sprintf("https://user:pass@127.0.0.1:%d", port),
+                    {"http_version": version});
+                hc.acceptAllCertificates(True);
+                # two requests: the client is in order after the first one
+                foreach string body in (("question", "another")) {
+                    assertEq("welcome", request(hc, way, body).body, label);
+                    foreach bool answered in ((False, True)) {
+                        assertEq({"method": "POST", "answered": answered, "version": versions{version},
+                            "body": body},
+                            handler.requests.get(Timeout), label);
+                    }
+                }
+                assertEq(0, handler.requests.size(), label);
+            }
+        }
+    }
+
+    #! the messages are those of the response, with DataStreamClient and with the receivers of DataStreamUtil
+    dataStreamTest() {
+        string message = make_yaml({"id": 7});
+        binary frames = connect_frame_message(binary(message)) + connect_frame_message(binary("{}"),
+            CONNECT_FLAG_END_STREAM);
+        hash<string, string> responses = {
+            "datastream": "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nDataStream-Content-Type: "
+                "text/x-yaml\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                + sprintf("%x\r\n%s\r\n0\r\n\r\n", message.size(), message),
+            "connect": "HTTP/1.1 200 OK\r\nContent-Type: application/connect+yaml\r\nTransfer-Encoding: chunked\r\n"
+                "Connection: close\r\n\r\n"
+                + sprintf("%x\r\n%s\r\n0\r\n\r\n", frames.size(), frames.toString()),
+        };
+        foreach string protocol in (keys responses) {
+            foreach string way in (("DataStreamClient", "DataStreamUtil")) {
+                string label = protocol + " " + way;
+                ChallengeServer srv((Challenge, responses{protocol}));
+                on_exit srv.stop();
+                list<auto> got();
+                list<auto> ends();
+                code recv = sub (auto d) { push got, d; };
+                code eod = sub (*string err) { push ends, err ?? "end"; };
+                if (way == "DataStreamClient") {
+                    DataStreamClient dsc({"url": srv.getUrl(), "data": "yaml", "timeout": Timeout,
+                        "protocol": protocol}, True);
+                    dsc.recvDataStream(recv, eod, "POST", "/a", {"id": 1});
+                } else {
+                    getClient(srv.getUrl()).sendWithRecvCallback(protocol == "connect"
+                        ? connect_get_recv(recv, eod)
+                        : ds_get_recv(recv, eod), "question", "POST", "/a");
+                }
+                assertEq(("end",), ends, label);
+                assertEq(({"id": 7},), got, label);
+                assertEq(2, srv.stop().size(), label);
+                assertEq((), srv.errors, label);
+            }
+        }
+    }
+
+    #! the error is that of the last request and not the challenge
+    failedAnswerTest() {
+        {
+            ChallengeServer srv((Challenge, ""));
+            on_exit srv.stop();
+            DataStreamClient dsc({"url": srv.getUrl(), "data": "yaml", "timeout": Timeout}, True);
+            hash<auto> info;
+            hash<ExceptionInfo> ex = getError(sub () { dsc.doRequest("POST", "/a", {"id": 1}, \info); });
+            assertNothing(ex.arg.status_code, ex.err);
+            assertNothing(info."response-code", ex.err);
+            assertEq(2, srv.stop().size());
+        }
+        {
+            ChallengeServer srv((Challenge, ""));
+            on_exit srv.stop();
+            HTTPClient hc = getClient(srv.getUrl());
+            hash<ExceptionInfo> ex = getError(sub () { HttpClientStreamedChallengeTest::request(hc, "callback"); });
+            assertNothing(ex.arg.status_code, ex.err);
+            assertEq(2, srv.stop().size());
+        }
+        {
+            ChallengeServer srv((Challenge, ""));
+            on_exit srv.stop();
+            ConnectClient dsc(srv.getUrl());
+            hash<ExceptionInfo> ex = getError(sub () {
+                dsc.recvDataStream(sub (auto d) {}, sub (*string err) {}, "POST", "/a", {"id": 1});
+            });
+            assertTrue(ex.err != "CONNECT-HTTP-ERROR", ex.err);
+            assertNothing(ex.arg.status_code, ex.err);
+            assertEq(2, srv.stop().size());
+        }
+    }
+
+    pollTest() {
+        # no server listens at the target
+        Socket target();
+        target.bind("127.0.0.1:0");
+        string url = sprintf("http://127.0.0.1:%d/b", target.getSocketInfo().port);
+        ChallengeServer srv((sprintf("HTTP/1.1 307 Temporary Redirect\r\nLocation: %s\r\nContent-Length: 0\r\n"
+            "Connection: close\r\n\r\n", url),));
+        on_exit srv.stop();
+        AbstractPollOperation op = getClient(srv.getUrl("")).startPollSendRecv("POST", "/a", "question");
+        assertNothing(op.getOutput());
+        getError(sub () { HttpClientStreamedChallengeTest::drive(op); });
+        assertFalse(op.goalReached());
+        hash<auto> out = op.getOutput();
+        assertEq(("info",), keys out);
+        assertEq(url, out.info."effective-url");
+        assertEq((307,), (map $1.status_code, out.info.redirects));
+        assertEq(1, srv.stop().size());
+
+        # too many redirects: the last one is the response
+        {
+            ChallengeServer many((map sprintf("HTTP/1.1 307 Temporary Redirect\r\nLocation: /%d\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n", $1), xrange(0, 2)));
+            on_exit many.stop();
+            op = getClient(many.getUrl(""), {"max_redirects": 1}).startPollSendRecv("POST", "/a", "question");
+            hash<ExceptionInfo> ex = getError(sub () { HttpClientStreamedChallengeTest::drive(op); });
+            assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+            out = op.getOutput();
+            assertEq(307, out."code");
+            assertEq(1, out.info.redirects.size());
+        }
+
+        # without a redirect no server has answered
+        op = getClient(url).startPollSendRecv("POST", "/a", "question");
+        getError(sub () { HttpClientStreamedChallengeTest::drive(op); });
+        assertNothing(op.getOutput());
+    }
+
+    private static drive(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), Timeout);
+            }
+        }
+    }
+}

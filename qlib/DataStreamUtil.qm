@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.15";
+    version = "1.16";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,11 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_16 DataStreamUtil v1.16
+    - the callbacks from @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" and
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" ignore the header of an authentication challenge
+      that the HTTP client answers, and read the response that follows
 
     @section datastreamutil_v1_15 DataStreamUtil v1.15
     - added the \a content_decoded argument to @ref DataStreamUtil::ds_get_recv() "ds_get_recv()" for data whose
@@ -1232,6 +1237,10 @@ httpclient.sendWithRecvCallback(recv, body, method, path, hdr, timeout_ms, False
             # decode data received
             if (h.hasKey("hdr")) {
                 #printf("hp: %y hdr: %y\n", hp, h.hdr);
+                if (h.challenge_answered) {
+                    # the header of an authentication challenge that the client answers: the response follows
+                    return;
+                }
                 if (hp) {
                     if (body_parts) {
                         process_items((binary_to_string(remove body_parts, "utf8"),), True);
@@ -1995,6 +2004,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             }
             # Header delivery
             if (h.hasKey("hdr")) {
+                if (h.challenge_answered) {
+                    # the header of an authentication challenge that the client answers: the response follows
+                    return;
+                }
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
                     # complete (qore#10016); a complete message is left only if an exception ended the reading;

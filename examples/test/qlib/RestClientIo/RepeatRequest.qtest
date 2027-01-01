@@ -55,6 +55,8 @@ class RepeatRequestTest inherits QUnit::Test {
         addTestCase("the peer receives the write and closes without answering", \closed());
         addTestCase("a refused connection never received the request", \refused());
         addTestCase("the redirect target refuses the connection after a write", \redirected());
+        addTestCase("sync-poll: the information on a redirect whose target refuses the connection",
+            \redirectInfo());
         addTestCase("redirects preserve the response and the first failure", \evidence());
         foreach bool redirect in ((False, True)) {
             foreach string way in (RenewalWays) {
@@ -89,11 +91,13 @@ class RepeatRequestTest inherits QUnit::Test {
 
     private hash<ExceptionInfo> post(Socket listener, string api = "io", string method = "POST",
             bool limited = False) {
-        if (api == "sync") {
+        if (api =~ /^sync/) {
             RestClient::RestClient sync_client({"url":sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
                 "data":"json", "timeout":10000}, True);
             try {
-                if (method == "PATCH") {
+                if (api == "sync-poll") {
+                    RepeatRequestTest::poll(sync_client.startPollDoRequest(method, "create", {"id":42}));
+                } else if (method == "PATCH") {
                     sync_client.restPatch("create", {"id":42});
                 } else {
                     sync_client.restPost("create", {"id":42});
@@ -163,7 +167,7 @@ class RepeatRequestTest inherits QUnit::Test {
 
     redirected() {
         foreach string method in (("POST", "PATCH")) {
-            foreach string api in (("io", "sync", "poll")) {
+            foreach string api in (("io", "sync", "sync-poll", "poll")) {
                 checkRedirect(api, method, False, (301, 302, 303, 307, 308));
             }
             foreach string api in (("async", "cancellable", "response-limit")) {
@@ -171,6 +175,44 @@ class RepeatRequestTest inherits QUnit::Test {
                     checkRedirect(api, method, limited, (303, 307));
                 }
             }
+        }
+    }
+
+    #! the information has the redirect without the secrets of its URL, also if the caller gave the login
+    redirectInfo() {
+        Socket target();
+        target.bind("127.0.0.1:0");
+        foreach *hash<auto> hdr in ((NOTHING, {"Authorization": "Custom x"})) {
+            string label = hdr ? "with the login of the caller" : "without a login";
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                Socket peer = listener.accept(10s);
+                on_exit peer.close();
+                RepeatRequestTest::readRequest(peer);
+                RepeatRequestTest::respond(peer, "307 Temporary Redirect", sprintf(
+                    "Location: http://user:SECRET@127.0.0.1:%d/result?token=SECRET\r\n",
+                    target.getSocketInfo().port));
+            }();
+            RestClient client({"url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port), "data": "json",
+                "timeout": 10000}, True);
+            AbstractPollOperation op = client.startPollDoRequest("POST", "create", {"id": 42}, True, hdr);
+            *hash<ExceptionInfo> ex;
+            try {
+                RepeatRequestTest::poll(op);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq(0, done.waitForZero(30s), label);
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, label);
+            assertEq(True, ex.arg.request_sent, label);
+            hash<auto> info = cast<object>(op).getInfo();
+            assertEq((307,), (map $1.status_code, info.redirects), label);
+            assertEq(-1, sprintf("%y", info).find("SECRET"), label);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"), label);
         }
     }
 
@@ -193,7 +235,7 @@ class RepeatRequestTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = post(listener, api, method, limited);
             assertEq({"id":42}, seen.get(10s));
             string label = sprintf("%s %s limited=%y redirect %d", api, method, limited, status);
-            assertEq(api == "sync" ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, label + ex.desc);
+            assertEq(api =~ /^sync/ ? "SOCKET-CONNECT-ERROR" : "HTTPCLIENT-CONNECT-ERROR", ex.err, label + ex.desc);
             assertEq(True, ex.arg.request_sent, label);
             assertFalse(RestClientIo::canRepeatRequest(method, ex), label);
         }
