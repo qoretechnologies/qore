@@ -69,17 +69,15 @@ protected:
     QoreString str;
     // copy of prepare args
     QoreListNode* prepare_args = nullptr;
-    // the values bound to the prepared statement with bind() or exec() (bind_args), bindPlaceholders() and
-    // bindValues(), which are bound again when the statement is prepared again after a describe() that closed it
-    // (issue #6690); bind() sets every bind position, so that it discards the values of the other two; any other close
-    // of the statement discards them, as the statement is prepared again without them
+    // the values bound to the statement with bind() or exec() (bind_args), bindPlaceholders() and bindValues()
+    /** They are bound again whenever the driver's statement is prepared again: after a describe() that closed it (issue
+        #6690), after the end of a transaction, also with another connection of a pool, and in a child process.  For
+        placeholders the driver makes new output buffers.  bind() and exec() set every bind position, so they discard
+        the values of the other two; close() and the preparation of another statement discard all of them
+    */
     QoreListNode* bind_args = nullptr;
     QoreListNode* placeholder_args = nullptr;
     QoreListNode* value_args = nullptr;
-    // set when describe() closed the statement after describing it with the driver's exec-describe method, or when
-    // binding the values again failed: the next preparation binds bind_args, placeholder_args and value_args again
-    // (issue #6690)
-    bool rebind_after_describe = false;
     // STMT_BIND_* bits of the kinds whose last bind did not succeed as a whole
     /** The statement is not executed while a bit is set.  A bit is set before the driver is called, so that it is set
         however the bind ends, and it is cleared only by a successful bind of its kind (a bind of every position clears
@@ -96,6 +94,13 @@ protected:
     // if a lost connection freed the result of the last execution, while the status stays as it is: nothing is read
     // from the driver until the statement is executed again
     bool result_lost = false;
+    // if the result of the last execution ended with its transaction or with the start of an execution that failed, or
+    // stayed in the parent of this process
+    /** A method that only reads a result executes a statement that was prepared or bound and not executed yet; while
+        this is set it raises an exception instead, as the statement would be executed a second time.  Cleared by a
+        successful execution or bind, by the preparation of another statement and by close()
+    */
+    bool result_ended = false;
     // the largest numbers of values and of placeholders that the driver's prepared statement was given, also by a bind
     // that failed and by a bind of the kept values; see startExecution()
     size_t given_values = 0;
@@ -127,6 +132,12 @@ protected:
 
     //! closes the statement; the values bound to it are discarded unless keep_values is set (issue #6690)
     DLLLOCAL int closeIntern(ExceptionSink* xsink, bool keep_values = false);
+    //! called before the statement is closed with its transaction: its result, if it has one, ends
+    DLLLOCAL void endResult() {
+        if (status >= STMT_EXECED) {
+            result_ended = true;
+        }
+    }
     //! discards the values bound to the statement (issue #6690)
     DLLLOCAL void discardBoundValues(ExceptionSink* xsink);
     //! keeps the values given to bind() or exec() as the values bound to every position (issue #6690)
@@ -164,6 +175,7 @@ protected:
             return -1;
         }
         bind_failed &= ~kind;
+        result_ended = false;
         return 0;
     }
     //! returns the number of values that the next execution gives the driver
@@ -185,8 +197,12 @@ protected:
     DLLLOCAL int execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsink);
     DLLLOCAL int defineIntern(ExceptionSink* xsink);
     DLLLOCAL int prepareIntern(ExceptionSink* xsink);
-    //! binds again the values bound before a describe() closed the statement (issue #6690)
-    DLLLOCAL int rebindAfterDescribe(ExceptionSink* xsink);
+    //! returns true if values or placeholders are bound to the statement
+    DLLLOCAL bool hasBoundValues() const {
+        return bind_args || placeholder_args || value_args;
+    }
+    //! binds the values bound to the statement again to the driver's statement that was just prepared (issue #6690)
+    DLLLOCAL int rebindIntern(ExceptionSink* xsink);
     DLLLOCAL int prepareArgs(bool n_raw, const QoreString& n_str, const QoreListNode* args, ExceptionSink* xsink);
 
 public:

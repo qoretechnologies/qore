@@ -1748,6 +1748,18 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to an @ref Qore::SQL::SQLStatement "SQLStatement" are kept until
+    @ref Qore::SQL::SQLStatement::close() "SQLStatement::close()", another bind or
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"; after the end of a transaction they are bound
+    again.  An object among the values lives as long; see @ref sqlstatement_bound_values "How Long Values Stay Bound".
+
+    @par Reading a Result Does Not Execute a Statement Again
+    After a commit or a rollback, the methods of @ref Qore::SQL::SQLStatement "SQLStatement" that read a result raise
+    \c SQLSTATEMENT-ERROR if the statement was executed in the transaction that ended.  Call
+    @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" in each transaction, and read the result before its end;
+    see @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par A Statement Whose Bind Failed Is Not Executed
     After an error of a bind, an @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it
     is bound again.  An error is also raised by reading the output after a new bind or a failed execution, and by
@@ -1791,7 +1803,8 @@
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
     the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
     argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
-    of its own, so check the key and not the error code.
+    of its own as well.  The driver's exception for the loss itself can be without it: to decide if a transaction can be
+    repeated, call \c get_restart_transaction_reason() in the \c SqlUtil module.
     @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error
