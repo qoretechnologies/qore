@@ -3911,6 +3911,17 @@ public:
     */
     DLLLOCAL bool hasInheritedVariants() const;
 
+    //! Returns the variant of this method that a call without arguments makes, or nullptr if it is not known
+    /** The variants of the class and then those that it inherits are searched, without a call.  nullptr is returned if
+        there is no variant without parameters, or if another one can be the one of the call, in the same class or in
+        one before it: a variant whose parameters can all be missing, or one that only code of the class can call
+
+        @param use_abstract true to find an abstract variant too, if the class can have no objects of its own or if it
+        is being parsed: the variants that implement it have a compatible return type.  A variant that is not abstract
+        is preferred, as in a call, unless the class of an abstract one inherits it and so overrides it
+    */
+    DLLLOCAL const AbstractQoreFunctionVariant* findVariantWithoutParams(bool use_abstract) const;
+
     //! Returns true if a call can select a variant whose signature the typed callable type \a target accepts
     /** The variants are those of the search of a call at run time (runtimeFindVariantImpl()), the nearest class first,
         up to a class with a variant that takes every call through \a target (qore#10210)

@@ -17118,25 +17118,92 @@ static const QoreTypeInfo* get_known_iterator_element_type(const QoreClass* qc, 
     return nullptr;
 }
 
+//! Returns the variant of getValue() that an iteration calls, or nullptr if it is not known
+/** The method is found as AbstractIteratorHelper finds it.  A class can override getValue(), inherit it from several
+    parent classes, some of them privately, and add variants with parameters.  Code of the class and of its parent
+    classes can call other methods than code outside of them: the variant is not known if an iteration there can call
+    another one.
+*/
+static const MethodVariantBase* get_iterator_value_variant(const QoreClass* qc) {
+    qore_class_private* cls = qore_class_private::get(*const_cast<QoreClass*>(qc));
+    const QoreMethod* m;
+    if (cls->committed) {
+        ClassAccess access = Public;
+        m = cls->runtimeFindCommittedMethod("getValue", access, nullptr);
+        if (access > Public) {
+            return nullptr;
+        }
+    } else {
+        m = cls->parseFindNormalMethodIntern("getValue", nullptr);
+    }
+    if (!m) {
+        return nullptr;
+    }
+    auto finds_another = [&](const qore_class_private* class_ctx) {
+        ClassAccess access = Public;
+        return m != (cls->committed ? cls->runtimeFindCommittedMethod("getValue", access, class_ctx)
+            : cls->parseFindNormalMethodIntern("getValue", class_ctx));
+    };
+    if (finds_another(cls)) {
+        return nullptr;
+    }
+    if (cls->scl) {
+        for (const auto& i : cls->scl->sml.view()) {
+            const qore_class_private* parent = qore_class_private::get(*i.first);
+            // no iteration is compiled in a builtin class
+            if (!parent->sys && finds_another(parent)) {
+                return nullptr;
+            }
+        }
+    }
+    return static_cast<const MethodVariantBase*>(
+        qore_method_private::get(*m)->getFunction()->findVariantWithoutParams(!cls->committed || cls->hasAbstract()));
+}
+
 //! Returns the element type of a class derived from HashPairIterator or HashPairReverseIterator, otherwise nullptr
-/** HashPairIterator<V> is an AbstractIterator<auto>; its elements are hashes with a key and a value
+/** HashPairIterator<V> is an AbstractIterator<auto>; its elements are hashes with a key and a value.  A class derived
+    from it can override getValue() or inherit it from another class, also from another iterator: the element type is
+    the one that the getValue() method called by the iteration returns, and <auto> if this is not known.
 
     @param qc the class of the iterator; the check of its base classes is cheap, the lookup of a type is not
+    @param type the type of the iterator with its type arguments, or nullptr if there are none
     @param get_base returns the type of a base class as the iterator's class inherits it, or nullptr
 */
 template <typename F>
-static const QoreTypeInfo* get_derived_pair_iterator_element_type(const QoreClass* qc, F get_base) {
+static const QoreTypeInfo* get_derived_pair_iterator_element_type(const QoreClass* qc, const QoreTypeInfo* type,
+        F get_base) {
+    // the element types of the builtin iterators are known by their names, and none is derived from one of these
+    if (qore_class_private::get(*qc)->sys) {
+        return nullptr;
+    }
+    assert(QC_HASHPAIRITERATOR && QC_HASHPAIRREVERSEITERATOR);
+    if (!qc->getClass(QC_HASHPAIRITERATOR->getID()) && !qc->getClass(QC_HASHPAIRREVERSEITERATOR->getID())) {
+        return nullptr;
+    }
+    const MethodVariantBase* v = get_iterator_value_variant(qc);
+    if (!v) {
+        return autoTypeInfo;
+    }
+    // the class that declares the variant, also if the class of the iterator got it for an abstract method
+    const QoreClass* owner = v->getClass();
     for (const QoreClass* base : {QC_HASHPAIRITERATOR, QC_HASHPAIRREVERSEITERATOR}) {
-        assert(base);
-        if (!qc->getClass(base->getID())) {
-            continue;
-        }
-        const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(get_base(base));
-        if (pti && pti->getArgCount()) {
-            return QoreTypeInfo::getHashPairType(pti->getTypeArgs()[0]);
+        if (qore_class_private::sameDeclaration(owner, base)) {
+            const QoreParameterizedClassTypeInfo* pti = QoreTypeInfo::getParameterizedClassType(get_base(base));
+            return pti && pti->getArgCount() ? QoreTypeInfo::getHashPairType(pti->getTypeArgs()[0]) : autoTypeInfo;
         }
     }
-    return nullptr;
+    if (!qore_class_private::get(*owner)->committed) {
+        const_cast<MethodVariantBase*>(v)->parseResolveUserSignature();
+    }
+    const QoreTypeInfo* rt = v->getReturnTypeInfo();
+    if (qore_type_contains_type_parameter(rt)) {
+        const QoreTypeInfo* owner_type = owner == qc ? type : get_base(owner);
+        rt = owner_type ? qore_substitute_type_params(rt, owner_type) : nullptr;
+        if (qore_type_contains_type_parameter(rt)) {
+            return autoTypeInfo;
+        }
+    }
+    return QoreTypeInfo::hasType(rt) ? rt : autoTypeInfo;
 }
 
 const QoreTypeInfo* QoreTypeInfo::getIteratorElementType(const QoreClass* iteratorClass,
@@ -17237,7 +17304,7 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
         abstract_iterator_type = cls->getParameterizedBaseTypeInfo(pti, QC_ABSTRACTITERATOR);
         if (abstract_iterator_type) {
             if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(pti->getBaseClass(),
-                    [&](const QoreClass* base) {
+                    iteratorTypeInfo, [&](const QoreClass* base) {
                         return cls->getParameterizedBaseTypeInfo(pti, base);
                     })) {
                 return pair_type;
@@ -17256,7 +17323,7 @@ const QoreTypeInfo* QoreTypeInfo::getAbstractIteratorElementType(const QoreTypeI
             const qore_class_private* cls = qore_class_private::get(*qc);
             abstract_iterator_type = cls->getConcreteParameterizedBaseTypeInfo(QC_ABSTRACTITERATOR);
             if (abstract_iterator_type) {
-                if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(qc,
+                if (const QoreTypeInfo* pair_type = get_derived_pair_iterator_element_type(qc, nullptr,
                         [&](const QoreClass* base) {
                             return cls->getConcreteParameterizedBaseTypeInfo(base);
                         })) {
