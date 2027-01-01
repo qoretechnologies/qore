@@ -920,6 +920,9 @@
       and related functions (see @ref known_encodings)
     - @ref Qore::encode_uri_request() "encode_uri_request()" encodes the characters of a string in UTF-8, not its
       bytes, and @ref Qore::strmul() "strmul()" keeps the encoding of its string
+    - the query ends at the first \c "#" in @ref Qore::encode_uri_request() "encode_uri_request()" and
+      @ref Qore::decode_uri_request() "decode_uri_request()": in the fragment, a space is \c "%20", and \c "+" and
+      \c "?" have no special meaning, as documented
     - @ref Qore::gzip() "gzip()" and @ref Qore::bzip2() "bzip2()" raise their documented errors for invalid negative
       levels
     - malformed UTF-8, UTF-16 and UTF-32 input raises \c ENCODING-CONVERSION-ERROR on every platform, also through
