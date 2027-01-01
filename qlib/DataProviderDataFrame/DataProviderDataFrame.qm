@@ -25,13 +25,13 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.79
 %requires(reexport) dataframe
 
 module DataProviderDataFrame {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing DataProvider integration for the DataFrame module";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -118,6 +118,12 @@ pipeline.waitDone();
     boolean combinations.
 
     @section dataproviderdataframe_relnotes DataProviderDataFrame Release Notes
+
+    @subsection dataproviderdataframe_v1_1 DataProviderDataFrame v1.1
+    - a search accepts an expression that an application registers as its whole condition; it was accepted only as an
+      argument of another expression (see
+      @ref DataProvider::AbstractDataProvider::evaluatesSearchConditions() "evaluatesSearchConditions()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @subsection dataproviderdataframe_v1_0 DataProviderDataFrame v1.0
     - initial release
