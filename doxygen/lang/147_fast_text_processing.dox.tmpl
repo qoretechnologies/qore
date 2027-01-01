@@ -60,10 +60,17 @@ string s = "abc";
 
     @code{.py}
 Scanner sc("key=value;next=other");
-string key = sc.captureUntil("=");
-sc.advance();                          # consume '='
-string value = sc.captureUntil(";");
-sc.advance();                          # consume ';'
+while (!sc.atEnd() && !sc.startsWith("=")) {
+    sc.advance();
+}
+*string key = sc.extractRange(0, sc.getBytePos());  # "key"
+sc.match("=");
+int start = sc.getBytePos();
+while (!sc.atEnd() && !sc.startsWith(";")) {
+    sc.advance();
+}
+*string value = sc.extractRange(start, sc.getBytePos() - start);  # "value"
+sc.match(";");
     @endcode
 
     Typical applications include hand-written tokenizers (@ref qdxintro "Qdx",
