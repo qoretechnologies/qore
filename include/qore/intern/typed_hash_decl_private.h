@@ -1261,6 +1261,11 @@ public:
     */
     DLLLOCAL static bool hasUnresolvedMembers(const TypedHashDecl* hd);
 
+    //! Returns true if the parent is declared and not resolved yet, also that of the generic hashdecl of a form
+    DLLLOCAL bool hasUnresolvedParent() const {
+        return parse_parent || (parameterized_base && get(*parameterized_base)->parse_parent);
+    }
+
     //! Resolves the parse-time parent hashdecl type, if any
     DLLLOCAL int resolveParseParent();
 

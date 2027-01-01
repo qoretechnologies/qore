@@ -111,20 +111,24 @@ static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, b
     return 0;
 }
 
-//! Finds user code that the conversion of a constant's value to its declared type can run
+//! Finds what delays the conversion of a constant's value to its declared type to the commit of the parse
 /** The conversion of a hash to a hashdecl type evaluates the initializers of the members that the hash does not have.
     The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types of
     the members of a hashdecl and of its parents.  The values of the members are not compared: a type that names a
     hashdecl with an initializer that is code is found also if the value has all members.
 
+    A hashdecl that is being initialized can have members or a parent that are not resolved yet: the value cannot be
+    checked against them, and the initializers that they lead to are not known.
+
     @param type_info the declared type of the constant
     @param value the value of the initializer, which needs no evaluation
-    @param member the name of the first member found with an initializer that is not a value
+    @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
+    initializer that is not a value or, if there is none, the first member or parent that is not resolved yet
 
-    @return the hashdecl of the member, or nullptr if the conversion runs no user code
+    @return the hashdecl, or nullptr if the value can be converted now
 */
 static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, const QoreValue& value,
-        const char*& member) {
+        std::string& reason) {
     // a list or hash without elements has nothing to convert to an element type
     switch (value.getType()) {
         case NT_LIST:
@@ -149,6 +153,8 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
             types.push_back(ti);
         }
     };
+    // the first hashdecl with a member or a parent that is not resolved yet; an initializer that is code goes first
+    const TypedHashDecl* unresolved = nullptr;
     while (!types.empty()) {
         const QoreTypeInfo* ti = types.back();
         types.pop_back();
@@ -174,15 +180,28 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
                     }
                     // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
                     if (i.second->exp.hasNode() && !i.second->exp.isValue()) {
-                        member = i.first;
+                        reason = ", whose member '";
+                        reason.append(i.first);
+                        reason.append("' has an initialization expression");
                         return decl;
                     }
+                    // a member without a type has no parse type either
+                    if (!i.second->getTypeInfo() && i.second->parseTypeInfo && !unresolved) {
+                        unresolved = decl;
+                        reason = ", whose member '";
+                        reason.append(i.first);
+                        reason.append("' has a type that is not resolved yet");
+                    }
                     add(i.second->getTypeInfo());
+                }
+                if (!unresolved && typed_hash_decl_private::get(*decl)->hasUnresolvedParent()) {
+                    unresolved = decl;
+                    reason = ", whose parent is not resolved yet";
                 }
             }
         }
     }
-    return nullptr;
+    return unresolved;
 }
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {
@@ -822,7 +841,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     int err = 0;
     bool external_stub_constant_ref = false;
     // true if the value is converted to the declared type when the parse is committed, as the conversion can run user
-    // code
+    // code or the type names a hashdecl that is not resolved yet
     bool delay_conversion = false;
 
     QoreProgram* pgm = getProgram();
@@ -882,15 +901,14 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
         if (declaredTypeInfo && val.hasNode() && !val.needsEval() && !err
                 && !qore_program_ops(pgm).parseExceptionRaised()) {
-            const char* member = nullptr;
-            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, member)) {
+            std::string reason;
+            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, reason)) {
                 delay_conversion = true;
-                // the value of a member of an enum cannot use the constant then (qore#9207)
+                // the value of a member of an enum cannot use the constant then (qore#9207): it is evaluated before the
+                // commit
                 if (user_code.empty()) {
                     parse_context.recordUserCode("instantiates hashdecl", hd->getName());
-                    user_code.append(", whose member '");
-                    user_code.append(member);
-                    user_code.append("' has an initialization expression");
+                    user_code.append(reason);
                 }
             }
         }
