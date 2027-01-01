@@ -847,8 +847,9 @@ while (True) {
 }
     @endcode
     The exception that is caught here is normally that of the DBI driver, from the call that found the loss.  Drivers
-    have codes of their own for it, and not each one sets \c transaction_lost; the \c SqlUtil module knows them.  Its
-    \c RestartableTransaction class repeats a transaction with a limit for the number of attempts.
+    have codes of their own for it, and not each one sets \c transaction_lost; the \c SqlUtil module knows those
+    of the oracle, pgsql and mysql drivers; with other drivers the program has to know them itself.  The
+    \c RestartableTransaction class of \c SqlUtil repeats a transaction with a limit for the number of attempts.
 
     @anchor datasource_fork
     @par Child Processes Created with fork()

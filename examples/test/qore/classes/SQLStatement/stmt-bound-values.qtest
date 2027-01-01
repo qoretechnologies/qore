@@ -48,6 +48,7 @@ public class StmtBoundValuesTest inherits QUnit::Test {
         addTestCase("another connection of a pool", \poolTest());
         addTestCase("a result that ended with its transaction", \resultTest());
         addTestCase("an error when the values are bound again", \errorTest());
+        addTestCase("an error when a statement that was read is executed again", \againErrorTest());
         set_return_value(main());
     }
 
@@ -243,7 +244,7 @@ public class StmtBoundValuesTest inherits QUnit::Test {
             "fetchColumns()": sub (SQLStatement s) { s.fetchColumns(-1); },
             "fetchColumnar()": sub (SQLStatement s) { s.fetchColumnar(-1); },
         };
-        const string Ended = "the transaction in which it was executed has ended";
+        const string Ended = "the result of its last execution has ended";
 
         foreach AbstractDatasource ds in (getDatasources()) {
             # the driver counts its metadata callback as an execution too
@@ -316,6 +317,39 @@ public class StmtBoundValuesTest inherits QUnit::Test {
                 assertEq(("1", "2"), ds.getOption("bound-stats").values);
             }
         }
+    }
+
+    #! An execution fails before the statement is executed: a method that reads a result does not do it instead
+    againErrorTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bind(1, 2);
+        stmt.exec();
+        stmt.next();
+        ds.setOption("fault", "stop-bind");
+        int execs = ds.getOption("bound-stats").execs;
+        {
+            CancellationScope scope();
+            scope.cancel("test");
+            *hash<ExceptionInfo> error;
+            try {
+                stmt.exec();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertTrue(exists error, "an error is raised");
+        }
+        ds.setOption("fault", "");
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("SQLSTATEMENT-ERROR", "the result of its last execution has ended", \stmt.next());
+        }
+        assertEq(execs, ds.getOption("bound-stats").execs, "not executed");
+        stmt.exec();
+        assertEq(execs + 1, ds.getOption("bound-stats").execs, "executed by exec()");
+        assertEq(("1", "2"), ds.getOption("bound-stats").values);
     }
 
     #! The values cannot be bound again: the statement is not executed without them

@@ -3340,7 +3340,9 @@ bool QoreDsObserverCall::isLive(const qore_ds_private* ds) {
 
 int Datasource::commit(ExceptionSink* xsink) {
     if (priv->hasLostTransaction()) {
-        if (priv->isopen && priv->inTransaction()) {
+        // a connection opened by the parent of a child process created with fork() is not used: the next action gives
+        // it up; see qore_ds_private::forkCheck()
+        if (priv->isopen && priv->inTransaction() && !priv->isInherited()) {
             // the driver connected again: the transaction goes on there without the work that was lost
             priv->rollback(xsink);
         }

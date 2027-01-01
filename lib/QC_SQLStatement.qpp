@@ -86,9 +86,10 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     @par A Result Ends With Its Transaction
     A method that reads a result, such as SQLStatement::next(), SQLStatement::fetchRows(), SQLStatement::getOutput() or
     SQLStatement::affectedRows(), executes a statement that was prepared or bound and has not been executed yet.  It
-    never executes a statement a second time: after the end of the transaction in which the statement was executed, it
-    raises \c SQLSTATEMENT-ERROR until the statement is executed with SQLStatement::exec() or SQLStatement::execArgs(),
-    bound or prepared again, or closed.  Therefore read the result before the commit or rollback.
+    never executes a statement a second time: after the end of the transaction in which the statement was executed, or
+    after a further execution that failed before it began, it raises \c SQLSTATEMENT-ERROR until the statement is
+    executed with SQLStatement::exec() or SQLStatement::execArgs(), bound or prepared again, or closed.  Therefore read
+    the result before the commit or rollback.
 
     @anchor sqlstatement_failed_bind
     @par A Bind That Fails

@@ -94,7 +94,8 @@ protected:
     // if a lost connection freed the result of the last execution, while the status stays as it is: nothing is read
     // from the driver until the statement is executed again
     bool result_lost = false;
-    // if the result of the last execution ended with its transaction, or stayed in the parent of this process
+    // if the result of the last execution ended with its transaction or with the start of an execution that failed, or
+    // stayed in the parent of this process
     /** A method that only reads a result executes a statement that was prepared or bound and not executed yet; while
         this is set it raises an exception instead, as the statement would be executed a second time.  Cleared by a
         successful execution or bind, by the preparation of another statement and by close()

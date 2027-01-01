@@ -412,6 +412,8 @@ public:
     unsigned row = 0;
     //! true if the statement's connection had the "stmt-close" fault armed when the statement was prepared
     bool fail_close = false;
+    //! true if the statement's connection had the "abort-on-stmt-close" fault armed when the statement was prepared
+    bool abort_close = false;
     //! the thread that prepared the statement, which holds its connection
     int prepare_tid = 0;
     //! the process that prepared the statement
@@ -1245,6 +1247,7 @@ static int dbitest_stmt_prepare_intern(SQLStatement* stmt, const QoreString& str
     Datasource* ds = stmt->getDatasource();
     DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
     s->fail_close = conn && conn->faultIs("stmt-close");
+    s->abort_close = conn && conn->faultIs("abort-on-stmt-close");
     s->positions.clear();
     for (const char* p = parse ? strstr(str.c_str(), "%v") : nullptr; p; p = strstr(p + 2, "%v")) {
         s->positions.push_back("unset");
@@ -1436,6 +1439,12 @@ static int dbitest_stmt_close(SQLStatement* stmt, ExceptionSink* xsink) {
         xsink->raiseException("DBI-TEST-STMT-CLOSE-ERROR", "injected failure closing a statement");
         return -1;
     }
+    if (s && s->abort_close && conn) {
+        // the connection's data is freed by this call
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while closing a statement");
+        ds->connectionAborted(xsink);
+        return -1;
+    }
     return 0;
 }
 
@@ -1542,8 +1551,9 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
         "stop), \"bind-on-exec\" (values are only kept when they are bound, and are bound to as many positions as "
         "there are values when the statement is executed), \"bind-given\" (only as many positions are bound as there "
         "are values), \"bind-rc0\" (a failed bind has the return value 0), \"stop-bind\" (a bind is refused when the "
-        "thread is to stop), \"close\" (closing the connection reports an error), or \"stmt-close\" "
-        "(closing a statement prepared afterwards reports an error); an empty string clears them", stringTypeInfo, 0);
+        "thread is to stop), \"close\" (closing the connection reports an error), \"stmt-close\" "
+        "(closing a statement prepared afterwards reports an error), or \"abort-on-stmt-close\" (the connection is "
+        "lost when a statement prepared afterwards is closed); an empty string clears them", stringTypeInfo, 0);
     methods.registerOption(DBITEST_OPT_SECRET, "a string kept on the connection, declared sensitive as a credential "
         "would be", stringTypeInfo, QDBI_OPT_SENSITIVE);
     methods.registerOption(DBITEST_OPT_API_TOKEN, "a string kept on the connection, declared not sensitive although "

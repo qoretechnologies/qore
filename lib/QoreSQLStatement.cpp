@@ -370,7 +370,7 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
     // a method that reads a result does not execute the statement a second time; a description executes nothing
     if (stat > STMT_PREPARED && status < STMT_EXECED && result_ended && strcmp(action, "describe")) {
         xsink->raiseException("SQLSTATEMENT-ERROR", "SQLStatement::%s() called, but the statement has no result: the "
-            "transaction in which it was executed has ended; execute it again first", action);
+            "result of its last execution has ended; execute it again first", action);
         return -1;
     }
 
@@ -422,7 +422,9 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
             return 0;
 
         if (stat == STMT_PREPARED && status == STMT_DEFINED) {
-            // the statement is executed again with the values bound to it; see startBindAll()
+            // the statement is executed again with the values bound to it; see startBindAll(); if it cannot be prepared
+            // again, no method that reads a result executes it
+            endResult();
             if (closeIntern(xsink, true)) {
                 return -1;
             }
@@ -1088,18 +1090,29 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
       return -1;
    }
 
+   qore_ds_private* dsp = qore_ds_private::get(*priv->ds);
+   const bool in_transaction = dsp->inTransaction();
    // the values stay bound to the statement
    endResult();
    int rc = closeIntern(xsink, true);
-   if (qore_ds_private::get(*priv->ds)->hasLostTransaction()) {
-      // the driver connected again: the transaction goes on there without the work that was lost
-      qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
+   // the driver can find that the connection is lost when it closes the statement; the datasource is closed then
+   if (dsp->hasLostTransaction() || (in_transaction && !dsp->isopen)) {
+      if (dsp->isopen) {
+         // the driver connected again: the transaction goes on there without the work that was lost
+         dsp->rollbackIntern(xsink);
+      } else {
+         qore_thread_clear_lost_transaction(dsp->identity);
+      }
       return qore_ds_private::raiseLostTransaction("commit", xsink);
    }
-   if (qore_ds_private::get(*priv->ds)->checkRepeatedCommit(xsink)) {
+   if (dsp->checkRepeatedCommit(xsink)) {
       return -1;
    }
-   rc = qore_ds_private::get(*priv->ds)->commitIntern(xsink);
+   if (!dsp->isopen) {
+      // there was no transaction
+      return *xsink ? -1 : 0;
+   }
+   rc = dsp->commitIntern(xsink);
    //printd(5, "QoreSQLStatement::commit() this: %p ds: %p rc: %d\n", this, priv->ds, rc);
    return rc;
 }
@@ -1119,10 +1132,17 @@ int QoreSQLStatement::rollback(ExceptionSink* xsink) {
       return -1;
    }
 
+   qore_ds_private* dsp = qore_ds_private::get(*priv->ds);
    // the values stay bound to the statement
    endResult();
    int rc = closeIntern(xsink, true);
-   rc = qore_ds_private::get(*priv->ds)->rollbackIntern(xsink);
+   if (!dsp->isopen) {
+      // the driver found that the connection is lost when it closed the statement: the transaction ended with it
+      qore_thread_clear_failed_commit(dsp->identity);
+      qore_thread_clear_lost_transaction(dsp->identity);
+      return *xsink ? -1 : 0;
+   }
+   rc = dsp->rollbackIntern(xsink);
    //printd(5, "QoreSQLStatement::rollback() this: %p ds: %p rc: %d\n", this, priv->ds, rc);
    return rc;
 }
