@@ -109,8 +109,9 @@ def call_reference_classes(sources):
 
 
 def function_body(text, name):
-    """Returns the body of the definition of the function"""
-    m = re.search(r"\b%s\([^;{]*\)\s*\{" % re.escape(name), text)
+    """Returns the body of the definition of the function, which starts at the beginning of a line with its type: a call
+    in the condition of a statement, as in "while (... = name(ref)) {", is not taken for it"""
+    m = re.search(r"^\w[^\n;{}()]*\b%s\([^;{]*\)\s*\{" % re.escape(name), text, re.M)
     if not m:
         return None
     depth = 0
@@ -229,6 +230,14 @@ class CallReferenceKindsTest(unittest.TestCase):
                      "MethodCallReferenceNode", "LocalMethodCallReferenceNode", "RunTimePinnedMemberReferenceNode",
                      "QorePinnedDirectMemberNode"):
             self.assertEqual("QCRK_BOUND_METHOD", table.get(name), name)
+
+    def test_function_body_is_that_of_the_definition(self):
+        text = ("static void user(const Node* held) {\n    while (const Node* h = get_held(held)) {\n"
+                "        held = h;\n    }\n}\n\nconst Node* get_held(const Node* ref);\n\n"
+                "const Node* get_held(const Node* ref) {\n    return ref->cb();\n}\n")
+        self.assertEqual("{\n    return ref->cb();\n}", function_body(text, "get_held"))
+        # a file with only calls and a declaration has no definition
+        self.assertIsNone(function_body(text[:text.index("const Node* get_held(const Node* ref) {")], "get_held"))
 
     def test_every_holder_returns_its_callback(self):
         sources = [(str(p.relative_to(ROOT)), read(p)) for p in source_files(ROOT)]
