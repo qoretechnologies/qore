@@ -138,13 +138,11 @@ public class ZohoInvoiceDiscountDataType inherits QoreStringDataTypeBase {
         return amount_as_text ? text : text.toFloat();
     }
 
-    #! Returns a number as text with all its digits and without an exponent
-    /** A float has 15 digits that are exact; \c toString() gives nine of them, and an exponent for a large number and
-        for a small one
+    #! Formats a float as decimal text without an exponent
+    /** @param value the float to format
 
-        @param value the number
-
-        @return the number as text, ex: \c "123456789012.12"
+        @return decimal text rounded to 15 significant digits when needed.
+            For example, <tt>1.234567890123456</tt> becomes <tt>1.23456789012346</tt>.
     */
     static string getFloatText(float value) {
         return sprintf("%.15g", value).toNumber().toString();
