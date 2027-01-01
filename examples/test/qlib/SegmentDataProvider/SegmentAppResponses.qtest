@@ -83,7 +83,8 @@ class SegmentAppResponses inherits QUnit::Test {
         # provider, method, raw path including query, input, expected body, response key, value, HTTP status
         list<list<auto>> rows = (
             ("create-label", "POST", "/labels", label,
-                {"label": {"key": "stage", "value": "test", "description": ""}}, "label", label, 201),
+                {"label": {"key": "stage", "value": "test", "description": ""}}, "label",
+                {"key": "stage", "value": "test", "description": "Stored label"}, 201),
             ("delete-label", "DELETE", "/labels/stage/test", {"key": "stage", "value": "test"}),
             ("create-tracking-plan", "POST", "/tracking-plans", tp,
                 {"name": "Plan", "type": "LIVE", "description": ""}, "trackingPlan", plan),
@@ -130,9 +131,15 @@ class SegmentAppResponses inherits QUnit::Test {
             foreach string key in (keys row[6]) {
                 p.getRecordType(){key}.getType().acceptsValue(actual[0]{key});
             }
+            hash<auto> second = {"id": "p2", "type": "LIVE", "name": "Second plan", "description": "Sample"};
+            handler.answer = {"data": {row[5]: (row[6], second), "pagination": {"current": "MA=="}}};
+            assertEq((row[6], second), invoke(p, {"type": "LIVE", "count": 2}));
+            hash<auto> pair = {"method": "GET", "path": "/tracking-plans?type=LIVE&pagination.count=2",
+                "body": NOTHING};
+            assertEq((sent, pair), handler.requests);
             handler.answer = {"data": {row[5]: (), "pagination": {"current": "MA=="}}};
             assertEq((), invoke(p, row[3]));
-            assertEq((sent, sent), handler.requests);
+            assertEq((sent, pair, sent), handler.requests);
         } else {
             AbstractDataProviderType response = p.getResponseType();
             response.acceptsValue(actual);
