@@ -63211,12 +63211,14 @@ static QoreValue f_dbg_pin_path_managers(const QoreListNode* params, RuntimeConf
     } holder{{}, xsink};
     ConstListIterator i(get_param_value(params, 1).get<const QoreListNode>());
     while (i.next()) {
-        if (i.getValue().getType() != NT_OBJECT) {
-            xsink->raiseException("DBG-PIN-ERROR", "expecting a list of SandboxManager objects");
+        QoreCheckedValueHolder element(xsink);
+        const QoreObject* obj = element.resolve<const QoreObject>(i.getValue(), "DBG-PIN-ERROR",
+            "element %zu of the list of SandboxManager objects", static_cast<size_t>(i.index()));
+        if (!obj) {
             return QoreValue();
         }
         ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
-            i.getValue().get<const QoreObject>()->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+            obj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
         if (!sm) {
             return QoreValue();
         }
