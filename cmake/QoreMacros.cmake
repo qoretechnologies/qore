@@ -3613,6 +3613,10 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     if (QORE_QMOD_DEBUGGING)
         list(APPEND _qmod_opt_flags "-g")
     endif()
+    # extra qcc flags (e.g. -w unassigned-variable for Qore's own qlib; not set by external module repos or Qorus)
+    if (QORE_QMOD_EXTRA_FLAGS)
+        list(APPEND _qmod_opt_flags ${QORE_QMOD_EXTRA_FLAGS})
+    endif()
     # A new search order can select a different module with the same API and an older timestamp.
     set(_qmod_probe_dep ${QORE_EXTERNAL_MODULE_DIRS_FILE})
     # a change of the debugging choice compiles the qmods again also in a Makefile build, whose rules do not depend on

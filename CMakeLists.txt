@@ -4606,6 +4606,11 @@ if (QORE_BUILD_AOT_MODULES)
     QORE_QMOD_CACHE_SETUP(${MODULE_VER_DIR} ${USER_MODULE_VER_DIR} ${MODULE_DIR} ${USER_MODULE_DIR})
 endif()
 
+# Enable unassigned-variable warnings as build errors for Qore's own qlib AOT modules (qore#10491).
+# Set only here in Qore's root CMakeLists.txt so external module repositories and Qorus, which include
+# QoreMacros.cmake, are not affected.
+set(QORE_QMOD_EXTRA_FLAGS -w unassigned-variable)
+
 # base modules
 qore_user_module("qlib/DatasourceProvider.qm")
 qore_user_module("qlib/DebugUtil.qm")
