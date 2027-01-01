@@ -91,6 +91,7 @@
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 
@@ -4242,7 +4243,7 @@ static QoreValue qore_socket_exec_poll(QoreSocket* s, SocketPollOperationBase* p
         qore_socket_raise_canceled(owner_name, xsink);
         return QoreValue();
     }
-    return poller->getOutput();
+    return qore_sb_adopted(poller->getOutput());
 }
 
 static QoreStringNode* qore_socket_exec_tls_state_string(QoreSocket* s,

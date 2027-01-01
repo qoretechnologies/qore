@@ -40,6 +40,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_thread_intern.h"
 
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <cstdint>
@@ -278,7 +279,10 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
         }
         // the thread's borrowed bytes are available to it
         int64_t used = account->used.load(std::memory_order_relaxed) - t.balance;
-        if (n > static_cast<size_t>(INT64_MAX) || used + static_cast<int64_t>(n) > limit) {
+        // the difference cannot overflow: the limit is positive, and the use counts as 0 if the balance is larger than
+        // the value of the account that was read
+        if (n > static_cast<size_t>(INT64_MAX)
+                || static_cast<int64_t>(n) > limit - std::max(used, static_cast<int64_t>(0))) {
             // the cleanup of trusted code has a little more
             if (n <= static_cast<size_t>(QORE_SANDBOX_CLEANUP_BYTES) && qore_thread_in_cleanup()
                     && t.charge->cleanupAllows(static_cast<int64_t>(n) - t.balance)) {

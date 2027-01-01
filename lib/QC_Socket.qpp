@@ -5618,6 +5618,10 @@ int Socket::recvAvailableBinary(reference<binary> data, int max_size, timeout ti
     ExceptionSink recv_sink;
     socket_exec_recv_poll(self, s, poller, timeout_ms, "recvAvailableBinary", &recv_sink).discard(&recv_sink);
     buffer = poller->takeBuffer(&recv_sink);
+    if (buffer) {
+        // storage that the I/O thread made has no charge
+        qore_sb_adopted(QoreValue(*buffer));
+    }
     poller_holder = nullptr;
     size_t received = recv_sink ? 0 : buffer->size() - start_size;
     if (has_value || !recv_sink) {

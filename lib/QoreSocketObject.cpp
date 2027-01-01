@@ -58,6 +58,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/SqlMutationContext.h"
 
 #include <atomic>
@@ -4273,7 +4274,7 @@ static QoreValue qore_socket_object_exec_recv_poll(QoreSocketObject* s, SocketRe
     if (*xsink || qore_socket_object_exec_check_canceled(*result, recv_poller, owner_name, xsink)) {
         return QoreValue();
     }
-    return recv_poller->getOutput();
+    return qore_sb_adopted(recv_poller->getOutput());
 }
 
 static QoreValue qore_socket_object_exec_recv_value(QoreSocketObject* s, int64 size, int timeout_ms,

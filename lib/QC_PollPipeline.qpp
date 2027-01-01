@@ -2314,7 +2314,9 @@ QoreHashNode* qore_poll_pipeline_ops::buildResultHashImpl(PollPipelinePriv* b, E
     if (b->ctx.extra) {
         h->setKeyValue("extra", b->ctx.extra->hashRefSelf(), xsink);
     }
-    // for getResult() and the result action: a call that makes the last step itself is charged, the I/O thread is not
+    // for getResult() and the result action: a call that makes the last step itself is charged, the I/O thread is not;
+    // the output can be a hash itself (a decoded WebSocket frame, the response of a delegate step)
+    qore_sb_adopted(b->ctx.last_output);
     return qore_sb_adopted(h.release());
 }
 
@@ -3337,10 +3339,13 @@ int PollPipeline::addBranchOnHasFrame(int true_step, int false_step) [flags=NAME
 /** @param queue_id the queue ID
     @return the item or @ref nothing if empty
 
+    @note an item that is a string or a binary value counts toward the memory limit of the sandbox that takes it, if it
+    is not counted already
+
     @since %Qore 3.0
 */
 auto PollPipeline::getQueueItem(int queue_id) [flags=NAMED_ARGS] {
-    return priv->getQueueItem((int)queue_id, xsink);
+    return qore_sb_adopted(priv->getQueueItem((int)queue_id, xsink));
 }
 
 //! Gets the next item from an internal Queue (blocking with timeout)
@@ -3348,10 +3353,13 @@ auto PollPipeline::getQueueItem(int queue_id) [flags=NAMED_ARGS] {
     @param timeout_ms timeout in milliseconds (0 = wait forever)
     @return the item or @ref nothing if timed out
 
+    @note an item that is a string or a binary value counts toward the memory limit of the sandbox that takes it, if it
+    is not counted already
+
     @since %Qore 3.0
 */
 auto PollPipeline::getQueueItemBlocking(int queue_id, timeout timeout_ms) [flags=NAMED_ARGS] {
-    return priv->getQueueItemBlocking((int)queue_id, (int)timeout_ms, xsink);
+    return qore_sb_adopted(priv->getQueueItemBlocking((int)queue_id, (int)timeout_ms, xsink));
 }
 
 //! Pushes an item to an internal Queue (thread-safe)

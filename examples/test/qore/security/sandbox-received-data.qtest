@@ -12,6 +12,9 @@
 %requires WebSocketClient
 %requires WebSocketHandler
 %requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires FsUtil
+%include ../classes/FtpServer.qc
 
 %exec-class SandboxReceivedDataTest
 
@@ -73,6 +76,8 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
 
     constructor() : QUnit::Test("SandboxReceivedDataTest", "1.0", \ARGV) {
         sm.setNetworkDefaultPolicy(True);
+        # an FTP client in port mode listens
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         p.parse("auto sub call(code c) { return c(); }", "sandboxed");
         listener.bindINET("127.0.0.1", "0", True);
@@ -121,6 +126,12 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
                 s.readHTTPHeader(5m);
                 return s.readHTTPChunk(5m);
             }},
+            "recvAvailableBinary() with no value": {"send": raw, "read": list<auto> sub (Socket s) {
+                return available(s, NOTHING);
+            }},
+            "recvAvailableBinary() with an empty value": {"send": raw, "read": list<auto> sub (Socket s) {
+                return available(s, binary());
+            }},
         };
     }
 
@@ -141,8 +152,26 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
         return s;
     }
 
-    #! the bytes in a value or in the body of a hash
+    #! reads all data, each part into a variable with \a start, and returns the parts
+    private static list<auto> available(Socket s, *binary start) {
+        list<auto> rv();
+        for (int size = 0; size < Size;) {
+            *binary part = start;
+            int received = s.recvAvailableBinary(\part, Size, 5m);
+            if (!received) {
+                throw "TEST-ERROR", sprintf("the connection was closed after %d bytes", size);
+            }
+            size += received;
+            rv += part;
+        }
+        return rv;
+    }
+
+    #! the bytes in a value, in the body of a hash, or in the values in a list
     private static int bytes(auto v) {
+        if (v.typeCode() == NT_LIST) {
+            return foldl $1 + $2, (map $1.size(), v);
+        }
         return v.typeCode() == NT_HASH ? v.body.size() : v.size();
     }
 
@@ -222,6 +251,27 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
     */
     private hash<string, hash<auto>> getOperations() {
         code output = auto sub (AbstractPollOperation op) { return op.getOutput(); };
+        code ftp = list<auto> sub (string mode) {
+            FtpServer server(0, 0, "127.0.0.1");
+            server.setFs();
+            File f();
+            f.open2(server.getLocalDir() + "/data", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(strmul("z", Size));
+            f.close();
+            FtpClient c("ftp://user:pass@127.0.0.1:" + server.getPort());
+            call_object_method(c, "setMode" + mode);
+            c.connect();
+            return (c, sub () { c.disconnect(); server.shutdown(); });
+        };
+        code pushed = list<auto> sub () {
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+            PollPipeline op(s);
+            int q = op.addQueue();
+            op.addRecvExact(Size);
+            op.addPushQueue(q);
+            drive(op);
+            return (op, sub () { op.abort(); s.close(); });
+        };
         return {
             "Http2PollOperationBase": {
                 "make": list<auto> sub () {
@@ -276,11 +326,57 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
                 },
                 "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getResult(); },
             },
+            "PollPipeline::getResult() with a WebSocket message": {
+                "make": list<auto> sub () {
+                    Socket s = connected(sub (Socket peer) {
+                        # a text frame with a length of 64 bits
+                        peer.send(<817f>);
+                        peer.sendi8(Size);
+                        peer.send(strmul("z", Size));
+                    });
+                    PollPipeline op(s);
+                    assertEq(0, op.addRecvWsFrame());
+                    assertEq(1, op.addBranchOnHasFrame(3, 2));
+                    assertEq(2, op.addYield(0));
+                    assertEq(3, op.addWsDecodeFrame());
+                    # the step reads when the controller reports data
+                    hash<SocketPollResultInfo> info = AsyncIoController::exec(<SocketPollOperationInfo>{
+                        "sock": s,
+                        "spop": op,
+                        "owner": "sandbox-received-data",
+                        "to": 5m,
+                    });
+                    assertNothing(info.ex);
+                    return (op, sub () { op.abort(); s.close(); });
+                },
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getResult().output; },
+            },
+            "PollPipeline::getQueueItem()": {
+                "make": pushed,
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getQueueItem(0); },
+            },
+            "PollPipeline::getQueueItemBlocking()": {
+                "make": pushed,
+                "take": auto sub (AbstractPollOperation op) {
+                    return cast<PollPipeline>(op).getQueueItemBlocking(0, 5m);
+                },
+            },
+            "FtpClient::getAsBinary() in passive mode": {
+                "make": list<auto> sub () { return ftp("EPSV"); },
+                "take": auto sub (FtpClient c) { return c.getAsBinary("data"); },
+            },
+            "FtpClient::getAsBinary() in port mode": {
+                "make": list<auto> sub () { return ftp("PORT"); },
+                "take": auto sub (FtpClient c) { return c.getAsBinary("data"); },
+            },
         };
     }
 
-    #! the size of the largest string or binary value in a hash
-    private static int largest(hash<auto> h) {
+    #! the size of a string or a binary value, or of the largest one in a hash
+    private static int largest(auto h) {
+        if (h.typeCode() != NT_HASH) {
+            return h.size();
+        }
         return max((map $1.size(), h.iterator(), $1.typeCode() == NT_BINARY || $1.typeCode() == NT_STRING));
     }
 
@@ -294,7 +390,7 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
             int before = sm.getMemoryUsage();
             hash<auto> r = {};
             p.callFunction("call", sub () {
-                hash<auto> v = h.take(op);
+                auto v = h.take(op);
                 r.size = largest(v);
                 r.used = sm.getMemoryUsage() - before;
             });

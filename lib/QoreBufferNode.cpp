@@ -456,6 +456,16 @@ struct alignas(QORE_BUFFER_ALIGNMENT) QoreBufferStorageHeader {
 static_assert(sizeof(QoreBufferStorageHeader) == QORE_BUFFER_ALIGNMENT, "the header keeps the alignment");
 }
 
+//! Returns the memory that is allocated and charged for storage of the given size: with the header
+static size_t qore_buffer_storage_bytes(size_t size) {
+    return size ? qore_sb_add(size, sizeof(QoreBufferStorageHeader)) : 0;
+}
+
+//! Returns the header of storage
+static QoreBufferStorageHeader* qore_buffer_storage_header(uint8_t* ptr) {
+    return reinterpret_cast<QoreBufferStorageHeader*>(ptr) - 1;
+}
+
 //! Allocates storage for a buffer, which is charged to the sandbox call of the current thread
 static uint8_t* qore_buffer_storage_alloc(size_t size) {
     if (!size) {
@@ -467,7 +477,7 @@ static uint8_t* qore_buffer_storage_alloc(size_t size) {
     }
     void* p = qore_buffer_aligned_alloc(sizeof(QoreBufferStorageHeader) + size);
     QoreBufferStorageHeader* h = new (p) QoreBufferStorageHeader;
-    h->sb.sync(size);
+    h->sb.sync(qore_buffer_storage_bytes(size));
     return reinterpret_cast<uint8_t*>(h + 1);
 }
 
@@ -476,7 +486,7 @@ static void qore_buffer_storage_free(uint8_t* ptr) {
     if (!ptr) {
         return;
     }
-    QoreBufferStorageHeader* h = reinterpret_cast<QoreBufferStorageHeader*>(ptr) - 1;
+    QoreBufferStorageHeader* h = qore_buffer_storage_header(ptr);
     h->sb.release();
     qore_buffer_aligned_free(h);
 }
@@ -528,6 +538,13 @@ void qore_aligned_byte_buffer_ops::resizeImpl(QoreBufferNode::AlignedByteBuffer*
             }
         } else {
             memset(ptr, 0, len);
+        }
+        if (old_ptr) {
+            // the charge stays with the call that made the buffer, whoever changes it, as with a string or a list;
+            // storage without a charge that grows in a call is charged to that call
+            QoreSandboxChargeRecord& sb = qore_buffer_storage_header(ptr)->sb;
+            sb.swap(qore_buffer_storage_header(old_ptr)->sb);
+            sb.sync(qore_buffer_storage_bytes(len));
         }
     }
     qore_buffer_storage_free(old_ptr);
@@ -2223,7 +2240,8 @@ int qore_buffer_node_private::checkSize(QoreBufferElementType type, bool nullabl
     constexpr size_t max_size = static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max());
     size_t size = getDataByteSize(type, n_length);
     size_t bitmap_size = nullable ? qore_buffer_bitmap_bytes(n_length) : 0;
-    if (qore_sb_check_alloc(qore_sb_add(size, bitmap_size), xsink, "buffer allocation")) {
+    if (qore_sb_check_alloc(qore_sb_add(qore_buffer_storage_bytes(size), qore_buffer_storage_bytes(bitmap_size)),
+            xsink, "buffer allocation")) {
         return -1;
     }
     if (size > max_size || bitmap_size > max_size - size) {
@@ -2415,7 +2433,7 @@ int qore_buffer_node_private::assignStringStorageImpl(QoreBufferNode* b, const s
         xsink->raiseException("BUFFER-RANGE-ERROR", "buffer<string> storage size overflow");
         return -1;
     }
-    if (qore_sb_check_alloc(offsets_size + total, xsink, "buffer allocation")) {
+    if (qore_sb_check_alloc(qore_buffer_storage_bytes(offsets_size + total), xsink, "buffer allocation")) {
         return -1;
     }
     qore_aligned_byte_buffer_ops(b->data_buffer).resize(offsets_size + total, true);

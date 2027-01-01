@@ -469,7 +469,9 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
 - The storage of a `buffer<T>` is charged. The record of the charge (`QoreSandboxChargeRecord`) is in a header of one
   alignment unit in front of the elements, not in the class, whose layout binary modules have compiled in. So the
   charge follows the storage: a copy that shares it charges nothing, copy-on-write charges the new storage, and it is
-  released where the storage is freed, on any thread and after the Program is gone. `checkSize()` in
+  released where the storage is freed, on any thread and after the Program is gone. Storage that replaces other storage
+  of the same buffer takes over its charge, so a buffer stays charged to the call that made it, whoever changes it. The
+  header counts too. `checkSize()` in
   `QoreBufferNodePrivate.h` is the one check before storage is made; it covers `sized()`, `filled()`, lists, parts,
   operators, copy-on-write, and what `ColumnarResult` makes. Storage that a module lends to a buffer is the module's.
 - `InputStream::read()` and the other reads with a limit check it first, in the inline functions of the public header.
@@ -479,14 +481,22 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   thread is charged when it is handed over:
   - `qore_sb_adopted()` charges a string or a binary, or those in a hash or list one level down, to the call that takes
     it. It is used where a result leaves the I/O thread's hands: at the end of `socket_exec_recv_poll()`, where
-    WebSocket frames are taken, in the `getOutput()` methods of poll operations, and where `PollPipeline` makes its
-    result. The nodes of a hash that the I/O thread made are not charged, and neither are strings more than one level
-    down, such as header fields, whose size the limits for headers bound.
+    WebSocket frames are taken, in the `getOutput()` methods of poll operations, where `PollPipeline` makes its
+    result, where `FtpClient` and `Socket::recvAvailableBinary()` take the data, and where the methods of `QoreSocket`
+    and `QoreSocketObject` return, so binary modules have nothing to do for data that they receive with these. The
+    nodes of a hash that the I/O thread made are not charged, and neither are strings more than one level down, such as
+    header fields, whose size the limits for headers bound.
   - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, as these carry the host's
-    data as well: server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP transfers to a
-    queue (`FtpRelayOutputStream`), and the results of completion actions. Each of them gets its queue, promise or
-    channel in the call that starts it, so that is where the charge of the call could be recorded. The queues of
-    `PollPipeline` only feed its own send steps.
+    data as well. Examples are server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP
+    transfers to a queue (`FtpRelayOutputStream`), the data of HTTP/2 and HTTP/3 streams that have a queue
+    (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams, and the results of
+    completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that is where the
+    charge of the call could be recorded.
+  - An item that `PollPipeline::getQueueItem()` or `getQueueItemBlocking()` takes from a queue of the pipeline is
+    charged to the call that takes it, as a step puts received data there (`addPushQueue()`). This is also so for a
+    value from `pushQueueItem()` that has no charge.
+  - Values in the `extra` hash of a pipeline's result are two levels down and not charged; they are short fields of a
+    message, or values that the caller gave.
   - Data that has a charge keeps it, so data that a call passes to its host and gets back counts once. Data that the
     host took itself has no charge and gets none when it is passed to a call.
   - A string is shared between threads while it is charged, so `sb_adopt_lock` serializes the callers.

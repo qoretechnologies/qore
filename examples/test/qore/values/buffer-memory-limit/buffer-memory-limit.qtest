@@ -103,6 +103,11 @@ class BufferMemoryLimitTest inherits QUnit::Test {
         call(sub () { b[1] = strmul("y", 1000); });
         assertEq(used + 997, sm.getMemoryUsage(), "the charge follows the size of the text");
         assertEq(("abc", strmul("y", 1000)), b.toList());
+        # code of the server changes the text: the buffer stays charged to the sandbox
+        b[1] = strmul("y", 2000);
+        assertEq(used + 1997, sm.getMemoryUsage(), "changed by the server");
+        b[1] = strmul("y", 1000);
+        assertEq(used + 997, sm.getMemoryUsage(), "made smaller by the server");
         string large = strmul("z", Large);
         assertRefused("element", sub () { b[0] = large; }, used + 997);
         assertEq("abc", b[0], "the buffer is unchanged");
@@ -147,19 +152,27 @@ class BufferMemoryLimitTest inherits QUnit::Test {
 
     chargeTest() {
         buffer<int64> b = call(auto sub () { return buffer<int64>::sized(50000); });
-        assertEq(400000, sm.getMemoryUsage(), "the storage is charged");
+        assertEq(400064, sm.getMemoryUsage(), "the storage is charged");
         # more buffers until the limit is reached
-        assertRefused("second buffer", auto sub () { return buffer<int64>::sized(100000); }, 400000);
+        assertRefused("second buffer", auto sub () { return buffer<int64>::sized(100000); }, 400064);
         buffer<*int64> n = call(auto sub () { return buffer<*int64>::sized(8000); });
         assertGe(400000 + 64000 + 1000, sm.getMemoryUsage(), "with the list of null values");
         remove n;
-        assertEq(400000, sm.getMemoryUsage());
+        assertEq(400064, sm.getMemoryUsage());
         # a reference has no storage of its own
         buffer<int64> r = b;
         remove b;
-        assertEq(400000, sm.getMemoryUsage(), "held by the second reference");
+        assertEq(400064, sm.getMemoryUsage(), "held by the second reference");
         remove r;
         assertEq(0, sm.getMemoryUsage(), "released with the last reference");
+        # what is allocated beside the elements counts too
+        list<buffer<int8>> small = call(list<buffer<int8>> sub () {
+            return cast<list<buffer<int8>>>(map buffer<int8>::sized(1), xrange(1000));
+        });
+        assertEq(1000, small.size());
+        assertGe(1000 * 65, sm.getMemoryUsage(), "small buffers");
+        remove small;
+        assertEq(0, sm.getMemoryUsage());
         # many buffers one after the other
         call(sub () {
             for (int i = 0; i < 100; ++i) {
@@ -172,23 +185,23 @@ class BufferMemoryLimitTest inherits QUnit::Test {
 
     copyOnWriteTest() {
         buffer<int64> b = call(auto sub () { return buffer<int64>::filled(50000, 1); });
-        assertEq(400000, sm.getMemoryUsage());
+        assertEq(400064, sm.getMemoryUsage());
         buffer<int64> c = b;
         call(sub () { c[0] = 2; });
-        assertEq(800000, sm.getMemoryUsage(), "the copy is charged");
+        assertEq(800128, sm.getMemoryUsage(), "the copy is charged");
         assertEq((1, 2), (b[0], c[0]));
         # a third copy does not fit
         buffer<int64> d = b;
-        assertRefused("copy", sub () { d[0] = 3; }, 800000);
+        assertRefused("copy", sub () { d[0] = 3; }, 800128);
         assertEq(1, d[0], "nothing was changed");
         remove d;
         remove c;
-        assertEq(400000, sm.getMemoryUsage());
+        assertEq(400064, sm.getMemoryUsage());
         # a buffer of the server that is changed in the sandbox: only the copy is charged
         buffer<int64> host = buffer<int64>::filled(10000, 1);
         buffer<int64> copy = host;
         call(sub () { copy[0] = 2; });
-        assertEq(480000, sm.getMemoryUsage());
+        assertEq(480128, sm.getMemoryUsage());
         remove copy;
         remove b;
         assertEq(0, sm.getMemoryUsage());
@@ -222,24 +235,39 @@ class BufferMemoryLimitTest inherits QUnit::Test {
         Program p1 = getProgram(sm1);
         buffer<int64> b = call(auto sub () { return buffer<int64>::sized(50000); });
         p1.callFunction("call", sub () { b[0] = 1; });
-        assertEq(400000, sm.getMemoryUsage(), "charged to the sandbox that made it");
+        assertEq(400064, sm.getMemoryUsage(), "charged to the sandbox that made it");
         assertEq(0, sm1.getMemoryUsage(), "not to the one that uses it");
         buffer<int64> c = b;
         p1.callFunction("call", sub () { c[0] = 2; });
-        assertEq(400000, sm.getMemoryUsage());
-        assertEq(400000, sm1.getMemoryUsage(), "a copy is charged to the sandbox that makes it");
+        assertEq(400064, sm.getMemoryUsage());
+        assertEq(400064, sm1.getMemoryUsage(), "a copy is charged to the sandbox that makes it");
         # released by the other one
         p1.callFunction("call", sub () { remove b; });
         assertEq(0, sm.getMemoryUsage());
         remove c;
         assertEq(0, sm1.getMemoryUsage());
 
+        # another sandbox changes the text in a buffer
+        buffer<string> s = call(auto sub () { return buffer<string>::filled(2, "abc"); });
+        int used = sm.getMemoryUsage();
+        p1.callFunction("call", sub () { s[0] = strmul("y", 1000); });
+        assertEq(used + 997, sm.getMemoryUsage(), "charged to the sandbox that made it");
+        assertEq(0, sm1.getMemoryUsage(), "not to the one that changes it");
+        remove s;
+        assertEq(0, sm.getMemoryUsage());
+        # a buffer of the server that the sandbox makes larger
+        s = buffer<string>::filled(2, "abc");
+        call(sub () { s[0] = strmul("y", 1000); });
+        assertGe(1000, sm.getMemoryUsage(), "charged to the sandbox");
+        remove s;
+        assertEq(0, sm.getMemoryUsage());
+
         # the first Program is deleted before its buffer
         Program p2 = getProgram(sm1);
         b = p2.callFunction("call", auto sub () { return buffer<int64>::sized(1000); });
         delete p2;
         assertEq(1000, b.size());
-        assertEq(8000, sm1.getMemoryUsage());
+        assertEq(8064, sm1.getMemoryUsage());
         remove b;
         assertEq(0, sm1.getMemoryUsage());
     }
@@ -248,7 +276,7 @@ class BufferMemoryLimitTest inherits QUnit::Test {
         buffer<int64> b = call(auto sub () { return buffer<int64>::sized(50000); });
         Queue q();
         q.push(remove b);
-        assertEq(400000, sm.getMemoryUsage());
+        assertEq(400064, sm.getMemoryUsage());
         Counter c(1);
         background sub () {
             on_exit c.dec();
