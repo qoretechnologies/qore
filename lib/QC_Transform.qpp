@@ -46,6 +46,15 @@
 
     @note a Transform object processes the data of one stream: create a new object for each stream; the transforms for
     encryption, decryption, compression and decompression raise an exception for data after the end of their stream
+
+    Use a separate transform for each direction of a compression round trip.
+    @code{.py}
+BinaryInputStream input("Qore");
+Transform compressor = get_compressor(COMPRESSION_ALG_ZLIB);
+TransformInputStream packed(input, compressor);
+TransformInputStream unpacked(packed, get_decompressor(COMPRESSION_ALG_ZLIB));
+printf("%y\n", unpacked.read(4) == "Qore".toBinary());  # True
+    @endcode
  */
 qclass Transform [arg=Transform* t; ns=Qore; flags=final,noQoreValues];
 
