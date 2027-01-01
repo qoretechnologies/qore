@@ -408,7 +408,7 @@ qclass AsyncIoController [dom=NETWORK; arg=AsyncIoControllerPriv* ctrl; ns=Qore]
 //! Creates a new AsyncIoController
 /** @par Example:
     @code{.py}
-    auto ctrl = AsyncIoController::get();
+    AsyncIoController ctrl();
     @endcode
 
     @param auto_stop if @ref True "True" (default), the I/O thread will automatically exit when
@@ -444,7 +444,7 @@ AsyncIoController::copy() {
 /** @par Example:
     @code{.py}
     *Queue<hash<SocketPollResultInfo>> q =
-        AsyncIoController::submit(operation_info: {"sock": sock, "spop": op, "owner": "server"});
+        AsyncIoController::submit(operation_info: <SocketPollOperationInfo>{"sock": sock, "spop": op, "owner": "server"});
     hash<SocketPollResultInfo> result = q.get();
     @endcode
 
