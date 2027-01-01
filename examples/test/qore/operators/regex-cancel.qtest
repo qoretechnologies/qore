@@ -98,6 +98,8 @@ class RegexCancelTest inherits QUnit::Test {
                     p.callFunction("cancelled", pattern, text), sprintf("%s, %d characters", pattern, text.length()));
             }
         }
+        # a simple pattern in a text that is well above the size that the documentation gives
+        assertEq("THREAD-CANCELLED, own: True", p.callFunction("cancelled", "a(?=b)", strmul("a", 100000)));
     }
 
     #! the result of a match in a thread that is cancelled before the match
