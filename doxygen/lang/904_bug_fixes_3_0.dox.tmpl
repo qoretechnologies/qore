@@ -1582,7 +1582,8 @@
       thread or read the call stacks of all threads
     - fixed @ref background "background" expressions: @ref implicit_arguments "implicit arguments" and the arguments
       of calls in @ref map "map", @ref select "select", @ref foldl "foldl" and @ref foldr "foldr" expressions had no
-      value in the new thread, and modifying a member of the object is a parse error
+      value in the new thread. Direct assignment to a member of the object that starts the thread, such as
+      <tt>background (x = 1)</tt> in a method of a class with member \c x, is a parse error.
     - fixed crashes, leaks and unhandled destructor exceptions of @ref background "background" when preparing its
       expression failed, its thread could not be created, or it released the last reference to an object
     - fixed @ref background "background" expressions that use a local variable in the arguments of a @ref new "new"
@@ -1593,9 +1594,9 @@
       AST interpreter and modified a copy in the other execution modes; it is now a parse error, as elsewhere in the
       expression
     - modifying an element or member of a local variable or member in a @ref background "background" expression crashed
-      the AST interpreter, and \c /=, \c -- of the AST interpreter's background copies were \c *= and \c ++; a value
-      that the thread copies is now refused at parse time, a member of an object is modified in the object in every
-      execution mode, and a value of unknown type is refused
+      the AST interpreter, and the AST interpreter used \c *= and \c ++ for \c /= and \c -- on background copies. The parser
+      refuses changes to a copied container or through a value of unknown type. With a local variable <tt>C o</tt>,
+      <tt>background (o.x = 1)</tt> changes the shared object's member in every execution mode.
     - fixed data races when a Program parsed classes that other threads used, such as the classes of a binary module
       loaded with @ref Qore::load_module() "load_module()" or of a module that other threads ran
     - deeply nested values and code no longer exhaust the stack: they raise \c STACK-LIMIT-EXCEEDED, and parsing them
