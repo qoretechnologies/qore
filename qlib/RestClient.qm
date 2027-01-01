@@ -18542,11 +18542,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
-    #! Starts an async REST request and returns a Future that will be resolved with the deserialized response
+    #! Starts an asynchronous REST request and returns its poll operation
     /** @par Example:
         @code{.py}
-Future f = rest.asyncGet("/api/resource");
-hash<auto> result = f.get();
+RestRequestPollOperation op = rest.startPollDoRequest("GET", "/api/resource", NOTHING);
         @endcode
 
         @param m the HTTP method to use
