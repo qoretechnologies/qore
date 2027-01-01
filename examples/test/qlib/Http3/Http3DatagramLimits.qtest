@@ -13,6 +13,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the "cppapiuser" test module is built into the build tree and is not installed
+%requires cppapiuser
 %requires Util
 %requires QUnit
 %requires Logger
@@ -153,7 +155,7 @@ class ConnectionUser {
     }
 }
 
-#! Its construction fails after it was registered: it is released without its destructor, so its values stay in it
+#! Its construction fails after it was registered: it is emptied then, as a Queue that is deleted
 class FailingQueue inherits Queue {
     constructor(hash<auto> client, int stream_id, ConnectionUser value) {
         push(value);
@@ -291,9 +293,13 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         addTestCase("a cancelled thread drops a request whose datagrams it has read", \run(), \droppedTest());
         addTestCase("a request is dropped while a Queue is registered for its datagrams", \run(),
             \droppedQueueTest());
+        addTestCase("a Queue that only the connection has: the client cancels the request", \run(),
+            (\lastReferenceTest(), False));
+        addTestCase("a Queue that only the connection has: the server cancels the stream", \run(),
+            (\lastReferenceTest(), True));
         addTestCase("a Queue whose construction failed: the client cancels the request", \run(),
             (\failedQueueTest(), False));
-        addTestCase("a Queue whose construction failed: the server cancels the stream", \run(),
+        addTestCase("a Queue whose construction failed: another Queue replaces it", \run(),
             (\failedQueueTest(), True));
         addTestCase("a Queue registered after the client has cancelled the request", \run(),
             (\cancelledQueueTest(), True));
@@ -1868,7 +1874,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
     }
 
     #! The last reference to a Queue that is not empty is released when its stream is cancelled, without the locks
-    private failedQueueTest(bool server_side) {
+    private lastReferenceTest(bool server_side) {
         Socket server_socket = getServerSocket();
         handler.action = auto sub (Socket s, int session_id, int stream_id) {
             return handler.go.get();
@@ -1880,9 +1886,8 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
             ? {"socket": server_socket, "session": req.session}
             : {"socket": conn.getSocket(), "session": conn.getSessionId()};
         Queue results();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(peer, req.stream, new ConnectionUser(peer, results));
-        });
+        cpp_api_register_quic_queue(peer.socket, "datagrams", peer.session, req.stream,
+            new ConnectionUser(peer, results));
         assertEq(0, results.size(), "the connection has the Queue with its value");
         if (server_side) {
             server_socket.cancelQuicStream(req.session, req.stream);
@@ -1891,6 +1896,48 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         }
         assertEq(0, results.get(HangGuard), "another thread uses the connection while the value is released");
         requestAfterEnd(req.session);
+        handler.go.push(True);
+        checkResult(True);
+    }
+
+    #! The datagrams for a Queue whose construction failed are dropped, and nothing waits for it
+    private failedQueueTest(bool replaced) {
+        Socket server_socket = getServerSocket();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            return handler.go.get();
+        };
+        Http3ClientStreamHandle s = cast<Http3ClientStreamHandle>(startRequest());
+        hash<auto> req = handler.entered.get(HangGuard);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+        hash<auto> client = {"socket": conn.getSocket(), "session": conn.getSessionId()};
+        Queue results();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(client, req.stream, new ConnectionUser(client, results));
+        });
+        assertEq(1, results.size(), "its value is released when the construction fails");
+        assertEq(1, results.get(HangGuard), "another thread uses the connection, which has the registration");
+        code send = sub (int start) {
+            map server_socket.submitQuicDatagram(req.session, req.stream, makeDatagram(start + $1, 100)), xrange(3);
+            assertTrue(call_function("dbg_quic_wait_idle", req.session, HangGuard), "the client has the datagrams");
+        };
+        send(0);
+        hash<auto> r = call_function("dbg_socket_stream_records", client.socket, client.session);
+        assertEq(1, r.datagram_qqueues, "the registration does not end");
+        assertEq(0, r.queued_datagram_bytes, "no bytes are counted");
+        checkKept(client, 0, 0, 0);
+        *Queue q;
+        if (replaced) {
+            q = new Queue();
+            client.socket.registerQuicDatagramQueue(client.session, req.stream, q);
+            send(3);
+        }
+        s.cancel();
+        requestAfterEnd(req.session);
+        if (replaced) {
+            assertEq((3, 4, 5, 0), readToQueueEnd(q), "the other Queue has the later ones and the end");
+        }
+        remove s;
+        checkNoQueue(client);
         handler.go.push(True);
         checkResult(True);
     }

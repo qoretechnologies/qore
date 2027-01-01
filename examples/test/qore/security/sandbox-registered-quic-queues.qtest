@@ -24,9 +24,12 @@
 
 %modern
 
+# the "cppapiuser" test module is built into the build tree and is not installed
+%requires cppapiuser
 %requires QUnit
 %requires Util
 %requires Logger
+%requires reflection
 %requires HttpServer
 %requires HttpServerUtil
 %requires HttpClientIo
@@ -182,7 +185,7 @@ class ThrowingValue {
     }
 }
 
-#! Its construction fails after it was registered: it is released without its destructor, so its value stays in it
+#! Its construction fails after it was registered: it is emptied then, as a Queue that is deleted
 class FailingQueue inherits Queue {
     constructor(code reg, auto value) {
         push(value);
@@ -256,6 +259,7 @@ code sub tenant_closure() {
             addTestCase(kind + ": a value of sandboxed code", \valueTest(), kind);
             addTestCase(kind + ": a Queue that is replaced", \replaceTest(), kind);
             addTestCase(kind + ": an exception of a released value is no error of the call", \throwTest(), kind);
+            addTestCase(kind + ": a Queue whose construction fails", \failedConstructionTest(), kind);
             addTestCase(kind + ": a value is released without the lock of the Queues", \releaseTest(), kind);
             addTestCase(kind + ": a value is released without the lock of the session", \cleanupTest(), kind);
             addTestCase(kind + ": a value is released without the lock of a socket that is closed", \closeReleaseTest(),
@@ -268,6 +272,9 @@ code sub tenant_closure() {
                 addTestCase(sprintf("%s, another thread can use the session when a tunnel ends, %s", kind, how),
                     \tunnelEndTest(), (kind, how, True));
             }
+        }
+        foreach string kind in ("CONNECT stream data", "CONNECT stream messages") {
+            addTestCase(kind + ": the data for a Queue whose construction failed", \failedConstructionDataTest(), kind);
         }
         addTestCase("a value is released without the lock of a socket whose server operation is deleted",
             \deletedOperationTest());
@@ -360,11 +367,7 @@ code sub tenant_closure() {
         hash<string, code> k = getKinds(){kind};
         Queue released();
         code reg_value = sub () {
-            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-                new FailingQueue(sub (Queue q) {
-                    k.reg(s, req.session_id, q);
-                }, new ThrowingValue(released));
-            });
+            cpp_api_register_quic_queue(s, kind, req.session_id, StreamId, new ThrowingValue(released));
             assertEq(0, released.size(), "the session has the Queue");
         };
         reg_value();
@@ -375,6 +378,38 @@ code sub tenant_closure() {
         assertEq(0, released.size());
         k.dereg(s, req.session_id);
         assertEq("destroyed", released.get(HangGuard), "deregistered");
+    }
+
+    #! a Queue whose construction fails after it was registered is emptied at once; the registration goes on without it
+    failedConstructionTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, code> k = getKinds(){kind};
+        Queue released();
+        code add = sub () {
+            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+                new FailingQueue(sub (Queue q) {
+                    k.reg(s, req.session_id, q);
+                }, (new SessionUsingValue(s, req.session_id, StreamId, released), closure()));
+            });
+            # no lock is held then, and no end of the registration is needed
+            assertEq(1, released.size(), "the value is released when the construction fails");
+            assertEq("used", released.get(HangGuard));
+            assertAccepted(s, "the session has no value of it");
+        };
+        add();
+        Queue q();
+        k.reg(s, req.session_id, q);
+        q.push(closure());
+        assertRefused(s, "another Queue replaced it");
+        q.clear();
+        add();
+        k.dereg(s, req.session_id);
+        add();
+        s.cleanupQuicStream(req.session_id, StreamId);
+        assertEq(0, released.size(), "the value was released once");
+        assertAccepted(s, "the stream is released");
     }
 
     replaceTest(string kind) {
@@ -401,14 +436,9 @@ code sub tenant_closure() {
         Socket s = req.op.getSocket();
         hash<string, code> k = getKinds(){kind};
         Queue results();
-        code reg = sub (Queue q) {
-            k.reg(s, req.session_id, q);
-        };
-        # only the registration has the Queue afterwards
+        # only the registration has the Queue
         code add = sub () {
-            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-                new FailingQueue(reg, new PublishingValue(s, results));
-            });
+            cpp_api_register_quic_queue(s, kind, req.session_id, StreamId, new PublishingValue(s, results));
         };
         add();
         assertEq(0, results.size(), "the session holds the Queue");
@@ -421,6 +451,37 @@ code sub tenant_closure() {
         add();
         s.cleanupQuicStream(req.session_id, StreamId);
         assertEq("checked", results.get(HangGuard), "the stream is released");
+    }
+
+    #! returns the socket of the HTTP/3 listener of a server
+    private static Socket getServerSocket(HttpServer hs) {
+        auto ctrl = hs.getHttpAsyncIo();
+        hash<auto> listeners = cast<NormalMember>(Class::getClass(ctrl).getMember("listeners")).getValue(ctrl);
+        return (map $1.h3op.getSocket(), listeners.iterator(), $1.h3op)[0];
+    }
+
+    #! starts a server whose requests for a tunnel go to the handler, and returns their URL
+    private static string startTunnelServer(HttpServer hs, TunnelHandler handler) {
+        hs.setHandler("tunnel", "/tunnel", NOTHING, handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        hs.waitForAsyncIo();
+        return sprintf("https://127.0.0.1:%d/tunnel", port);
+    }
+
+    #! returns a client for startTunnelServer()
+    private static HttpClientIo::HttpClientConnectionManager getTunnelClient() {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
     }
 
     #! only the session has the Queue when the tunnel ends
@@ -437,23 +498,10 @@ code sub tenant_closure() {
         Queue released();
         TunnelHandler handler();
         handler.action = auto sub (Socket s, int session_id, int stream_id) {
-            hash<string, code> k = {
-                "CONNECT stream data": sub (Queue q) {
-                    s.registerQuicConnectStreamQueue(session_id, stream_id, q);
-                },
-                "CONNECT stream messages": sub (Queue q) {
-                    s.registerQuicConnectStreamFrameState(session_id, stream_id, q);
-                },
-            };
-            try {
-                new FailingQueue(k{kind}, use
-                    ? new SessionUsingValue(s, session_id, stream_id, released)
-                    : new PublishingValue(s, released));
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "TEST-FAILED-CONSTRUCTION") {
-                    rethrow;
-                }
-            }
+            # the socket of the handler passes calls on to this one, which has the session
+            cpp_api_register_quic_queue(getServerSocket(hs), kind, session_id, stream_id, use
+                ? new SessionUsingValue(s, session_id, stream_id, released)
+                : new PublishingValue(s, released));
             int held = released.size();
             registered.push(True);
             if (!client) {
@@ -461,24 +509,10 @@ code sub tenant_closure() {
             }
             return {"held": held, "check": released.get(HangGuard)};
         };
-        hs.setHandler("tunnel", "/tunnel", NOTHING, handler);
-        int port = hs.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            "http_version": "auto",
-        }).port;
-        hs.waitForAsyncIo();
-
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "protocol": "h3",
-            "accept_all_certs": True,
-            "request_timeout": HangGuard,
-            "connect_timeout": HangGuard,
-        });
+        string url = startTunnelServer(hs, handler);
+        HttpClientIo::HttpClientConnectionManager mgr = getTunnelClient();
         on_exit delete mgr;
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/tunnel", port));
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
         stream.startStreaming("CONNECT", "/tunnel", {":protocol": "test-protocol"}, True);
         registered.get(HangGuard);
         if (client) {
@@ -487,17 +521,60 @@ code sub tenant_closure() {
         assertEq({"held": 0, "check": use ? "used" : "checked"}, handler.results.get(HangGuard), how);
     }
 
+    #! the data that a client sends in a tunnel whose Queue takes no more is dropped, and the client can go on sending
+    failedConstructionDataTest(string kind) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        bool messages = kind =~ /messages/;
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("quic-queues", LoggerLevel::getLevelFatal())});
+        on_exit hs.stop();
+        Queue registered();
+        Queue released();
+        Queue go();
+        on_exit go.push(True);
+        TunnelHandler handler();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+                new FailingQueue(sub (Queue q) {
+                    if (messages) {
+                        s.registerQuicConnectStreamFrameState(session_id, stream_id, q);
+                    } else {
+                        s.registerQuicConnectStreamQueue(session_id, stream_id, q);
+                    }
+                }, new PublishingValue(s, released));
+            });
+            registered.push(True);
+            return go.get(HangGuard);
+        };
+        string url = startTunnelServer(hs, handler);
+        HttpClientIo::HttpClientConnectionManager mgr = getTunnelClient();
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("CONNECT", "/tunnel", {":protocol": "test-protocol"}, True);
+        registered.get(HangGuard);
+        assertEq("checked", released.get(HangGuard), "the value is released when the construction fails");
+        # much more than the stream's window and what the client keeps: a call waits until there is room, and fails if
+        # the server gives no credit for the data that it drops
+        binary data = binary(strmul("x", 128 * 1024));
+        if (messages) {
+            # a binary message (RFC 6455)
+            data = ws_encode_frame(data, 2, True);
+        }
+        map stream.sendData(data, False), xrange(64);
+        stream.sendData(binary(), True);
+        go.push(True);
+        assertEq(True, handler.results.get(HangGuard), "the request goes on");
+    }
+
     #! the end of a stream releases its Queue once the session can be used by other threads
     cleanupTest(string kind) {
         PendingRequest req = pendingRequest();
         on_exit req.end();
         Socket s = req.op.getSocket();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                getKinds(){kind}.reg(s, req.session_id, q);
-            }, new SessionUsingValue(s, req.session_id, StreamId, released));
-        });
+        cpp_api_register_quic_queue(s, kind, req.session_id, StreamId,
+            new SessionUsingValue(s, req.session_id, StreamId, released));
         assertEq(0, released.size(), "the session has the Queue");
         s.cleanupQuicStream(req.session_id, StreamId);
         assertEq("used", released.get(HangGuard));
@@ -511,12 +588,9 @@ code sub tenant_closure() {
         Socket s = conn.getSocket();
         int session_id = conn.getSessionId();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                # the stream of the request that has no response yet
-                s.registerQuicDatagramQueue(session_id, req.stream_id, q);
-            }, new SessionUsingValue(s, session_id, req.stream_id, released));
-        });
+        # the stream of the request that has no response yet
+        cpp_api_register_quic_queue(s, "datagrams", session_id, req.stream_id,
+            new SessionUsingValue(s, session_id, req.stream_id, released));
         assertEq(0, released.size(), "the session has the Queue");
         s.cleanupQuicStream(session_id, req.stream_id);
         assertEq("used", released.get(HangGuard));
@@ -528,11 +602,8 @@ code sub tenant_closure() {
         on_exit req.end();
         Socket s = req.op.getSocket();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicDatagramQueue(req.session_id, StreamId, q);
-            }, new SessionUsingValue(s, req.session_id, StreamId, released));
-        });
+        cpp_api_register_quic_queue(s, "datagrams", req.session_id, StreamId,
+            new SessionUsingValue(s, req.session_id, StreamId, released));
         assertEq(0, released.size(), "the session has the Queue");
         delete req.op;
         # the other thread got its answer: the session is closed or gone
@@ -547,11 +618,8 @@ code sub tenant_closure() {
         Socket s = conn.getSocket();
         int session_id = conn.getSessionId();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicDatagramQueue(session_id, req.stream_id, q);
-            }, new SessionUsingValue(s, session_id, req.stream_id, released));
-        });
+        cpp_api_register_quic_queue(s, "datagrams", session_id, req.stream_id,
+            new SessionUsingValue(s, session_id, req.stream_id, released));
         assertEq(0, released.size(), "the session has the Queue");
         # the call of the operation itself, not of the I/O controller
         conn.getPollOperation().abort();
@@ -576,11 +644,8 @@ code sub tenant_closure() {
         on_exit delete tunnel.stream;
         int id = tunnel.id;
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicConnectStreamFrameState(req.session_id, id, q);
-            }, new SessionUsingValue(s, req.session_id, id, released));
-        });
+        cpp_api_register_quic_queue(s, "CONNECT stream messages", req.session_id, id,
+            new SessionUsingValue(s, req.session_id, id, released));
         # the call that ends the registration has found the session, but not ended the registration, when the data
         # arrives: it needs the lock of the socket for the session, which the step holds
         Counter ending(1);
@@ -636,11 +701,8 @@ code sub tenant_closure() {
         on_exit req.end();
         Socket s = req.op.getSocket();
         Queue released();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                getKinds(){kind}.reg(s, req.session_id, q);
-            }, new SessionUsingValue(s, req.session_id, StreamId, released));
-        });
+        cpp_api_register_quic_queue(s, kind, req.session_id, StreamId,
+            new SessionUsingValue(s, req.session_id, StreamId, released));
         assertEq(0, released.size(), "the session has the Queue");
         # closes on this thread, with the lock of the socket held
         call_function("dbg_socket_close_io", s);
@@ -672,12 +734,9 @@ code sub tenant_closure() {
         string k = key();
         Queue started();
         Queue results();
-        # only the session has the Queue afterwards
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicConnectStreamQueue(req.session_id, StreamId, q);
-            }, new RegisteringValue(s, k, started, results));
-        });
+        # only the session has the Queue
+        cpp_api_register_quic_queue(s, "CONNECT stream data", req.session_id, StreamId,
+            new RegisteringValue(s, k, started, results));
         Counter done(2);
         background sub () {
             on_exit done.dec();
@@ -737,11 +796,8 @@ code sub tenant_closure() {
 
         # its value is released without the lock too
         Queue results();
-        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
-            new FailingQueue(sub (Queue q) {
-                s.registerQuicConnectStreamQueue(req.session_id, 2 * StreamId, q);
-            }, new PublishingValue(s, results));
-        });
+        cpp_api_register_quic_queue(s, "CONNECT stream data", req.session_id, 2 * StreamId,
+            new PublishingValue(s, results));
         assertEq(0, results.size(), "the session holds the Queue");
         s.registerQuicConnectStreamFrameState(req.session_id, 2 * StreamId, new Queue());
         assertEq("checked", results.get(HangGuard));
