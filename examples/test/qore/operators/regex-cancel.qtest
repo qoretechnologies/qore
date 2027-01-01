@@ -6,6 +6,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+%requires ../../TestInterpreter.qm
 
 %exec-class RegexCancelTest
 
@@ -53,8 +54,12 @@ class RegexCancelTest inherits QUnit::Test {
             "many start offsets": ("a(?=a*c)", "a", 1000000),
             "many start offsets with a group": ("(a)(?=a*c)", "a", 1000000),
             "many steps of one attempt": ("^a*[ab]*a*[ab]*a*[bc]", "a", 30000),
+            "many steps for each start offset": ("(?:a|b)+[cd]", "a", 60000),
             "a short text": ("(.*)(.*)(.*)(.*)(.*)(.*)(.*)(.*)[xy]", "a", 200),
             "a start offset with a meaning": ("\\Ga(?=a*c)|a(?=a*c)", "a", 1000000),
+            "a start that the pattern sets": ("a\\Ka(?=a*c)", "a", 1000000),
+            "a setting for newlines": ("(*CRLF)a(?=a*c)", "a", 1000000),
+            "a backtracking verb": ("a(?=a*c)(*PRUNE)b|a(?=a*c)", "a", 1000000),
         };
 
         #! patterns that have a result for a text of 10000 characters in few steps for each start offset
@@ -66,21 +71,90 @@ class RegexCancelTest inherits QUnit::Test {
         addTestCase("a long match ends after the thread was cancelled", \longTest());
         addTestCase("a match of an ordinary size completes on a cancelled thread", \ordinaryTest());
         addTestCase("a request of another thread ends a long match", \otherThreadTest());
+        addTestCase("a long match in code without a sandbox ends after the thread was cancelled", \hostTest());
+        addTestCase("a match in code without a sandbox has the same results at all sizes", \hostResultTest());
+        addTestCase("a search in a large text takes linear time", \linearTest());
         addTestCase("a deferred request does not end a match", \deferredTest());
+        addTestCase("a long match without the PCRE2 JIT ends after the thread was cancelled", \noJitTest());
         set_return_value(main());
     }
 
-    private Program getProgram() {
+    private Program getProgram(bool sandbox = True) {
         Program p(PO_NEW_STYLE);
-        SandboxManager sm();
-        sm.setCPUTimeLimit(LimitMs);
-        p.setSandboxManager(sm);
+        if (sandbox) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(LimitMs);
+            p.setSandboxManager(sm);
+        }
         p.parse(Source, "source");
         return p;
     }
 
     longTest() {
-        Program p = getProgram();
+        longTestIntern(getProgram());
+    }
+
+    hostTest() {
+        Program p = getProgram(False);
+        longTestIntern(p);
+        ordinaryTestIntern(p);
+        assertEq("THREAD-CANCELLED", afterRequest(p, "a(?=a*c)", strmul("a", 1000000)));
+        assertEq("True", afterRequest(p, "(a+)b$", strmul("a", 9999) + "b"));
+    }
+
+    #! the pattern runs with other code from 64 KiB on and after many steps: the matches and the errors are the same
+    hostResultTest() {
+        foreach int size in ((65534, 65535, 65536, 65537, 200000)) {
+            string text = strmul("a", size - 1) + "b";
+            assertTrue(regex(text, "a(?=b)"), "lookahead: " + size);
+            assertEq((text.substr(-2),), regex_extract(text, "(ab)$"), "end: " + size);
+            assertFalse(regex(text, "b."), "no match: " + size);
+            assertEq(size - 1, regex_extract(text, "(a+)b")[0].size(), "all: " + size);
+        }
+        # a match at each border between the start offsets that are tried at once, also inside of a character
+        foreach int size in ((255, 256, 257, 2303, 2304, 2305, 18687, 18688, 18689)) {
+            string text = strmul("é", size) + "ab" + strmul("é", 70000);
+            assertEq(size, text.find("ab"), "position: " + size);
+            assertEq(("éab",), regex_extract(text, "(.ab)"), "position: " + size);
+            assertEq(("ab",), regex_extract(text, "(?<=é)(ab)"), "lookbehind: " + size);
+            assertEq(text.size() - 2, regex_subst(text, "ab", "").size(), "replaced: " + size);
+        }
+        # a line end at each of the same borders, with the newline settings that do not start between CR and LF
+        foreach int size in ((254, 255, 256, 2303, 2304, 2305, 18687, 18688, 18689)) {
+            string text = strmul("x", size) + "\r\n" + strmul("x", 70000);
+            foreach string setting in (("", "(*CRLF)", "(*ANYCRLF)", "(*ANY)", "(*LF)")) {
+                # the same match in a text that is short enough for one call
+                string part = text.substr(0, size + 100);
+                foreach string pattern in (("(?s)([^x]x)", "([^x])(?=x)", "(?m)(.$)", "x\\K([^x]+)")) {
+                    assertEq(regex_extract(part, setting + pattern), regex_extract(text, setting + pattern),
+                        sprintf("%s%s: %d", setting, pattern, size));
+                }
+            }
+        }
+        # many steps for some start offsets only
+        string steps = strmul("x", 1000) + strmul("a", 3000) + strmul("x", 70000) + "ac";
+        assertEq(("ac",), regex_extract(steps, "((?:a|b)+[cd])"));
+        # a global match whose rest gets shorter than the size while it runs
+        string words = strmul("ab cd\n", 12000);
+        assertEq(24000, regex_extract(words, "(\\w+)", RE_Global).size());
+        assertEq(strmul("x x\n", 12000), regex_subst(words, "\\w+", "x", RE_Global));
+        assertEq(12000, regex_extract(words, "(?m)^(ab)", RE_Global).size());
+        assertEq(24000, words.splitRegex("\\s").size());
+        # \\G, a verb in the pattern and one at its start
+        assertEq(5, regex_extract("aaaaab" + words, "\\G(a)", RE_Global).size());
+        assertEq(12000, regex_extract(words, "(ab(*SKIP)|cd(*FAIL))", RE_Global).size());
+        assertEq(24000, regex_extract(words, "(*CRLF)(\\w+)", RE_Global).size());
+        # more steps than the first limit, with a result
+        assertTrue(regex(strmul("ab,", 300000), "^(?:(?:a|b)+,)*$"));
+        assertFalse(regex(strmul("a", 1200), "^a*[ab]*[bc]"));
+        # PCRE2's own limit, also with a pattern that is too large for the checks inside an attempt
+        foreach string tail in (("", strmul("(?:a|b)?", 3000))) {
+            assertThrows("REGEX-ERROR", \regex(), (strmul("a", 30000), "^a*[ab]*a*[ab]*a*[bc]" + tail));
+        }
+        assertThrows("REGEX-ERROR", \regex(), (strmul("a", 40) + "b", "(*LIMIT_MATCH=50)(a+)+$"));
+    }
+
+    private longTestIntern(Program p) {
         foreach hash<auto> i in (Long.pairIterator()) {
             string text = strmul(i.value[1], i.value[2]);
             assertEq("THREAD-CANCELLED, own: True", p.callFunction("cancelled", i.value[0], text), i.key);
@@ -90,7 +164,10 @@ class RegexCancelTest inherits QUnit::Test {
     }
 
     ordinaryTest() {
-        Program p = getProgram();
+        ordinaryTestIntern(getProgram());
+    }
+
+    private ordinaryTestIntern(Program p) {
         foreach string text in ((strmul("a", 200) + "b", strmul("a", 9999) + "b")) {
             # without the JIT, PCRE2 makes a callout before each item of the pattern
             foreach string pattern in (Ordinary + (map "(*NO_JIT)" + $1, Ordinary)) {
@@ -100,6 +177,32 @@ class RegexCancelTest inherits QUnit::Test {
         }
         # a simple pattern in a text that is well above the size that the documentation gives
         assertEq("THREAD-CANCELLED, own: True", p.callFunction("cancelled", "a(?=b)", strmul("a", 100000)));
+    }
+
+    #! a search that begins with a run of characters takes no time quadratic in the size of the text
+    linearTest() {
+        string text = strmul("x", 3000000);
+        foreach bool sandbox in ((False, True)) {
+            Program p = getProgram(sandbox);
+            assertEq("False", sprintf("%y", p.callFunction("do_match", "[a-z]+://[^/@]+@", text)),
+                "sandbox: " + sandbox);
+        }
+        if (!hasJit()) {
+            # with the character that each match needs, PCRE2's interpreter reads the run again at each start offset
+            return;
+        }
+        assertFalse(regex(text + "@", "[a-z]+://[^/@]+@"));
+        assertTrue(regex(text + "://a@", "[a-z]+://[^/@]+@"));
+    }
+
+    #! returns False with QORE_PCRE2_NO_JIT=1 and under valgrind: only PCRE2's interpreter has a depth limit
+    private static bool hasJit() {
+        try {
+            new Regex("(*LIMIT_DEPTH=1)a", 0).match("a");
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! the result of a match in a thread that is cancelled before the match
@@ -156,5 +259,20 @@ class RegexCancelTest inherits QUnit::Test {
             return rv;
         };
         assertEq("REGEX-ERROR", p.callFunction("run", match));
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    #! QORE_PCRE2_NO_JIT is read once, so another process makes the match
+    noJitTest() {
+        int rc;
+        string script = get_script_dir() + "/regex-cancel-no-jit.qr";
+        string out = backquote("QORE_PCRE2_NO_JIT=1 " + quote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " " + quote(script)
+            + " 2>&1", \rc);
+        assertEq(0, rc, out);
+        assertRegex("(?m)^result: THREAD-CANCELLED$", out);
     }
 }

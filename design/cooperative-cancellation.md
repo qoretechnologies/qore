@@ -932,7 +932,7 @@ with `memchr(3)`, compares the first two places that have it, as the setup of `m
 a text that is split, and calls `memmem(3)` after them.
 
 **Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
-`QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
+`QoreRegexBase::matchLimited()`; for any other match see below.  PCRE2 can be stopped only by a callout, and callouts
 before each item make a match several times slower, so there are two steps:
 
 1. the pattern is compiled with one callout at its start, which PCRE2 calls before each attempt, and the check is made
@@ -957,6 +957,35 @@ before each item (a list of about 900 words) runs with the code of the first ste
 of words does not reach: PCRE2's own one, and less for a long subject, but at least 100000 steps.  An attempt that needs
 more ends with `REGEX-ERROR`.  The code of both steps is compiled when it is first needed, and kept with
 the pattern.
+
+A match that no sandbox governs (`qore_regex_host_match()`) can be cancelled as well, but an ordinary one must not cost
+more.  The match context of each thread has a match limit of 2000 steps instead of PCRE2's 10000000, which is set
+once.  Only a match that reaches it, and one whose subject has 64 KiB or more left, goes to
+`QoreRegexBase::matchLong()`:
+
+- the pattern, compiled with `PCRE2_USE_OFFSET_LIMIT`, is matched at a window of start offsets, then the thread looks
+  for a cancellation, and so on.  The first window has 256 start offsets; the next one is larger while a window takes
+  less than 10 ms, or no more time than it takes to read the rest of the subject, and smaller if it took more than
+  50 ms;
+- when an attempt reaches the limit, the window is made again with a limit of 400000 steps, then with fewer start
+  offsets, until the attempt is found.  It is made with a callout before each item and with PCRE2's own limit, whose
+  error is still `REGEX-ERROR`.  A pattern that is too large for these callouts is matched without them there.
+  From then on, a start offset counts one part for every 10 bytes of the rest of the subject instead of 100, as such
+  attempts take far longer than reading it.
+
+There is no callout at the start of the pattern here: with one, PCRE2's JIT reads a run of characters with which the
+pattern begins again at each start offset, so that a search for `[a-z]+://[^/@]+@` in 800 KB of letters takes more than
+half a minute instead of less than a millisecond.  For the same reason, a match on a large subject first looks for a
+character that each match needs (`qore_pcre2_last_start()`), in sandboxed code as well: there is no match without it.
+
+A pattern with `\G`, `(*NOTEMPTY_ATSTART)` or a backtracking verb cannot be matched in windows, as its result can depend
+on where the search starts.  It is matched at once, with a callout at the start of the pattern (behind settings such as
+`(*CRLF)`), which is rare enough for the disadvantage above, and with the last occurrence of the character that each
+match needs as the limit of the start offsets: PCRE2 itself looks for it only in the last 5000000 bytes.  A window does
+not end between CR and LF, so that PCRE2 decides by the newline setting whether a match can start there.  A pattern that
+is anchored has one attempt.  Both have a check after 400000 steps, or after fewer on a subject of more than 50000
+bytes, where each step can read the rest of it: after 20000 steps for 1000000 bytes.  A caller without an exception sink
+has no check.
 
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
 with a cancellation point between the steps, but not before the first one.
