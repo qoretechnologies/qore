@@ -33,7 +33,7 @@
 %allow-weak-references
 
 module DebugUtil {
-    version = "0.4.2";
+    version = "0.5";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -47,6 +47,10 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_5 v0.5
+    - added @ref DebugUtil::DebugTransport "DebugTransport" and
+      @ref DebugUtil::resolve_debug_connection() "resolve_debug_connection()" for remote debugger clients
 
     @subsection du_v0_4_2 v0.4.2
     - @ref DebugUtil::DebugOutputCapture::start() "DebugOutputCapture::start()" waits for a started stdout forwarder
@@ -114,6 +118,38 @@ module DebugUtil {
 
 #! the DebugUtil namespace contains all the definitions in the DebugUtil module
 public namespace DebugUtil {
+    #! Resolves a named debug server, loading ConnectionProvider only for a lookup
+    public string sub resolve_debug_connection(string name) {
+        try {
+            load_module("ConnectionProvider");
+        } catch (hash<ExceptionInfo> ex) {
+            throw "QORE-DEBUG", "cannot load ConnectionProvider for the debug server: " + ex.desc;
+        }
+        return call_function("ConnectionProvider::get_connection_url", name);
+    }
+
+    #! Transport for remote debugger clients
+    public class DebugTransport {
+        #! Creates the WebSocket client on the first remote connection
+        static DebugTransport create(code callback, hash<auto> opts) {
+            try {
+                load_module("DebugWebSocket");
+            } catch (hash<ExceptionInfo> ex) {
+                throw "QORE-DEBUG", "cannot load the remote debugger transport DebugWebSocket: " + ex.desc;
+            }
+            return create_object("DebugWebSocket::DebugWebSocket", callback, opts);
+        }
+
+        #! Connects to the debug server and returns the handshake response
+        abstract public hash<auto> connect(hash<auto> opts);
+
+        #! Sends a debug protocol message
+        abstract public send(string message);
+
+        #! Ends the connection to the debug server
+        abstract public disconnect();
+    }
+
     #! Thread-safe single-response synchronization helper
     /**
         A thread that sends a command prepares to wait for the response with the command's unique ID, sends the

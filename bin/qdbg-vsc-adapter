@@ -8,9 +8,8 @@
 %requires CommandLineValues
 %requires DebugProgramControl >= 0.3.3
 
-%requires WebSocketClient >= 2.6
+%requires DebugUtil >= 0.5
 %requires yaml >= 0.5
-%requires ConnectionProvider
 
 %allow-debugger
 %no-debugging
@@ -123,7 +122,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
     public {
         ResponseSync sync();
         int pendingUid;
-        WebSocketClient wsc;
+        DebugTransport wsc;
         #! how long to wait for an answer of the debug server; @ref nothing: until it arrives or the connection ends
         *timeout wscTimeout;
         bool connecting;
@@ -156,7 +155,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         url = opts.url;
         displayUrl = get_display_url(url);
         headers = opts.headers;
-        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers", "token_file"));
+        wsc = DebugTransport::create(\wscEvent(), opts - ("header", "headers", "token_file"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -319,7 +318,9 @@ class DebugWrapper {
                 trim opt.url;
                 string orig_url = opt.url;
                 try {
-                    opt.url = get_connection_url(opt.url);
+                    if (opt.url !~ /^[^:\/]+:\/\/.+/) {
+                        opt.url = resolve_debug_connection(opt.url);
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != "CONNECTION-ERROR") {
                         rethrow;

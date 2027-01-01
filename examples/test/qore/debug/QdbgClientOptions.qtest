@@ -88,6 +88,7 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         addTestCase("token: not in the environment of a debugged program", \debuggedProgramTest());
         addTestCase("token: not in the environment of a program debugged with qdbg", \qdbgProgramTest());
         addTestCase("log file of the adapter without -v", \logFileTest());
+        addTestCase("clients launched through symbolic links", \symlinkTest());
         addTestCase("usage", \usageTest());
         set_return_value(main());
     }
@@ -1020,6 +1021,23 @@ public class QdbgClientOptionsTest inherits QUnit::Test {
         # negative: no log without -l and -v
         runClient(tmp.path, adapter);
         assertFalse(is_file(tmp.path + "/.qoredebugadapter.log"));
+    }
+
+    symlinkTest() {
+        TmpDir tmp("qore-qdbg-links-");
+        foreach string tool in ((adapter, qdbg_remote)) {
+            string link = tmp.path + "/" + basename(tool);
+            symlink(tool, link);
+            hash<auto> res = runTool(tmp.path, (qore_exe, link, "--help"));
+            assertEq(1, res.rc, res.out);
+            assertRegex("usage:", res.out, link);
+
+            list<string> args = clientArgs(tool, "ws://127.0.0.1:1");
+            args[1] = link;
+            res = runTool(tmp.path, args);
+            assertNeq(0, res.rc, link);
+            assertRegex("CONNECT", res.out, link);
+        }
     }
 
     usageTest() {

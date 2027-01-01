@@ -489,6 +489,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         addTestCase("stopOnEntry false: the first stop is a breakpoint", \noStopOnEntryTest());
         addTestCase("stopOnEntry false: a breakpoint on the first statement stops", \firstStatementBreakpointTest());
         addTestCase("stopOnEntry not given: the program runs to its end", \defaultStopOnEntryTest());
+        addTestCase("local session omits remote modules", \localModulesTest());
         addTestCase("function breakpoints", \functionBreakpointTest());
         addTestCase("breakpoints that cannot be set", \unverifiedBreakpointTest());
         addTestCase("exception breakpoints", \exceptionTest());
@@ -828,8 +829,20 @@ public class VscDebugAdapterTest inherits QUnit::Test {
     }
 
     defaultStopOnEntryTest() {
+        runToEnd(Program);
+    }
+
+    localModulesTest() {
+        # The target runs in the adapter process. Check the process module list, including a positive control.
+        string output = runToEnd("%modern\nhash<auto> modules = get_module_hash();\n"
+            "printf(\"%d %d %d\", exists modules.VscDebugAdapter, exists modules.WebSocketClient, "
+            "exists modules.ConnectionProvider);\n");
+        assertEq("1 0 0", output);
+    }
+
+    private string runToEnd(string program) {
         TmpDir tmp("qore-vda-test-");
-        string path = writeProgram(tmp);
+        string path = writeProgram(tmp, program);
 
         Process proc = startAdapter();
         on_exit if (proc.running()) {
@@ -849,6 +862,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(proc.wait(30s), "the adapter ends");
         assertEq(0, proc.exitCode());
         assertEq((), dap.stray);
+        return dap.getOutput("stdout").join("");
     }
 
     functionBreakpointTest() {
