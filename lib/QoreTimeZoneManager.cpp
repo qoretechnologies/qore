@@ -3903,17 +3903,14 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
 }
 
 int QoreTimeZoneManager::checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink) {
-    for (QoreSandboxManager* sm : charge.policy_managers) {
-        ExceptionSink xsink2;
-        QoreAccessProbe probe(xsink2);
-        QoreAccessDeciderHelper decider(*sm);
-        if (!sm->checkFilesystemAccess(name, QSEC_READ, &xsink2)) {
-            QoreStringDataHelper err(xsink2.getExceptionErr());
-            QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
-            xsink2.clear();
-            raisePathDenied(name, code.c_str(), xsink);
-            return -1;
-        }
+    ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
+    if (!QoreSandboxComposition::checkFilesystemAccess(charge.policy_managers, name, QSEC_READ, &xsink2)) {
+        QoreStringDataHelper err(xsink2.getExceptionErr());
+        QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
+        xsink2.clear();
+        raisePathDenied(name, code.c_str(), xsink);
+        return -1;
     }
     return 0;
 }

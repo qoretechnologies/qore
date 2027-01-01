@@ -177,7 +177,12 @@ Qorus repository or in any of the 42 `qoretechnologies` module repositories (Git
 `QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
 qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
 previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
-layout changes.
+layout changes.  The flags `QORE_PIN_TREE` and `QORE_PIN_ENTRY` are added later under API 2.4: a module tests
+`#ifdef QORE_PIN_TREE` for both; a module built with them gets `EINVAL` from a library that does not know them, which
+refuses the operation.
+`QoreSandboxManager::checkFilesystemTreeAccess()`, added with them, is a new nonvirtual exported member function; the
+layout of the class is unchanged.  A module that calls it does not load with a library that does not have it, or ends
+with a symbol lookup error at the first call when symbols are bound lazily.
 
 `QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
 also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the

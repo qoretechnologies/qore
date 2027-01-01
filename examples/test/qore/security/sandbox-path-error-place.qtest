@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - resolution of paths with loops of links and directories that cannot be searched
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxPathErrorPlaceTest
+
+public class SandboxPathErrorPlaceTest inherits QUnit::Test {
+    private {
+        #! The directory of the test
+        string dir;
+        #! A directory that the policies allow
+        string allowed;
+        #! A directory in it that they deny
+        string closed;
+
+        const Denied = "FILESYSTEM-ACCESS-DENIED";
+        const PathError = "SANDBOX-PATH-ERROR";
+
+        #! What the sandboxed code does with a path; each call checks it by its name
+        const Code = "
+bool sub may_read(string path) {
+    return SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ);
+}
+auto sub get_stat(string path) {
+    return stat(path);
+}
+auto sub read_file(string path) {
+    return ReadOnlyFile::readTextFile(path);
+}
+auto sub list_dir(string path) {
+    Dir d();
+    d.chdir(path);
+    return d.list();
+}
+";
+
+        #! A program of its own, whose output shows an exception that nothing handles
+        const ChildCode = '%modern
+string path = ARGV[0] + "/loop";
+list<string> places = (ARGV[0], ARGV[0] + "/dir");
+foreach list<string> order in (places, reverse(places)) {
+    list<Program> pgms = map new Program(PO_MODERN), order;
+    foreach Program pgm in (pgms) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(order[$#], QSEC_READ);
+        pgm.setSandboxManager(sm);
+    }
+    printf("%s\n", SandboxManager::callGoverned(auto sub () {
+        return SandboxManager::callGovernedComposed(auto sub () {
+            try {
+                return stat(path).typeCode();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }, pgms[1]);
+    }, pgms[0]));
+}
+';
+    }
+
+    constructor() : Test("SandboxPathErrorPlaceTest", "1.0", \ARGV) {
+        addTestCase("a path that cannot be resolved in a place that is not allowed", \deniedTest());
+        addTestCase("a path that cannot be resolved in a place that is allowed", \allowedTest());
+        addTestCase("several policies", \severalTest());
+        addTestCase("several policies: no error is left", \outputTest());
+        addTestCase("several policies of a time zone file", \zoneTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = realpath(make_tmp_dir("qore-path-error-"));
+        allowed = dir + DirSep + "allowed";
+        closed = allowed + DirSep + "closed";
+        mkdir(allowed);
+        mkdir(closed);
+        foreach string place in (allowed, closed) {
+            File f();
+            f.open2(place + DirSep + "file", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("text");
+            f.close();
+            mkdir(place + DirSep + "dir");
+            mkdir(place + DirSep + "shut");
+            symlink("loop", place + DirSep + "loop");
+            chmod(place + DirSep + "shut", 0);
+        }
+        symlink("closed", allowed + DirSep + "to_closed");
+        symlink("closed/loop", allowed + DirSep + "to_loop");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            foreach string place in (allowed, closed) {
+                chmod(place + DirSep + "shut", 0700);
+            }
+            remove_tree(dir);
+        }
+    }
+
+    #! Returns a policy that only allows the given paths
+    private static SandboxManager policy(softlist<string> paths, *softlist<string> denied) {
+        SandboxManager rv();
+        rv.setFilesystemDefaultPolicy(False);
+        map rv.addFilesystemAllowedPath($1, QSEC_READ), paths;
+        map rv.addFilesystemDeniedPath($1), denied;
+        return rv;
+    }
+
+    #! Returns a Program with the code of the test and the given policy
+    private static Program sandbox(SandboxManager sm) {
+        Program rv(PO_MODERN);
+        rv.setSandboxManager(sm);
+        rv.parse(Code, "sandbox");
+        return rv;
+    }
+
+    #! Returns the exception of a call, with the path replaced in its text, or NOTHING if there is none
+    private static *string error(Program p, string call, string path) {
+        try {
+            p.callFunction(call, path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + replace(ex.desc, path, "<path>");
+        }
+    }
+
+    deniedTest() {
+        list<Program> sandboxes = (sandbox(policy(allowed, closed)), sandbox(policy(allowed + DirSep + "dir")));
+        foreach Program p in (sandboxes) {
+            # the answer is the one for a path that is there
+            foreach string call in ("get_stat", "read_file", "list_dir") {
+                *string expected = error(p, call, closed + DirSep + "file");
+                assertRegex("^" + Denied, expected, call);
+                foreach string base in (closed, allowed + DirSep + "to_closed") {
+                    foreach string name in ("dir", "none", "none/x", "loop", "loop/x", "shut", "shut/x", "file/x",
+                            "file/../x", "dir/../loop", strmul("n", 300)) {
+                        assertEq(expected, error(p, call, base + DirSep + name), call + ": " + base + ", " + name);
+                    }
+                }
+                assertEq(expected, error(p, call, allowed + DirSep + "to_loop"), call + ": a link to a loop");
+            }
+            foreach string name in ("dir", "none", "loop", "loop/x", "shut/x", "file/../x") {
+                assertFalse(p.callFunction("may_read", closed + DirSep + name), name);
+            }
+        }
+    }
+
+    allowedTest() {
+        Program p = sandbox(policy(allowed, closed));
+        foreach string call in ("get_stat", "read_file", "list_dir", "may_read") {
+            foreach string name in ("loop", "loop/x", "none/../loop", "file/../x", strmul("n", 300)) {
+                assertRegex("^" + PathError, error(p, call, allowed + DirSep + name) ?? "", call + ": " + name);
+            }
+            # root can search every directory
+            if (geteuid()) {
+                assertRegex("^" + PathError, error(p, call, allowed + DirSep + "shut/x") ?? "", call + ": shut/x");
+            }
+        }
+        assertTrue(p.callFunction("may_read", allowed + DirSep + "none"));
+        assertEq("text", p.callFunction("read_file", allowed + DirSep + "file"));
+    }
+
+    severalTest() {
+        # the first policy allows the place where the error is met, and the second one doesn't; and the other way round
+        list<SandboxManager> policies = (policy(dir), policy(allowed + DirSep + "dir"));
+        foreach list<SandboxManager> order in (policies, reverse(policies)) {
+            string path = allowed + DirSep + "loop";
+            assertEq(Denied, SandboxManager::callGoverned(auto sub () {
+                return SandboxManager::callGovernedComposed(auto sub () {
+                    try {
+                        return stat(path);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err;
+                    }
+                }, sandbox(order[1]));
+            }, sandbox(order[0])));
+        }
+        # both allow it
+        assertEq(PathError, SandboxManager::callGoverned(auto sub () {
+            return SandboxManager::callGovernedComposed(auto sub () {
+                try {
+                    return stat(allowed + DirSep + "loop");
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }, sandbox(policy(allowed)));
+        }, sandbox(policy(dir))));
+    }
+
+    outputTest() {
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ChildCode);
+        f.close();
+        # the error of the first policy is dropped when the second one denies the path
+        assertEq(Denied + "\n" + Denied + "\n", backquote(sprintf("'%s' -b '%s' '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), script, allowed)));
+    }
+
+    zoneTest() {
+        # the code that is parsed is under both policies, which are asked one by one
+        string code = sprintf("%%modern\n%%set-time-zone %s\n", allowed + DirSep + "loop");
+        code parse_code = auto sub () {
+            Program pgm(PO_MODERN);
+            try {
+                pgm.parse(code, "zone");
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return NOTHING;
+        };
+        list<SandboxManager> policies = (policy(dir), policy(allowed + DirSep + "dir"));
+        # both sandboxes belong to one tenant and let the code name a zoneinfo file
+        foreach SandboxManager sm in (policies) {
+            sm.setIsolationDomain("zone-test");
+            sm.setTimeZonePathLimits(4, 1048576);
+        }
+        foreach list<SandboxManager> order in (policies, reverse(policies)) {
+            assertEq(Denied, SandboxManager::callGoverned(auto sub () {
+                return SandboxManager::callGovernedComposed(parse_code, sandbox(order[1]));
+            }, sandbox(order[0])));
+        }
+    }
+}

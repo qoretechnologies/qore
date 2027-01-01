@@ -361,6 +361,14 @@ while (true) {
       an open that follows links does; the file at its end is checked and pinned, and the link itself is checked
       with the access given too (a link in a directory that the policy allows only for reading is denied for a
       write, wherever it leads), as core \c File does.  The access given must not be 0 (\c EINVAL).
+    - With \c QORE_PIN_TREE, the policy must not deny anything below the path either: a module that renames a directory
+      or makes a link passes it, as the files below get another path.  With \c QORE_PIN_ENTRY, only the entry itself
+      is checked, and not where a link at the path leads: a module that makes, replaces or removes a link passes it; the
+      entry cannot be opened through such a pin.  Neither flag checks the target of a new link: check it with
+      <tt>QoreSandboxManager::checkFilesystemAccess()</tt>, for a hard link with the access to the content that the new
+      name gives.  A path whose directory does not exist yet cannot be pinned;
+      <tt>QoreSandboxManager::checkFilesystemTreeAccess()</tt> asks the question of \c QORE_PIN_TREE by name.  Older
+      versions of the library have none of these; test with <tt>\#ifdef QORE_PIN_TREE</tt>.
     - A path that reaches a descriptor whose file has no path (a pipe or a socket, as \c /dev/stdout does when the
       output of the process is a pipe) cannot be pinned: with no policy, it is used by its name, following links, so
       that the module writes to it as it does without a sandbox (<tt>qore_pinned_path_dirfd()</tt> returns -1); with

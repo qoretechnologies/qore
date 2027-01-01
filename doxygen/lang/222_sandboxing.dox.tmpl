@@ -4979,9 +4979,12 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       by its deepest existing directory; each access through the link is checked as before
 
     A path that cannot be resolved for any other reason - for example because a directory in the
-    path cannot be searched - raises \c SANDBOX-PATH-ERROR.  This is a resolution failure, not a
-    policy decision, and is deliberately distinct from the \c FILESYSTEM-ACCESS-DENIED raised
-    when the sandbox rules deny an access.
+    path cannot be searched - raises \c SANDBOX-PATH-ERROR if the policy allows the place where
+    the error is met.  This is a resolution failure, not a policy decision, and is deliberately
+    distinct from the \c FILESYSTEM-ACCESS-DENIED raised when the sandbox rules deny an access.
+    In a place that the policy does not allow, \c FILESYSTEM-ACCESS-DENIED is raised as for any
+    other path there, and so it is if the place cannot be determined.  With several policies, a
+    denial of any of them is raised before the error.
 
     The sandbox root is a directory of the host that the host configured, so the denial of a path outside it names
     the root only to unrestricted code.  Sandboxed code (whose access the policy decides) and code restricted from
