@@ -1286,6 +1286,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                     "name": "made up name",
                 },
                 "message": "adding member to list list@mg.example.com",
+                # address, name, plus default subscribed and upsert fields
+                "fields": 4,
             }, {
                 "path": "create-route",
                 "req": {
@@ -1294,6 +1296,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                     "description": "made up route",
                 },
                 "message": "creating route",
+                # expression, action, description, plus default priority field
+                "fields": 4,
             },
         )) {
             appender.messages = ();
@@ -1303,7 +1307,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             string sent = handler.requests.last().body;
             assertRegex("made", sent, i.path);
             messages = join("\n", appender.messages);
-            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, i.req.size() - int(i.path == "add-mailing-list-member"))),
+            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, i.fields ?? i.req.size())),
                 i.path + ": " + messages);
             assertNRegex("made.up|hooks", messages, i.path);
         }
