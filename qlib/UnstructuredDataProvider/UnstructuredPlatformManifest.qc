@@ -635,8 +635,9 @@ public class UnstructuredPlatformManifest {
                     },
                     "input_files": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Input files",
-                        "short_desc": "Restrict the run to these file IDs",
-                        "desc": "Restrict the run to these file IDs.  Leave unset to process "
+                        "short_desc": "Upload files for this run",
+                        "desc": "Supply a list of files with name and content, binary data or text. "
+                            "Each entry is uploaded separately. Leave unset to process "
                             "everything the source connector offers.",
                     },
                 },
