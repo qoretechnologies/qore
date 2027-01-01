@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module UnleashedRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling Unleashed Software REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -88,6 +88,10 @@ printf("Customers: %Y\n", result.body);
 
     @section unleashedrestclientrelnotes Release Notes
 
+    @subsection unleashedrestclientv1_3 UnleashedRestClient v1.3
+    - the \c client-type header that is sent with each request is \c "qoretechnologies/qore", in the form that
+      Unleashed asks for: the company that made the integration and the name of the application
+
     @subsection unleashedrestclientv1_2 UnleashedRestClient v1.2
     - fixed @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" of a \c UnleashedRestClientIo client,
       which raised an exception for the missing \c api_id and \c apikey options
@@ -119,8 +123,8 @@ public class UnleashedRestClientBase {
         #! Client type header name
         const ClientTypeHeader = "client-type";
 
-        #! Default client type value
-        const DefaultClientType = "qorus/unleashed";
+        #! Default client type value: the company that made the integration and the name of the application
+        const DefaultClientType = "qoretechnologies/qore";
 
         #! Default "data" option value
         const DefaultData = "json";
