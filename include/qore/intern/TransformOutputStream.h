@@ -104,6 +104,11 @@ public:
         }
     }
 
+    //! Returns the stream that this one writes to
+    DLLLOCAL OutputStream* getTarget() {
+        return *os;
+    }
+
 protected:
     //! close() of an object that is marked as in use
     DLLLOCAL virtual void closeIntern(ExceptionSink* xsink) {

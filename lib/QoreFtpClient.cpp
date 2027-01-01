@@ -542,6 +542,7 @@ public:
         }
         active = false;
         stream->reassignThread(xsink);
+        qore_sb_adopt_stream(stream);
         return *xsink ? -1 : 0;
     }
 
@@ -552,6 +553,7 @@ public:
             if (reassign_xsink) {
                 reassign_xsink.clear();
             }
+            qore_sb_adopt_stream(stream);
         }
     }
 

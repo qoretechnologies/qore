@@ -45,6 +45,7 @@ class BinaryNode;
 class ExceptionSink;
 class QoreSandboxManager;
 class QoreValue;
+class StreamBase;
 
 //! What a sandbox can have waiting in the queues of the async I/O controller; see QoreAsyncQueueSlot
 enum QoreAsyncQueueKind : unsigned {
@@ -541,6 +542,19 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE T qore_sb_adopted(T v) {
         qore_sb_adopt_intern(v);
     }
     return v;
+}
+
+//! Charges the data for qore_sb_adopt_stream()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_stream_intern(StreamBase* stream);
+
+//! Charges the data in an output stream in memory to the current thread's call, if it is not charged yet (qore#10368)
+/** Called when a method gives a stream back to its caller after an I/O thread wrote received data to it; does nothing
+    for other streams
+*/
+static inline void qore_sb_adopt_stream(StreamBase* stream) {
+    if (qore_sb_mem.charge) {
+        qore_sb_adopt_stream_intern(stream);
+    }
 }
 
 //! Returns the product of two sizes for a check, SIZE_MAX if it does not fit in a size_t

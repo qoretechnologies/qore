@@ -36,6 +36,29 @@ class LargeAnswerHandler inherits WebSocketHandler {
     }
 }
 
+#! gives the connection of each request, whose body the test reads, and answers when it gets an entry
+class UnreadBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+        Queue finish();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        entered.push({
+            "sock": s,
+            "session_id": cx."header-info".session_id,
+            "stream_id": cx."header-info".stream_id,
+        });
+        finish.get(5m);
+        return makeResponse(200, "ok");
+    }
+}
+
 #! data read from a socket counts toward the memory limit of the sandbox (qore#10368)
 /** The data is received by the I/O thread, which serves every program; it is charged to the call that takes it.
 */
@@ -91,6 +114,12 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
         foreach string how in (keys getOperations()) {
             addTestCase(how + ": the output counts", \outputTest(), how);
         }
+        foreach string how in (keys getStreamReads()) {
+            foreach string cls in (("BinaryOutputStream", "StringOutputStream", "EncodingConversionOutputStream")) {
+                addTestCase(how + " with a " + cls, \streamTest(), (how, cls));
+            }
+        }
+        addTestCase("data in a stream that the host has filled", \hostStreamTest());
         addTestCase("PollPipeline: the result given to a promise", \pipelineActionTest());
         addTestCase("HTTPClient: the body of a response, more than the limit", \clientTest());
         addTestCase("HTTPClient: binary chunks that a receive callback keeps", \chunkTest());
@@ -212,6 +241,138 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
         assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
     }
 
+    #! each way to write received data to a stream: "make" returns the object that receives and what ends it
+    private hash<string, hash<auto>> getStreamReads() {
+        hash<string, hash<auto>> reads = getReads();
+        code ftp = list<auto> sub (string mode) { return startFtp(mode); };
+        return {
+            "recvToOutputStream() with a size": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."recv() with a size".send);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.recvToOutputStream(os, Size, 5m); },
+            },
+            "recvToOutputStream() to the end of the connection": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."recv() with a size".send);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.recvToOutputStream(os, -1, 5m); },
+            },
+            "readHTTPChunkedBodyToOutputStream()": {
+                "make": list<auto> sub () {
+                    Socket s = connected(reads."readHTTPChunkedBody()".send);
+                    s.readHTTPHeader(5m);
+                    return (s, sub () { s.close(); });
+                },
+                "read": sub (Socket s, OutputStream os) { s.readHTTPChunkedBodyToOutputStream(os, 5m); },
+            },
+            "FtpClient::get() in passive mode": {
+                "make": list<auto> sub () { return ftp("EPSV"); },
+                "read": sub (FtpClient c, OutputStream os) { c.get("data", os); },
+            },
+            "FtpClient::get() in port mode": {
+                "make": list<auto> sub () { return ftp("PORT"); },
+                "read": sub (FtpClient c, OutputStream os) { c.get("data", os); },
+            },
+        };
+    }
+
+    #! returns the stream to write to and the one that has the data
+    private static list<auto> getStreams(string cls) {
+        switch (cls) {
+            case "BinaryOutputStream": {
+                BinaryOutputStream os();
+                return (os, os);
+            }
+            case "StringOutputStream": {
+                StringOutputStream os();
+                return (os, os);
+            }
+        }
+        StringOutputStream os();
+        return (new EncodingConversionOutputStream(os, "ISO-8859-1", "UTF-8"), os);
+    }
+
+    #! the data in a stream counts as soon as the receiving method returns, also if the code never takes it
+    streamTest(string how, string cls) {
+        hash<auto> h = getStreamReads(){how};
+        sm.setMemoryLimit(4 * Size);
+        {
+            (auto obj, code close) = h.make();
+            on_exit close();
+            int before = sm.getMemoryUsage();
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                (OutputStream os, OutputStream mem) = getStreams(cls);
+                h.read(obj, os);
+                r.used = sm.getMemoryUsage() - before;
+                auto v = call_object_method(mem, "getData");
+                r.size = v.size();
+                r.taken = sm.getMemoryUsage() - before;
+                remove v;
+                r.after = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size);
+            assertGe(Size, r.used, "the data in the stream counts");
+            assertGe(Size, r.taken, "the data that is taken counts");
+            assertLt(2 * Size, r.taken, "it does not count twice");
+            assertLt(Spare, r.after, "the memory is given back with the value");
+        }
+        {
+            (auto obj, code close) = h.make();
+            on_exit close();
+            sm.setMemoryLimit(Size / 2);
+            assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+                p.callFunction("call", sub () {
+                    (OutputStream os, OutputStream mem) = getStreams(cls);
+                    h.read(obj, os);
+                    usleep(1);
+                });
+            });
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! data that the host has received into a stream counts when the sandbox takes it
+    hostStreamTest() {
+        foreach string cls in (("BinaryOutputStream", "StringOutputStream")) {
+            (OutputStream os, OutputStream mem) = getStreams(cls);
+            Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+            on_exit s.close();
+            sm.setMemoryLimit(4 * Size);
+            int before = sm.getMemoryUsage();
+            s.recvToOutputStream(os, Size, 5m);
+            assertLt(Spare, sm.getMemoryUsage() - before, cls + ": the host's stream does not count");
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                auto v = call_object_method(mem, "getData");
+                r.size = v.size();
+                r.used = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size, cls);
+            assertGe(Size, r.used, cls + ": the data counts");
+            assertLt(2 * Size, r.used, cls + ": it does not count twice");
+            assertLt(Spare, sm.getMemoryUsage() - before, cls + ": the memory is given back");
+        }
+    }
+
+    #! returns an FTP client with a server that has a file with the data, and what ends both
+    private static list<auto> startFtp(string mode) {
+        FtpServer server(0, 0, "127.0.0.1");
+        server.setFs();
+        File f();
+        f.open2(server.getLocalDir() + "/data", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(strmul("z", Size));
+        f.close();
+        FtpClient c("ftp://user:pass@127.0.0.1:" + server.getPort());
+        call_object_method(c, "setMode" + mode);
+        c.connect();
+        return (c, sub () { c.disconnect(); server.shutdown(); });
+    }
+
     #! makes the steps of an operation for the host until it has reached its goal or \a stop returns True
     private static drive(AbstractPollOperation op, *code<bool()> stop) {
         int deadline = clock_get_monotonic_us() + 300000000;
@@ -251,18 +412,7 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
     */
     private hash<string, hash<auto>> getOperations() {
         code output = auto sub (AbstractPollOperation op) { return op.getOutput(); };
-        code ftp = list<auto> sub (string mode) {
-            FtpServer server(0, 0, "127.0.0.1");
-            server.setFs();
-            File f();
-            f.open2(server.getLocalDir() + "/data", O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(strmul("z", Size));
-            f.close();
-            FtpClient c("ftp://user:pass@127.0.0.1:" + server.getPort());
-            call_object_method(c, "setMode" + mode);
-            c.connect();
-            return (c, sub () { c.disconnect(); server.shutdown(); });
-        };
+        code ftp = list<auto> sub (string mode) { return startFtp(mode); };
         code pushed = list<auto> sub () {
             Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
             PollPipeline op(s);
@@ -361,6 +511,39 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
                     return cast<PollPipeline>(op).getQueueItemBlocking(0, 5m);
                 },
             },
+            "Socket::readQuicStreamDataBlock()": {
+                "make": list<auto> sub () {
+                    HttpServer server(<HttpServerOptionInfo>{});
+                    UnreadBodyHandler handler();
+                    server.setHandler("body", "/", NOTHING, handler);
+                    server.setDefaultHandler("body", handler);
+                    int h3port = server.addListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "service": 0,
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                        "enable_h3": True,
+                    }).port;
+                    HttpClientConnectionManager mgr = post("h3", "https://127.0.0.1:" + h3port);
+                    return (handler.entered.get(5m), sub () {
+                        handler.finish.push(True);
+                        mgr.closeAll();
+                        server.stop();
+                    });
+                },
+                "take": list<auto> sub (hash<auto> h) {
+                    list<auto> rv();
+                    for (int size = 0; size < Size;) {
+                        *binary part = h.sock.readQuicStreamDataBlock(h.session_id, h.stream_id, 5m);
+                        if (!part) {
+                            throw "TEST-ERROR", sprintf("the stream ended after %d bytes", size);
+                        }
+                        size += part.size();
+                        rv += part;
+                    }
+                    return rv;
+                },
+            },
             "FtpClient::getAsBinary() in passive mode": {
                 "make": list<auto> sub () { return ftp("EPSV"); },
                 "take": auto sub (FtpClient c) { return c.getAsBinary("data"); },
@@ -372,8 +555,11 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
         };
     }
 
-    #! the size of a string or a binary value, or of the largest one in a hash
+    #! the size of a string or a binary value, or of the largest one in a hash, or of all in a list
     private static int largest(auto h) {
+        if (h.typeCode() == NT_LIST) {
+            return bytes(h);
+        }
         if (h.typeCode() != NT_HASH) {
             return h.size();
         }

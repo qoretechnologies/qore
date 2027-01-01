@@ -36,6 +36,7 @@
 #include <atomic>
 #include "qore/OutputStream.h"
 #include "qore/intern/QoreInUseMark.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 /**
  * @brief Private data for the Qore::StringOutputStream class.
@@ -115,7 +116,24 @@ public:
             return nullptr;
         }
         // the new buffer comes first: if there is no memory for it, the stream keeps its data and can be used
-        return buf.swap(new QoreStringNode(enc));
+        QoreStringNode* ret = buf.swap(new QoreStringNode(enc));
+        // an I/O thread that wrote to the stream has no call to charge (qore#10368)
+        qore_sb_adopted(QoreValue(ret));
+        return ret;
+    }
+
+    //! Charges the data to the current thread's sandbox call; see qore_sb_adopt_stream()
+    DLLLOCAL void adoptData() {
+        ExceptionSink xsink;
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), &xsink);
+        if (!call) {
+            // another call uses the buffer: the data is charged when it is taken
+            xsink.clear();
+            return;
+        }
+        if (buf) {
+            qore_sb_adopted(QoreValue(*buf));
+        }
     }
 
 protected:

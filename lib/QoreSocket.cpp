@@ -4654,6 +4654,7 @@ static int qore_socket_exec_recv_output_stream_poll(QoreSocket* s, OutputStream*
             reassign_xsink.clear();
         }
     }
+    qore_sb_adopt_stream(os);
     return *xsink ? -1 : 0;
 }
 

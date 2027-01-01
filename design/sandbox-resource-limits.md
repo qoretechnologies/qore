@@ -481,17 +481,23 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   thread is charged when it is handed over:
   - `qore_sb_adopted()` charges a string or a binary, or those in a hash or list one level down, to the call that takes
     it. It is used where a result leaves the I/O thread's hands: at the end of `socket_exec_recv_poll()`, where
-    WebSocket frames are taken, in the `getOutput()` methods of poll operations, where `PollPipeline` makes its
-    result, where `FtpClient` and `Socket::recvAvailableBinary()` take the data, and where the methods of `QoreSocket`
-    and `QoreSocketObject` return, so binary modules have nothing to do for data that they receive with these. The
-    nodes of a hash that the I/O thread made are not charged, and neither are strings more than one level down, such as
-    header fields, whose size the limits for headers bound.
+    WebSocket frames are taken, in the `getOutput()` methods of poll operations, where `PollPipeline` makes its result,
+    where `FtpClient` and `Socket::recvAvailableBinary()` take the data, and where the methods of `QoreSocket` and
+    `QoreSocketObject` return, so binary modules have nothing to do for data that they receive with these. The data in a
+    `BinaryOutputStream` or `StringOutputStream`, also behind a transforming stream, is charged when the method that
+    received it gives the stream back, with an error or without (`qore_sb_adopt_stream()`), and at the latest when
+    `getData()` takes it. The nodes of a hash that the I/O thread made are not charged, and neither are strings more
+    than one level down, such as header fields, whose size the limits for headers bound.
   - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, as these carry the host's
     data as well. Examples are server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP
     transfers to a queue (`FtpRelayOutputStream`), the data of HTTP/2 and HTTP/3 streams that have a queue
-    (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams, and the results of
-    completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that is where the
-    charge of the call could be recorded.
+    (`registerStreamQueue()`, `registerStreamWithQueue()`), QUIC CONNECT streams and datagrams that have one, and the
+    results of completion actions. Each of them gets its queue, promise or channel in the call that starts it, so that
+    is where the charge of the call could be recorded.
+  - While a receiving call runs, its data is not charged; it counts at the end of the call. A call that receives without
+    a size, such as `Socket::recvToOutputStream()` up to the end of the connection, is bound by the limits of the
+    process until then, and by the maximum size options of the socket or the client. A chunked body that is written to a
+    stream counts with each chunk.
   - An item that `PollPipeline::getQueueItem()` or `getQueueItemBlocking()` takes from a queue of the pipeline is
     charged to the call that takes it, as a step puts received data there (`addPushQueue()`). This is also so for a
     value from `pushQueueItem()` that has no charge.

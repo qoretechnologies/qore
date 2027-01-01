@@ -541,7 +541,7 @@ void qore_aligned_byte_buffer_ops::resizeImpl(QoreBufferNode::AlignedByteBuffer*
         }
         if (old_ptr) {
             // the charge stays with the call that made the buffer, whoever changes it, as with a string or a list;
-            // storage without a charge that grows in a call is charged to that call
+            // storage without a charge that is replaced in a call is charged to that call
             QoreSandboxChargeRecord& sb = qore_buffer_storage_header(ptr)->sb;
             sb.swap(qore_buffer_storage_header(old_ptr)->sb);
             sb.sync(qore_buffer_storage_bytes(len));

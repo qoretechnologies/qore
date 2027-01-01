@@ -35,6 +35,9 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/BinaryOutputStream.h"
+#include "qore/intern/StringOutputStream.h"
+#include "qore/intern/TransformOutputStream.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -461,6 +464,17 @@ void qore_sb_adopt_intern(const QoreValue& v) {
         default:
             sb_adopt_value(v);
             break;
+    }
+}
+
+void qore_sb_adopt_stream_intern(StreamBase* stream) {
+    while (TransformOutputStream* t = dynamic_cast<TransformOutputStream*>(stream)) {
+        stream = t->getTarget();
+    }
+    if (BinaryOutputStream* b = dynamic_cast<BinaryOutputStream*>(stream)) {
+        b->adoptData();
+    } else if (StringOutputStream* s = dynamic_cast<StringOutputStream*>(stream)) {
+        s->adoptData();
     }
 }
 
