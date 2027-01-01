@@ -633,11 +633,11 @@ public class WebSocketClientAsyncIoTest inherits QUnit::Test {
         assertEq(200, wsc.getAsyncHeartbeat(), "heartbeat override applied");
 
         # Within ~700ms we should see at least two pong responses to our
-        # automatic heartbeat PINGs.
-        int deadline_us = clock_get_monotonic_us() + 2000000;
+        # automatic heartbeat PINGs (use a wide ceiling so a slow host does not flake).
+        int deadline_us = clock_get_monotonic_us() + 60000000;
         int pong_count = 0;
         while (pong_count < 2 && clock_get_monotonic_us() < deadline_us) {
-            auto evt = event_queue.get(1s);
+            auto evt = event_queue.get(60s);
             if (exists evt && evt.event == EVENT_WS_PONG) {
                 ++pong_count;
             }

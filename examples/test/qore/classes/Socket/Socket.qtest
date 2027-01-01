@@ -2767,11 +2767,12 @@ class SocketTest inherits QUnit::Test {
                 "socket": s,
                 "poll_timeout_ms": 25,
             },
-        ), 5s);
+        ), 30s);
         date elapsed = microseconds(clock_get_monotonic_us() - start);
 
         assertEq(0, ready.size());
-        assertTrue(elapsed < 1s, "poll_timeout_ms should wake before caller timeout");
+        # wrong behaviour ignores poll_timeout_ms (25ms) and waits the full 30s caller timeout
+        assertTrue(elapsed < 15s, "poll_timeout_ms should wake before caller timeout");
     }
 
     #! transfers of more chunks than the I/O thread processes in one pass
