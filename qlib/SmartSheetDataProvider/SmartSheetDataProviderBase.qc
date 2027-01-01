@@ -157,6 +157,29 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         return doRestRequest("DELETE", url);
     }
 
+    #! Workspace pages can be short or empty even when a continuation token follows
+    list<hash<auto>> fetchWorkspaces(*int limit = NOTHING) {
+        list<hash<auto>> results = ();
+        hash<auto!> params = {"maxItems": DefaultPageSize};
+        hash<string, bool> seen = {};
+        while (True) {
+            hash<auto> response = doGet("workspaces", params);
+            results += response.data ?? ();
+            if (limit && results.size() >= limit) {
+                return results[0..limit-1];
+            }
+            *string token = response.lastKey;
+            if (!token.val()) {
+                return results;
+            }
+            if (seen{token}) {
+                throw "SMARTSHEET-ERROR", "Repeated lastKey while listing workspaces";
+            }
+            seen{token} = True;
+            params.lastKey = token;
+        }
+    }
+
     #! Fetches all pages from a GET endpoint using offset-based pagination
     /** @param path the API path
         @param result_key the key in the response containing the result list
@@ -361,7 +384,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
     private *list<hash<AllowedValueInfo>> getReferenceWorkspaces() {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            list<hash<auto>> workspaces = fetchAllPages("workspaces", "data", NOTHING, 200);
+            list<hash<auto>> workspaces = fetchWorkspaces(200);
             foreach hash<auto> ws in (workspaces) {
                 rv += <AllowedValueInfo>{
                     "display_name": ws.name,

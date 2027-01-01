@@ -35,7 +35,7 @@
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -655,6 +655,10 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_8 SmartSheetDataProvider v1.8
+    - List workspaces and workspace choices with token pagination and use metadata endpoints for workspace
+      and folder lookups by ID. These lookups return the selected record without its children.
 
     @subsection smartsheetdataproviderv1_7 SmartSheetDataProvider v1.7
     - @ref SmartSheetDataProvider::SmartSheetSheetDataProvider::updateRecordsImpl() "updateRecords()" now clears
