@@ -103,6 +103,43 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3DataProviderFactory "OpenApi3DataProviderFactory"
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
+    @par Example:
+    @code{.py}
+%requires OpenApi3DataProvider
+
+string schema = '{
+    "openapi": "3.0.3",
+    "info": {"title": "Pets API", "version": "1.0.0"},
+    "paths": {
+        "/pets/{id}": {
+            "get": {
+                "summary": "Get a pet",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {"type": "integer"}
+                    }
+                ],
+                "responses": {
+                    "200": {"description": "OK"}
+                }
+            }
+        }
+    }
+}';
+
+OpenApi3DataProvider::OpenApi3DataProvider provider({"schema": schema});
+AbstractDataProvider op = provider.getChildProviderPath("pets/{id}/GET");
+printf("children: %y\n", provider.getChildProviderNames());
+printf("op: %s\n", op.getName());
+printf("request fields: %y\n", keys op.getRequestType().getFields());
+# children: ["pets"]
+# op: GET
+# request fields: ["path"]
+    @endcode
+
     @section openapi3dataprovider_relnotes Release Notes
 
     @subsection openapi3dataprovider_v1_14 OpenApi3DataProvider v1.14
