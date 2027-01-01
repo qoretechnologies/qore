@@ -103,6 +103,11 @@ module AsyncApi {
     - the text of a header with the format \c binary is checked as a text, as in a payload, so that a \c not and the
       alternatives see this text: a \c not for it, or a limit that it breaks in every alternative, refuses it (see
       @ref asyncapi_headers)
+    - a \c oneOf of an array and \c null accepts \c null; it was refused, as the array accepts \c null, too: if more
+      than one alternative accepts a value, and exactly one of them without \c null for an array, that one is taken.
+      <b>Behaviour change</b>: a composition around such a \c oneOf sees that the value is accepted, where it was
+      refused before: a \c oneOf of it and \c null refuses \c null now, as both alternatives accept it (see
+      @ref asyncapi_null)
 
     @section asyncapi_1_14 AsyncApi v1.14
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
@@ -397,6 +402,26 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     conversions, as of dates and binary values, are not made in steps.
 
     @since AsyncApi 1.14
+
+    @section asyncapi_null null for Arrays
+
+    A schema with the type \c array accepts \c null, also if it is not nullable, unless it has a \c minItems above 0.
+    The specification does not allow that, so such an alternative of a \c oneOf gives way to one that accepts the value
+    without \c null for an array.  This applies only if more than one alternative accepts the value, and if exactly one
+    of them does so without \c null for an array; otherwise more than one match is refused.
+
+    |!Schema|!Value|!Result
+    |<tt>{type: array}</tt>|\c null|accepted
+    |<tt>{oneOf: [{type: array}, {type: "null"}]}</tt>|\c null|accepted, by the second alternative
+    |<tt>{oneOf: [{type: array}, {type: string}]}</tt>|\c null|accepted, by the array
+    |<tt>{oneOf: [{type: array}, {type: array}]}</tt>|\c null|refused: both accept it, and only as an array
+    |<tt>{oneOf: [{type: array, nullable: true}, {type: "null"}]}</tt>|\c null|refused: both may have \c null
+    |<tt>{oneOf: [{oneOf: [{type: array}, {type: "null"}]}, {type: "null"}]}</tt>|\c null|refused: both may have \c null
+
+    An \c anyOf takes the first alternative that accepts the value.  If this one accepts it with \c null for an array
+    and another one could accept it without that, a \c oneOf around it counts the \c anyOf as any other alternative.
+
+    @since AsyncApi 1.15
 
     @section asyncapi_refs References to Schemas
 
@@ -2379,17 +2404,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (place.single == NotSchemaHandOver::Lists) {
             on_exit place.single = NotSchemaHandOver::Lists;
             place.single = NotSchemaHandOver::AsItIs;
+            auto sent_null;
+            bool found_null = False;
             foreach SchemaObject schema in (matching) {
                 try {
                     auto sent = schema.getNotValue(serialize, value, before);
-                    if (isAccepting(schema, serialize, value, sent, before)) {
+                    bool array_null = False;
+                    if (!isAccepting(schema, serialize, value, sent, before, \array_null)) {
+                        continue;
+                    }
+                    if (!array_null || keyword != "oneOf") {
                         return sent;
+                    }
+                    if (!found_null) {
+                        sent_null = sent;
+                        found_null = True;
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     if (!NotSchemaCheck::isNoAlternative(ex)) {
                         rethrow;
                     }
                 }
+            }
+            if (found_null) {
+                return sent_null;
             }
         }
         bool same = True;
@@ -2407,10 +2445,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             push accepting, schema;
             same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
         }
+        # as in the check, a "oneOf" takes an alternative that accepts null for an array only if there is no other one
+        *int null_index;
         foreach SchemaObject schema in (same ? () : accepting) {
-            if (isAccepting(schema, serialize, value, found[$#], before)) {
-                return found[$#];
+            bool array_null = False;
+            if (isAccepting(schema, serialize, value, found[$#], before, \array_null)) {
+                if (!array_null || keyword != "oneOf") {
+                    return found[$#];
+                }
+                null_index = null_index ?? $#;
             }
+        }
+        if (exists null_index) {
+            return found[null_index];
         }
         if (matching && !(same && found)) {
             NotSchemaCheck::refuseNoAlternative(name);
@@ -2418,14 +2465,28 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return found ? found[0] : value;
     }
 
-    #! Returns if an alternative accepts a value; @a sent is the value as the alternative sends it
-    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before) {
-        on_exit NotSchemaValue::give(schema);
+    #! Returns if an alternative accepts a value
+    /** @param schema the alternative
+        @param serialize if the value is sent
+        @param value the value
+        @param sent the value as the alternative sends it
+        @param before see getNotValue()
+        @param array_null set to @ref True if the alternative accepted the value with \c null for an array
+    */
+    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before,
+            reference<bool> array_null) {
+        *int null_before = Priv::null_for_array;
+        on_exit {
+            NotSchemaValue::give(schema);
+            Priv::null_for_array = null_before;
+        }
+        remove Priv::null_for_array;
         try {
             auto candidate = value;
             NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
                 {"value": sent}));
             schema.check(serialize, before.request, "", "", "", \candidate);
+            array_null = Priv::null_for_array.val();
             return True;
         } catch (hash<ExceptionInfo> ex) {
             # this alternative does not accept the value, unless its check failed or was ended
@@ -2640,7 +2701,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 NotSchemaValue::give(self);
             }
             int matches = 0;
+            # the matches without null for an array: if there is more than one match, and exactly one of these, it is
+            # taken; this decides only values that are refused otherwise, as more than one alternative accepts them
+            int exact = 0;
+            # set if it is not certain that a match needs null for an array: then each match counts
+            bool possible = False;
             auto accepted;
+            int accepted_null = 0;
+            int null_before = Priv::null_for_array ?? 0;
             NotSchemaAlternatives alternatives(not_value, place);
             do {
                 foreach SchemaObject schema in (oneOf) {
@@ -2653,9 +2721,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     try {
                         auto testVal = value;
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, value));
+                        remove Priv::null_for_array;
                         schema.check(serialize, request, channel, operation, pname, \testVal);
                         if (alternatives.isClear()) {
-                            accepted = testVal;
+                            int array_null = Priv::null_for_array ?? 0;
+                            if (!matches || !array_null) {
+                                accepted = testVal;
+                                accepted_null = array_null;
+                            }
+                            if (!array_null) {
+                                ++exact;
+                            }
+                            possible = possible || array_null == Priv::NullPossible;
                             ++matches;
                         }
                     } catch (hash<ExceptionInfo> ex) {
@@ -2668,11 +2745,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                 }
             } while (alternatives.tryLists(matches > 0));
-            if (!alternatives.isUndecided(pname, matches < 2) && matches == 0) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any oneOf schemas", pname);
-            }
-            if (matches > 1) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y matches multiple oneOf schemas", pname);
+            Priv::null_for_array = max(accepted_null, null_before);
+            # an alternative that is not decided can be the only one without null for an array
+            if (!alternatives.isUndecided(pname, (possible ? matches : exact) < 2)) {
+                if (matches == 0) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any oneOf schemas", pname);
+                }
+                if (matches > 1 && (possible || exact != 1)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y matches multiple oneOf schemas", pname);
+                }
             }
             if (matches) {
                 value = accepted;
@@ -2686,6 +2767,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 NotSchemaValue::give(self);
             }
             bool matched = False;
+            int accepted_null = 0;
+            # set if an alternative before the one that is taken is not decided
+            bool open = False;
+            int null_before = Priv::null_for_array ?? 0;
             NotSchemaAlternatives alternatives(not_value, place);
             do {
                 foreach SchemaObject schema in (anyOf) {
@@ -2698,22 +2783,31 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     try {
                         auto testVal = value;
                         NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, value));
+                        remove Priv::null_for_array;
                         schema.check(serialize, request, channel, operation, pname, \testVal);
                         if (alternatives.isClear()) {
+                            accepted_null = Priv::null_for_array ?? 0;
+                            # another alternative could accept the value without null for an array
+                            if (accepted_null && (open || !refuseNull(anyOf, $# + 1, value))) {
+                                accepted_null = Priv::NullPossible;
+                            }
                             value = testVal;
                             matched = True;
                             break;
                         }
+                        open = True;
                     } catch (hash<ExceptionInfo> ex) {
                         if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             # it is not known if this schema accepts the value
                             rethrow;
                         }
+                        open = open || NotSchemaCheck::getUndecided(ex).val();
                         alternatives.addError(ex);
                         # the value does not match this schema
                     }
                 }
             } while (alternatives.tryLists(matched));
+            Priv::null_for_array = max(accepted_null, null_before);
             if (!alternatives.isUndecided(pname, !matched) && !matched) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any anyOf schemas", pname);
             }
@@ -2747,11 +2841,32 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (not_value) {
             NotSchemaValue::give(self, value_type == "array" && exists value ? not_value : NOTHING);
         }
+        bool array_null = value_type == "array" && !exists value;
         SchemaBase::check(serialize, request, value_type, wire_format, items, channel, operation, pname, \value);
+        if (array_null) {
+            Priv::null_for_array = Priv::NullCertain;
+        }
         # all schemas have to accept the value before a "not" that is not decided is reported
         if (outermost) {
             outermost.checkDecided(pname);
         }
+    }
+
+    #! Returns if the alternatives from the given one on certainly refuse a value
+    /** @param schemas the alternatives
+        @param first the index of the first alternative to look at
+        @param value the value; only \c null is decided without a check
+
+        @return @ref True if there are no such alternatives, or if the value is \c null and each of them has a type that
+        \c null does not have
+    */
+    private:internal static bool refuseNull(list<SchemaObject> schemas, int first, auto value) {
+        for (int i = first; i < schemas.size(); ++i) {
+            if (exists value || schemas[i].nullable || schemas[i].type == "any" || schemas[i].type == "null") {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Validates an object value
@@ -5417,6 +5532,18 @@ thread_local *SchemaLoadContext schema_load_ctx;
 
 #! If the schema that this thread reads is a part of a "not"
 thread_local *bool schema_in_not;
+
+#! If a value has been accepted only with \c null for an array that is not nullable, since this was cleared
+/** The check accepts \c null for every array, but by the specification it is no array: a \c oneOf with another
+    alternative for \c null takes that one.
+*/
+thread_local *int null_for_array;
+
+#! A value of @ref null_for_array : another alternative of an \c anyOf could accept the value without this
+const NullPossible = 1;
+
+#! A value of @ref null_for_array : the value is accepted only with \c null for an array
+const NullCertain = 2;
 
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;
