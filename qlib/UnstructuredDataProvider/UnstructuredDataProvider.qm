@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) UnstructuredRestClient >= 1.4
 %requires(reexport) RestSchemaActions >= 1.21
-%requires OpenApi3 >= 1.27
+%requires OpenApi3 >= 1.28
 %requires json
 %requires RestClientIo >= 1.43
 %requires HttpUtil
