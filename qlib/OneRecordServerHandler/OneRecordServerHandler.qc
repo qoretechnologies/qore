@@ -1360,20 +1360,27 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
 
         # deliver on the pool; submitting on this (the enqueuing) thread captures its sandbox, so the delivery is
         # governed by the sandbox of the code that caused the notification
-        pending_notifications.inc();
-        code deliver = sub () {
-            on_exit pending_notifications.dec();
-            deliverNotifications(object_uri, object_type, event_type, object_data);
-        };
         try {
-            pool.submit(deliver);
+            pool.submit(getDelivery(new PendingNotification(pending_notifications), object_uri, object_type,
+                event_type, object_data));
         } catch (hash<ExceptionInfo> ex) {
             # the pool was stopped between the check and the submit
-            pending_notifications.dec();
             log(Logger::LoggerLevel::ERROR,
                 "Notification delivery could not be submitted for %y event %y: %s",
                 object_uri, event_type, log_get_masked_exception_summary(ex));
         }
+    }
+
+    #! Returns the task that delivers a notification
+    /** @param pending counts the notification as long as the task exists; the task is the only one that keeps it
+    */
+    private:internal code<nothing()> getDelivery(PendingNotification pending, string object_uri, *string object_type,
+            string event_type, *hash<auto> object_data) {
+        return sub () {
+            # held until the pool releases the task
+            PendingNotification held = pending;
+            deliverNotifications(object_uri, object_type, event_type, object_data);
+        };
     }
 
     #! Starts the delivery pool on first use; returns the pool, or @ref nothing if the handler is shutting down
@@ -1525,6 +1532,23 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 }
             }
         }
+    }
+}
+
+# Counts a notification from its creation until its task was released by the pool, whether the task ran, was refused as
+# the sandbox of the code that caused the notification had been interrupted, or could not be submitted
+class PendingNotification {
+    private:internal {
+        Counter pending;
+    }
+
+    constructor(Counter pending) {
+        pending.inc();
+        self.pending = pending;
+    }
+
+    destructor() {
+        pending.dec();
     }
 }
 
