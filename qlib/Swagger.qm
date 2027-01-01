@@ -1816,7 +1816,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         response_types = {};
         schema_depth = 0;
         pending_compositions = ();
-        self += members - ("response_types", "schema_depth", "pending_compositions", "logger");
+        self += members - ("response_types", "schema_depth", "pending_compositions", "external_names",
+            "external_schemas", "open_references", "logger");
         # the schema objects of a serialized document were complete (qore#9810)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read

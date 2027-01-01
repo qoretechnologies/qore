@@ -11,7 +11,7 @@ DataProvider::QoreDataType (deserializeMembers): decimal_limits enum_cache froze
 DbDataProvider::DatasourceConnection (deserializeMembers): creator_snapshot creator_snapshot_urlh logger transient_info
 MysqlSqlUtil::MysqlNumericColumn (deserializeMembers):
 OpenApi3::OpenApi3HashDataType (serializeMembers): building_fields building_followers building_source decimal_limits enum_cache frozen optional_members own_class pattern_cache shared_object
-OpenApi3::OpenApi3Schema (deserializeMembers): external_sources logger not_owners not_sources pending_compositions schema_depth unresolved_mappings
+OpenApi3::OpenApi3Schema (deserializeMembers): external_names external_schemas external_sources logger not_owners not_sources open_references pending_compositions schema_depth unresolved_mappings
 OpenApi3::OpenApi3TupleDataType (serializeMembers): decimal_limits enum_cache frozen own_class pattern_cache shared_object
 OpenApi3::OpenApi3UnionDataType (serializeMembers): decimal_limits enum_cache frozen pattern_cache shared_object
 OpenApi3::OperationObject (deserializeMembers): path_template_re
@@ -27,5 +27,5 @@ SqlUtil::AbstractSqlUtilBase (deserializeMembers, serializeMembers): driver_opti
 Swagger::OperationObject (deserializeMembers): path_template_re
 Swagger::PathComponent (deserializeMembers): template_res
 Swagger::SchemaObject (deserializeMembers): composing pattern_cache pending_composition pending_copy shared_object
-Swagger::SwaggerSchema (deserializeMembers): logger pending_compositions response_types schema_depth
+Swagger::SwaggerSchema (deserializeMembers): external_names external_schemas logger open_references pending_compositions response_types schema_depth
 UnstructuredRestClient::UnstructuredRestConnection (deserializeMembers): alt_token_signer alt_token_signer_header alt_token_signer_opts alt_token_signer_origin alt_token_signer_url logger pending_options postpone_update_options postpone_update_options_logger transform_proof transient_info update_options
