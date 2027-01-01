@@ -2805,8 +2805,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added queries as text on one provider with conditions, grouping, aggregates, ordering and limits
       (see @ref dpql_queries "Queries on one provider";
       <a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
-
-    @section dataprovider_v3_80 DataProvider v3.80
     - text and list condition operators (\c contains, \c starts-with, \c ends-with, \c contains-any, \c like,
       \c regex-match, \c regex-nmatch, \c inRange, \c between, \c in and \c notIn) evaluate and convert their
       arguments once per record or search instead of rebuilding expressions, copying lists, or re-parsing numeric
