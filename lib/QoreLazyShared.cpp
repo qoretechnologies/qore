@@ -791,7 +791,8 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         unpublished.discard(xsink);
     }
     sl.lock();
-    const bool is_owner = (entry->builder_tid.load(std::memory_order_relaxed) == tid && entry->builder_pid == pid);
+    const bool is_owner = entry->builder_tid.load(std::memory_order_relaxed) == tid
+        && entry->builder_process == process;
     if (is_owner) {
         entry->builder_tid.store(0, std::memory_order_release);
     }

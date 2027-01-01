@@ -689,6 +689,7 @@ entry never-handed-out+code qlib/GmailDataProvider/GmailMessageWatchDataProvider
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProvider.qc GoogleCloudStorageDataProvider::registerChild
+gate - qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderBase.qc GoogleCloudStorageDataProviderBase::getCallAuthHeaders  # gives headers ahead only to its immediate caller, and only if that is not restricted
 gate - qlib/GoogleCloudStorageRestClient.qm GoogleCloudStorageRestConnection::getAccessToken
 entry data-only qlib/GoogleDataProvider/GoogleDataProviderBase.qc GoogleDataProviderBase::registerSchemaInfo
 entry never-handed-out+code qlib/GoogleDriveDataProvider/GoogleDriveDataProvider.qc GoogleDriveDataProvider::registerChild

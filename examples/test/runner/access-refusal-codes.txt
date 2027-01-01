@@ -107,8 +107,8 @@ modules/ml/src/Tensor.cpp | err | the code comes from its callers or a local tab
 modules/ml/src/ml_common.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 modules/mongodb/src/QoreMongoErrorMask.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 modules/protobuf/src/QoreProtobufSchema.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
-modules/tokenizer/src/HFTokenizer.cpp | e.err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 modules/tokenizer/src/normalizers/ReplaceNormalizer.cpp | error | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/tokenizer/src/utils/TokenizerError.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 modules/tokenizer/src/utils/qore_helpers.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
 modules/yaml/src/YamlStreamReadHandler.h | default_err | passes on the error of an operation: a refusal in it was counted where it was decided
 modules/yaml/src/YamlStreamReadHandler.h | error_code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
