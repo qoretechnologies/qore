@@ -496,6 +496,34 @@ static bool qore_ir_expr_is_conditional_temporary(const QoreValue& expr, unsigne
     return false;
 }
 
+//! Returns true if the expression gives a value that the frame owns or a new call reference, which holds the value of a
+//! pseudo-method, such as the list in \\f().size(), or is a conditional expression of such values
+/** A call reference is no value for qore_ir_expr_is_temporary(), which also decides on arguments and elements of
+    literals
+*/
+static bool qore_ir_expr_gives_owned_operand(const QoreValue& expr, unsigned depth = 0) {
+    const AbstractQoreNode* node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+    if (!node || depth > 8) {
+        return false;
+    }
+    if (dynamic_cast<const ParseObjectMethodReferenceNode*>(node) || qore_ir_expr_gives_owned_value(expr)) {
+        return true;
+    }
+    auto operand_ok = [depth](const QoreValue& v) {
+        return !v.needsEval() || qore_ir_expr_gives_owned_operand(v, depth + 1);
+    };
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        return operand_ok(q->get(1)) && operand_ok(q->get(2));
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        return operand_ok(nc->getLeft()) && operand_ok(nc->getRight());
+    }
+    if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        return operand_ok(vc->getLeft()) && operand_ok(vc->getRight());
+    }
+    return false;
+}
+
 bool qore_call_returns_argument_temp(const QoreValue& expr) {
     const AbstractQoreNode* node = expr.getInternalNode();
     return node && (qore_expr_is_call(node) || qore_ir_expr_is_conditional_temporary(expr));
@@ -13083,10 +13111,7 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
         right_needs_release = !isLocalNonClosureVar(rvar)
             || (rvar->getTypeInfo() && QoreTypeInfo::isReference(rvar->getTypeInfo()));
     } else if (right_expr.getType() == NT_SELF_VARREF || right_expr.getType() == NT_CLASS_VARREF
-            || qore_ir_expr_gives_owned_value(right_expr)
-            // a new call reference, which holds the value of a pseudo-method, such as the list in \f().size(); it is
-            // no value for qore_ir_expr_is_temporary(), which also decides on arguments and elements of literals
-            || dynamic_cast<const ParseObjectMethodReferenceNode*>(right_expr.getInternalNode())) {
+            || qore_ir_expr_gives_owned_operand(right_expr)) {
         right_needs_release = true;
     }
     if (right_needs_release) {

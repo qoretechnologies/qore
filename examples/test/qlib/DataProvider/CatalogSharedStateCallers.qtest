@@ -63,11 +63,10 @@ class CatalogSharedStateCallersTest inherits QUnit::Test {
             assertEq(kind == "options" ? (way == "closure" ? "ok  +1" : "ok 1 +1") : "PERMISSION-DENIED +0",
                 r{"commit_" + way}, "a change: " + way);
         }
-        foreach string way in ("direct", "by_name", "closure") {
+        # a reference that a module calls is a call of the Program that created it, as a closure is (issue #9709)
+        foreach string way in ("direct", "by_name", "closure", "reference") {
             assertEq(kind == "options" ? "ok  +1" : "PERMISSION-DENIED +0", r{"mark_" + way}, "a mark: " + way);
         }
-        assertEq(kind == "options" ? "ok  +1" : "ok  +0", r."mark_reference",
-            "a mark through a reference that a module calls has no effect");
     }
 
     #! The code of a module on the caller's thread changes the catalog

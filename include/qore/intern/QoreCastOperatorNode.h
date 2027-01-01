@@ -125,6 +125,12 @@ public:
         return getTypeInfo();
     }
 
+    //! The type of the value is the one that the cast names, also if the type of the operand is only inferred
+    /** The exception is a cast that returns no value for an operand without a value although \a ti has none (with
+        \c PO_BROKEN_CAST, or as its type is not an "or nothing" type)
+    */
+    DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const;
+
 protected:
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         return 0;

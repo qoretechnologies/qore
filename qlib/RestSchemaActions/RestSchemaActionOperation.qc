@@ -1892,11 +1892,6 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         AbstractDataField body_field = schema.getResponseFieldFromSchema("body", "REST response body argument",
             response_schema);
         AbstractDataProviderType type = body_field.getType();
-        # Materialize the top-level response fields here so top-level schema errors are reported when the output type
-        # is built, while referred nested object types remain lazy until first read (qore#10474).
-        if (type instanceof HashDataType) {
-            type.getFields();
-        }
 
         if (info.response_unwrap && isRecordSequence()) {
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y cannot unwrap the response %y: it is a sequence of "

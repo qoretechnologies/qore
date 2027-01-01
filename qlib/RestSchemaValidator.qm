@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.30";
+    version = "2.29";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -114,7 +114,7 @@ module RestSchemaValidator {
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
-    @subsection restschemavalidator_2_30 RestSchemaValidator v2.30
+    @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
     - the check of a received message in AsyncApi keeps a text with the format \c binary as a text and an integer for
       the type \c number as an integer for all schemas of a composition; before, they got binary data and a
       floating-point number, which a schema for a text without this format and one for an integer refused
@@ -139,13 +139,6 @@ module RestSchemaValidator {
       "AbstractRestSchemaValidator::decodeReferenceToken()" and
       @ref RestSchemaValidator::AbstractRestSchemaValidator::encodeReferenceToken()
       "AbstractRestSchemaValidator::encodeReferenceToken()" for the names in references
-
-    @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
-    - added opt-in deferred field population for referred object schema types
-      (@ref RestSchemaValidator::AbstractRestSchemaValidator::setLazyReferredFields() "setLazyReferredFields()");
-      when enabled by the schema owner, an error in a referred object schema is raised when that type's fields are
-      first read rather than when the parent type is created
-      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
     - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
@@ -2479,7 +2472,7 @@ public namespace RestSchemaValidator {
             #! The name of the schema, or an empty text, if it refers back to itself for the same value
             /** Set only by setOnCircle(); a check calls enterCheck() and enterNotValue() only if this exists
 
-                @since RestSchemaValidator 2.30
+                @since RestSchemaValidator 2.29
             */
             *string on_circle;
         }
@@ -2487,7 +2480,7 @@ public namespace RestSchemaValidator {
         #! Returns the schemas that check the same value as this one, by their place in it, such as \c "allOf/0"
         /** @return the schemas; an empty hash if there are none.  This method returns an empty hash.
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         hash<string, AbstractSchemaObject> getSameValueSchemas() {
             return {};
@@ -2496,7 +2489,7 @@ public namespace RestSchemaValidator {
         #! Records that the schema refers back to itself for the same value; called by SchemaCircle::mark()
         /** @param name the name of the schema in its document, or an empty text if it has none
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         final setOnCircle(string name) {
             AbstractRestSchemaValidator::checkNotPublished(self, "mark the schema");
@@ -2505,14 +2498,14 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns @ref True if the schema refers back to itself for the same value
-        /** @since RestSchemaValidator 2.30
+        /** @since RestSchemaValidator 2.29
         */
         final bool isOnCircle() {
             return exists on_circle;
         }
 
         #! Returns the name of a schema that refers back to itself for the same value, if it has one
-        /** @since RestSchemaValidator 2.30
+        /** @since RestSchemaValidator 2.29
         */
         final *string getCircleName() {
             return on_circle.val() ? on_circle : NOTHING;
@@ -2521,7 +2514,7 @@ public namespace RestSchemaValidator {
         #! Returns the way back to this schema for the same value, if it is not on a circle that setOnCircle() records
         /** @return the way, or @ref nothing if SchemaCircle finds it.  This method returns @ref nothing.
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         *string getOwnCircle() {
             return NOTHING;
@@ -2535,7 +2528,7 @@ public namespace RestSchemaValidator {
             @throw INVALID-REFERENCE the check has come back to the schema for the same value; see
             SchemaCircle::refuse()
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         final *SchemaVisit enterCheck(string method) {
             return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::Checks, method) : NOTHING;
@@ -2546,7 +2539,7 @@ public namespace RestSchemaValidator {
 
             @throw INVALID-REFERENCE this has come back to the schema for the same value; see SchemaCircle::refuse()
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         final *SchemaVisit enterNotValue() {
             return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::NotValues, "") : NOTHING;
@@ -2621,7 +2614,7 @@ public namespace RestSchemaValidator {
         schema takes as a list with one element is its own element: the array schema takes it once only, and the other
         schemas can be met again for the element.
 
-        @since RestSchemaValidator 2.30
+        @since RestSchemaValidator 2.29
     */
     public class SchemaVisit {
         public {
@@ -2725,7 +2718,7 @@ public namespace RestSchemaValidator {
         to itself for a part of a value, as a tree does, is not one of them.  A \c not decides for itself, see
         @ref NotSchemaCheck.
 
-        @since RestSchemaValidator 2.30
+        @since RestSchemaValidator 2.29
     */
     public class SchemaCircle {
         private:internal {
@@ -3088,7 +3081,7 @@ public namespace RestSchemaValidator {
 
             @throw SCHEMA-VALIDATION-ERROR always, with the key \c no_alternative in \c arg
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         static nothing refuseNoAlternative(string name) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("value for %y does not match any of the alternatives", name),
@@ -3096,7 +3089,7 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns @ref True if an error is that of refuseNoAlternative()
-        /** @since RestSchemaValidator 2.30
+        /** @since RestSchemaValidator 2.29
         */
         static bool isNoAlternative(hash<ExceptionInfo> ex) {
             return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("no_alternative");
@@ -4095,7 +4088,7 @@ public namespace RestSchemaValidator {
             @param alternative the index of the alternative
             @param value the value that the alternatives check
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         NotSchemaValue getChoice(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
             # the value of a part is the one that the schema of the part sends
@@ -4156,7 +4149,7 @@ public namespace RestSchemaValidator {
 
             @throw SCHEMA-VALIDATION-ERROR see NotSchemaCheck::refuseNoAlternative()
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         checkRefused() {
             if (parent) {
@@ -4279,7 +4272,7 @@ public namespace RestSchemaValidator {
             @param alternative the index of the alternative
             @param value the value that the alternatives check
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         *NotSchemaValue getNotValue(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
             return own && not_value ? not_value.getChoice(schema, keyword, alternative, value) : not_value;
@@ -4288,7 +4281,7 @@ public namespace RestSchemaValidator {
         #! Returns if the alternatives have to be asked again, for the value with lists made of single values
         /** @param matched if an alternative accepted the value
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         bool tryLists(bool matched) {
             if (!place) {
@@ -5723,51 +5716,6 @@ public namespace RestSchemaValidator {
             }
 
             setCachedDataType(required, t);
-            *AbstractRestSchemaValidator build_schema = getTypeBuildSchema();
-            if (build_schema && build_schema.getLazyReferredFields() && !def_body && !buildsTenantTypesOfSchema()
-                    && (properties || hasSchemaCompositionFeatures())) {
-                # Defer populating object schema fields until first read via LazySharedValue (qore#10474).
-                # Lock order invariant: build_schema.runTypeBuild() is ALWAYS acquired BEFORE LazySharedValue::get(),
-                # never inside the LazySharedValue builder, preventing any lock-order cycle between concurrent threads.
-                Type base_t = required ? AutoHashType : AutoHashOrNothingType;
-                *hash<DataTypeConstraintInfo> saved_constraints = getConstraintInfo();
-                bool is_shared = SandboxManager::isSharedObject(self);
-                LazySharedValue lv(HashDataType sub () {
-                    HashDataType tmp = createHashDataType(base_t, typename);
-                    if (schema_identity) {
-                        tmp.setSchemaIdentity(schema_identity);
-                    }
-                    if (saved_constraints) {
-                        tmp = cast<HashDataType>(tmp.copyWithConstraints(saved_constraints));
-                    }
-                    tmp.beginBuildingFields();
-                    bool built = False;
-                    on_exit {
-                        foreach HashDataType follower in (tmp.finishBuildingFields(built)) {
-                            tmp.syncBuiltDataTo(follower);
-                        }
-                    }
-                    getSchemaObjectFields(tmp, path, NOTHING);
-                    auto other = getMapValueSchema();
-                    if (other === True) {
-                        tmp.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
-                    } else if (other) {
-                        tmp.setDefaultOtherFieldType(other.getDataType(!other.nullable));
-                    } else if (hasCompositionKeywords()) {
-                        tmp.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
-                    } else {
-                        tmp.setDefaultOtherFieldType();
-                    }
-                    built = True;
-                    if (is_shared || SandboxManager::isSharedObject(self)) {
-                        tmp.freezeForCaller();
-                    }
-                    return tmp;
-                });
-                code runner = AbstractRestSchemaValidator::makeLazyFieldsRunner(build_schema);
-                t.setLazyFields(lv, runner);
-                return t;
-            }
             t.beginBuildingFields();
             bool built = False;
             on_exit {
@@ -6940,10 +6888,6 @@ public namespace RestSchemaValidator {
 
             #! Whether schema objects may hold the types they cache through opaque references; see holdTypeCacheOpaquely()
             transient bool opaque_type_caches;
-            #! When True, object schema types built from this schema populate their fields on first read (qore#10474)
-            transient bool lazy_referred_fields = False;
-            #! When True, a reference type was replaced via replaceTypeForReference(); keeps lazy_referred_fields off
-            transient bool has_replaced_type = False;
 
             #! The schema objects holding types they cache through opaque references: unique hash -> weak reference
             transient hash<auto> opaque_type_cache_holders = {};
@@ -7037,8 +6981,6 @@ public namespace RestSchemaValidator {
             type_build_undo = ();
             type_build_undoing = False;
             opaque_type_caches = False;
-            lazy_referred_fields = False;
-            has_replaced_type = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -7061,8 +7003,6 @@ public namespace RestSchemaValidator {
             type_build_undo = ();
             type_build_undoing = False;
             opaque_type_caches = False;
-            lazy_referred_fields = False;
-            has_replaced_type = False;
             opaque_type_cache_holders = {};
             release_opaque_type_caches = False;
             type_build_id = 0;
@@ -7077,10 +7017,9 @@ public namespace RestSchemaValidator {
             caller_types_owner = new CallerTypesOwner();
             # the transient members, and the inherited one for the logger, are never taken from the data
             self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
-                "lazy_referred_fields", "has_replaced_type", "opaque_type_cache_holders", "release_opaque_type_caches",
-                "type_build_id", "type_build_cached", "type_build_committing", "type_build_commit_id", "in_type_build",
-                "type_build_private", "type_build_stage_hit", "type_build_state", "type_publications",
-                "caller_types_owner", "logger");
+                "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id", "type_build_cached",
+                "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_private",
+                "type_build_stage_hit", "type_build_state", "type_publications", "caller_types_owner", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);
@@ -8107,7 +8046,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return the number of changes of the state: even if no thread builds types, odd if one does
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         final int getTypeBuildState() {
             return type_build_state;
@@ -8186,58 +8125,6 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
                 update_shared_cache(self, sub () { opaque_type_cache_holders{key} := so; });
             }
             return True;
-        }
-
-        #! Enables or disables deferred (on-first-read) field population for object schema types built from this schema
-        /** Switched on by an owner that keeps this schema alive as long as the types built from it are used (such as
-            @ref RestSchemaActions::RestSchemaActionSet).  Standalone schemas default to @ref False so types built from
-            them continue to work after the schema document is destroyed.  Calling
-            @ref replaceTypeForReference() turns this off for this schema so default values supplied by a replaced type
-            are propagated eagerly to referencing types; once a type has been replaced on this schema, calling
-            @c setLazyReferredFields(True) leaves the option off.
-
-            @param val @ref True to populate object schema fields on first read, @ref False to populate them eagerly
-
-            @since RestSchemaValidator 2.29
-        */
-        setLazyReferredFields(bool val = True) {
-            AbstractRestSchemaValidator::checkNotPublished(self, "change lazy referred fields");
-            SandboxManager::checkSharedObjectChange(self, "change lazy referred fields");
-            if (val && has_replaced_type) {
-                return;
-            }
-            lazy_referred_fields = val;
-        }
-
-        #! Returns @ref True if object schema types built from this schema populate their fields on first read
-        /** @return @ref True if deferred field population is enabled for this schema
-
-            @since RestSchemaValidator 2.29
-        */
-        bool getLazyReferredFields() {
-            return lazy_referred_fields;
-        }
-
-        #! Returns a static (non-object) runner closure holding a weak reference to @p schema (qore#10474)
-        /** Capturing @p schema weakly in a static closure keeps the schema document out of the type's strong
-            reference graph (preventing cycles through opaque type caches) while preserving the
-            @c type_build_lock -> @c LazySharedValue lock order whenever the schema is alive.
-
-            @param schema the schema validator whose type build lock guards lazy field materialization
-
-            @return a closure taking a @c LazySharedValue and returning its materialized @c HashDataType
-
-            @since RestSchemaValidator 2.29
-        */
-        static code makeLazyFieldsRunner(AbstractRestSchemaValidator schema) {
-            *AbstractRestSchemaValidator wschema;
-            wschema := schema;
-            return auto sub (LazySharedValue v) {
-                if (*AbstractRestSchemaValidator s = wschema) {
-                    return s.runTypeBuild(auto sub () { return v.get(); });
-                }
-                return v.get();
-            };
         }
 
         #! Makes the schema objects of this schema hold the types and fields they cache through ordinary references from now on
@@ -8480,10 +8367,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw INVALID-REFERENCE-TYPE the given reference is not a known type in the schema
 
-            @note Calling this method disables deferred referred-object field population
-            (@ref setLazyReferredFields()) on this schema so that any default value provided by \a t is propagated
-            eagerly to types that reference it.
-
             @since RestSchemaValidator 2.5
         */
         replaceTypeForReference(string rstr, AbstractDataProviderType t) {
@@ -8494,8 +8377,6 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 throw "INVALID-REFERENCE-TYPE", sprintf("%y is not a known type", rstr);
             }
             ref.replaceType(t);
-            has_replaced_type = True;
-            lazy_referred_fields = False;
         }
 
         #! Returns the reusable schema object for the given reference name or @ref nothing if there is none
@@ -8850,7 +8731,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw INVALID-REFERENCE the decoded bytes are not valid UTF-8 text, or the text has a \c "%00"
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         static string decodeReferenceToken(string token) {
             string rv = token;
@@ -8876,7 +8757,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @return the text for the reference
 
-            @since RestSchemaValidator 2.30
+            @since RestSchemaValidator 2.29
         */
         static string encodeReferenceToken(string name) {
             return replace(replace(replace(name, "~", "~0"), "/", "~1"), "%", "%25");

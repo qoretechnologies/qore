@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.81";
+    version = "3.80";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2781,11 +2781,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @endcode
 */
 /** @page dataprovider_relnotes Release Notes
-
-    @section dataprovider_v3_81 DataProvider v3.81
-    - added deferred field population support to @ref DataProvider::HashDataType "HashDataType" via
-      @c LazySharedValue so schema-backed object types can populate their fields on first read
-      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @section dataprovider_v3_80 DataProvider v3.80
     - an action can give its options with the callback

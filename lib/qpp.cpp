@@ -1776,8 +1776,9 @@ static int get_dox_comment(const char* fileName, unsigned &lineNumber, std::stri
         // Handle the single-line case: `/** ... */` all on one line.  Without
         // this check the byte loop below scans forward past the (already
         // consumed) `*/`, ends up consuming the next method's signature and
-        // body looking for a `*/` — silently dropping that method.
-        if (buf.find("*/", 3) != std::string::npos) {
+        // body looking for a `*/` — silently dropping that method.  The second
+        // '*' of the start can be that of the end, as in the empty comment `/**/`.
+        if (buf.find("*/", 2) != std::string::npos) {
             return 0;
         }
     }

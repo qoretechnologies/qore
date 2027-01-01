@@ -83,10 +83,9 @@ class CatalogFailureCallersTest inherits QUnit::Test {
         string kept = "[app o-kept HOST-ERROR: host text of o-kept arg={arg: \"host\"} ctx=\"/invented/host\"]";
         foreach string way in (OwnWays) {
             if (kind != "options") {
-                # a call through a reference that a module calls has no effect
-                string answer = way == "own_reference" ? "ok" : "PERMISSION-DENIED";
-                assertEq(answer + " ", r{way + "-new"}, way + ": nothing is retained");
-                assertEq(answer + " " + kept, r{way + "-replace"}, way + ": nothing is replaced");
+                # a reference that a module calls is a call of the Program that created it, as a closure is (issue #9709)
+                assertEq("PERMISSION-DENIED ", r{way + "-new"}, way + ": nothing is retained");
+                assertEq("PERMISSION-DENIED " + kept, r{way + "-replace"}, way + ": nothing is replaced");
             } else {
                 # code that only parse options restrict, with no sandbox, is not refused
                 assertEq("ok [app o-" + way + " INVENTED: invented text arg=null ctx=null]", r{way + "-new"}, way);

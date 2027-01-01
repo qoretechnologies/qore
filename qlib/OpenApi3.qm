@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.30
+%requires(reexport) RestSchemaValidator >= 2.29
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.78
 
@@ -786,21 +786,15 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       (<a href="https://github.com/qoretechnologies/qore/issues/10467">issue 10467</a>)
 
     @section openapi3_1_28 OpenApi3 v1.28
-    - the multipart Encoding Object option \c x-qore-repeat-file-name sends file arrays as repeated parts
-      with the original field name in @ref OpenApi3::OperationObject::serializeMultipartBody()
-    - @ref OperationObject::getRequestBody() sends an array for \c application/x-ndjson as one JSON value
-      per line, including a final newline for a nonempty array
-    - propagated deferred field population from request object types to response object types in
-      @ref OpenApi3::OpenApi3HashDataType::forResponse() "OpenApi3HashDataType::forResponse()"; when enabled by the
-      schema owner, an error in a referred schema is raised on first read of that type's fields
-      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
-
-    @section openapi3_1_25 OpenApi3 v1.25
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
       range in schema validation, schema object caching, and generated data provider types
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
     - the number formats of union types are resolved
       (<a href="https://github.com/qoretechnologies/qore/issues/10431">issue 10431</a>)
+    - the multipart Encoding Object option \c x-qore-repeat-file-name sends file arrays as repeated parts
+      with the original field name in @ref OpenApi3::OperationObject::serializeMultipartBody()
+    - @ref OperationObject::getRequestBody() sends an array for \c application/x-ndjson as one JSON value
+      per line, including a final newline for a nonempty array
 
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
@@ -8062,11 +8056,8 @@ public class OpenApi3HashDataType inherits HashDataType {
         @return this class's original members and the document required after restoration
     */
     private:internal hash<auto> serializeMembers(*hash<auto> members) {
-        list<hash<auto>> rf = hasLazyFields()
-            ? cast<OpenApi3HashDataType>(getFieldSource()).response_fields
-            : response_fields;
         return {"schema": schema, "for_request": for_request, "document": schema.tryGetDocument(),
-            "response_fields": rf};
+            "response_fields": response_fields};
     }
 
     #! Records the field of a read-only property, which the type has no field for and its response copies have
@@ -8148,60 +8139,18 @@ public class OpenApi3HashDataType inherits HashDataType {
                 cast<ListDataType>(result).updateElementType(copyResponse(element, copy_ctx));
             }
         } else if (type instanceof HashDataType) {
-            HashDataType src_type = cast<HashDataType>(type);
             result = type.copy();
             copy_ctx.copies{id} = result;
             HashDataType object_type = cast<HashDataType>(result);
-            if (object_type instanceof OpenApi3HashDataType) {
-                OpenApi3HashDataType response_type = cast<OpenApi3HashDataType>(object_type);
-                response_type.for_request = False;
-                response_type.response_fields = ();
-            }
-            if (src_type.hasLazyFields()) {
-                # Preserve laziness across response copies: build and convert fields on first read
-                # using the same copyResponse() logic and the schema's type-build lock order.
-                bool is_shared = SandboxManager::isSharedObject(src_type);
-                LazySharedValue lv(HashDataType sub () {
-                    HashDataType built = object_type.copy();
-                    built.setFields({});
-                    Priv::OpenApi3ResponseCopyContext inner_ctx();
-                    inner_ctx.copies{id} = object_type;
-                    *list<hash<auto>> rf;
-                    *hash<string, bool> wo;
-                    if (src_type instanceof OpenApi3HashDataType) {
-                        OpenApi3HashDataType req_t = cast<OpenApi3HashDataType>(src_type);
-                        rf = cast<OpenApi3HashDataType>(req_t.getFieldSource()).response_fields;
-                        wo = map {$1.key: True}, req_t.schema.properties.pairIterator(),
-                            cast<SchemaObject>($1.value).writeOnly;
-                    }
-                    list<AbstractDataField> flist = ();
-                    foreach AbstractDataField original in (RestSchemaValidator::AbstractRestSchemaObject::getResponseFieldList(
-                            src_type.getFields(), rf, wo)) {
-                        QoreDataField field = cast<QoreDataField>(original.copy());
-                        field.updateFieldType(copyResponse(original.getType(), inner_ctx));
-                        flist += field;
-                    }
-                    built.setFieldList(flist);
-                    if (*AbstractDataProviderType additional = src_type.getDefaultOtherFieldType()) {
-                        built.setDefaultOtherFieldType(copyResponse(additional, inner_ctx));
-                    } else {
-                        built.setDefaultOtherFieldType();
-                    }
-                    if (is_shared) {
-                        built.freezeForCaller();
-                    }
-                    return built;
-                });
-                object_type.setLazyFields(lv, src_type.getLazyFieldsRunner());
-                copy_ctx.copies{id} = result;
-                return result;
-            }
             # a response has the read-only properties that a request type has no field for, and has no write-only
             # property
             *list<hash<auto>> response_fields;
             *hash<string, bool> write_only;
             if (type instanceof OpenApi3HashDataType) {
                 OpenApi3HashDataType request_type = cast<OpenApi3HashDataType>(type);
+                OpenApi3HashDataType response_type = cast<OpenApi3HashDataType>(result);
+                response_type.for_request = False;
+                response_type.response_fields = ();
                 response_fields = request_type.response_fields;
                 write_only = map {$1.key: True}, request_type.schema.properties.pairIterator(),
                     cast<SchemaObject>($1.value).writeOnly;
@@ -8245,10 +8194,7 @@ public class OpenApi3HashDataType inherits HashDataType {
         # response type none for a write-only property, which a response cannot have
         if (input_value.typeCode() == NT_HASH) {
             if (for_request) {
-                list<hash<auto>> rf = hasLazyFields()
-                    ? cast<OpenApi3HashDataType>(getFieldSource()).response_fields
-                    : response_fields;
-                foreach hash<auto> i in (rf) {
+                foreach hash<auto> i in (response_fields) {
                     string name = i.field.getName();
                     if (input_value.hasKey(name)) {
                         throw "TYPE-VALUE-ERROR", sprintf("Type %y: property %y is read-only and cannot be "

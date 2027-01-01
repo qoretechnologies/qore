@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.30
+%requires(reexport) RestSchemaValidator >= 2.29
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.78
 
