@@ -821,6 +821,10 @@
     - @ref plus_equals_operator "+=" and @ref minus_equals_operator "-=" on a member declared as a
       @ref lvalue_references "reference" to \c auto, an or-nothing type or a union, or without a target type, go by the
       value that the reference names, instead of converting a float, number, string or list to an integer
+    - @ref Qore::HashListIterator::set() "HashListIterator::set()" (and
+      @ref Qore::HashListReverseIterator "HashListReverseIterator") now returns @ref True "True" for a valid position
+      and @ref False "False" for an invalid one, matching @ref Qore::ListIterator::set() "ListIterator::set()" and
+      @ref Qore::ListHashIterator::set() "ListHashIterator::set()"
 
     @section bug_fixes_3_0_strings Strings, Encodings and Formatting
 
@@ -1249,6 +1253,10 @@
       with each cipher that processes data in parts
     - a cancellation, a program interrupt or a sandbox limit ends the wait of the \c history_save() and \c history_load()
       functions of the \c linenoise module for the other end of a named pipe (see @ref cancel_open "Cancellation Points")
+    - @ref Qore::File::getLockInfo() "File::getLockInfo()" initializes the <tt>struct flock</tt> passed to
+      <tt>fcntl(F_GETLK)</tt> to query a write lock over the whole file (\c F_WRLCK, \c start 0, \c len 0,
+      \c whence \c SEEK_SET, all other fields 0) instead of passing uninitialized memory, which failed with
+      \c FILE-LOCK-ERROR (\c EINVAL)
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 
