@@ -423,6 +423,7 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getApp
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppAction
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionEx
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionIntern
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppEx
 getter handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppFileApi app-file-apis
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getCatalogChangeListenerFailures
@@ -462,9 +463,9 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppBatch
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppsForCatalog
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishBatchGroup
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDeferredValue
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDynamicOptions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishForCatalog
-entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType
 entry never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
@@ -489,6 +490,8 @@ entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActio
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveAction
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::rollbackContributor
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
@@ -979,8 +982,11 @@ getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc R
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodecEx
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodecs
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getRequestType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getRequestValues rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
+entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishRequestValues rest-schema-types
 entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
 entry data-only qlib/RestSchemaActions/RestSchemaActionSet.qc RestSchemaActionSet::setEagerResponseTypes
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types

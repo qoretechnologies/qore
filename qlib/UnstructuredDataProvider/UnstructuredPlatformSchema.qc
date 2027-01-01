@@ -150,7 +150,7 @@ public class UnstructuredPlatformSchema {
                 UnstructuredPlatformSchema::getSchemaIntern(),
                 UnstructuredPlatformManifest::Manifest,
                 UnstructuredPlatformManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

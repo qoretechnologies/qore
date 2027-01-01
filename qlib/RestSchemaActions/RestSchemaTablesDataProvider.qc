@@ -316,13 +316,18 @@ public class RestSchemaTablesDataProvider inherits DataProvider::AbstractDataPro
             map counts{$1} = counts{$1} + 1, t.scope_options;
         }
         foreach hash<RestSchemaRecordTableInfo> t in (tables) {
-            *hash<string, AbstractDataField> fields = RestSchemaTablesDataProvider::getTableSet(action_sets,
-                t).getOperationEx(t.list_action).getRequestFields();
-            foreach string name in (t.scope_options) {
-                if (counts{name} != tables.size() || exists rv{name} || !exists fields{name}) {
-                    continue;
+            RestSchemaActionOperation op = RestSchemaTablesDataProvider::getTableSet(action_sets,
+                t).getOperationEx(t.list_action);
+            # the options of the listing action are built only for an option that every table requires (qore#10474)
+            *list<string> names = select t.scope_options, counts{$1} == tables.size() && !exists rv{$1};
+            if (!names) {
+                continue;
+            }
+            *hash<string, AbstractDataField> fields = op.getRequestFields();
+            foreach string name in (names) {
+                if (exists fields{name}) {
+                    rv{name} = RestSchemaTableDataProvider::fieldToOption(fields{name}, True);
                 }
-                rv{name} = RestSchemaTableDataProvider::fieldToOption(fields{name}, True);
             }
         }
         return rv;

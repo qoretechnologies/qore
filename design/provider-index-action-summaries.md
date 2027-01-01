@@ -19,7 +19,7 @@ like the chunks and the factory info file, and referenced by the manifest's `act
 `sha256`. It holds `compress(msgpack({<app>: {<action>: <summary>}}))`, apps and actions in sorted order.
 
 A serialized summary is the serialized action as written to its app's chunk, without `options`,
-`data_provider_info`, `output_type`, `get_output_type`, and `get_dynamic_options`, plus:
+`data_provider_info`, `output_type`, `get_output_type`, `get_options`, and `get_dynamic_options`, plus:
 
 - `option_names`: the names of its options, in index order;
 - `has_expressions`: whether its data provider info declares expressions.

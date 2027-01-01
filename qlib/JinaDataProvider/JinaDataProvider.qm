@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) JinaRestClient >= 1.7
 %requires RestClientIo
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 %requires json
 
 module JinaDataProvider {

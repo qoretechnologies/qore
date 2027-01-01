@@ -67,7 +67,9 @@ class FailedAppStartTest inherits QUnit::Test {
         addTestCase("an action that runs while the app is removed", \runningTest());
         addTestCase("lazy actions that run while the app is removed", \runningLazyTest());
         addTestCase("callbacks that ran do not run again", \callbacksTest());
-        addTestCase("the module registers an action again whose callbacks ran", \callbacksAgainTest());
+        addTestCase("the module registers an action again whose callbacks ran", \callbacksAgainTest(), False);
+        addTestCase("the module registers an action again whose deferred options were built", \callbacksAgainTest(),
+            True);
         addTestCase("an action of two modules stays if the load of one of them fails", \twoModulesTest(), True);
         addTestCase("an action that two modules registered directly stays if the load of one of them fails",
             \twoModulesTest(), False);
@@ -414,7 +416,8 @@ class FailedAppStartTest inherits QUnit::Test {
         assertThrows("ACTION-ERROR", "already registered", \DataProviderActionCatalog::registerAction(), action);
     }
 
-    callbacksAgainTest() {
+    #! @param deferred if the options are given by "get_options", and otherwise by "get_dynamic_options"
+    callbacksAgainTest(bool deferred) {
         # the output type is resolved, the options are, or both
         foreach list<bool> resolved in (((True, False), (False, True), (True, True))) {
             string label = sprintf("%y", resolved);
@@ -424,20 +427,29 @@ class FailedAppStartTest inherits QUnit::Test {
                 count(app, "output");
                 return new HashDataType("result");
             };
-            action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
-                count(app, "options");
-                info.options.opt = <ActionOptionInfo>{
-                    "display_name": "Option",
-                    "short_desc": "Option",
-                    "desc": "Option",
-                    "type": AbstractDataProviderType::get(StringType),
-                };
+            hash<ActionOptionInfo> opt = <ActionOptionInfo>{
+                "display_name": "Option",
+                "short_desc": "Option",
+                "desc": "Option",
+                "type": AbstractDataProviderType::get(StringType),
             };
+            if (deferred) {
+                action.get_options = *hash<string, hash<ActionOptionInfo>> sub () {
+                    count(app, "options");
+                    return {"opt": opt};
+                };
+            } else {
+                action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+                    count(app, "options");
+                    info.options.opt = opt;
+                };
+            }
             if (!resolved[0]) {
                 remove action.get_output_type;
             }
             if (!resolved[1]) {
                 remove action.get_dynamic_options;
+                remove action.get_options;
             }
             code own = sub () { DataProviderActionCatalog::registerAction(action); };
             failStart(app, sub () {

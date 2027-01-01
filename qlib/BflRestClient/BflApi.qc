@@ -203,7 +203,7 @@ public class BflApi {
                 "records_path": "finetunes", "value_field": "finetune_id", "display_field": "name",
                 "desc": "Fine-tune available to the selected account."},
         },
-        NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+        NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         return actions;
     }
 
