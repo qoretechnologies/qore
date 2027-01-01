@@ -73,6 +73,19 @@ module FreetdsSqlUtil {
 
     @see @ref mssqlsqlutilbaseintro for implementation information about this module
 
+    @par Example:
+    @code{.py}
+%requires FreetdsSqlUtil
+%requires MssqlSqlUtilBase
+
+# Parse-only example: supply an open FreeTDS AbstractDatasource
+sub inspect_table(AbstractDatasource ds) {
+    MssqlSqlUtilBase::MssqlTable table = FreetdsSqlUtil::get_table(ds, "orders");
+    MssqlSqlUtilBase::MssqlDatabase db = FreetdsSqlUtil::get_database(ds);
+    printf("table: %s, tables: %d\n", table.getName(), db.listTables().size());
+}
+    @endcode
+
     @section freetdssqlutil_datetimeoffset Dates and datetimeoffset Columns
 
     A date with a time zone or an offset is an instant.  %SqlUtil gives it to a \c datetimeoffset column of SQL Server

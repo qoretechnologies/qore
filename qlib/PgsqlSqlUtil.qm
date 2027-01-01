@@ -69,6 +69,19 @@ module PgsqlSqlUtil {
 
     @see @ref pgsqlsqlutilbaseintro for implementation information about this module
 
+    @par Example:
+    @code{.py}
+%requires PgsqlSqlUtil
+%requires PgsqlSqlUtilBase
+
+# Parse-only example: supply an open PostgreSQL AbstractDatasource
+sub inspect_table(AbstractDatasource ds) {
+    PgsqlSqlUtilBase::PgsqlTable table = PgsqlSqlUtil::get_table(ds, "orders");
+    PgsqlSqlUtilBase::PgsqlDatabase db = PgsqlSqlUtil::get_database(ds);
+    printf("table: %s, tables: %d\n", table.getName(), db.listTables().size());
+}
+    @endcode
+
     @section pgsqlsqlutil_relnotes Release Notes
 
     @subsection pgsqlsqlutilv19 PgsqlSqlUtil v1.9

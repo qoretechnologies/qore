@@ -76,6 +76,21 @@ module HttpClientDataProvider {
     - @ref HttpClientDataProvider::HttpClientPostDataProvider "HttpClientPostDataProvider"
     - @ref HttpClientDataProvider::HttpClientPutDataProvider "HttpClientPutDataProvider"
 
+    @par Example:
+    @code{.py}
+%requires HttpClientDataProvider
+
+# Parse-only example: sends an HTTP GET request when executed
+HttpClientDataProvider::HttpClientDataProvider provider({
+    "url": "http://localhost:8080",
+    "http_version": "1.1",
+});
+AbstractDataProvider get_op = provider.getChildProvider("get");
+printf("children: %y\n", provider.getChildProviderNames());
+hash<auto> resp = get_op.doRequest({"path": "/health"});
+printf("status: %d\n", resp."status-code");
+    @endcode
+
     @section httpclientdataprovider_client HTTP Requests
 
     Requests are made with a
