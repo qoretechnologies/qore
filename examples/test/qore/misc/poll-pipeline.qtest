@@ -131,6 +131,7 @@ public class PollPipelineTest inherits QUnit::Test {
         addTestCase("a pipeline that delegates to itself", \ownDelegate());
         addTestCase("other threads while a step runs", \otherThreads());
         addTestCase("an abort while a step runs", \abortInStep());
+        addTestCase("the state while an abort is made", \closedInAbort());
         addTestCase("a result action sees the completed pipeline", \resultAction());
         set_return_value(main());
     }
@@ -794,6 +795,52 @@ public class PollPipelineTest inherits QUnit::Test {
         assertTrue(exists h.err, "the step that was aborted raises an error");
         assertThrows("POLL-PIPELINE-ABORT", \aborted.get(), (30s,));
         assertTrue(p.isClosed());
+    }
+
+    #! A pipeline is closed for all threads from the start of an abort until its end
+    closedInAbort() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 3);
+        }
+        foreach bool in_step in (True, False) {
+            string text = in_step ? "an abort that waited for a step" : "an abort without a step";
+            PollPipeline p("abort");
+            p.addSetContextBool("x", True);
+            Queue done();
+            if (in_step) {
+                call_function("dbg_poll_step_hold", p, 0);
+            }
+            call_function("dbg_poll_step_hold", p, 3);
+            background sub () {
+                try {
+                    if (in_step) {
+                        p.continuePoll();
+                    } else {
+                        p.abort();
+                    }
+                    done.push("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }();
+            if (in_step) {
+                assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the step is held");
+                p.abort();
+                call_function("dbg_poll_step_release", 0);
+            }
+            assertTrue(call_function("dbg_poll_step_wait_held", 3, 30s), text + " is held");
+            assertTrue(p.isClosed(), text);
+            assertTrue(p.goalReached(), text);
+            assertEq("closed", p.getState(), text);
+            assertThrows("SOCKET-POLL-OPERATION-ENDED", \p.continuePoll());
+            call_function("dbg_poll_step_release", 3);
+            assertEq(in_step ? "SOCKET-POLL-OPERATION-ENDED" : "no error", done.get(30s), text);
+            assertTrue(p.isClosed(), text);
+        }
     }
 
     resultAction() {

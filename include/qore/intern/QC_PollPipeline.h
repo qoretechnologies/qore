@@ -87,7 +87,9 @@ public:
 
     The methods that only read use @ref published, which the thread of the step replaces with the lock held: when the
     step ends, and before anything that another thread can wait for (the result action, an item pushed to a Queue, and
-    the step of a delegate operation).  The lock is never held while a value is released or other code runs.
+    the step of a delegate operation).  The answer that a WebSocket pipeline gives itself to a control frame is not one
+    of these: it goes to the Queue that the pipeline sends from.  The lock is never held while a value is released or
+    other code runs.
 
     The public class has no members for this: it is exported, and its layout does not change
     (design/module-api-version.md).
@@ -136,7 +138,7 @@ private:
     bool stepping = false;
     //! true if an abort was requested while a step ran, which makes it when it ends
     bool abort_requested = false;
-    //! true from the start of an abort: the pipeline is not continued any more
+    //! true from the start of an abort: the pipeline is closed for all callers and is not continued any more
     bool aborted = false;
     //! the number of items that the last step pushed to Queues
     int items_pushed = 0;

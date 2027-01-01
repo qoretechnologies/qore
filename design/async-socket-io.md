@@ -1770,7 +1770,8 @@ because one thread at a time makes a step or an abort:
   refused while a step runs, as they change the tables that the step reads.
 - The methods that only read use a copy of the state with references of its own (`QorePollPipelineState`).  The thread
   of the step replaces it with the lock held (`publish()`): at the end of the step, and before anything that another
-  thread can wait for, which is the result action, an item pushed to a Queue, and the step of a delegate operation.
+  thread can wait for, which is the result action, the item of an `addPushQueue()` step, and the step of a delegate
+  operation.  The answers to WebSocket control frames go to the send Queue from a transform, without this.
 
 Rules for a change of the steps:
 

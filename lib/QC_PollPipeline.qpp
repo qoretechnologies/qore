@@ -306,11 +306,10 @@ static PollPipelinePriv::TransformFn makeWsControlFrameHandler(
                 } else {
                     close_frame = WebSocketFrameEncoder::encodeClose(code, nullptr, client_mask);
                 }
+                // set before the push, as another thread can take the item at once; an error ends the pipeline
+                ctx.extra->setKeyValue("ws_close_initiated", true, xsink);
+                ctx.extra->setKeyValue("ws_closing", true, xsink);
                 send_queue->push(xsink, close_frame.release());
-                if (!*xsink) {
-                    ctx.extra->setKeyValue("ws_close_initiated", true, xsink);
-                    ctx.extra->setKeyValue("ws_closing", true, xsink);
-                }
             }
         }
         // Pong: no action needed (just passes through to recv_queue via PUSH_QUEUE)
@@ -1770,8 +1769,9 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
         ++idle_steps;
         // without a socket there is nothing to wait for, so the caller could not go on later
         if (idle_steps > max_steps || (call_steps > max_steps && !sock_obj)) {
-            QoreStringMaker desc("the pipeline made %zu steps without any progress; steps that are repeated must "
-                "include one that sends or receives data, or addYield()", max_steps);
+            QoreStringMaker desc("the pipeline made %zu steps without %s; steps that are repeated must "
+                "include one that sends or receives data, or addYield()", max_steps,
+                idle_steps > max_steps ? "any progress" : "a socket to wait for");
             qore_poll_pipeline_ops(this).endWithError(desc.c_str(), xsink);
             return nullptr;
         }
@@ -2693,7 +2693,8 @@ bool QoreSyncPollPipeline::endStep(ExceptionSink* xsink) {
     std::vector<QorePollPipelineState> old;
     QorePollPipelineState last;
     while (true) {
-        // no allocation is made here: this also runs when a step ends with a C++ exception
+        // no allocation is made here: this also runs when a step ends with a C++ exception.  An abort that waited for
+        // the step allocates its error
         QorePollPipelineState now;
         qore_poll_pipeline_ops::getStateImpl(this, now);
         const int pushed = PollPipelinePriv::getAndClearItemsPushed();
@@ -2744,22 +2745,22 @@ void QoreSyncPollPipeline::abort(ExceptionSink* xsink) {
         stepping = true;
     }
     StepEnd end(*this, xsink);
-    PollPipelinePriv::abort(xsink);
+    abortIntern(xsink);
 }
 
 bool QoreSyncPollPipeline::goalReached() const {
     AutoLocker al(m);
-    return published.completed || abort_requested;
+    return published.completed || aborted || abort_requested;
 }
 
 bool QoreSyncPollPipeline::isClosed() const {
     AutoLocker al(m);
-    return published.closed || abort_requested;
+    return published.closed || aborted || abort_requested;
 }
 
 const char* QoreSyncPollPipeline::getStateImpl() const {
     AutoLocker al(m);
-    return abort_requested ? "closed" : published.state;
+    return aborted || abort_requested ? "closed" : published.state;
 }
 
 SocketPollOperationBase* QoreSyncPollPipeline::currentDelegateOp() const {
@@ -2924,10 +2925,13 @@ QorePollPipelineBuildGuard::~QorePollPipelineBuildGuard() {
     pipeline:
     - the methods that read, such as getOutput(), getResult(), getState() and goalReached(), give the state of the
       pipeline at the end of a step, or at the last point of the running one where another thread can be told of it:
-      before a result is delivered, before an item is pushed to a Queue, and before a delegate operation is continued.
-      A value that was returned is not changed by later steps
+      before a result is delivered, before a step made with addPushQueue() pushes its item, and before a delegate
+      operation is continued.  The pong and the close frame with which a WebSocket pipeline answers are pushed to its
+      send Queue before that: the state tells of them when the step has ended.  A value that was returned is not
+      changed by later steps
     - abort() while the pipeline is being continued is made when the running step ends; the pipeline is closed for all
-      methods at once
+      methods at once, and the continuePoll() call of this step raises \c SOCKET-POLL-OPERATION-ENDED.  That is also so
+      for an abort() that code makes when it gets the result, if the step that delivered it has not ended
     - continuePoll() raises \c SOCKET-POLL-OPERATION-ERROR while another thread continues the pipeline, and
       \c SOCKET-POLL-OPERATION-ENDED after abort()
     - the methods that add or change steps, Queues and the result action raise \c POLL-PIPELINE-ERROR while the
