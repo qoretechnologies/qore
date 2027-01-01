@@ -97,7 +97,7 @@ QoreOnnxExport::OnnxExporter::exportToFile(lr, "/tmp/model.onnx");
 
 # Load with ONNX Runtime (if available)
 ML::OnnxModel onnx_model("/tmp/model.onnx");
-list<auto> predictions = onnx_model.predict(test_X);
+hash<auto> result = onnx_model.run({"X": test_X});
     @endcode
 
     @section qoreonnxexportrelnotes QoreOnnxExport Module Release Notes

@@ -56,7 +56,6 @@ public namespace QoreLlmUtils {
 
     @par Example: inline in a caller's combined prompt (zero extra LLM calls)
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 string prompt = "Analyze this query and output:\n"
@@ -71,7 +70,6 @@ if (intent == ActionIntentClassifier::IntentActionRequested) {
 
     @par Example: standalone classification call
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
