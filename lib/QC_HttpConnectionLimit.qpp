@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_HttpConnectionLimit.h"
 #include "qore/intern/QC_Http3ServerPollOperation.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/qore_program_private.h"
 
 DLLLOCAL extern QoreClass* QC_HTTP3SERVERPOLLOPERATION;
@@ -153,7 +154,8 @@ static HttpConnectionLimit HttpConnectionLimit::create(int max_connections = 0) 
         return QoreValue();
     }
     ReferenceHolder<QoreHttpConnectionSlot> priv(new QoreHttpConnectionSlot(std::move(acquired)), xsink);
-    QoreObject* obj = new QoreObject(QC_HTTPCONNECTIONSLOT, getProgram(), *priv);
+    // the slot is the calling code's, not that of the code that created the limit (qore#9565)
+    QoreObject* obj = qore_new_caller_object(self, QC_HTTPCONNECTIONSLOT, getProgram(), *priv);
     priv.release();
     return obj;
 }

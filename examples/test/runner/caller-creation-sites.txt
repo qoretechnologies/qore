@@ -132,6 +132,9 @@ internal lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperationPriv::handl
 internal-shared lib/QC_HttpAcceptPollOperationBase.qpp HttpAcceptPollOperationPriv::handleAcceptComplete 1 # the accepted Socket of the inner accept operation, created in a step of the operation (often on another thread) and kept by it: HttpAcceptPollOperationBase::getOutput() returns it as "sock" (documented)
 internal lib/QC_HttpAcceptPollOperationBase.qpp HttpAcceptPollOperationPriv::startSslHandshake 1 # the TLS upgrade operation that the accept operation keeps as its current operation
 internal lib/QC_HttpClientPingPollOperationBase.qpp HttpClientPingPollOperationPriv::continuePoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+no-receiver lib/QC_HttpConnectionLimit.qpp HttpConnectionLimit::create 1
+scoped lib/QC_HttpConnectionLimit.qpp HttpConnectionLimit::tryAcquireTcp 1
+helper lib/QC_HttpConnectionLimit.qpp qore_create_http_connection_limit_object 1 # creates the HttpConnectionLimit of the static HttpConnectionLimit::create()
 internal lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationBase::constructor 2 # the Queue members of the new operation
 internal lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationPriv::continuePoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
 scoped lib/QC_InputStreamLineIterator.qpp InputStreamLineIterator::getStreamReader 1
@@ -376,6 +379,7 @@ no-receiver lib/ql_debug.cpp f_dbg_exec_constructor_of 1 # a debug-build test ho
 no-receiver lib/ql_debug.cpp f_dbg_fork_while_class_lock_held 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_new_module_program 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_new_object_in_current 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_http_connection_limit_create 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_own_parse_options 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_dbg_wait_again_poll_operation 1 # a debug-build test hook of a builtin function
 no-receiver lib/ql_debug.cpp f_run_unit_tests 1 # a debug-build test hook of a builtin function
@@ -689,6 +693,7 @@ state lib/QC_Dir.qpp Dir::openDir own
 state lib/QC_Dir.qpp Dir::openFile own
 state lib/QC_File.qpp File::getTerminalAttributes own
 state lib/QC_HostAttestation.qpp HostAttestation::capture own
+state lib/QC_HttpConnectionLimit.qpp HttpConnectionLimit::tryAcquireTcp shared-plain # the slot shares the counter of the limit, which holds no Qore values
 state lib/QC_InputStreamLineIterator.qpp InputStreamLineIterator::getStreamReader shared-source # the object has the reader of the iterator
 state lib/QC_Program.qpp Program::getExpression shared-checked # the expression runs in the Program, which is the Program of the object: the registration checks read it
 state lib/QC_Program.qpp Program::getFullParseOptions own
