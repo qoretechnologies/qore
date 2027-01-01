@@ -8,6 +8,8 @@
 %requires json
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class JwtTest
 
@@ -91,6 +93,67 @@ const string Pkcs1PrivateKey = "-----BEGIN RSA PRIVATE KEY-----\n" +
     "9GHnTr0QSnoht9WjJ7Bl/0jjhepEytMwPsnHNzdnSE3MRBZpHGB7fYa6ZM7w47Or\n" +
     "1WYLnNHqbdVISB9Ycwq8ZDkJn6lLPEiLpYsuqKaXQD/dn0K26gc=\n" +
     "-----END RSA PRIVATE KEY-----\n";
+# the key above with the password "test", in the two formats for encrypted keys
+const string EncryptedPkcs8Key = "-----BEGIN ENCRYPTED PRIVATE KEY-----\n" +
+    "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\n" +
+    "-----END ENCRYPTED PRIVATE KEY-----\n";
+const string EncryptedPkcs1Key = "-----BEGIN RSA PRIVATE KEY-----\n" +
+    "Proc-Type: 4,ENCRYPTED\n" +
+    "DEK-Info: AES-256-CBC,D1D14B73E497315E5D594049CCDE0E0C\n" +
+    "\n" +
+    "1+hh/cc8Sy6dd3AIcn1YvmY4rTDTluAJ8vZlDi6hvztUQ7m1RtbfCNoe3zOYPhR1\n" +
+    "qoLaQKkFuMswfHxX2bcJHAP6XbrLMTYIAxM2VRv13NkxOuvyBEedcqlCUv/J4tT0\n" +
+    "RD6rcf5itugQ6J+d1lmPifN6REPUNB7n3uz+nNRI2MRAaUGfoYBIeVJQelRt5yi6\n" +
+    "hrNdOwNnDs92nvk1q1GylGi45uGJrYln7EGB5fyURov9dOGlT9azPdULX+4Vn/gN\n" +
+    "aQ0X8geaeny5dnAyZp6elOu988sdFzh+o115f/oep/jnlFoHEAFh5JcLSJBVxlYu\n" +
+    "QxOAO9wdLusAQmizlTXIOsdZFm0MRFPVJr6mrkE3rsz/pqjltaWSbK0YRBVpdJt8\n" +
+    "R7PpbpLr40HuLFDRECjY4kR2MY/kt5b8pGJ9tDaAwh57I1wg/nAsMVLBXXaqVs8x\n" +
+    "aNM/zsr2tePi0+YBYW2LzYX1NtzJByLoNah6Xtbnaem7bUHmfzQNigASvDQ1TRWj\n" +
+    "ijobnI2E73HqO7KWaXW12cdFP0RYaw+l0aymDbGgAsYPEgEueDfSzVFDYnUFfbR5\n" +
+    "dPul7f+QWRcK8TYeSLQJkoI7uBb6Ifck+qAuNLpHSod2EGPdaoJowjE4LHo9gsUT\n" +
+    "nT5L3O45Le7nOenrrUzp6qokdTBPSc73vT7L3VJ59UE2XvUo/D8AUFb5I3IyaXCY\n" +
+    "Z8OuEuYv1k41S9uJHBIHulniO8b/xBshKW1S29bEoF0KwYVn0oXpfWm1eCxDR/ub\n" +
+    "srC8f8F4Wz7JFe+zsTV2GPghT6U0xO0xmH2iHu+6sOIcdKJXVA2rO4dPyXx+XYP/\n" +
+    "Zl7qi/bY9Rkz29mDbL8YYALxwxPZCGgOb9jO65RR9rgCQeEeuEf2olv6K8OLb05P\n" +
+    "j6ljqu2fz/QyKi2FlvEBbyAdPUw3naV6AkRi/R93NUW3H2RyA7RUjS1o9sutW+mQ\n" +
+    "2McAsGd3FEe4Lf0c/82FZL/1LUO/uKjaGmV+oklhhYpd9t3D2v9JDFUtSQpaGiOi\n" +
+    "4TTDXrll2QD6KM+ZXwILJhkZPkOVclbTn2aufJ0N+Nz7hMQGzhTfE3oP20ppwRf/\n" +
+    "KgBBvZNNoVYglJ+edgZS6IvaD1eEp7j6AAJ9F7Xy/EW8l5vL2yhR3zJpaliG3BoW\n" +
+    "+P6CPjs2t9R049sw9egzM2F7qgLKm06sJOxlnm+x2mQrVbQYzStUNRpfWrz7aMlC\n" +
+    "1kEDLGzdNy7eu6543wMGIFBuadzVbChfOpZZXQ8URiqtgOsNYd95XkklN5RZp8nW\n" +
+    "4B/OLo4dQSeB9WXkBBEDArSHVE4Ivt5qhv0e1j4rSU63zGeRCKzvcQWktGGdU33A\n" +
+    "Hhm6GZaqgto9hFBFWNLmPOBJZGAjjzbvSvRDA2DGd24Rrgse+tt63Kq7wKCheJif\n" +
+    "nUU4TnJxEWBERSYD4mm9NERCvtnngHlasDKVoyb0dpu0tW5r4NwhEIR1MT6+qzec\n" +
+    "mdJ6BrPbvvQOih0aaexzAjmUz4ucFVq3HEDWjmTIVCFMNbCfrjsJzkQtyazeq6DR\n" +
+    "SxvcNB8RhEArXK0Q1wmH9h6IcW0TwmXEFoCYdOSP1Oz0zhDZw+vm0CE0XRBbJOmx\n" +
+    "-----END RSA PRIVATE KEY-----\n";
 const string EcSignature = "MEQCIBXVLTxosJUOSMgnFFVdpwkbJ2UxpHRxADE3e74FG0SEAiAM+jO7Q5Ew9nMmZIaV5oqRbmxY65AB" +
     "S9wJY+V/4IvRkQ==";
 const string PssSignature = "fYqpm0KLOGJ9MNYNUk4V3fv1MHHnDCJ6lHwcmRlcyps09Gk+JxXJ5ZYXAvzCACovtgVDVt/v4RQWwgCf" +
@@ -168,6 +231,7 @@ class JwtTest inherits QUnit::Test {
         addTestCase("accepted algorithms", \testAcceptedAlgorithms());
         addTestCase("claims are not checked", \testClaimsNotChecked());
         addTestCase("RS* algorithms need an RSA key", \testOtherKeyTypes());
+        addTestCase("encrypted keys", \testEncryptedKeys());
         set_return_value(main());
     }
 
@@ -412,6 +476,59 @@ class JwtTest inherits QUnit::Test {
         }
         # an RSA key in the older format is an RSA key too
         assertTrue(jws_verify(input, jws_sign(input, Pkcs1PrivateKey, "RS256"), Pkcs1PrivateKey, "RS256"));
+    }
+
+    testEncryptedKeys() {
+        # the calls are made in a child process without a terminal whose standard input has the password: OpenSSL reads
+        # it from there if it asks for it, so the key is not refused then, and nothing can wait
+        TmpDir dir();
+        File f();
+        f.open2(dir.path + "/child.qr", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%requires json
+if (setsid() < 0) {
+    throw \"SETSID-ERROR\", strerror(errno());
+}
+string key = ReadOnlyFile::readTextFile(ARGV[0]);
+string token = make_base64_url_string(make_json({\"alg\": \"RS256\"})) + \".e30.AAAA\";
+foreach code<auto()> c in ((
+    auto sub () { return jws_sign(\"a.b\", key, \"RS256\"); },
+    auto sub () { return jws_verify(\"a.b\", <00>, key, \"RS256\"); },
+    auto sub () { return jwt_encode({\"sub\": \"x\"}, key, \"RS256\"); },
+    auto sub () { return jwt_decode(token, key); },
+)) {
+    try {
+        c();
+        print(\"no error\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", ex.err, ex.desc);
+    }
+}
+");
+        f.close();
+        f.open2(dir.path + "/password", O_CREAT | O_WRONLY | O_TRUNC);
+        # one line for each question that could be asked
+        f.write(strmul("test\n", 16));
+        f.close();
+        hash<string, string> pem_keys = {
+            "pkcs8": EncryptedPkcs8Key,
+            "pkcs1": EncryptedPkcs1Key,
+            "plain": Pkcs1PrivateKey,
+        };
+        string interpreter = TestInterpreter::qore_interpreter();
+        string options = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        foreach hash<auto> i in (pem_keys.pairIterator()) {
+            f.open2(dir.path + "/" + i.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(i.value);
+            f.close();
+            string out = backquote(sprintf("'%s' %s '%s/child.qr' '%s/%s' < '%s/password' 2>&1", interpreter, options,
+                dir.path, dir.path, i.key, dir.path));
+            assertEq(i.key == "plain"
+                ? strmul("no error\n", 4)
+                : "JWT-ERROR: failed to read RSA private key\n"
+                    "JWT-ERROR: failed to read RSA public/private key\n"
+                    "JWT-ERROR: failed to read RSA private key\n"
+                    "JWT-ERROR: failed to read RSA public/private key\n", out, i.key);
+        }
     }
 
     testPemKeyWithHmac() {

@@ -164,6 +164,12 @@ static BinaryNode* jwt_sign_hmac(const EVP_MD* md, const QoreString& key, const 
     return bin.release();
 }
 
+// gives no password for an encrypted key: without a callback, OpenSSL asks for it at the terminal of the process, or
+// reads it from the standard input, and the call waits for somebody to answer
+static int jwt_no_password(char* buf, int size, int rwflag, void* arg) {
+    return -1;
+}
+
 /* Raises an exception and frees the key if it is not an RSA key: OpenSSL reads each type of key and signs with the
    algorithm of the key, so the signature of another key would have the name of an algorithm that did not make it.
    An RSA-PSS key is another type too, as it signs with the PSS padding and not with that of the RS* algorithms. */
@@ -184,7 +190,7 @@ static BinaryNode* jwt_sign_rsa(const EVP_MD* md, const QoreString& key, const Q
         xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
         return nullptr;
     }
-    EVP_PKEY* pkey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+    EVP_PKEY* pkey = PEM_read_bio_PrivateKey(bio, nullptr, jwt_no_password, nullptr);
     BIO_free(bio);
     if (!pkey) {
         xsink->raiseException("JWT-ERROR", "failed to read RSA private key");
@@ -255,7 +261,7 @@ static bool jwt_verify_rsa(const EVP_MD* md, const QoreString& key, const QoreSt
         xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
         return false;
     }
-    EVP_PKEY* pkey = PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr);
+    EVP_PKEY* pkey = PEM_read_bio_PUBKEY(bio, nullptr, jwt_no_password, nullptr);
     BIO_free(bio);
     if (!pkey) {
         bio = BIO_new_mem_buf(key.getBuffer(), key.size());
@@ -263,7 +269,7 @@ static bool jwt_verify_rsa(const EVP_MD* md, const QoreString& key, const QoreSt
             xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
             return false;
         }
-        pkey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+        pkey = PEM_read_bio_PrivateKey(bio, nullptr, jwt_no_password, nullptr);
         BIO_free(bio);
     }
     if (!pkey) {
@@ -1942,6 +1948,9 @@ bool ok = jws_verify(protected_b64 + "." + payload_b64, parse_base64_url_string(
     @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte), the key cannot be
     read, or the algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in
     PEM format (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key (since json 3.0)
+
+    @note An encrypted private key cannot be read, as there is no argument for its password: it raises \c JWT-ERROR in
+    each function that takes a key for an \c RS* algorithm
 
     @note A secret in an encoding that is not compatible with ASCII, such as UTF-16, is converted to look for the start
     of a PEM key, so one with bytes that are not valid in its encoding raises \c ENCODING-CONVERSION-ERROR; this applies
