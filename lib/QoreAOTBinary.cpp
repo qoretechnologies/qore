@@ -5071,6 +5071,15 @@ void QoreAOTBinaryWriter::writeLVPathTernaryByte(uint8_t code) {
 }
 
 bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::vector<uint8_t>& output) {
+    // Check the raw sizes before narrowing offsets or asking the string pool for its 32-bit size.
+    constexpr uint64_t max_size = UINT32_MAX;
+    if (sections.size() > max_size / sizeof(QoreAOTSectionHeader)
+            || strings.getData().size() > max_size || buffer.size() > max_size
+            || uint64_t(QORE_AOT_HEADER_SIZE) + sections.size() * sizeof(QoreAOTSectionHeader)
+                + 4 + strings.getData().size() + buffer.size() > max_size) {
+        fprintf(stderr, "error: AOT metadata exceeds the 32-bit format limit\n");
+        return false;
+    }
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
     header.section_count = static_cast<uint32_t>(sections.size());
