@@ -78,6 +78,76 @@ class IntSingle inherits SingleValueIterator<int> {
     constructor(int i) : SingleValueIterator(i) {}
 }
 
+# classes whose getValue() is not, or not only, the one of the pair iterator that they inherit
+class ListThenPairs<T> inherits ListIterator<T>, HashPairIterator<int> {
+    constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}
+}
+class PrivateList<T> inherits private ListIterator<T>, HashPairIterator<int> {
+    constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}
+    list<auto> getOwn() { return map $1, self; }
+}
+class InternalList<T> inherits private:internal ListIterator<T>, HashPairIterator<int> {
+    constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}
+    list<auto> getOf(DerivedInternalList d) { return map $1, d; }
+}
+class DerivedInternalList inherits InternalList<string> {
+    constructor(list<string> l, hash<string, int> h) : InternalList(l, h) {}
+}
+class PairsWithOffset inherits HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {}
+    int getValue(int offset) { return HashPairIterator::getValue().value + offset; }
+}
+class PairSource {
+    abstract auto getValue();
+}
+class PairsOfSource inherits PairSource, HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {}
+}
+class OwnPairsReverse inherits HashPairReverseIterator<int> {
+    constructor(hash<string, int> h) : HashPairReverseIterator(h) {}
+    hash<KeyValueInfo<int>> getValue() { return HashPairReverseIterator::getValue(); }
+}
+class OwnElements<T> inherits HashPairIterator<int> {
+    private { T element; }
+    constructor(hash<string, int> h, T element) : HashPairIterator(h) { self.element = element; }
+    T getValue() { return element; }
+}
+class DerivedOwnElements inherits OwnElements<string> {
+    constructor(hash<string, int> h, string element) : OwnElements(h, element) {}
+}
+class OwnPairs<V> inherits HashPairIterator<V> {
+    constructor(hash<string, V> h) : HashPairIterator(h) {}
+    hash<KeyValueInfo<V>> getValue() {
+        auto pair = HashPairIterator::getValue();
+        return pair;
+    }
+}
+class DerivedOwnPairs inherits OwnPairs<int> {
+    constructor(hash<string, int> h) : OwnPairs(h) {}
+}
+
+# an abstract getValue() that overrides the one of the pair iterator
+class ReadyElements<T> inherits HashPairIterator<int> {
+    constructor(hash<string, int> h) : HashPairIterator(h) {
+    }
+
+    abstract T getValue();
+}
+
+class ReadyOwnElements<T> inherits ReadyElements<T> {
+    private {
+        T e;
+    }
+
+    constructor(hash<string, int> h, T e) : ReadyElements(h) {
+        self.e = e;
+    }
+
+    T getValue() {
+        return e;
+    }
+}
+
 # The values that a method of a builtin generic class makes have the type arguments that the object's class gives the
 # builtin class
 class BuiltinGenericBaseTypesTest inherits QUnit::Test {
@@ -88,6 +158,7 @@ class BuiltinGenericBaseTypesTest inherits QUnit::Test {
         addTestCase("TreeMap", \treeMapTest());
         addTestCase("pair iterators", \pairIteratorTest());
         addTestCase("pair iterators in operators", \pairOperatorTest());
+        addTestCase("the elements are those of getValue()", \elementTypeTest());
         addTestCase("iterators in map", \mapTest());
         set_return_value(main());
     }
@@ -321,6 +392,118 @@ list<int> sub get() {
         assertEq((1, NOTHING), (map $1.value, new SecondPairs<string, *int>(nh)), "values that can be nothing");
         hash<string, list<int>> lh = {"a": (1, 2)};
         assertEq(((1, 2),), (map $1.value, new SecondPairs<string, list<int>>(lh)), "values that are lists");
+    }
+
+    # The elements have the type that the getValue() of the object's class returns, whatever iterators it inherits
+    elementTypeTest() {
+        hash<string, int> h = {"a": 1, "b": 2};
+        HashPairIterator<int> i(h);
+        assertTrue(i.next());
+        string pair = i.getValue().fullType();
+        string pairs = sprintf("list<%s>", pair);
+
+        # the type is known when the code is parsed
+        list<string> l = ("x", "y");
+        assertEq(l, (map $1, new ListThenPairs<string>(l, h)), "list first: map");
+        assertEq(("x1", "y1"), (map $1 + "1", new ListThenPairs<string>(l, h)), "list first: map with an operator");
+        assertEq(("y",), (select new ListThenPairs<string>(l, h), $1 == "y"), "list first: select");
+        assertEq({"x": "x", "y": "y"}, (map {$1: $1}, new ListThenPairs<string>(l, h)), "list first: hash");
+        list<string> strings = new ListThenPairs<string>(l, h);
+        assertEq(l, strings, "list first: list with a declared type");
+        check(pairs, (map $1, new PrivateList<string>(l, h)), "private list");
+        assertEq((1, 2), (map $1.value, new PrivateList<string>(l, h)), "private list: map with a member of the pair");
+        assertEq(l, new PrivateList<string>(l, h).getOwn(), "private list: iteration in the class");
+        DerivedInternalList internal(l, h);
+        check(pairs, (map $1, internal), "internal list");
+        assertEq(l, internal.getOf(new DerivedInternalList(l, h)), "internal list: iteration in the parent class");
+        check(pairs, (map $1, new PairsWithOffset(h)), "another variant");
+        assertEq((1, 2), (map $1.value, new PairsWithOffset(h)), "another variant: map with a member of the pair");
+        check(pairs, (map $1, new PairsOfSource(h)), "abstract method");
+        assertEq((1, 2), (map $1.value, new PairsOfSource(h)), "abstract method: map with a member of the pair");
+        check(pairs, (map $1, new OwnPairsReverse(h)), "own pairs, in reverse order");
+
+        assertEq(("e", "e"), (map $1, new OwnElements<string>(h, "e")), "own elements: map");
+        assertEq(("e1", "e1"), (map $1 + "1", new OwnElements<string>(h, "e")), "own elements: map with an operator");
+        assertEq((3, 3), (map $1 + 1, new OwnElements<int>(h, 2)), "own elements: int");
+        assertEq(("e", "e"), (select new OwnElements<string>(h, "e"), $1 == "e"), "own elements: select");
+        assertEq(("e", "e"), (map $1, new DerivedOwnElements(h, "e")), "own elements, derived class");
+
+        check(pairs, (map $1, new OwnPairs<int>(h)), "own pairs");
+        assertEq((1, 2), (map $1.value, new OwnPairs<int>(h)), "own pairs: map with a member of the pair");
+        check(pairs, (map $1, new DerivedOwnPairs(h)), "own pairs, derived class");
+
+        # the type of the elements is checked when the code is parsed
+        foreach string cls in ("PrivateListWithOffset<string>(('x',), h)", "PairsWithOffset(h)") {
+            string src = "class PrivateListWithOffset<T> inherits private ListIterator<T>, HashPairIterator<int> {\n"
+                "constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}\n"
+                "int getValue(int offset) { return offset; } }\n"
+                "class PairsWithOffset inherits HashPairIterator<int> {\n"
+                "constructor(hash<string, int> h) : HashPairIterator(h) {}\n"
+                "int getValue(int offset) { return offset; } }\n";
+            # the type is not known if code of the class can call another getValue()
+            if (cls =~ /^PairsWithOffset/) {
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+                assertThrows("PARSE-TYPE-ERROR", \p.parse(), (src + "list<int> sub get(hash<string, int> h) {\n"
+                    "list<int> l = new " + cls + ";\nreturn l;\n}\n", cls), cls + ": list of values");
+            }
+            Program p2(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p2.parse(src + "list<auto> sub get(hash<string, int> h) {\n"
+                "list<hash<KeyValueInfo<int>>> l = new " + cls + ";\nreturn l;\n}\n", cls);
+            assertEq((1, 2), (map $1.value, p2.callFunction("get", h)), cls + ": list of pairs");
+        }
+
+        # an abstract getValue() that overrides that of the pair iterator gives the type, also in code parsed later
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.parse("class AbstractElements<T> inherits HashPairIterator<int> {\n"
+                "constructor(hash<string, int> h) : HashPairIterator(h) {}\nabstract T getValue(); }\n"
+                "class Elements<T> inherits AbstractElements<T> { private { T e; }\n"
+                "constructor(hash<string, int> h, T e) : AbstractElements(h) { self.e = e; }\n"
+                "T getValue() { return e; } }\n"
+                "list<string> sub first(AbstractElements<string> i) { list<string> l = i; return l; }\n"
+                "list<string> sub make1(hash<string, int> h) {\n"
+                "return first(new Elements<string>(h, \"s\")); }\n", "classes");
+            assertEq(("s", "s"), p.callFunction("make1", h), "abstract override");
+
+            # classes that are ready when the code with the iteration is parsed
+            Program later(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            later.importClass("ReadyElements");
+            later.parse("list<string> sub second(ReadyElements<string> i) { list<string> l = i; return l; }\n",
+                "later");
+            assertEq(("s", "s"), later.callFunction("second", new ReadyOwnElements<string>(h, "s")),
+                "abstract override, in code parsed later");
+            Program refused(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            refused.importClass("ReadyElements");
+            assertThrows("PARSE-TYPE-ERROR", \refused.parse(), ("sub third(ReadyElements<string> i) {\n"
+                "list<hash<KeyValueInfo<int>>> l = i; }\n", "pairs"), "abstract override: list of pairs");
+        }
+
+        # a variant with an optional parameter can be the one of the call, so the type is not known
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.parse("class AbstractOptional<T> inherits HashPairIterator<int> {\n"
+                "constructor(hash<string, int> h) : HashPairIterator(h) {}\nabstract T getValue(*int o); }\n"
+                "class Optional<T> inherits AbstractOptional<T> { private { T e; }\n"
+                "constructor(hash<string, int> h, T e) : AbstractOptional(h) { self.e = e; }\n"
+                "T getValue(*int o) { return e; } }\n"
+                "list<auto> sub first(AbstractOptional<string> i) { return map $1, i; }\n"
+                "list<auto> sub make(hash<string, int> h) { return first(new Optional<string>(h, \"s\")); }\n", "opt");
+            assertEq(("s", "s"), p.callFunction("make", h), "abstract override with an optional parameter");
+        }
+
+        # the type is known only at run time
+        code<list<auto>(AbstractIterator)> rows = list<auto> sub (AbstractIterator it) {
+            return (select it, True);
+        };
+        assertEq(l, rows(new ListThenPairs<string>(l, h)), "list first, at run time");
+        check(pairs, rows(new PrivateList<string>(l, h)), "private list, at run time");
+        check(pairs, rows(new PairsWithOffset(h)), "another variant, at run time");
+        check(pairs, rows(new PairsOfSource(h)), "abstract method, at run time");
+        check(pairs, rows(new OwnPairsReverse(h)), "own pairs, in reverse order, at run time");
+        assertEq(("e", "e"), rows(new OwnElements<string>(h, "e")), "own elements, at run time");
+        assertEq(("e", "e"), rows(new DerivedOwnElements(h, "e")), "own elements, derived class, at run time");
+        check(pairs, rows(new OwnPairs<int>(h)), "own pairs, at run time");
+        check(pairs, rows(new DerivedOwnPairs(h)), "own pairs, derived class, at run time");
     }
 
     # The elements of the other iterators have the type arguments from the class hierarchy

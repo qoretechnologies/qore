@@ -6790,6 +6790,74 @@ bool QoreFunction::hasInheritedVariants() const {
     return false;
 }
 
+const AbstractQoreFunctionVariant* QoreFunction::findVariantWithoutParams(bool use_abstract) const {
+    //! the variants of a method that a call without arguments can select
+    struct Candidates {
+        const MethodVariantBase* without_params = nullptr;
+        //! another variant can be the one of the call
+        bool unknown = false;
+    };
+    auto find = [this](const INode& node, bool abstract) {
+        Candidates rv;
+        const QoreFunction* f = node.func;
+        const MethodFunctionBase* mf = static_cast<const MethodFunctionBase*>(f);
+        for (const AbstractQoreFunctionVariant* v : f->vlist) {
+            const MethodVariantBase* mv = static_cast<const MethodVariantBase*>(v);
+            ClassAccess access = mv->getAccess();
+            if (mf->hasImplementedVariantAccess()) {
+                access = mf->getVariantAccess(v, access);
+            }
+            if (mv->isAbstract() != abstract) {
+                continue;
+            }
+            // only code of the class can call a variant that is not public or that is inherited privately
+            bool is_public = access == Public && (f == this || node.access() == Public);
+            const AbstractFunctionSignature* sig = v->getSignature();
+            if (!sig->numParams()) {
+                if (is_public) {
+                    rv.without_params = mv;
+                } else {
+                    rv.unknown = true;
+                }
+                continue;
+            }
+            // the first argument can be missing if it has a default value or if its type takes no value
+            const QoreTypeInfo* t = sig->getParamTypeInfo(0);
+            if (!sig->getMinParamTypes() || !QoreTypeInfo::hasType(t)
+                    || QoreTypeInfo::parseAcceptsReturns(t, NT_NOTHING) != QTI_NOT_EQUAL) {
+                rv.unknown = true;
+            }
+        }
+        return rv;
+    };
+
+    Candidates found;
+    for (const INode& node : ilist) {
+        found = find(node, false);
+        if (found.unknown) {
+            return nullptr;
+        }
+        if (found.without_params) {
+            break;
+        }
+    }
+    if (!use_abstract) {
+        return found.without_params;
+    }
+    for (const INode& node : ilist) {
+        Candidates c = find(node, true);
+        if (!c.without_params && !c.unknown) {
+            continue;
+        }
+        // an abstract variant of another class does not hide the variant that a call selects
+        if (found.without_params && !node.func->getClass()->getClass(found.without_params->getClass()->getID())) {
+            continue;
+        }
+        return c.unknown ? nullptr : c.without_params;
+    }
+    return found.without_params;
+}
+
 //! returns true if \a variant matches every call with arguments of the parameter types of \a target
 /** Decided as the parse-time search decides it for the types of the arguments of a call.  Which of two such variants a
     call selects depends on the values: an enum value given for an integer, or an integer given for a float, can match

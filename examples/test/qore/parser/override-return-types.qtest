@@ -300,6 +300,9 @@ string sub get_rcv() { Base b = new C(); return b.rcv(\"a\", \"b\"); }
                 + cctor + "}", "class 'P' cannot inherit method " + cls + "::getValue\\(\\) returning "
                 "hash<KeyValueInfo<int>> with parent class method Other::getValue\\(\\) returning string",
                 cls + ": another parent class's method");
+            assertRejected("class P<T> inherits " + cls + "<int>, ListIterator<T> { constructor(hash<string, int> h, "
+                "list<T> l) : " + cls + "(h), ListIterator(l) {} }", "class 'P' cannot inherit method " + cls
+                + "::getValue\\(\\)", cls + ": another parent class's method that returns a type parameter");
 
             # it is an iterator of its parent class with any values, and not one with values of type int
             string parent = replace(cls, "Pair", "");

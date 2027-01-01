@@ -109,6 +109,18 @@ For C++ code that creates objects of a converted generic class directly:
   A `hash<KeyValueInfo<V>>` is not a `hash<KeyValueInfo<auto>>`: `getValuePair()` is inherited, not overridden.
 - If the elements of a generic iterator are not of the type that it gives `AbstractIterator`, as with
   `HashPairIterator<V>`, extend `QoreTypeInfo::getAbstractIteratorElementType()`, also for derived classes.
+  A derived class has that element type only if the `getValue()` of its objects declares it: the class can override
+  the method, or inherit the one of another parent class.
+- List what a conversion changes.  For the iterators and producers, code with the type arguments of a derived class:
+  - `getFuture()`, `tryGet()`, `tryPop()`, `tryRecv()`, `iterator()`, `getAll()` and `getValue()` of an object of
+    `class C inherits Queue<int>` give `<int>`, not `<auto>`: `Future<auto> f = c.getFuture()` is refused, also
+    through an `auto` variable, and so is a string assigned to `value` of such a pair.
+  - `list<hash<KeyValueInfo<int>>> l = new IntPairs(h)` is accepted for `class IntPairs inherits
+    HashPairIterator<int>`, and `list<int> l = new IntPairs(h)` is refused when parsed.
+  - A class cannot inherit `HashPairIterator<int>` and `HashIterator<int>`, and an override of `getValuePair()`
+    cannot return `hash<KeyValueInfo<int>>`.
+  - A cast between two forms of a generic class is checked, so that `cast<HashIterator<int>>()` of a pair iterator
+    is refused, too.
 - Review copy/clone/serialization paths. Copies must preserve the instantiated
   type. Serialization must either preserve the type arguments or fail explicitly.
 
