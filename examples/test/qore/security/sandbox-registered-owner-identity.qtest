@@ -18,12 +18,53 @@
     about that.
 */
 
+#! what conversion_code() has seen
+class ConversionLog {
+    public {
+        #! the number of its runs
+        static int runs = 0;
+
+        #! if another thread found the lock of the changes through weak references held while it ran
+        static bool locked = False;
+    }
+}
+
+#! the initializer of a member of Converted, which runs when a list of plain hashes is converted
+int sub conversion_code() {
+    ++ConversionLog::runs;
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        # debug-builtin-guard: the test case is skipped without the library's debugging functions
+        if (call_function("dbg_weak_write_lock_busy")) {
+            ConversionLog::locked = True;
+        }
+    }();
+    done.waitForZero();
+    return 7;
+}
+
+#! a plain hash in a list becomes one of this type by running code
+hashdecl Converted {
+    int a;
+    int n = conversion_code();
+}
+
+#! returns a list with a plain hash, which is converted when it is stored
+list<auto> sub plain_list(int a) {
+    hash<auto> h = {"a": a};
+    list<auto> l = (h,);
+    return l;
+}
+
 #! a host object whose members hold containers
 class HostRec {
     public {
         hash<auto> hv = {"a": 1, "sub": {"x": 1, "l": (1, "s")}};
         list<auto> lv = (1, {"k": 1}, (1, 2));
         hash<string, int> th = {"a": 1};
+        hash<string, list<hash<Converted>>> ch;
+        list<list<hash<Converted>>> cl;
         auto v;
     }
 
@@ -37,6 +78,8 @@ class HostRec {
     updateRemove(string k) { SandboxManager::updateSharedObject(self, sub () { remove hv{k}; }); }
     updateValue(auto x) { SandboxManager::updateSharedObject(self, sub () { v = x; }); }
     updateTyped(string k, auto x) { SandboxManager::updateSharedObject(self, sub () { th{k} = x; }); }
+    updateConverted(string k, auto x) { SandboxManager::updateSharedObject(self, sub () { ch{k} = x; }); }
+    updateConvertedPush(auto x) { SandboxManager::updateSharedObject(self, sub () { push cl, x; }); }
     updateHeld(auto x) { SandboxManager::updateSharedObject(self, sub () { hv.o.v = x; }); }
 }
 
@@ -101,6 +144,7 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         addTestCase("a removal of the owner while a change through a weak reference waits", \lockedRemovalTest());
         addTestCase("the writes of the owner that take the lock", \lockedWriteTest());
         addTestCase("the lock is given back", \lockReleaseTest());
+        addTestCase("a write in an update whose conversion runs code", \conversionCodeTest());
         addTestCase("a change of the owner made before a change through a weak reference is committed",
             \changedMeanwhileTest());
         addTestCase("a change through a weak reference while the owner's write waits", \raceTest());
@@ -662,6 +706,47 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         assertFalse(w.hasKey("none"));
         assertFalse(lockBusyForOthers());
         assertEq(r.hv, w);
+    }
+
+    #! the code of a conversion runs without the lock, and the value is the same as without a weak reference
+    conversionCodeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        ConversionLog::runs = 0;
+        ConversionLog::locked = False;
+        HostRec plain();
+        registerShared(plain);
+        plain.updateConverted("a", plain_list(1));
+        plain.updateConvertedPush(plain_list(2));
+        int runs = ConversionLog::runs;
+        assertEq(2, runs);
+        assertEq(7, plain.ch.a[0].n);
+
+        HostRec r();
+        registerShared(r);
+        r.updateConverted("first", plain_list(0));
+        r.updateConvertedPush(plain_list(0));
+        ConversionLog::runs = 0;
+        hash<string, list<hash<Converted>>> w := r.ch;
+        list<list<hash<Converted>>> wl := r.cl;
+        r.updateConverted("a", plain_list(1));
+        assertFalse(lockBusyForOthers(), "a key");
+        r.updateConvertedPush(plain_list(2));
+        assertFalse(lockBusyForOthers(), "push");
+        assertFalse(ConversionLog::locked, "the lock is not held while the code runs");
+        assertEq(runs, ConversionLog::runs);
+        assertEq(plain.ch.a, r.ch.a);
+        assertEq(plain.cl[0], r.cl[1]);
+        assertEq("list<hash<Converted>>", r.ch.a.fullType());
+        assertEq("list<hash<Converted>>", r.cl[1].fullType());
+        # the owner's containers are still those that the weak references designate
+        assertEq(r.ch, w);
+        assertEq(r.cl, wl);
+        r.updateConverted("b", plain_list(3));
+        assertEq(3, w.b[0].a);
+        r.updateConvertedPush(plain_list(4));
+        assertEq(4, wl[2][0].a);
     }
 
     #! a change through a weak reference that was computed before the owner's change is refused, and not lost silently

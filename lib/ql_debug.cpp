@@ -60235,7 +60235,7 @@ static QoreValue f_dbg_hold_weak_source_copy_disarm(const QoreListNode* params, 
 
 //! holds the next thread that changes a container with the lock of the changes through weak references held, or that
 //! waits for the lock to copy a container of a registered graph
-/** The hold is taken once, at one of these points, the first two with the lock held:
+/** The hold is taken once, at one of these points, all but \c "copy" with the lock held:
     - \c "member": the owner of a registered object has taken the lock for a change of a list or a hash in a member
       that it makes in place (LValueHelper::lockMemberChange())
     - \c "list" or \c "hash": a delete or remove with the lock held has read the reference count of the list or hash,
@@ -60243,7 +60243,7 @@ static QoreValue f_dbg_hold_weak_source_copy_disarm(const QoreListNode* params, 
     - \c "copy": a change through a weak reference to a list or a hash of a registered graph is about to take the
       lock, a reference to the container and a copy of it
 
-    A thread held at one of the first two has the lock, so the code that releases it must not use a list or a hash
+    A thread held at any point but \c "copy" has the lock, so the code that releases it must not use a list or a hash
     that a weak reference designates, or that one designated.  A hold that is not taken is disarmed with
     dbg_hold_locked_change_disarm().
 
