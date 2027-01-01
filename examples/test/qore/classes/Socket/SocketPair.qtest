@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Socket::socketpair() uses the fcntl() close-on-exec fallback without SOCK_CLOEXEC on macOS
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -78,6 +79,7 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         addTestCase("sandbox", \sandboxTest());
         addTestCase("sandbox deny-all policy and origin marks", \sandboxPolicyAndOriginTest());
         addTestCase("not inherited by a program", \cloexecTest());
+        addTestCase("close-on-exec fallback without SOCK_CLOEXEC", \cloexecFallbackTest());
         addTestCase("descriptor exhaustion", \exhaustionTest());
         addTestCase("allocation failure", \allocationFailureTest());
         set_return_value(main());
@@ -276,13 +278,8 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
     sandboxTest() {
         # the class is in the network domain: a program that may not use it cannot call the method
         Program p(PO_NO_NETWORK);
-        try {
-            p.parse("sub f() { Socket::socketpair(); }", "sandbox");
-            assertTrue(False, "a program without network access made a socket pair");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("INVALID-METHOD", ex.err);
-            assertRegex("functional domain: NETWORK", ex.desc);
-        }
+        assertThrows("INVALID-METHOD", "functional domain: NETWORK",
+            \p.parse(), ("sub f() { Socket::socketpair(); }", "sandbox"));
         # a program that may use the network can
         Program p2(PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL);
         p2.parse("int sub f() { return Socket::socketpair().size(); }", "allowed");
@@ -407,6 +404,64 @@ q[1].close();
         foreach string fd in (new_fds) {
             assertFalse(inlist(fd, child_after),
                 sprintf("socketpair descriptor %s must not be inherited by child process", fd));
+        }
+    }
+
+    cloexecFallbackTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_sock_cloexec_fallback)");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        bool old = call_function("dbg_sock_cloexec_fallback", True);
+        on_exit call_function("dbg_sock_cloexec_fallback", old);
+
+        list<string> child_before = sort(select backquote("ls /dev/fd").split("\n"), $1);
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        # the pair works
+        pair[0].send("ping");
+        assertEq("ping", pair[1].recv(4, 5s), "fallback pair transfers data");
+        # non-blocking: recv with a short timeout raises SOCKET-TIMEOUT
+        assertThrows("SOCKET-TIMEOUT", \pair[1].recv(), (1, 50ms));
+        # close-on-exec on both ends
+        list<string> child_after = sort(select backquote("ls /dev/fd").split("\n"), $1);
+        assertEq(child_before, child_after, "fallback socketpair descriptors are not inherited");
+
+        # child process with closed stdin: neither end gets descriptor 0, 1, or 2 (qore#8540)
+        string script = "%modern
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    call_function(\"dbg_sock_cloexec_fallback\", True);
+}
+hash<string, bool> before = map {basename($1): True}, glob(\"/dev/fd/*\");
+list<Socket> pair = Socket::socketpair();
+on_exit {
+    pair[0].close();
+    pair[1].close();
+}
+list<int> new_fds = sort(map $1.toInt(), (select (map basename($1), glob(\"/dev/fd/*\")), !before{$1}));
+pair[0].send(\"ok\");
+string got = pair[1].recv(2, 5s);
+printf(\"%s %d %s\\n\", got, new_fds.size(), (map string($1), new_fds).join(\",\"));
+";
+        TmpFile tf("socketpair-fallback-", ".q");
+        tf.file.write(script);
+        tf.file.close();
+        int rc;
+        string out = trim(backquote(sprintf("%s --enable-debug %s <&-",
+            TestInterpreter::qore_interpreter(), tf.path), \rc));
+        assertEq(0, rc, sprintf("child exited %d: %y", rc, out));
+        list<string> parts = out.split(" ");
+        assertEq("ok", parts[0], "child fallback pair transferred data");
+        assertEq(2, parts[1].toInt(), sprintf("child created 2 descriptors: %y", out));
+        list<int> child_fds = map $1.toInt(), parts[2].split(",");
+        assertEq(2, child_fds.size(), sprintf("parsed 2 child fds: %y", out));
+        foreach int fd in (child_fds) {
+            assertTrue(fd >= 3, sprintf("socketpair descriptor %d must avoid 0..2 when stdin is closed", fd));
         }
     }
 
