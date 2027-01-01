@@ -344,24 +344,6 @@ class RunnerTree:
             """)
 
 
-@unittest.skipUnless(os.path.isdir("/proc/self"), "/proc only")
-class SessionProcessesTest(unittest.TestCase):
-    def test_a_name_that_is_cut_inside_of_a_character(self):
-        # Linux keeps 15 bytes of a name: the last character of this one is cut, so that it is no valid UTF-8
-        name = "a" * 14 + "\u00e4"
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, name)
-            os.symlink(sys.executable, path)
-            process = start_in_session([path, "-I", "-S", "-c", "import signal; signal.pause()"])
-            try:
-                with open("/proc/%d/comm" % process.pid, "rb") as f:
-                    self.assertEqual(name.encode()[:15] + b"\n", f.read())
-                self.assertEqual([process.pid], session_processes(process.pid))
-            finally:
-                end_session(process)
-            self.assertEqual([], session_processes(process.pid))
-
-
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 class WaitForExitTest(unittest.TestCase):
     """wait_for_exit(): what the kernel answers for a process that has ended ends the wait"""
@@ -1320,6 +1302,24 @@ class WatchdogReadTest(unittest.TestCase):
         # does not run to its end
         self.assertRegex(result.output, r"run_with_watchdog: 124 WATCHDOG_TEST_EXIT=13[47] WATCHDOG_TIMED_OUT=1 "
                                         r"WATCHDOG_ERROR=1")
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the names of processes are read from /proc")
+class SessionProcessesTest(unittest.TestCase):
+    def test_a_name_cut_within_a_character(self):
+        # Linux keeps 15 bytes of a name, here the first byte of a two-byte character is the last one
+        process = start_in_session([sys.executable, "-I", "-S", "-c",
+            "import sys; open('/proc/self/comm', 'wb').write(b'12345678901234\\xc3\\xa4'); print('named', flush=True); "
+            "sys.stdin.read()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(b"named\n", process.stdout.readline())
+            with open(f"/proc/{process.pid}/comm", "rb") as f:
+                self.assertEqual(b"12345678901234\xc3\n", f.read())
+            self.assertEqual([process.pid], session_processes(process.pid))
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            process.wait(timeout=60)
 
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")

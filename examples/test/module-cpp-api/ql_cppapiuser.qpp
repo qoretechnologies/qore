@@ -2525,6 +2525,49 @@ int cpp_api_socket_submit_http2_ping(object sock) [dom=NETWORK] {
     return s->submitHttp2Ping(xsink);
 }
 
+//! registers a Queue that only the C++ code has, with a value in it, for a stream of a QUIC session of a Socket object
+/** The public C++ API takes a Queue that has no object: nothing empties it before the session gives up its reference,
+    so the session releases the value.  A Queue of Qore code is emptied when its object ends
+
+    @param sock a Socket object with a QUIC session
+    @param kind what the Queue is for: \c "datagrams", \c "CONNECT stream data" or \c "CONNECT stream messages"
+    @param session_id the ID of the QUIC session
+    @param stream_id the ID of the stream
+    @param value the value to push to the Queue
+
+    @throw OBJECT-INCOMPATIBLE \a sock is not a Socket object
+    @throw QUIC-QUEUE-ERROR \a kind is unknown
+    @throw QUIC-ERROR there is no such session
+*/
+nothing cpp_api_register_quic_queue(object sock, string kind, int session_id, int stream_id, auto value) [dom=NETWORK] {
+    // raises an exception if it returns nullptr
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(sock->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!s) {
+        assert(*xsink);
+        return QoreValue();
+    }
+    void (QoreSocketObject::*reg)(int64_t, int64_t, Queue*, ExceptionSink*);
+    if (*kind == "datagrams") {
+        reg = &QoreSocketObject::registerQuicDatagramQueue;
+    } else if (*kind == "CONNECT stream data") {
+        reg = &QoreSocketObject::registerQuicConnectStreamQueue;
+    } else if (*kind == "CONNECT stream messages") {
+        reg = &QoreSocketObject::registerQuicConnectStreamFrameState;
+    } else {
+        xsink->raiseException("QUIC-QUEUE-ERROR", "unknown kind \"%s\"", kind->c_str());
+        return QoreValue();
+    }
+    ReferenceHolder<Queue> q(new Queue, xsink);
+    q->push(xsink, value.refSelf());
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the call takes the reference
+    ((*s)->*reg)(session_id, stream_id, q.release(), xsink);
+    return QoreValue();
+}
+
 //! returns the descriptor flags of a descriptor (fcntl(F_GETFD)), or -1 if it is not open
 /** Lets tests check whether a descriptor is close-on-exec (\c FD_CLOEXEC, which is 1)
 

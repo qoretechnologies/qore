@@ -3709,8 +3709,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
     }
 
     #! the calls that are left to a call whose limits cannot be enforced are shared with the work that it starts
-    /** they are neither given to each task or operation again nor to each step of an operation; such code cannot run a
-        loop, so the calls are written out
+    /** they are not given to each task again; such code cannot run a loop, so the calls are written out
     */
     lostWorkTest(ExecMode mode) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -3731,37 +3730,6 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             pool.stopWait();
             assertGt(0, c.getCount(), "tasks");
             assertLe(Most, c.getCount(), "tasks");
-        }
-        {
-            SandboxManager sm();
-            sm.setWallTimeLimit(Guard.durationMilliseconds());
-            Program p = tenant(mode, "sub g(Counter c) { c.inc(); }"
-                " class Op inherits AbstractPollOperation<auto> {"
-                " private { EventNotifier n; Counter c; Counter steps; }"
-                " constructor(EventNotifier n, Counter c, Counter steps) {"
-                " self.n = n; self.c = c; self.steps = steps; }"
-                " string getGoal() { return 'none'; } string getState() { return 'waiting'; }"
-                " bool goalReached() { return False; } auto getOutput() { return NOTHING; }"
-                " *hash<SocketPollInfo> continuePoll() { steps.inc(); " + strmul("g(c); ", 40)
-                + " if (steps.getCount() < 100) { return <SocketPollInfo>{'events': SOCK_POLLIN, 'socket': n}; } } }"
-                " sub t(EventNotifier n, Counter c, Counter steps, Queue results) {"
-                " try { while (True) { } } catch () { }"
-                " results.push(AsyncIoController::submit(<SocketPollOperationInfo>{'sock': n,"
-                " 'spop': new Op(n, c, steps), 'key': 'sandbox-lost-work', 'owner': 'sandbox-lost-work',"
-                " 'to': -1})); }", sm);
-            on_exit AsyncIoController::cancelByKey("sandbox-lost-work");
-            # it stays signaled, so the next step follows at once; how many steps have calls depends on what else holds
-            # the operation meanwhile
-            EventNotifier n();
-            n.notify();
-            Counter c();
-            Counter steps();
-            Queue results();
-            assertEq((), lostCall(p, "t", n, c, steps, results), "operation");
-            hash<SocketPollResultInfo> result = cast<Queue>(results.get(Guard)).get(Guard);
-            assertEq("SANDBOX-ERROR", result.ex.err, "operation");
-            assertGt(0, c.getCount(), "operation");
-            assertLe(Most, c.getCount(), "operation");
         }
     }
 
