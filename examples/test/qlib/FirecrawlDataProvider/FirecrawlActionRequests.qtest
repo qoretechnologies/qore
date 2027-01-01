@@ -1,5 +1,5 @@
 #!/usr/bin/env qore
-# Copyright (C) 2027 Qore Technologies, s.r.o.
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

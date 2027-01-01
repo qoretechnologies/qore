@@ -1,5 +1,5 @@
 #!/usr/bin/env qore
-# Copyright 2027 Qore Technologies, s.r.o. — MIT License
+# Copyright 2026 Qore Technologies, s.r.o. — MIT License
 %modern
 %exec-class GitHubActionRequests
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

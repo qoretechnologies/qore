@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# Copyright 2027 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
