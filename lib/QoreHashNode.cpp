@@ -959,7 +959,9 @@ QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, Except
 int qore_hash_private::swapMergedValue(const char* key, const QoreValue& val, QoreSharedCopies& shared,
         QoreValue& old, ExceptionSink* xsink) {
     assert(storesPlainValues());
-    if (val.isPointer() && has_complex_type(val.getPtr()) && qore_check_walk_limits(xsink, "hash merge", 1)) {
+    // without an exception sink the merge cannot say that it ended early
+    if (xsink && val.isPointer() && has_complex_type(val.getPtr())
+            && qore_check_walk_limits(xsink, "hash merge", 1)) {
         return -1;
     }
     // made before the member: a std::bad_alloc here leaves the hash as it was

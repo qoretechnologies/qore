@@ -56,18 +56,23 @@ public:
     /** @return 0 for OK, -1 if an exception was raised; the element is then as it was
     */
     DLLLOCAL int convert(QoreValue& v, ExceptionSink* xsink) {
+        // nothing to copy and no limit pending: the usual case for an element type with a declaration of its own
+        if (!list && !hash && !limits.pending()) {
+            return 0;
+        }
         return v.isPointer() && has_complex_type(v.getPtr()) ? convertContainer(v, xsink) : 0;
     }
 
 private:
     QoreSharedCopies shared;
+    QoreWalkLimits limits;
     const bool list;
     const bool hash;
 
     DLLLOCAL int convertContainer(QoreValue& v, ExceptionSink* xsink) {
         // as for the check of the stack in a conversion (qore_check_conversion_stack())
-        if (xsink && !qore_unchecked_conversion && is_valid_qore_thread()
-                && qore_check_walk_limits(xsink, "type conversion", 1)) {
+        if (limits.pending() && xsink && !qore_unchecked_conversion && is_valid_qore_thread()
+                && limits.check(xsink, "type conversion", 1)) {
             return -1;
         }
         qore_type_t t = v.getType();

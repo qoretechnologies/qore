@@ -33914,6 +33914,15 @@ bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t 
 }
 
 // documented in qore_thread_intern.h
+bool QoreWalkLimits::check(ExceptionSink* xsink, const char* operation, size_t parts) {
+    ThreadData* td = thread_data.get();
+    if (td && !bits) {
+        bits = thread_list.getCancelWord(td->tid);
+    }
+    return qore_check_walk_limits_intern(td, xsink, operation, parts);
+}
+
+// documented in qore_thread_intern.h
 bool qore_sandbox_governs_call() {
     ThreadData* td = thread_data.get();
     // a sandbox without limits can still be asked to interrupt its code

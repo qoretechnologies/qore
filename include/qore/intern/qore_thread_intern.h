@@ -1137,6 +1137,33 @@ DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operat
 */
 DLLLOCAL bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts);
 
+// documented below
+DLLLOCAL extern std::atomic<int> qore_sandbox_interrupt_count;
+
+//! The check of qore_check_walk_limits() for an operation that makes it for many containers
+/** The first check is the whole one, and it finds the word with the requests of the thread.  While that word and the
+    number of interrupts are 0, no limit and no interrupt is pending, and a later check is two loads; with any other
+    value it is the whole one again (see QoreCancelPollWords for the same test in native code).
+
+    An object is used by one thread only, as a local variable of the operation: the word is the thread's own while the
+    thread runs.
+*/
+class QoreWalkLimits {
+public:
+    //! Returns true if the whole check has to be made
+    DLLLOCAL bool pending() const {
+        return !bits || bits->load(std::memory_order_seq_cst)
+            || qore_sandbox_interrupt_count.load(std::memory_order_seq_cst);
+    }
+
+    //! Makes the whole check, as qore_check_walk_limits() does
+    DLLLOCAL bool check(ExceptionSink* xsink, const char* operation, size_t parts);
+
+private:
+    //! the requests of the thread (QoreThreadList::getCancelWord()); not known before the first check
+    const std::atomic<unsigned>* bits = nullptr;
+};
+
 //! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
 DLLLOCAL void qore_reset_walk_past_limit();
 
