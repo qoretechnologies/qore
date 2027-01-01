@@ -547,29 +547,3 @@ int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation) {
     assert(xsink);
     return qore_sb_check_alloc(size, xsink, operation);
 }
-
-//! the handle of q_sb_charge_create()
-struct q_sb_charge_t {
-    QoreSandboxChargeRecord sb;
-};
-
-q_sb_charge_t* q_sb_charge_create() {
-    return new q_sb_charge_t;
-}
-
-int q_sb_charge_set(q_sb_charge_t* h, size_t size, ExceptionSink* xsink) {
-    assert(h);
-    if (xsink && size > h->sb.charged && qore_sb_check_alloc(size - h->sb.charged, xsink, "q_sb_charge_set()")) {
-        return -1;
-    }
-    h->sb.sync(size);
-    return 0;
-}
-
-void q_sb_charge_destroy(q_sb_charge_t* h) {
-    if (!h) {
-        return;
-    }
-    h->sb.release();
-    delete h;
-}

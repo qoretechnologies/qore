@@ -1633,7 +1633,7 @@ bool Http3ServerPollOperation::goalReached() [flags=RET_VALUE_ONLY] {
     @return the HTTP/3 request hash, or NOTHING if no request is available
 */
 *hash<auto> Http3ServerPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns the socket

@@ -33,6 +33,7 @@
 
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
@@ -1757,7 +1758,7 @@ nothing Http2PollOperationBase::abort() {
     that is being dispatched.
 */
 *hash<auto> Http2PollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed

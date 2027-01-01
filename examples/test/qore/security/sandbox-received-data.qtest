@@ -7,9 +7,11 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires HttpClientIo
 %requires HttpServer
 %requires WebSocketClient
 %requires WebSocketHandler
+%requires ../../TestCertificates.qm
 
 %exec-class SandboxReceivedDataTest
 
@@ -81,6 +83,10 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
             addTestCase(how + ": the data counts", \countedTest(), how);
             addTestCase(how + ": more than the limit", \overLimitTest(), how);
         }
+        foreach string how in (keys getOperations()) {
+            addTestCase(how + ": the output counts", \outputTest(), how);
+        }
+        addTestCase("PollPipeline: the result given to a promise", \pipelineActionTest());
         addTestCase("HTTPClient: the body of a response, more than the limit", \clientTest());
         addTestCase("HTTPClient: binary chunks that a receive callback keeps", \chunkTest());
         addTestCase("messages that a WebSocket client of the sandbox receives", \webSocketTest());
@@ -175,6 +181,166 @@ hash<auto> sub ask(int port, SandboxManager sm, bool bin) {
         });
         sm.setMemoryLimit(4 * Size);
         assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! makes the steps of an operation for the host until it has reached its goal or \a stop returns True
+    private static drive(AbstractPollOperation op, *code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 300000000;
+        while (!op.goalReached() && !(stop && stop())) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", op.getState();
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !op.goalReached()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! sends a request with a body in another thread and returns the manager of its connection
+    private static HttpClientConnectionManager post(string protocol, string url) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 5m,
+            "connect_timeout": 5m,
+            "max_request_retries": 0,
+        });
+        background sub () {
+            try {
+                mgr.request(url, "POST", "/", {"Content-Type": "application/octet-stream"},
+                    binary(strmul("z", Size)));
+            } catch (hash<ExceptionInfo> ex) {
+                # the request gets no response: it ends with the connection
+            }
+        }();
+        return mgr;
+    }
+
+    #! each operation whose output is data that the I/O thread received
+    /** "make" returns the operation, which has reached its goal, and what ends it; "take" returns the data
+    */
+    private hash<string, hash<auto>> getOperations() {
+        code output = auto sub (AbstractPollOperation op) { return op.getOutput(); };
+        return {
+            "Http2PollOperationBase": {
+                "make": list<auto> sub () {
+                    HttpClientConnectionManager mgr = post("h2", "http://127.0.0.1:" + port);
+                    Socket s = listener.accept(5m);
+                    Http2PollOperationBase op(s, s.startPollReadHttp2Request(), False);
+                    drive(op);
+                    return (op, sub () { op.abort(); mgr.closeAll(); s.close(); });
+                },
+                "take": output,
+            },
+            "Http3ServerPollOperation": {
+                "make": list<auto> sub () {
+                    Socket udp();
+                    udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                    udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                    udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                    HttpClientConnectionManager mgr = post("h3", "https://127.0.0.1:" + udp.getSocketInfo(False).port);
+                    Http3ServerPollOperation op(udp, 1s);
+                    drive(op);
+                    return (op, sub () { op.abort(); mgr.closeAll(); udp.close(); });
+                },
+                "take": output,
+            },
+            "HttpClientPingPollOperationBase": {
+                "make": list<auto> sub () {
+                    background sub () {
+                        try {
+                            Socket s = listener.accept(5m);
+                            s.readHTTPHeader(5m);
+                            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/octet-stream",
+                                "Connection": "close"}, binary(strmul("z", Size)));
+                            s.close();
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the client has closed the connection
+                        }
+                    }();
+                    HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+                    HttpClientPingPollOperationBase op(c.startPollSendRecv("GET", "/"), 200, 299, "PING-ERROR");
+                    drive(op);
+                    return (op, sub () { op.abort(); c.disconnect(); });
+                },
+                "take": output,
+            },
+            "PollPipeline::getResult()": {
+                "make": list<auto> sub () {
+                    Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+                    PollPipeline op(s);
+                    op.addRecvExact(Size);
+                    drive(op);
+                    return (op, sub () { op.abort(); s.close(); });
+                },
+                "take": auto sub (AbstractPollOperation op) { return cast<PollPipeline>(op).getResult(); },
+            },
+        };
+    }
+
+    #! the size of the largest string or binary value in a hash
+    private static int largest(hash<auto> h) {
+        return max((map $1.size(), h.iterator(), $1.typeCode() == NT_BINARY || $1.typeCode() == NT_STRING));
+    }
+
+    #! the operation runs for the host; the sandbox takes its output
+    outputTest(string how) {
+        hash<auto> h = getOperations(){how};
+        sm.setMemoryLimit(4 * Size);
+        {
+            (auto op, code close) = h.make();
+            on_exit close();
+            int before = sm.getMemoryUsage();
+            hash<auto> r = {};
+            p.callFunction("call", sub () {
+                hash<auto> v = h.take(op);
+                r.size = largest(v);
+                r.used = sm.getMemoryUsage() - before;
+            });
+            assertEq(Size, r.size);
+            assertGe(Size, r.used, "the data counts");
+            assertLt(2 * Size, r.used, "it does not count twice");
+        }
+        assertLt(Spare, sm.getMemoryUsage(), "the memory is given back");
+        {
+            (auto op, code close) = h.make();
+            on_exit close();
+            sm.setMemoryLimit(Size / 2);
+            assertThrows("SANDBOX-MEMORY-LIMIT", sub () {
+                p.callFunction("call", sub () {
+                    auto v = h.take(op);
+                    usleep(1);
+                });
+            });
+        }
+        sm.setMemoryLimit(4 * Size);
+        assertLt(Spare, sm.getMemoryUsage(), "nothing stays charged");
+    }
+
+    #! the host receives the data; the last step, which gives the result to the promise, is made by the sandbox
+    pipelineActionTest() {
+        Socket s = connected(sub (Socket peer) { peer.send(strmul("z", Size)); });
+        on_exit s.close();
+        Promise promise();
+        PollPipeline op(s);
+        op.setResultPromise(promise);
+        op.addRecvExact(Size);
+        assertEq(1, op.addYield(2));
+        op.addDeliverResult();
+        drive(op, bool sub () { return exists op.getOutput(); });
+        assertFalse(op.goalReached());
+        sm.setMemoryLimit(4 * Size);
+        int before = sm.getMemoryUsage();
+        int used;
+        p.callFunction("call", sub () {
+            op.continuePoll();
+            used = sm.getMemoryUsage() - before;
+        });
+        assertTrue(op.goalReached());
+        assertEq(Size, largest(promise.getFuture().get()));
+        assertGe(Size, used, "the data counts");
+        assertLt(2 * Size, used, "it does not count twice");
     }
 
     #! the client's I/O thread appends to a text that belongs to the call already

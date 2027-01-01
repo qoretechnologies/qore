@@ -2990,42 +2990,6 @@ DLLEXPORT void q_sb_free(void* ptr);
 */
 DLLEXPORT int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation);
 
-//! What memory that a library allocates itself is charged to; see q_sb_charge_create()
-struct q_sb_charge_t;
-
-//! Creates a handle to charge memory that is not allocated with q_sb_malloc() to the sandbox the calling code runs in
-/** For memory that a library allocates and frees itself (such as the pixels of an image): the module gives the size of
-    the memory with q_sb_charge_set() whenever it changes, and destroys the handle with q_sb_charge_destroy() after the
-    memory was freed.  The new handle charges nothing.
-
-    A handle must not be used by two threads at the same time.
-
-    @since Qore 3.0
-*/
-DLLEXPORT q_sb_charge_t* q_sb_charge_create();
-
-//! Sets the number of bytes charged through a handle
-/** The first size above 0 is charged to the sandbox call the current thread runs, if it has a memory limit; later
-    changes are charged to, or released from, the same sandbox, whichever thread makes them.  A size of 0 releases the
-    charge; the next size above 0 is then charged to the sandbox of the thread that sets it.
-
-    @param h the handle
-    @param size the size of the memory in bytes
-    @param xsink if not null, growth is checked against the memory limit of the current thread first, and
-    \c SANDBOX-MEMORY-LIMIT is raised (and the charge left unchanged) if it does not fit; if null, no check is made and
-    the call always succeeds
-
-    @return 0 if the size was set, -1 if not (an exception was raised)
-
-    @since Qore 3.0
-*/
-DLLEXPORT int q_sb_charge_set(q_sb_charge_t* h, size_t size, ExceptionSink* xsink);
-
-//! Releases what is charged through a handle and destroys it, on any thread; nullptr is ignored
-/** @since Qore 3.0
-*/
-DLLEXPORT void q_sb_charge_destroy(q_sb_charge_t* h);
-
 //! defined if qore_pin_path() and the qore_pinned_path_*() functions are available (qore#8548)
 #define _QORE_HAS_PINNED_PATH 1
 

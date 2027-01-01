@@ -457,7 +457,9 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   - formatting: a width or a precision (`sprintf()` and the others), the indentation of `%N` / `%Y` with containers,
     `format_number()` and number formats, a `number` with a large exponent as a string; the count is made with
     arithmetic that saturates, so a size that cannot be represented is refused too
-  - `replace()` and `join()`, whose results are the product of a count and a length: the size is counted first
+  - `replace()` and `join()`, whose results are the product of a count and a length: the size is counted first.
+    Compiled code checks `join()` of a `list<int>` with a format with what it reserves, 32 bytes for each element; the
+    interpreter checks the size of the result. So close to the limit only compiled code can refuse it.
   - lists: assignment to an index, `+=` and `push` when the storage grows, `a..b` as a value, a range of a list or of
     a string with `%broken-list-range`
   - `get_random_bytes()`, `pbkdf2()`, `<binary>::toHexArray()`
@@ -471,15 +473,20 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   `QoreBufferNodePrivate.h` is the one check before storage is made; it covers `sized()`, `filled()`, lists, parts,
   operators, copy-on-write, and what `ColumnarResult` makes. Storage that a module lends to a buffer is the module's.
 - `InputStream::read()` and the other reads with a limit check it first, in the inline functions of the public header.
-- For memory that a library allocates itself, a module has `q_sb_check_alloc()` (check only) and a handle
-  (`q_sb_charge_create()`, `q_sb_charge_set()`, `q_sb_charge_destroy()`) that charges the size that the module gives.
+- For memory that a library allocates itself, a module has `q_sb_check_alloc()`, which only checks.
 - The check acts on the charge of the current thread. The asynchronous I/O thread has none, so a size is checked in
   the method that the caller calls, not where the I/O thread allocates. What poll operations allocate on the I/O
   thread is charged when it is handed over:
   - `qore_sb_adopted()` charges a string or a binary, or those in a hash or list one level down, to the call that takes
     it. It is used where a result leaves the I/O thread's hands: at the end of `socket_exec_recv_poll()`, where
-    WebSocket frames are taken, and in the `getOutput()` methods of poll operations. The nodes of a hash that the I/O
-    thread made are not charged.
+    WebSocket frames are taken, in the `getOutput()` methods of poll operations, and where `PollPipeline` makes its
+    result. The nodes of a hash that the I/O thread made are not charged, and neither are strings more than one level
+    down, such as header fields, whose size the limits for headers bound.
+  - What the I/O thread puts in a `Queue`, a `Promise` or a `Channel` itself is not charged, as these carry the host's
+    data as well: server-sent events (`SseAction`), event-stream messages (`EventStreamAction`), FTP transfers to a
+    queue (`FtpRelayOutputStream`), and the results of completion actions. Each of them gets its queue, promise or
+    channel in the call that starts it, so that is where the charge of the call could be recorded. The queues of
+    `PollPipeline` only feed its own send steps.
   - Data that has a charge keeps it, so data that a call passes to its host and gets back counts once. Data that the
     host took itself has no charge and gets none when it is passed to a call.
   - A string is shared between threads while it is charged, so `sb_adopt_lock` serializes the callers.

@@ -193,7 +193,6 @@ static int add_source_program_class(QoreProgram* pgm, QoreProgram* spgm, const c
 
 static std::mutex sb_mem_lock;
 static std::map<int64, void*> sb_mem_buffers;
-static std::map<int64, q_sb_charge_t*> sb_charges;
 static int64 sb_mem_next = 0;
 
 // the sandbox captures made with sb_capture() and sb_capture_copy(), by handle
@@ -3139,51 +3138,6 @@ nothing sb_mem_free(int handle) {
 */
 nothing sb_mem_check(int size) {
     q_sb_check_alloc(static_cast<size_t>(size), xsink, "sb_mem_check()");
-    return QoreValue();
-}
-
-//! Creates a charge handle with q_sb_charge_create() and returns its number
-int sb_charge_create() {
-    q_sb_charge_t* h = q_sb_charge_create();
-    std::lock_guard<std::mutex> lock(sb_mem_lock);
-    sb_charges[++sb_mem_next] = h;
-    return sb_mem_next;
-}
-
-//! Sets the size charged through a handle with q_sb_charge_set()
-/** @param handle the number of the handle
-    @param size the size
-    @param check if @ref False "False", no exception sink is given, and no check is made
-
-    @return what q_sb_charge_set() returned
-
-    @throw SANDBOX-MEMORY-LIMIT the growth does not fit the memory limit of the sandbox (the charge is unchanged)
-*/
-int sb_charge_set(int handle, int size, bool check = True) {
-    std::lock_guard<std::mutex> lock(sb_mem_lock);
-    auto i = sb_charges.find(handle);
-    if (i == sb_charges.end()) {
-        return xsink->raiseException("SB-MEM-ERROR", "unknown handle " QLLD, handle);
-    }
-    return q_sb_charge_set(i->second, static_cast<size_t>(size), check ? xsink : nullptr);
-}
-
-//! Destroys a handle with q_sb_charge_destroy(); 0 destroys nullptr
-/** @param handle the number of the handle
-*/
-nothing sb_charge_destroy(int handle) {
-    q_sb_charge_t* h = nullptr;
-    if (handle) {
-        std::lock_guard<std::mutex> lock(sb_mem_lock);
-        auto i = sb_charges.find(handle);
-        if (i == sb_charges.end()) {
-            xsink->raiseException("SB-MEM-ERROR", "unknown handle " QLLD, handle);
-            return QoreValue();
-        }
-        h = i->second;
-        sb_charges.erase(i);
-    }
-    q_sb_charge_destroy(h);
     return QoreValue();
 }
 

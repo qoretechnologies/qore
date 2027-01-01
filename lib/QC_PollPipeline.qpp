@@ -2314,7 +2314,8 @@ QoreHashNode* qore_poll_pipeline_ops::buildResultHashImpl(PollPipelinePriv* b, E
     if (b->ctx.extra) {
         h->setKeyValue("extra", b->ctx.extra->hashRefSelf(), xsink);
     }
-    return h.release();
+    // for getResult() and the result action: a call that makes the last step itself is charged, the I/O thread is not
+    return qore_sb_adopted(h.release());
 }
 
 QoreHashNode* PollPipelinePriv::getResult(ExceptionSink* xsink) const {

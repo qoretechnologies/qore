@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_HttpClientPingPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -586,7 +587,7 @@ nothing HttpClientPingPollOperationBase::abort() {
 /** @return the HTTP response hash from the inner operation, or NOTHING if not yet complete
 */
 *hash<auto> HttpClientPingPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the operation has been closed or aborted

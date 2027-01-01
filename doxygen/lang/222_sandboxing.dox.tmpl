@@ -6343,7 +6343,10 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
       to the host.  If other code grows such a value, the growth is charged to the sandbox as well; data that other
       code created and passes to the sandbox is not charged unless the sandbox grows it.
     - <b>Received data.</b>  Data read from a socket counts toward the sandbox's memory limit when the sandboxed code
-      takes it.  A size to receive that is larger than what is left of the limit is refused in advance.
+      takes it.  A size to receive that is larger than what is left of the limit is refused in advance.  Data that
+      arrives in the background is not counted where it is put in a @ref Qore::Thread::Queue "Queue", a
+      @ref Qore::Thread::Promise "Promise" or a @ref Qore::Thread::Channel "Channel" for the code: server-sent events,
+      event-stream messages, FTP transfers to a queue, and results of asynchronous operations.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
       @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
