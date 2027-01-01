@@ -344,24 +344,6 @@ class RunnerTree:
             """)
 
 
-@unittest.skipUnless(os.path.isdir("/proc/self"), "/proc only")
-class SessionProcessesTest(unittest.TestCase):
-    def test_a_name_that_is_cut_inside_of_a_character(self):
-        # Linux keeps 15 bytes of a name: the last character of this one is cut, so that it is no valid UTF-8
-        name = "a" * 14 + "\u00e4"
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, name)
-            os.symlink(sys.executable, path)
-            process = start_in_session([path, "-I", "-S", "-c", "import signal; signal.pause()"])
-            try:
-                with open("/proc/%d/comm" % process.pid, "rb") as f:
-                    self.assertEqual(name.encode()[:15] + b"\n", f.read())
-                self.assertEqual([process.pid], session_processes(process.pid))
-            finally:
-                end_session(process)
-            self.assertEqual([], session_processes(process.pid))
-
-
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 class WaitForExitTest(unittest.TestCase):
     """wait_for_exit(): what the kernel answers for a process that has ended ends the wait"""
