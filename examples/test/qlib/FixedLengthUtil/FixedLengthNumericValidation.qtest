@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
@@ -12,6 +13,7 @@
 # issue #300: int, float and number fields are validated when read and written
 class FixedLengthNumericValidationTest inherits QUnit::Test {
     constructor() : QUnit::Test("FixedLengthNumericValidation", "1.0") {
+        addTestCase("Field byte offsets and UTF-8 boundaries", \byteFields());
         addTestCase("read invalid values", \readInvalid());
         addTestCase("read valid values", \readValid());
         addTestCase("read with a number format", \readFormat());
@@ -103,5 +105,40 @@ class FixedLengthNumericValidationTest inherits QUnit::Test {
         assertThrows("FIELD-INPUT-ERROR", "not an integer", \write(), ("int", 1.5));
         assertThrows("FIELD-INPUT-ERROR", "not an integer", \write(), ("int", 1.5n));
         assertThrows("FIELD-INPUT-ERROR", \write(), ("int", "1.5"));
+    }
+
+    byteFields() {
+        FixedLengthDataIterator rows("é1\n-12\n", {"rec": {"a": {"length": 3, "type": "string"}}});
+        assertEq(False, rows.valid());
+        assertTrue(rows.next());
+        assertEq(True, rows.valid());
+        int first = rows.index();
+        assertEq("é1", rows.getLine());
+        assertTrue(rows.next());
+        assertEq(first + 1, rows.index());
+        assertEq("-12", rows.getLine());
+        assertFalse(rows.next());
+        assertEq(False, rows.valid());
+
+        string line = "Aé猫😀-12";
+        binary bytes = binary(line);
+        foreach int offset in ((-1, 0, 1, 3, 6, 10, 13, 14)) {
+            assertEq(False, FixedLengthAbstractIterator::splitsCharacter(bytes, offset, "UTF-8"));
+        }
+        foreach int offset in ((2, 4, 5, 7, 8, 9)) {
+            assertEq(True, FixedLengthAbstractIterator::splitsCharacter(bytes, offset, "UTF-8"));
+        }
+        assertEq("é猫", FixedLengthAbstractIterator::getField(line, 1, 5, "label"));
+        assertEq("-12", FixedLengthAbstractIterator::getField(line, 10, NOTHING, "amount"));
+        assertEq("", FixedLengthAbstractIterator::getField(line, 14, 1, "missing"));
+        assertEq("", FixedLengthAbstractIterator::getField("", 0, NOTHING, "empty"));
+        assertEq("", FixedLengthAbstractIterator::getField(line, 3, 0, "empty"));
+        assertEq("42", FixedLengthAbstractIterator::getField(strmul("x", 8192) + "42", 8192, 9, "tail"));
+        assertThrows("FIXED-LENGTH-UTIL-CHARACTER-SPLIT", sub () {
+            FixedLengthAbstractIterator::getField(line, 2, NOTHING, "start");
+        });
+        assertThrows("FIXED-LENGTH-UTIL-CHARACTER-SPLIT", sub () {
+            FixedLengthAbstractIterator::getField(line, 3, 2, "end");
+        });
     }
 }
