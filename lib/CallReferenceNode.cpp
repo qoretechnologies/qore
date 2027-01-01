@@ -485,6 +485,22 @@ static QoreParseOptions qore_callable_restrictions_po(const QoreValue v, bool re
     return rv & restricting;
 }
 
+//! returns true if the code that \a rcr runs is compiled in a sandboxed Program
+static bool qore_callable_code_is_sandboxed(const ResolvedCallReferenceNode* rcr) {
+    // the Program whose code it runs, as in qore_callable_restrictions_po()
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return qore_program_is_sandboxed(qore_call_reference_code_program(rcr));
+    }
+    const QoreClass* cls = m->getClass();
+    if (QoreProgram* code_pgm = qore_class_private::get(*cls)->getReferencedSourceProgram()) {
+        const bool rv = qore_program_is_sandboxed(code_pgm);
+        code_pgm->deref();
+        return rv;
+    }
+    return qore_program_is_sandboxed(cls->getProgram());
+}
+
 bool qore_callable_is_sandboxed(const QoreValue v) {
     qore_type_t t = v.getType();
     if (t != NT_FUNCREF && t != NT_RUNTIME_CLOSURE) {
@@ -502,18 +518,24 @@ bool qore_callable_is_sandboxed(const QoreValue v) {
             }
         }
     }
-    // the Program whose code it runs, as in qore_callable_restrictions_po()
-    const QoreMethod* m = qore_call_reference_code_method(rcr);
-    if (!m) {
-        return qore_program_is_sandboxed(qore_call_reference_code_program(rcr));
+    // the call of a call reference enters the Program that created it when that Program is sandboxed
+    // (QoreCallReferenceCreatorEntry): in addition to the test above, the creator's Program counts for a call
+    // reference to a function or a method, also a builtin one, but not for a closure; a bound callback also counts
+    // by the code that it holds
+    const ResolvedCallReferenceNode* held = rcr;
+    while (const ResolvedCallReferenceNode* h = qore_get_call_reference_held_callback(held)) {
+        held = h;
     }
-    const QoreClass* cls = m->getClass();
-    if (QoreProgram* code_pgm = qore_class_private::get(*cls)->getReferencedSourceProgram()) {
-        const bool rv = qore_program_is_sandboxed(code_pgm);
-        code_pgm->deref();
-        return rv;
+    if (held->getType() != NT_RUNTIME_CLOSURE) {
+        const QoreProgram* creator = qore_call_reference_creator_program(held);
+        if (creator && qore_program_is_sandboxed(creator)) {
+            return true;
+        }
     }
-    return qore_program_is_sandboxed(cls->getProgram());
+    if (held != rcr && qore_callable_code_is_sandboxed(held)) {
+        return true;
+    }
+    return qore_callable_code_is_sandboxed(rcr);
 }
 
 QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v) {
