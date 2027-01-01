@@ -947,6 +947,8 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
             assertEq("second", events.received.get(HangGuard), "the next message is processed");
         }
         assertEq(0, events.received.size(), "no other message is processed");
+        # waits for the thread that processed the frames, which logs the error after it has ended the connection
+        h.server.stop();
         list<string> errors = getLoggedErrors(events);
         if (kind == "handler") {
             assertEq((), errors, "nothing is logged without the handler");
