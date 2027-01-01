@@ -473,6 +473,8 @@
       by \c %%requires or \c %%try-module are now parse warnings at the directive, returned by Program::parse(),
       instead of being written to stderr; a broken child is still always reported (see
       @ref aot_module_source_fallback)
+    - \c BINARY-MODULE-SOURCE-FALLBACK now names a refused optional-module variant and why it was not loaded (for
+      example, out of date or compiled without different optional modules; see @ref aot_module_source_fallback)
     - a call passing no value to an overloaded function with three or more variants accepting no value equally well
       could select a different variant at parse time than at run time (see @ref overloading_no_value)
     - an @ref Qore::Expression "Expression" could instantiate a class with unimplemented abstract methods instead of
