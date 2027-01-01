@@ -12590,26 +12590,17 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         // coupling unrelated module loads.
         assert(shadow_build_lock);
         AutoLocker shadow_build_al(*shadow_build_lock);
-        // Local-variable ownership follows what the pass can publish, because LocalVar storage is a
-        // per-Program arena that is freed wholesale at Program teardown.
+        // The module's own Program owns the local variables of the initializers in every pass, as their code can
+        // outlive the Program that imports the module: a closure in a constant of the module, which every later
+        // importer shares, and a thread that an initializer starts, which runs in the module's Program.  The storage
+        // of local variables is freed with the Program that owns it.
         //
-        // A per-Program pass only writes this Program's own constant, static-var and global entries, so
-        // its locals die with it and are owned by it -- that is the reclamation that keeps repeated
-        // short-lived imports of an AOT module bounded (#5381).
-        //
-        // The shadow-populating pass is different: it writes the module's own Program, whose entries are
-        // shared with every later importer and live for the process.  Anything it builds from these
-        // locals -- above all the UserClosureFunction of a closure inside a module constant, whose
-        // signature locals and lazy-IR context are reached again on the closure's first call -- outlives
-        // this Program.  Owning those in the importing Program left every such closure pointing into a
-        // freed arena as soon as that Program was destroyed: loading a module into a throwaway Program
-        // and then using it from another one read freed LocalVar storage and crashed.  The shadow pass
-        // runs at most once per module per process, so owning its locals in the module Program is a
-        // bounded one-time cost, not per-import growth.
+        // This does not grow with each import (#5381): the module's Program is initialized before the module is merged
+        // into another one (qore#9747), so an import copies the values and no initializer is left here.  Only an
+        // import made by an initializer of the module itself finds entries without a value.
         registerAOTFunctionsFromSlotMaps(*init_reader, init_root_priv,
             init_ctx_pgm, func_map, registered, &init_func_contexts, nullptr,
-            &registration_errors, debug_metadata, false, nullptr, nullptr, nullptr,
-            write_shadow ? nullptr : tpgm);
+            &registration_errors, debug_metadata, false);
     }
 
     if (aotInitTraceEnabled()) {
@@ -16475,11 +16466,10 @@ static int executeInitFunctions(
             rec->fn_ptr = nullptr;
             rec->owns_ctx = true;
         }
-        // A retained context is bound to the Program that owns the locals its slots name, so that Program's
-        // teardown must neutralize the record rather than leave it able to run against freed state.  That is
-        // this Program for a script load, and equally for a module pass that is not populating the shared
-        // shadow: only the shadow-populating pass owns its locals in the module Program (which lives for the
-        // process); every later per-Program pass owns them here and loses them at teardown.
+        // A retained context of a script load is bound to this Program, which owns the locals that its slots name, so
+        // its teardown must neutralize the record rather than leave it able to run against freed state.  The record
+        // of a module pass that does not populate the shared shadow is given up with the importing Program too: its
+        // locals belong to the module's Program, but only this import needs it.
         if (retained_ctx && (!shadow_pgm || !write_shadow)) {
             aotAdoptScriptPendingConstantContext(pgm, rec);
         }
