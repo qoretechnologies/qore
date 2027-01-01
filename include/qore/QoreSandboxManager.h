@@ -1112,6 +1112,23 @@ public:
     */
     DLLEXPORT bool checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink);
 
+    //! Checks if filesystem access is allowed for the path and if nothing below it is denied
+    /** For an operation that gives everything below the path another path, such as a rename of a directory or a new
+        link.  A link at the path is followed, as with checkFilesystemAccess(); for an operation with the entry itself,
+        use qore_pin_path() with @ref QORE_PIN_ENTRY and @ref QORE_PIN_TREE, which needs the directory of the entry.
+
+        @param path The path to check; it need not exist
+        @param mode The access mode (QSEC_READ, QSEC_WRITE, etc.)
+        @param xsink Exception sink for error reporting
+
+        @return true if access is allowed, false if denied (exception raised)
+
+        @note \c QORE_PIN_TREE is defined if this method is available
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool checkFilesystemTreeAccess(const char* path, int mode, ExceptionSink* xsink);
+
     //! Checks if network access is allowed
     /** @param addr The address to check
         @param len Length of the address structure
@@ -2990,6 +3007,43 @@ struct stat;
 */
 #define QORE_PIN_RESOLVE_LEAF_LINK (1 << 0)
 
+//! a flag of qore_pin_path(): the policy must not deny anything below the path either
+/** An operation that gives everything below a directory another path needs it: a rename of a directory, or a new link,
+    which makes everything below its target available below the link.  Rules are compared with paths, so without the
+    flag only the path itself is checked.  The symbolic links and the files below the path are not looked at.
+
+    The flag applies to the path that is pinned: to the end of the links with @ref QORE_PIN_RESOLVE_LEAF_LINK,
+    otherwise to the entry itself.  For a link at the path, these are the rules for paths below the name of the link.
+
+    The flag is defined together with @ref QORE_PIN_ENTRY and QoreSandboxManager::checkFilesystemTreeAccess(); a module
+    can test with <tt>\#ifdef QORE_PIN_TREE</tt> if they are available.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_TREE (1 << 1)
+
+//! a flag of qore_pin_path(): the operations are made with the entry itself, so a link at the path is not followed
+/** Without it, the policy is asked for the path by its name first, which follows a link at the path, so that a link to
+    a place that the policy does not allow cannot be replaced or removed through the pinned path.  With it, only the
+    canonical path of the entry in the directory pinned is checked, with the access given, as needed by a module that
+    creates, replaces, renames or removes a link.  No operation with the pinned path follows the link, with or without
+    the flag.
+
+    A path pinned with the flag is only for operations with the entry: qore_pinned_path_open() refuses the entry
+    (\c FILESYSTEM-ACCESS-DENIED), whatever it is; other files of the directory can be opened as usual.
+
+    The access given is asked for the entry itself, also if it is a directory; if the operation gives what is below the
+    directory another path, @ref QORE_PIN_TREE is needed as well, which asks in addition if the policy denies anything
+    below it.
+
+    The flag cannot be combined with @ref QORE_PIN_RESOLVE_LEAF_LINK.  On Windows, where a path is not pinned, the
+    policy is asked for the path by its name also with the flag, so a link at the path is followed by this question, as
+    without the flag.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_ENTRY (1 << 2)
+
 //! checks a path with the filesystem policy of the calling code and pins the directory that holds the file
 /** A binary module that creates, writes, renames or removes files at a path given to it uses the pinned path for
     each of these operations instead of the name, so that a change of the filesystem after the check (a directory of
@@ -3026,8 +3080,8 @@ struct stat;
     \c QSEC_CREATE and \c QSEC_DELETE; 0 fails with \c EINVAL); an operation on the file of the path is refused if it
     needs an access not given here (the other files of the directory are checked with the policy for each
     operation)
-    @param flags 0 or @ref QORE_PIN_RESOLVE_LEAF_LINK; without it, an existing link at the path is not followed by
-    any operation (an open of it fails with \c ELOOP)
+    @param flags 0 or a combination of @ref QORE_PIN_RESOLVE_LEAF_LINK (without it, an existing link at the path is
+    not followed by any operation; an open of it fails with \c ELOOP), @ref QORE_PIN_TREE and @ref QORE_PIN_ENTRY
     @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
     path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links), as every check of the policy raises it;
     any other error of the operating system raises nothing and sets \c errno, so that the module raises its own

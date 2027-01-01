@@ -5093,6 +5093,10 @@ bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, Excep
     return fs_mgr.checkAccess(path, mode, xsink);
 }
 
+bool QoreSandboxManager::checkFilesystemTreeAccess(const char* path, int mode, ExceptionSink* xsink) {
+    return checkFilesystemAccess(path, mode | QSEC_PIN_TREE, xsink);
+}
+
 bool QoreSandboxManager::checkNetworkAccess(const struct sockaddr* addr, socklen_t len,
                                              int proto, ExceptionSink* xsink) {
     return net_mgr.checkConnect(addr, len, proto, xsink);
@@ -14340,6 +14344,8 @@ struct QorePinnedPath {
     uint64_t work_gen = 0;
     //! true if the file of the path was a link when it was pinned (without QORE_PIN_RESOLVE_LEAF_LINK)
     bool leaf_link = false;
+    //! true if the path was pinned for operations with the entry itself (QORE_PIN_ENTRY), which do not open it
+    bool entry_only = false;
     //! true if the policy does not allow a rename from or to the path, as it denies a path below it
     bool move_denied = false;
     //! true if the path is not pinned and the operations use it by its name: always on Windows; on POSIX, without a
@@ -14509,10 +14515,14 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     assert(path && xsink);
     // the internal QSEC_PIN_QUERY and any other bit are refused
     // an access is needed: a path pinned for none could serve no operation on its file
-    if (!mode || (mode & ~QSEC_ALL) || (flags & ~QORE_PIN_RESOLVE_LEAF_LINK)) {
+    // an entry that is used itself cannot be resolved as well
+    if (!mode || (mode & ~QSEC_ALL) || (flags & ~(QORE_PIN_RESOLVE_LEAF_LINK | QORE_PIN_TREE | QORE_PIN_ENTRY))
+            || ((flags & QORE_PIN_ENTRY) && (flags & QORE_PIN_RESOLVE_LEAF_LINK))) {
         errno = EINVAL;
         return nullptr;
     }
+    // the access that the path pinned is checked with
+    int pin_mode = (flags & QORE_PIN_TREE) ? mode | QSEC_PIN_TREE : mode;
     if (q_pin_path_names_dir(path)) {
         errno = *path ? EISDIR : ENOENT;
         return nullptr;
@@ -14520,6 +14530,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     std::unique_ptr<QorePinnedPath> rv(new QorePinnedPath);
     rv->given = path;
     rv->mode = mode;
+    rv->entry_only = flags & QORE_PIN_ENTRY;
     rv->work_gen = runtime_get_thread_generation();
     {
         size_t sep = q_pinned_path_last_sep(rv->given);
@@ -14532,9 +14543,18 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
         // the policy of the calling code, which fails closed for governed code without a policy (qore#6942)
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh) {
-            if (!smh->checkFilesystemAccess(path, mode, xsink)) {
+#ifdef _Q_WINDOWS
+            // the path is not pinned: this is the only check
+            if (!smh->checkFilesystemAccess(path, pin_mode, xsink)) {
                 return nullptr;
             }
+#else
+            // this check follows a link at the path; what lies below is checked for the path pinned, as the link itself
+            // has nothing below it.  For an operation with the entry, only the path pinned is checked
+            if (!(flags & QORE_PIN_ENTRY) && !smh->checkFilesystemAccess(path, mode, xsink)) {
+                return nullptr;
+            }
+#endif
             rv->sm = smh.get();
             rv->sm->ref();
         }
@@ -14548,7 +14568,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     // the file
     bool descriptor = false;
     bool* descp = rv->sm ? nullptr : &descriptor;
-    int rc = q_pin_path_intern(rv->sm, path, mode, true, pin, xsink, false, true, false, descp);
+    int rc = q_pin_path_intern(rv->sm, path, pin_mode, true, pin, xsink, false, true, false, descp);
     if (!rc && !pin.alias) {
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
@@ -14556,7 +14576,7 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                 // the chain of links is resolved once: the directory holding the file at its end (which need not
                 // exist) and its name are pinned and checked, as an open that follows a link (core File, qore#7518)
                 QoreSandboxPinnedPath opin;
-                rc = q_pin_path_intern(rv->sm, path, mode, false, opin, xsink, false, true, false, descp);
+                rc = q_pin_path_intern(rv->sm, path, pin_mode, false, opin, xsink, false, true, false, descp);
                 if (!rc) {
                     std::swap(pin.dirfd, opin.dirfd);
                     pin.leaf.swap(opin.leaf);
@@ -14732,6 +14752,10 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
     if ((flags & ~QORE_PINNED_OPEN_FLAGS) || (flags & QORE_OPEN_ACCESS_MODE) == QORE_OPEN_ACCESS_MODE) {
         errno = EINVAL;
         return -1;
+    }
+    if (!name && pin->entry_only) {
+        return pin->deny(name, EACCES, "the path was pinned for an operation with the entry itself, which does not "
+            "open it", xsink);
     }
     int acc = flags & QORE_OPEN_ACCESS_MODE;
     int need = 0;

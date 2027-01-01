@@ -2214,7 +2214,7 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
 
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    // a link gives everything below its target a path below the link, so the policy must deny nothing there
-   if (smh && !smh->checkFilesystemAccess(nlink->c_str(), QSEC_CREATE | QSEC_PIN_TREE, xsink)) {
+   if (smh && !smh->checkFilesystemTreeAccess(nlink->c_str(), QSEC_CREATE, xsink)) {
       return QoreValue();
    }
    // under a policy, the target is checked as the link will reach it: a relative target is resolved against the
