@@ -2017,12 +2017,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return rv;
     }
 
-    #! Returns a type of the type cache outside of a type build of the calling thread, read with the type build lock held
+    #! Returns a type of the type cache outside of a type build of the calling thread
     /** The type build of the tenant of an isolation domain writes its types into the type cache only until it ends
         (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
         so a type read outside of a build is never one of a build in progress (qore#8966)
     */
     private *AbstractDataProviderType getBuiltCachedType(string id, bool required) {
+        # without the lock if no type build is in progress while the cache is read (qore#9313)
+        int state = getTypeBuildState();
+        if (!(state & 1)) {
+            *AbstractDataProviderType rv = typemap{id}{required ? "Y" : "N"};
+            if (getTypeBuildState() == state) {
+                return rv;
+            }
+        }
         if (isTypeBuildActive()) {
             return typemap{id}{required ? "Y" : "N"};
         }

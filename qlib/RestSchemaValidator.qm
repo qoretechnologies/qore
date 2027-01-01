@@ -118,6 +118,11 @@ module RestSchemaValidator {
     - the check of a received message in AsyncApi keeps a text with the format \c binary as a text and an integer for
       the type \c number as an integer for all schemas of a composition; before, they got binary data and a
       floating-point number, which a schema for a text without this format and one for an integer refused
+    - a type or field that a schema has in its caches is read without the schema's type build lock while no thread
+      builds types of the schema; asking a schema object for its type again takes about half of the instructions
+      (<a href="https://github.com/qoretechnologies/qore/issues/9313">issue 9313</a>)
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::getTypeBuildState() "AbstractRestSchemaValidator::getTypeBuildState()"
 
     @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
     - added @ref RestSchemaValidator::SchemaCircle "SchemaCircle", with which the modules OpenApi3, Swagger and AsyncApi
@@ -4517,8 +4522,9 @@ public namespace RestSchemaValidator {
             /** The type caches of a shared schema can hold a type of a type build in progress, such as one of the
                 tenant of an isolation domain that its build undoes when it ends: they are therefore private (they were
                 public members of Swagger::SchemaObject before this class was added), and read only through
-                getCachedDataType() and getDataType(), which hold the schema's type build lock outside of a type build
-                of the calling thread (qore#8966)
+                getCachedDataType() and getDataType(), which outside of a type build of the calling thread return a
+                type only if no type build was in progress while they read it, or hold the schema's type build lock
+                (qore#8966, qore#9313)
             */
             *AbstractDataProviderType dataType;
 
@@ -4717,8 +4723,20 @@ public namespace RestSchemaValidator {
             }
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema) {
+                # most calls ask for a cached type: it is read here without the type build lock if no thread builds
+                # types of the schema meanwhile, as getBuiltDataType() does (qore#9313)
+                int state = schema.getTypeBuildState();
+                *AbstractDataProviderType t;
+                if (!(state & 1)) {
+                    t = getTypeRequired(required) ? dataType : orNothingDataType;
+                }
                 # a cached type is read without a build; a build runs only if it is not cached
-                if (*AbstractDataProviderType t = schema.getBuiltDataType(self, required)) {
+                if ((state & 1) || schema.getTypeBuildState() != state) {
+                    # released before the call, which can wait for the build
+                    remove t;
+                    t = schema.getBuiltDataType(self, required);
+                }
+                if (t) {
                     return t;
                 }
                 if (schema.needsTypeBuild()) {
@@ -4750,7 +4768,7 @@ public namespace RestSchemaValidator {
 
         #! Returns the data type for this schema from its caches, or builds it into them
         /** Called by getDataType() once it has applied the rules of the caches of a shared schema (the defaults of a
-            REST client, a cached type read with the type build lock held, the type build that writes the caches, and
+            REST client, a cached type read while no type build is in progress, the type build that writes the caches, and
             the per-%Program cache of the tenant of an isolation domain that builds in a schema that it owns), so that
             a subclass that builds the type of some of its schema objects differently overrides this method and not
             getDataType(), and keeps those rules (qore#8966)
@@ -6900,6 +6918,9 @@ public namespace RestSchemaValidator {
             #! True if the active type build hit a value staged earlier in the same catalog publication batch
             transient bool type_build_stage_hit = False;
 
+            #! Odd while a thread builds types or commits the writes of a build; see getTypeBuildState()
+            transient int type_build_state = 0;
+
             #! How many times types were added to the caches of the published schema; see keepCallerTypes()
             transient int type_publications = 0;
 
@@ -6971,6 +6992,7 @@ public namespace RestSchemaValidator {
             in_type_build = False;
             type_build_private = False;
             type_build_stage_hit = False;
+            type_build_state = 0;
             type_publications = 0;
             caller_types_owner = new CallerTypesOwner();
             AbstractObjectBase::markShared(self);
@@ -6992,13 +7014,14 @@ public namespace RestSchemaValidator {
             in_type_build = False;
             type_build_private = False;
             type_build_stage_hit = False;
+            type_build_state = 0;
             type_publications = 0;
             caller_types_owner = new CallerTypesOwner();
             # the transient members, and the inherited one for the logger, are never taken from the data
             self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
                 "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id", "type_build_cached",
                 "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_private",
-                "type_build_stage_hit", "type_publications", "caller_types_owner", "logger");
+                "type_build_stage_hit", "type_build_state", "type_publications", "caller_types_owner", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);
@@ -7329,6 +7352,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # tenant's build creates to the tenant (qore#6947, qore#8966)
             enterSchemaLock();
             on_exit leaveSchemaLock();
+            # the build makes the state odd before its first write; it is even again once its writes are undone or
+            # published, as the caches are read without the lock then (qore#9313)
+            on_exit endTypeBuildState();
             return runLockedTypeBuild(build, tenant, caller_types, caller_schemas, \unused_types);
         }
 
@@ -7370,6 +7396,8 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             try {
                 # the state of the build in progress is a cache of the schema
                 rv = update_shared_cache(self, auto sub () {
+                    # before the first write; see getTypeBuildState()
+                    type_build_state |= 1;
                     ++type_build_id;
                     in_type_build = True;
                     type_build_private = private_build;
@@ -7746,6 +7774,12 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 return;
             }
             update_shared_cache(self, sub () {
+                # see getTypeBuildState(); in a type build, the state stays odd until the build ends
+                bool outer = !(type_build_state & 1);
+                type_build_state |= 1;
+                on_exit if (outer) {
+                    ++type_build_state;
+                }
                 type_build_committing = True;
                 type_build_commit_id = build_id;
                 on_exit {
@@ -7853,8 +7887,8 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
         # process-wide registry getter (qore#8245)
         #! Returns the variant of a schema object's type that a finished type build cached, or @ref nothing
-        /** Reads the cache with the type build lock held, so that no type build is in progress and a cached type is
-            complete; a schema object's getDataType() starts a type build (see runTypeBuild()) only if the type is not
+        /** Reads the cache while no type build is in progress (see getTypeBuildState()), otherwise with the type
+            build lock held, so that a cached type is complete; a schema object's getDataType() starts a type build (see runTypeBuild()) only if the type is not
             cached, so that asking for a cached type does not run a build (qore#6843)
 
             In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
@@ -7876,6 +7910,14 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 return owner.getBuiltDataType(so, required);
             }
             bool cache_required = so.getCachedTypeRequired(required);
+            # without the lock if no type build is in progress; see getTypeBuildState()
+            int state = type_build_state;
+            if (!(state & 1)) {
+                *AbstractDataProviderType t = so.readCachedDataType(TypeCacheReadKey, cache_required);
+                if (type_build_state == state) {
+                    return t;
+                }
+            }
             # in a type build of the calling thread, which has the lock already, the cache is the build's
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
@@ -7889,7 +7931,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         }
 
         #! Returns a canonical or per-use field of a schema object that a finished type build cached, or @ref nothing
-        /** Reads the cache with the type build lock held, as getBuiltDataType() does: the build of the tenant of an
+        /** Reads the cache as getBuiltDataType() does, with the type build lock held if a build is in progress: the build of the tenant of an
             isolation domain writes its fields into the caches only until it ends (see runTypeBuild()), so a field
             read outside of a build is never one of a build in progress (qore#8966)
 
@@ -7914,6 +7956,14 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (owner && owner !== self) {
                 return owner.getBuiltField(so, use, cache_key, key);
             }
+            # without the lock if no type build is in progress; see getTypeBuildState()
+            int state = type_build_state;
+            if (!(state & 1)) {
+                *AbstractDataField f = so.readCachedField(TypeCacheReadKey, use, cache_key, key);
+                if (type_build_state == state) {
+                    return f;
+                }
+            }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
             bool locked = lockTypeCaches(build_lock);
@@ -7925,7 +7975,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 get_object_unique_hash(so) + ":" + cache_key + ":" + key);
         }
 
-        #! Reads the caches of the schema with the type build lock held
+        #! Reads the caches of the schema while no type build of another thread writes them
         /** The build of the tenant of an isolation domain writes its types into the caches only until it ends (see
             runTypeBuild()), so the code that reads the caches outside of a type build of its thread holds the lock
             while it reads them (qore#8966)
@@ -7934,11 +7984,21 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             otherwise it waits for a type build of another thread.  The lock is taken and released only here, so that
             it is released however the read ends, whatever restrictions the caller of the schema has.
 
-            @param read reads the caches; it must not start a type build
+            The lock is not taken if no type build is in progress while the caches are read (see getTypeBuildState());
+            if one starts meanwhile, the caches are read again with the lock held
+
+            @param read reads the caches; it must not start a type build, and can be called twice
 
             @return the value that \a read returns
         */
         private auto readTypeCaches(code read) {
+            int state = type_build_state;
+            if (!(state & 1)) {
+                auto rv = read();
+                if (type_build_state == state) {
+                    return rv;
+                }
+            }
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
             bool locked = lockTypeCaches(build_lock);
@@ -7977,6 +8037,28 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             }
             build_lock.lock();
             return True;
+        }
+
+        #! Returns a number that is odd while any thread builds types of this schema
+        /** A type build writes types into the caches of the schema that are not complete yet, or that only the caller
+            of the build may get, and takes them back if it fails.  The number is raised, with the type build lock
+            held, before the first write of each build and again after its last one, so a value read from the caches
+            without the lock is one of a finished build if this method returned the same even number directly before
+            and directly after the read; if it did not, the value must be read again with the lock held.
+
+            @return the number of changes of the state: even if no thread builds types, odd if one does
+
+            @since RestSchemaValidator 2.30
+        */
+        final int getTypeBuildState() {
+            return type_build_state;
+        }
+
+        #! Makes the state even after a type build, with the type build lock still held; see getTypeBuildState()
+        /** If it cannot run, the number stays odd until the next build ends, and the caches are read with the lock.
+        */
+        private:internal endTypeBuildState() {
+            update_shared_cache(self, sub () { type_build_state = (type_build_state | 1) + 1; });
         }
 
         #! Returns @ref True if the calling thread is building types of this schema

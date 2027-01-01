@@ -141,6 +141,8 @@ auto sub direct(object so, string method, *softlist<auto> args) {
         addTestCase("the values staged in a publication batch", \stagedValueTest());
         addTestCase("a schema object of another schema", \otherSchemaTest());
         addTestCase("the methods for the schema only", \schemaOnlyTest());
+        addTestCase("cached values need no lock", \noLockTest());
+        addTestCase("the state of the type builds", \buildStateTest());
         set_return_value(main());
     }
 
@@ -381,6 +383,79 @@ auto sub direct(object so, string method, *softlist<auto> args) {
                     threads.waitForZero();
                 }
             }
+        }
+    }
+
+    #! a cached type or field is read while another thread has the type build lock but builds nothing (qore#9313)
+    noLockTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object schema = makeSchema(kind);
+            object so = getObject(schema, "Thing");
+            hash<string, code> reads = {
+                "getDataType()": auto sub () { return so.getDataType(True); },
+                "getDataType(), not required": auto sub () { return so.getDataType(False); },
+                "getTypeForReference()": auto sub () { return schema.getTypeForReference("Thing"); },
+                "getBuiltDataType()": auto sub () { return schema.getBuiltDataType(so, True); },
+                "getBuiltField()": auto sub () { return schema.getBuiltField(so, False, "no-such-field", "Y"); },
+                "getType()": auto sub () { return schema.getType("", "string", NOTHING, NOTHING, True); },
+            };
+            hash<string, auto> cached = map {$1.key: $1.value()}, reads.pairIterator();
+            Queue result();
+            Counter threads(1);
+            # a publication has the lock, and no types are built
+            schema.runPublication(sub () {
+                assertTrue(schema.isTypeBuildActive(), kind + ": the lock is held");
+                background sub () {
+                    on_exit threads.dec();
+                    foreach hash<auto> i in (reads.pairIterator()) {
+                        result.push({"name": i.key, "same": i.value() === cached{i.key}});
+                    }
+                }();
+                foreach string name in (keys reads) {
+                    assertEq({"name": name, "same": True}, result.get(EndTimeout), kind + ": " + name);
+                }
+            });
+            threads.waitForZero();
+        }
+    }
+
+    #! the state is odd from the start of a build to the end of its undo, however the build ends
+    buildStateTest() {
+        foreach string kind in ("Swagger", "OpenApi3") {
+            object schema = makeSchema(kind);
+            object so = getObject(schema, "Thing");
+            int before = schema.getTypeBuildState();
+            assertEq(0, before & 1, kind + ": no build");
+            int inside;
+            int nested;
+            int undo;
+            schema.runTypeBuild(sub () {
+                inside = schema.getTypeBuildState();
+                schema.runTypeBuild(sub () {});
+                nested = schema.getTypeBuildState();
+            });
+            assertEq(1, inside & 1, kind + ": in a build");
+            assertEq(inside, nested, kind + ": a nested build does not end it");
+            int after = schema.getTypeBuildState();
+            assertEq(0, after & 1, kind + ": after the build");
+            assertGt(before, after, kind + ": another number after a build");
+            # a build that fails takes its types back before the number changes
+            assertThrows("BUILD-FAILED", sub () {
+                schema.runTypeBuild(sub () {
+                    schema.recordTypeBuildWrite(sub () { undo = schema.getTypeBuildState(); });
+                    so.getDataType(True);
+                    throw "BUILD-FAILED";
+                });
+            });
+            assertEq(1, undo & 1, kind + ": while the writes are undone");
+            assertEq(0, schema.getTypeBuildState() & 1, kind + ": after a failed build");
+            assertGt(after, schema.getTypeBuildState(), kind + ": another number after a failed build");
+            assertNothing(schema.getBuiltDataType(so, True), kind + ": nothing is left of the failed build");
+            assertTrue(so.getDataType(True) === so.getDataType(True), kind + ": the type is built and cached");
+            # a copy of a schema starts with a state of its own
+            object copied;
+            schema.runTypeBuild(sub () { copied = schema.copy(); });
+            assertEq(0, copied.getTypeBuildState(), kind + ": a copy made in a build");
         }
     }
 

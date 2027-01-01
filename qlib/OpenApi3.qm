@@ -3391,13 +3391,21 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         return rv;
     }
 
-    #! Checks the type cache outside of a type build of the calling thread, with the type build lock held
+    #! Checks the type cache outside of a type build of the calling thread
     /** The type build of the tenant of an isolation domain writes its types into the type cache only until it ends
         (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
         so a type read outside of a build is never one of a build in progress (qore#8966)
     */
     private *AbstractDataProviderType checkBuiltType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, reference<string> id, *bool strict) {
+        # without the lock if no type build is in progress while the cache is read (qore#9313)
+        int state = getTypeBuildState();
+        if (!(state & 1)) {
+            *AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id, strict);
+            if (getTypeBuildState() == state) {
+                return rv;
+            }
+        }
         if (isTypeBuildActive()) {
             return checkType(path, typestr, format, arrayItems, required, \id, strict);
         }
