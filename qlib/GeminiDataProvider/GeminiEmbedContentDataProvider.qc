@@ -63,16 +63,7 @@ public class GeminiEmbedContentDataProvider inherits GeminiDataProviderBase {
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string model = remove req.model;
-        # Handle text shortcut
-        if (req.text) {
-            string text = remove req.text;
-            req.content = {
-                "role": "user",
-                "parts": ({"text": text},),
-            };
-        } else if (!req.content) {
-            throw "EMBED-CONTENT-ERROR", "either 'text' or 'content' must be provided";
-        }
+        req = geminiEmbedRequest(req);
         string path = buildModelPath(model, "embedContent");
         hash<auto> resp = doRestCommand("POST", path, req).body;
         return resp.embedding ?? resp;
@@ -92,5 +83,19 @@ public class GeminiEmbedContentDataProvider inherits GeminiDataProviderBase {
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
     }
+}
+
+#! Expand the text shortcut for both individual and batched embeddings.
+hash<auto> sub geminiEmbedRequest(hash<auto> req) {
+    if (req.text) {
+        string text = remove req.text;
+        req.content = {
+            "role": "user",
+            "parts": ({"text": text},),
+        };
+    } else if (!req.content) {
+        throw "EMBED-CONTENT-ERROR", "either 'text' or 'content' must be provided";
+    }
+    return req;
 }
 }

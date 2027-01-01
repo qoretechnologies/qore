@@ -24,6 +24,17 @@
 
 #! Contains all public definitions in the GeminiDataProvider module
 public namespace GeminiDataProvider {
+
+#! Accept a bare resource ID or a name qualified with its own collection.
+string sub geminiResourceId(string collection, string name) {
+    string prefix = collection + "/";
+    string id = name.startsWith(prefix) ? name.substr(prefix.size()) : name;
+    if (!id || id == "." || id == ".." || id =~ /[\s\/\\?#%:]/) {
+        throw "INVALID-REQUEST", "Expected a single Gemini resource ID in " + collection;
+    }
+    return id;
+}
+
 #! The Gemini data provider common base class
 public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider {
     public {
@@ -268,7 +279,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         @return the full path (e.g., "models/gemini-3.5-flash-lite:generateContent")
     */
     static string buildModelPath(string model, string action) {
-        return "models/" + model + ":" + action;
+        return "models/" + geminiResourceId("models", model) + ":" + action;
     }
 
     #! Makes a REST call and returns the response; handles rate limit responses and retries

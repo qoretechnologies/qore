@@ -77,9 +77,7 @@ public class GeminiFileSearchStoreImportFileDataProvider inherits GeminiDataProv
         } else {
             throw "IMPORT-FILE-ERROR", "missing 'fileSearchStore' option";
         }
-        if (name !~ /^fileSearchStores\//) {
-            name = "fileSearchStores/" + name;
-        }
+        name = "fileSearchStores/" + geminiResourceId("fileSearchStores", name);
         # Handle file upload: upload first, then import
         if (req."file") {
             hash<auto> file = remove req."file";
@@ -88,6 +86,7 @@ public class GeminiFileSearchStoreImportFileDataProvider inherits GeminiDataProv
         } else if (!req.fileName) {
             throw "IMPORT-FILE-ERROR", "either 'file' or 'fileName' must be provided";
         }
+        req.fileName = "files/" + geminiResourceId("files", req.fileName);
         return doRestCommand("POST", name + ":importFile", req).body;
     }
 

@@ -62,7 +62,7 @@ public class GeminiGenerateContentDataProvider inherits GeminiDataProviderBase {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string model = remove req.model;
+        string model = geminiResourceId("models", remove req.model);
         # Handle prompt shortcut: wrap into contents structure
         if (req.prompt) {
             string prompt = remove req.prompt;
