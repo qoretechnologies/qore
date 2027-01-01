@@ -2772,6 +2772,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       with its own code by the operations of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", the
       references in a condition and the DPQL actions
 
+    @section dataprovider_v3_80 DataProvider v3.80
+    - arithmetic expressions (\c -, \c *, \c /, \c mod) with numbers given as text now convert the text to the number
+      it holds (whole numbers in 64-bit integer range stay \c int; decimals, exponent forms, or out-of-range integers
+      become arbitrary-precision \c number, while float pairs keep float results) and raise
+      \c DATA-PROVIDER-EXPRESSION-ERROR on empty or non-numeric text instead of truncating decimals or coercing to 0;
+      \c + with text remains string concatenation
+      (<a href="https://github.com/qoretechnologies/qore/issues/10484">issue 10484</a>)
+
     @section dataprovider_v3_79 DataProvider v3.79
     - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
       @ref DataProvider::PipelineOptionInfo::max_block_bytes "max_block_bytes" and

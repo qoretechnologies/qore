@@ -1676,8 +1676,8 @@
           "message": "加值並返回結果"
         },
         "app.UW9yZQ.expression.Kw.desc": {
-          "source": "The plus (+) operator adds values and returns the result; works with numbers, strings, dates, and lists",
-          "message": "加號 (+) 運算子加值並返回結果;適用於數字、字串、日期和列表"
+          "source": "The plus (+) operator adds values and returns the result; works with numbers, strings (concatenation, not numeric addition), dates, and lists; what a database does with a text column is the database's own rule",
+          "message": "加號 (+) 運算子將值相加並傳回結果；適用於數字、字串（串接而非數值相加）、日期和清單；資料庫如何處理文字欄位依該資料庫自身的規則而定"
         },
         "app.UW9yZQ.expression.Kw.arg.0.display_name": {
           "source": "Value to add",
@@ -1700,8 +1700,8 @@
           "message": "從第一個值中減去第二個值"
         },
         "app.UW9yZQ.expression.LQ.desc": {
-          "source": "The minus (-) operator subtracts one value from another and returns the result",
-          "message": "減號 ( - ) 運算子從另一個值中減去一個值並返回結果"
+          "source": "The minus (-) operator subtracts one value from another and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "減號 (-) 運算子從一個值減去另一個值並傳回結果；包含數字的文字會轉換為該數字（小數或超出範圍的整數轉為任意精度數字，非數字文字會引發錯誤）；資料庫如何處理文字欄位依該資料庫自身的規則而定"
         },
         "app.UW9yZQ.expression.LQ.arg.0.display_name": {
           "source": "Value",
@@ -1740,8 +1740,8 @@
           "message": "乘以數字並返回結果"
         },
         "app.UW9yZQ.expression.Kg.desc": {
-          "source": "The multiply (*) operator multiplies numbers and returns the result",
-          "message": "乘法 ( * ) 運算子乘以數字並返回結果"
+          "source": "The multiply (*) operator multiplies numbers and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "乘法 (*) 運算子將數字相乘並傳回結果；包含數字的文字會轉換為該數字（小數或超出範圍的整數轉為任意精度數字，非數字文字會引發錯誤）；資料庫如何處理文字欄位依該資料庫自身的規則而定"
         },
         "app.UW9yZQ.expression.Kg.arg.0.display_name": {
           "source": "Value to multiply",
@@ -1764,8 +1764,8 @@
           "message": "將第一個數除以第二個數"
         },
         "app.UW9yZQ.expression.Lw.desc": {
-          "source": "The division (/) operator divides the first number by the second and returns the result.\n\nA `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
-          "message": "除法 ( / ) 運算子將第一個數除以第二個數,並返回結果。\n\n如果第二個引數為零,則會丟擲 `DIVISION-BY-ZERO` 異常"
+          "source": "The division (/) operator divides the first number by the second and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule.\n\nA `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
+          "message": "除法 (/) 運算子將第一個數字除以第二個數字並傳回結果；包含數字的文字會轉換為該數字（小數或超出範圍的整數轉為任意精度數字，非數字文字會引發錯誤）；資料庫如何處理文字欄位依該資料庫自身的規則而定。\n\n如果第二個引數為零，則會擲回 `DIVISION-BY-ZERO` 例外狀況"
         },
         "app.UW9yZQ.expression.Lw.arg.0.display_name": {
           "source": "Dividend",
@@ -4764,8 +4764,8 @@
           "message": "返回第一個引數除以第二個引數的餘數"
         },
         "app.UW9yZQ.expression.bW9k.desc": {
-          "source": "Returns the remainder of dividing the first argument by the second (modulus operator)",
-          "message": "返回第一個引數除以第二個引數的餘數(模數運算子)"
+          "source": "Returns the remainder of dividing the first argument by the second (modulus operator); text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "傳回第一個引數除以第二個引數的餘數（模數運算子）；包含數字的文字會轉換為該數字（小數或超出範圍的整數轉為任意精度數字，非數字文字會引發錯誤）；資料庫如何處理文字欄位依該資料庫自身的規則而定"
         },
         "app.UW9yZQ.expression.bW9k.arg.0.display_name": {
           "source": "Dividend",

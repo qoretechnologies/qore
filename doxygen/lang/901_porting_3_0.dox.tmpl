@@ -3013,4 +3013,13 @@
     configured), instead of replacing that header as in %RestClient 2.x; a live OAuth2 login response still replaces
     the header (see @ref restclientv2_57 "RestClient v2.57").
 
+    @par DataProvider Arithmetic With Text Numbers Preserves Decimals and Rejects Non-Numeric Text
+    DataProvider arithmetic expressions (\c -, \c *, \c /, \c mod) with numbers given as text now convert the text to
+    the number it holds (keeping \c int for whole numbers in 64-bit integer range, \c number for decimals, exponent
+    forms, and out-of-range integers, and \c float when paired with a \c float) and raise
+    \c DATA-PROVIDER-EXPRESSION-ERROR on empty or non-numeric text, instead of truncating decimals or silently
+    coercing non-numeric text to 0 as in %Qore 2.x; \c + with text remains string concatenation, and
+    \c nullif(x, "") turns empty text into a missing value (see @ref dataprovider_v3_80 "DataProvider v3.80",
+    issue #10484).
+
 */
