@@ -15633,10 +15633,24 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             pending_stream.installEventStreamState(sse_queue, stream_notifier, initial_body);
         }
         HttpClientIo::HttpClientStreamHandle started_stream = pending_stream;
-        clearPendingStream();
-        goal_reached = True;
-        state = SPS_COMPLETE;
-        observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
+        code<nothing()> hand_over = sub () {
+            clearPendingStream();
+            goal_reached = True;
+            state = SPS_COMPLETE;
+            observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
+            # the stream belongs to the observable now: no later error of this operation ends it
+            AutoLock al(m);
+            done = True;
+        };
+        # the observers can hear of the stream in another thread before this step has ended, and the code that started
+        # the stream can be stopped then, or be over a limit of its sandbox: this must not end the stream any more.  In
+        # a thread that serves the whole process the observable calls no observer before it returns, so no code of the
+        # application runs with the cancellation deferred
+        if (AsyncIoController::onIoExecutionPath() || AsyncIoController::inCallback()) {
+            defer_thread_cancel(hand_over);
+        } else {
+            hand_over();
+        }
     }
 
     private *data getInitialBody(auto item) {

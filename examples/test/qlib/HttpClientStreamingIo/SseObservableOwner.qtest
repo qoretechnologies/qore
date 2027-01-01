@@ -137,6 +137,45 @@ class DestructorObservable inherits HttpClientStreamingIo::SseObservable {
     }
 }
 
+#! Tells when it has ended: nothing that it does comes after this
+class EndingStartOperation inherits RestClientIo::RestClientIoSseObservableStartOperation {
+    private {
+        Queue ended;
+    }
+
+    constructor(RestClientIo rest, SseObservable obs, Queue ended)
+            : RestClientIoSseObservableStartOperation(rest, obs, "GET", "/x") {
+        self.ended = ended;
+    }
+
+    destructor() {
+        ended.push(True);
+    }
+}
+
+#! A REST stream whose start operation goes on only when the test lets it, after it has given the stream away
+class HandoverObservable inherits HttpClientStreamingIo::SseObservable {
+    public {
+        #! the operation waits for it
+        Counter go(1);
+        #! the result of this wait
+        Queue waited();
+    }
+
+    constructor(RestClientIo rest, string url, Queue ended) : SseObservable(rest.getConnectionManager(), url, "GET",
+            "/x", NOTHING, NOTHING, {"startup_callback": code<bool()> sub (SseObservable obs) {
+                EndingStartOperation op(rest, obs, ended);
+                op.start();
+                return bool sub () { return op.cancel(); };
+            }}) {
+    }
+
+    activateStartedStream(HttpClientStreamHandle stream, Queue events, EventNotifier notifier, *int id) {
+        SseObservable::activateStartedStream(stream, events, notifier, id);
+        waited.push(go.waitForZero(HangGuard));
+    }
+}
+
 #! Reports each event, and whether a sandbox governs the call and gives it a time limit
 class ReportingObserver inherits DataProvider::Observer {
     public {
@@ -187,6 +226,8 @@ class SseObservableOwnerTest inherits QUnit::Test {
         addTestCase("a REST stream that sandboxed code started goes on for the owner", \restActiveTest(), False);
         addTestCase("a REST stream that sandboxed code started with a time limit goes on for the owner",
             \restActiveTest(), True);
+        addTestCase("a REST stream whose starter is stopped while its start gives the stream away",
+            \restHandoverTest());
         addTestCase("a REST stream whose starter is stopped before the answer", \restTest(), "stopped");
         addTestCase("a REST stream whose starter is over its time limit before the answer", \restTest(), "limit");
         addTestCase("the end of a REST stream whose starter is stopped before the answer", \restEndTest());
@@ -449,6 +490,34 @@ class SseObservableOwnerTest inherits QUnit::Test {
         h.program.getSandboxManager().requestInterrupt();
         rest_server.connections.get(HangGuard).send("data: \"one\"\n\n");
         assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, getEvent(observer));
+    }
+
+    #! The owner hears of the stream before the last step of the start has ended, which runs in the starter's sandbox
+    restHandoverTest() {
+        HoldingServer rest_server();
+        on_exit rest_server.shutdown();
+        string rest_url = "http://127.0.0.1:" + rest_server.port;
+        RestClientIo rest({"url": rest_url, "http_protocol": "h1"});
+        Queue ended();
+        HandoverObservable obs(rest, rest_url, ended);
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        obs.registerObserver(observer);
+        Program p = getSandbox();
+        p.callFunction("start", obs);
+        rest_server.requests.get(HangGuard);
+        rest_server.gate.push(True);
+        {
+            # also if an assertion fails, or the operation would wait for ever
+            on_exit obs.go.dec();
+            assertEq({"event": EVENT_SSE_CONNECTED, "data": NOTHING} + Host, getEvent(observer));
+            p.getSandboxManager().requestInterrupt();
+        }
+        assertEq(0, obs.waited.get(HangGuard));
+        assertTrue(ended.get(HangGuard), "the start operation has ended");
+        rest_server.connections.get(HangGuard).send("data: \"one\"\n\n");
+        assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, getEvent(observer));
+        assertFalse(obs.isStopped());
     }
 
     restEndTest() {
