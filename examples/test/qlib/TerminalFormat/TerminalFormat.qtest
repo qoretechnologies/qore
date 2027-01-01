@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -12,6 +14,7 @@
 
 public class TerminalFormatTest inherits QUnit::Test {
     constructor() : Test("TerminalFormat Test", "1.0") {
+        addTestCase("Inline spans without block layout", \inlineSpansTest());
         addTestCase("Markdown: plain and empty", \markdownPlain(), NOTHING);
         addTestCase("Markdown: headings", \markdownHeadings(), NOTHING);
         addTestCase("Markdown: inline formatting", \markdownInline(), NOTHING);
@@ -36,6 +39,17 @@ public class TerminalFormatTest inherits QUnit::Test {
         addTestCase("Tables: Unicode display width", \tablesDisplayWidth(), NOTHING);
 
         set_return_value(main());
+    }
+
+    private inlineSpansTest() {
+        TerminalMarkdownRenderer renderer = md();
+        string label = strmul("猫", 4096);
+        string line = renderer.renderInline("# **é** [λ](urn:item) `" + label + "`");
+        assertEq(NT_STRING, line.typeCode());
+        assertEq("# é λ (urn:item) " + label, line);
+        assertEq("α β γ", renderer.renderInline("*α* ***β*** **γ**"));
+        assertEq("", renderer.renderInline(""));
+        assertEq(" *open [link]( ", renderer.renderInline(" *open [link]( "));
     }
 
     # -------- TerminalMarkdownRenderer --------
