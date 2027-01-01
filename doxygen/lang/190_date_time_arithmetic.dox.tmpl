@@ -10,7 +10,7 @@
 
     @verbatim
 prompt% qore -X '2004-02-29Z - 1Y'
-2003-02-28 00:00:00 Fri Z (UTC)@endverbatim
+2003-02-28 00:00:00.000000 Fri +00:00 (UTC)@endverbatim
 
     @section date_time_arithmetic_days Adding and Subtracting Days
 
@@ -18,14 +18,14 @@ prompt% qore -X '2004-02-29Z - 1Y'
 
     @verbatim
 prompt% qore -X '2004-02-29T10:15:00Z - 10D'
-2004-02-19 10:15:00 Thu Z (UTC)@endverbatim
+2004-02-19 10:15:00.000000 Thu +00:00 (UTC)@endverbatim
 
     @section date_time_arithmetic_difference Finding the Difference Between Two Dates
 
     Subtracting one @ref absolute_dates "absolute date" from another will result in a @ref relative_dates "relative date", normalized to the hour (that is, microseconds over 999,999 are converted to seconds, seconds over 59 to minutes, and minutes over 59 to hours; days, months, and years will not appear in the result as they do not indicate a fixed period of time but rather can vary in length depending on the absolute date/time starting point. For example:
 
     @verbatim
-prompt% qore -X '2007-02-29T10:15:03.255Z - 2004-02-29T10:14:02.100Z'
+prompt% qore -X '2007-03-01T10:15:03.255Z - 2004-02-29T10:14:02.100Z'
 <time: 26304 hours 1 minute 1 second 155 milliseconds>@endverbatim
 
     To find the difference in seconds between two dates, convert each date value to an integer and subtract as follows:
@@ -58,11 +58,11 @@ prompt% qore -X 'get_duration_seconds(2004-02-29Z - 2004-02-28Z)'
 
     Time zones and daylight savings time information is supplied by the system's zoneinfo database (if any exists; see @ref time_zones for more information).
 
-    To find out if the current time zone has daylight savings time, execute the following:
+    The result depends on the current time zone. For example, UTC has no daylight saving time.
 
     @verbatim
-prompt% qore -X 'TimeZone::get().hasDST()'
-True@endverbatim
+prompt% TZ=UTC qore -X 'TimeZone::get().hasDST()'
+False@endverbatim
 
     See the Qore::TimeZone class for more information on time zone information.
 
@@ -78,8 +78,8 @@ True@endverbatim
     @code{.py}
 TimeZone tz("Europe/Prague");
 date v = tz.date("20260725090739");
-printf("%y\n", v + 92D);    # 2026-10-25 09:07:39 +01:00  <- same wall-clock time
-printf("%y\n", v + 2208h);  # 2026-10-25 08:07:39 +01:00  <- exactly 2208 hours later
+printf("%y\n", v + 92D);    # 2026-10-25 09:07:39.000000 +01:00  <- same wall-clock time
+printf("%y\n", v + 2208h);  # 2026-10-25 08:07:39.000000 +01:00  <- exactly 2208 hours later
     @endcode
 
     Months vary in length as well, so \c 3M spans 89 to 92 days depending on the starting date, plus or minus an hour if a DST transition falls in the interval.

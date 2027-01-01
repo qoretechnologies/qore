@@ -9,7 +9,7 @@
     |@ref backquote_operator "&#96;&#96;"|\c 1|@ref backquote_operator "backquote/backtick operator"|@code{.py} `ls -l`@endcode
     |@ref hash_element_operator "{}"|\c 1|@ref hash_element_operator "hash element or object member expression dereference operator"|@code{.py} hash{"na" + "me"}@endcode
     |@ref dot_operator "."|\c 1|@ref dot_operator "hash element or object member literal dereference operator"|@code{.py} hash.name@endcode @code{.py} obj.method()@endcode
-    |@ref list_element_operator "[]"|\c 1|@ref list_element_operator "list element, string, and binary dereference operator"|@code{.py} list[1]; string[3]; binary[2];@endcode
+    |@ref list_element_operator "[]"|\c 1|@ref list_element_operator "list element, string, and binary dereference operator"|@code{.py} (list[1], string[3], binary[2])@endcode
     |@ref pre_increment_operator "++"|\c 2|@ref pre_increment_operator "pre-increment operator"|@code{.py} ++a@endcode
     |@ref post_increment_operator "++"|\c 2|@ref post_increment_operator "post-increment operator"|@code{.py} a++@endcode
     |@ref pre_decrement_operator "--"|\c 2|@ref pre_decrement_operator "pre-decrement operator"|@code{.py} --a@endcode
@@ -37,7 +37,7 @@
     |@ref shift_right_operator ">>"|\c 12|@ref shift_right_operator "bitwise shift right operator"|@code{.py} 0xff00 >> 8@endcode
     |@ref shift_left_operator "<<"|\c 12|@ref shift_left_operator "bitwise shift left operator"|@code{.py} 0xff00 << 8@endcode
     |@ref exists "exists"|\c 13|@ref exists "exists value operator"|@code{.py} exists var@endcode
-    |@ref instanceof "instanceof"|\c 13|@ref instanceof "instanceof operator"|@code{.py} instanceof Qore::Mutex@endcode
+    |@ref instanceof "instanceof"|\c 13|@ref instanceof "instanceof operator"|@code{.py} obj instanceof Qore::Thread::Mutex@endcode
     |@ref logical_less_than_operator "<"|\c 14|@ref logical_less_than_operator "Logical less than operator"|@code{.py} a < 10@endcode
     |@ref logical_greater_than_operator ">"|\c 14|@ref logical_greater_than_operator "Logical greater than operator"|@code{.py} a > 10@endcode
     |@ref logical_equality_operator "=="|\c 14|@ref logical_equality_operator "Logical equality operator"|@code{.py} a == 10@endcode
@@ -200,7 +200,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @ref string_type "string"
 
     @par Example
-    @code{.py} string dir = `ls -l`@endcode
+    @code{.py} string dir = `ls -l`;@endcode
 
     <b>Arguments Processed by &#96;&#96;</b>
     |!Argument|!Returns|!Processing
@@ -579,7 +579,7 @@ list<int> l1 = new list<int>(2);
     @par Example
     @code{.py}
 # delete a single key from a hash
-delete value;
+delete h.value;
 # delete multiple values from a hash
 delete h.("a", "b", "c");
 # delete characters from a string
@@ -689,16 +689,16 @@ cast<SubClass>(obj).method();
 cast<object<SubClass>>(obj).method();
 
 # cast to object; ensures a valid object at runtime
-cast<object>(obj);
+object checked = cast<object>(obj);
 
 # hashdecl cast with type conversion
 hash<MyType1> h = cast<hash<MyType1>>(h2);
 
 # complex hash cast
-hash<string, MyClass>h = cast<hash<string, MyClass>(get_untyped_hash());
+hash<string, MyClass> objects = cast<hash<string, MyClass>>(get_untyped_hash());
 
 # removes key type information from a type-safe hash
-auto h = cast<hash>(new hash<MyHashdecl>());
+auto plain = cast<hash>(new hash<MyHashdecl>());
 
 # removes element type information from a type-safe list
 auto l = cast<list>(new list<int>(1));
@@ -1078,7 +1078,7 @@ string str = foldl $1 + ", " + $2, list;
     @par Example
     @code{.py}
 # returns -13
-foldr $1 - $2, (10, 4, 1);
+int result = foldr $1 - $2, (10, 4, 1);
     @endcode
 
     <b>Arguments Processed by foldr</b>
@@ -1108,7 +1108,7 @@ foldr $1 - $2, (10, 4, 1);
     @par Example
     @code{.py}
 # returns (2, 4, 6)
-select (1, 2, 3, 4, 5, 6), !($1 % 2);
+list evens = select (1, 2, 3, 4, 5, 6), !($1 % 2);
     @endcode
 
     <b>Arguments Processed by select</b>
@@ -1729,7 +1729,7 @@ h = add(<Child>{}, <Other>{});
 
     @par Example
     @code{.py}
-if (obj instanceof Qore::Mutex)
+if (obj instanceof Qore::Thread::Mutex)
     print("object is Mutex\n");
     @endcode
 
@@ -1769,7 +1769,7 @@ h.isT("x");    # False
     @par Example
     @code{.py}
 if (exists a)
-    printf("a = n\n", a);
+    printf("a = %y\n", a);
     @endcode
 
     <b>Arguments Processed by exists</b>
@@ -1821,7 +1821,7 @@ if (x < y)
     @par Example
     @code{.py}
 if (x > y)
-    printf("%n is less than %n\n", x, y);
+    printf("%n is greater than %n\n", x, y);
     @endcode
 
     <b>Arguments Processed by > (in order of precedence)</b>
@@ -2159,10 +2159,10 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
 
     @par Example
     @code{.py}
-list =~ x/(\w+):(\w+)/;
-list =~ x/(.*)\.(.*)/;
+auto pair = text =~ x/(\w+):(\w+)/;
+auto parts = text =~ x/(.*)\.(.*)/;
 # returns ("ab", "", "cd", "")
-"ab cd" =~ x/(\w*)/g;
+auto words = "ab cd" =~ x/(\w*)/g;
     @endcode
 
     <b>Arguments Processed by =~ x//</b>
@@ -2214,7 +2214,7 @@ list =~ x/(.*)\.(.*)/;
 
     <b>Arguments Processed by &</b>
     |!Argument|!Processing
-    |@ref int_type "int"|Gives the result of the binary (bitwise) AND operation between \a expression1 and \a expression2 (ex: <tt>0xffb2 & 0xa1 = 0xa1</tt>); operands are converted to integers if necessary.
+    |@ref int_type "int"|Gives the result of the binary (bitwise) AND operation between \a expression1 and \a expression2 (ex: <tt>0xffb2 & 0xa1 = 0xa0</tt>); operands are converted to integers if necessary.
 
     This operator does not throw any exceptions.
 
@@ -2256,7 +2256,7 @@ list =~ x/(.*)\.(.*)/;
 
     <b>Arguments Processed by ^</b>
     |!Argument|!Processing
-    |@ref int_type "int"|Gives the result of the binary (bitwise) EXCLUSIVE OR operation between \a expression1 and \a expression2 (ex: <tt>0xaef1 & 0xfb32 = 0x55c3</tt>); operands are converted to integers if necessary
+    |@ref int_type "int"|Gives the result of the binary (bitwise) EXCLUSIVE OR operation between \a expression1 and \a expression2 (ex: <tt>0xaef1 ^ 0xfb32 = 0x55c3</tt>); operands are converted to integers if necessary
 
     This operator does not throw any exceptions.
 
@@ -2861,7 +2861,7 @@ if (x || y)
     @code{.py} date += P1M2DT45M;@endcode
     @code{.py} list += new_element;@endcode
     @code{.py} string += ".foo";@endcode
-    @code{.py} binary += <0c67a374>@endcode
+    @code{.py} binary += <0c67a374>;@endcode
     @code{.py} hash += ("new-key" : 1, "other" : "two");@endcode
     @code{.py} object += hash;@endcode
 
