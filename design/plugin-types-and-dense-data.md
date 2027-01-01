@@ -213,7 +213,7 @@ features:
 
 | Feature | Status | Rationale |
 |---------|--------|-----------|
-| `buffer<string>` / `buffer<*string>` | implemented | Uses offsets + UTF-8 byte storage in `QoreBufferNode` with optional validity bitmap. |
+| `buffer<string>` / `buffer<*string>` | implemented | Uses one storage in `QoreBufferNode`: a header, one entry (the position of the record) for each element, the records (length and UTF-8 bytes) and spare room, with an optional validity bitmap. An element is assigned by adding a record; when there is no room, or when more than half of the storage, without its spare room, is not used any more, the storage is built anew with room for as much again. |
 | `buffer<decimal128>` | implemented | Uses fixed-width signed decimal128 storage with precision/scale metadata and overflow checks; Arrow IPC and Parquet import/export can reuse the fixed-width value buffer when precision and scale metadata match. |
 | nested buffers / array columns | implemented through recursive column schemas | Nested Arrow/Parquet columns keep recursive schema metadata and reuse immutable Arrow chunked arrays for round trips; direct `buffer<list<...>>` syntax is intentionally outside the primitive `buffer<T>` contract. |
 | GPU/device buffers | implemented as provider-owned external storage | `QoreBufferNode` exposes provider-neutral device descriptors, explicit copy-to-host callbacks, Qore storage-inspection methods, and detach-on-write semantics. |
