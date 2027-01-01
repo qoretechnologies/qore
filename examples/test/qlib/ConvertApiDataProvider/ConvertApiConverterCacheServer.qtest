@@ -46,6 +46,12 @@ class OwnerClient inherits ConvertApiRestClient::ConvertApiRestClientIo {
     constructor(hash<auto> opts) : ConvertApiRestClient::ConvertApiRestClientIo(opts) {
     }
 
+    #! Age the owner's token while the reader's first request is in flight.
+    ageToken() {
+        AutoWriteLock al(config_lock);
+        token_timestamp -= RestClient::RestClient::MinimumTokenRefresh + 2s;
+    }
+
     int getTokenRequests() {
         return token_requests;
     }
@@ -695,30 +701,28 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
     #! The service refuses the token when it is old enough to be renewed: a client does so after a minute
     private lateRefusalTest() {
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
-        # nothing is put into the queue: a refusal waits for the time given
-        Queue never();
-        on_exit never.setError("TEST-END", "the test is over");
         Queue results();
         list<hash<auto>> all = ();
         foreach bool list in ((True, False)) {
             Queue seen();
             Queue logins();
+            *OwnerClient owner;
             TlsTestEndpoint srv = getLoginServer(hash<auto> sub (int num) {
                 return {"body": make_json(Converters)};
             }, seen, logins, "none", nothing sub () {
-                try {
-                    never.get(RestClient::RestClient::MinimumTokenRefresh + 2s);
-                } catch (hash<ExceptionInfo> ex) {
-                }
+                owner.ageToken();
             });
+            owner = new OwnerClient(getLoginOptions(srv) + {"timeout": 5m});
+            # Tokens from constructor options have no acquisition time. Start with a freshly set token.
+            owner.setToken("Bearer", "old", "R", now_us() + 1h);
             all += {
-                "client": new OwnerClient(getLoginOptions(srv) + {"timeout": 5m}),
+                "client": owner,
                 "seen": seen,
                 "logins": logins,
                 "list": list,
             };
         }
-        # both wait at the same time
+        # exercise both readers concurrently
         foreach hash<auto> i in (all) {
             background sub (OwnerClient client, bool list) {
                 try {
