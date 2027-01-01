@@ -60,6 +60,8 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         string libdir;
         #! qcc for the selected interpreter, if there is one
         *string qcc;
+        #! The default runs at the ends of the search also supply the LLVM code for testAbove and testUnder.
+        hash<string, hash<ExecModeHarness::ModeRunResult>> shared_runs = {};
     }
 
     constructor() : QUnit::Test("JIT cleanup frame exit slots", "1.0", \ARGV) {
@@ -88,7 +90,7 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
         foreach bool intrinsic in ((True, False)) {
             string lbl = intrinsic ? "intrinsic" : "alloca";
             string form = intrinsic ? "" : " QORE_JIT_DISABLE_FRAME_INTRINSIC=1";
-            hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1" + form);
+            hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1" + form, intrinsic);
             assertEq(ast, r.stdout, lbl + ": the output of the AST");
             string big = getBigDefine(r.stderr);
             int phi = getLargestPhiIn(big);
@@ -130,7 +132,7 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     #! gives the default threshold
     testInvalidThreshold() {
         string code = getCode(Large);
-        hash<auto> s = getStats(runJit(code, "").stderr);
+        hash<auto> s = getStats(runJit(code, "QORE_DUMP_LLVM_IR=1", True).stderr);
         assertGt(Threshold, s.exit_edges, "above the default threshold: " + s.line);
         assertGt(0, s.exit_slots, "slots moved: " + s.line);
         foreach string value in (("abc", "-1", "+300", " 1", "12x", "", "99999999999999999999999")) {
@@ -138,17 +140,17 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
             assertEq(s - "line", v - "line", sprintf("%y: the statistics of the default: %s", value, v.line));
         }
         # positive control: a valid value above the edges keeps the slots
-        hash<auto> v = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", s.exit_edges)).stderr);
+        hash<auto> v = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", s.exit_edges), True).stderr);
         assertEq(0, v.exit_slots, "a valid threshold of the edges: no slot moved: " + v.line);
     }
 
     #! with the threshold set to the edges of big(), its slots stay; one less, and they move
     testBoundary() {
         string code = getCode(Large);
-        hash<auto> s = getStats(runJit(code, "").stderr);
+        hash<auto> s = getStats(runJit(code, "QORE_DUMP_LLVM_IR=1", True).stderr);
         int edges = s.exit_edges;
         assertGt(1, edges, "big() has a merged exit: " + s.line);
-        hash<auto> at = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", edges)).stderr);
+        hash<auto> at = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", edges), True).stderr);
         assertEq(edges, at.exit_edges, "T = E: the same edges: " + at.line);
         assertEq(0, at.exit_slots, "T = E: no slot moved: " + at.line);
         hash<auto> below = getStats(runJit(code, sprintf("QORE_JIT_EXIT_FRAME_SLOT_EDGES=%d", edges - 1)).stderr);
@@ -188,7 +190,8 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     #! returns the statistics of big() of \a stmts statements, checking that its slots moved exactly if its merged
     #! exit has more edges than the default threshold
     private hash<auto> checkDefault(int stmts) {
-        hash<auto> s = getStats(runJit(getCode(stmts), "").stderr);
+        bool endpoint = stmts == Small || stmts == Large;
+        hash<auto> s = getStats(runJit(getCode(stmts), endpoint ? "QORE_DUMP_LLVM_IR=1" : "", endpoint).stderr);
         if (s.exit_edges > Threshold) {
             assertGt(0, s.exit_slots, sprintf("%d statements: above the threshold: %s", stmts, s.line));
         } else {
@@ -200,7 +203,7 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     #! big() of Small statements: no slot moved, and its code is that of a run with the move turned off
     testUnder() {
         string code = getCode(Small);
-        hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1");
+        hash<auto> r = runJit(code, "QORE_DUMP_LLVM_IR=1", True);
         hash<auto> s = getStats(r.stderr);
         assertLe(Threshold, s.exit_edges, "not above the threshold: " + s.line);
         assertEq(0, s.exit_slots, "no slot moved: " + s.line);
@@ -385,12 +388,23 @@ class JITCleanupFrameExitSlotsTest inherits QUnit::Test {
     }
 
     #! runs \a code with JIT execution with the statistics on and \a env; returns its output
-    private hash<auto> runJit(string code, string env) {
+    private hash<ExecModeHarness::ModeRunResult> compileJit(string code, string env) {
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s QORE_IR_OPT_STATS=1 %s "
+        return ExecModeHarness::run_command(sprintf("%s %s QORE_IR_OPT_STATS=1 %s "
             "--enable-debug --exec-mode=jit %s", JitEnv, env, qore_bin, tmp.path));
+    }
+
+    #! Reuse only identical fixture and option pairs requested by several cases. Check every use, even on a hit.
+    private hash<auto> runJit(string code, string env, bool share = False) {
+        hash<ExecModeHarness::ModeRunResult> r;
+        if (share) {
+            string key = env + "\n" + code;
+            r = shared_runs{key} ?? (shared_runs{key} = compileJit(code, env));
+        } else {
+            r = compileJit(code, env);
+        }
         ExecModeHarness::check_loader_warnings(r);
         assertEq(0, r.rc, "exit status: " + r.stderr.substr(-2000));
         assertTrue((select r.trace, $1 =~ /(compiled|batch-promoted callee) 'big@[^']*'/).size() >= 1,
