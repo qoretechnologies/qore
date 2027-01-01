@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ProgramTypeAccountsTest
+
+#! the account in which the code of a Program counts what it makes that stays in the process
+/** A Program that restricted code makes, itself or through trusted code that it calls, counts in the account of that
+    code: that of its sandbox's isolation domain, that of its sandbox if it has no domain, or that of its own Program
+    if only parse options restrict it.  Every other Program has an account of its own.
+
+    Ids of accounts are compared while Programs that hold them exist, so that none is used again.
+*/
+class ProgramTypeAccountsTest inherits QUnit::Test {
+    public {
+        const TenantCode = "
+Program sub make() {
+    return new Program(PO_NEW_STYLE);
+}
+
+Program sub call(code c) {
+    return c();
+}
+";
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+    }
+
+    constructor() : QUnit::Test("program type accounts", "1.0", \ARGV) {
+        addTestCase("trusted code", \trustedTest());
+        addTestCase("code restricted by parse options only", \parseOptionsTest());
+        addTestCase("sandboxes with an isolation domain", \domainTest());
+        addTestCase("sandboxes without an isolation domain", \noDomainTest());
+        addTestCase("trusted code that restricted code calls", \trustedCallTest());
+        addTestCase("fork() while another thread holds the lock of the accounts", \forkTest());
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        checkDebug();
+        Program p1 = makeProgram();
+        Program p2 = makeProgram();
+        assertEq("", account(p1).domain);
+        assertNeq(account(p1).id, account(p2).id, "each Program has an account of its own");
+    }
+
+    parseOptionsTest() {
+        checkDebug();
+        Program p1 = tenant("options-1", NOTHING, PO_NO_FILESYSTEM);
+        Program p2 = tenant("options-2", NOTHING, PO_NO_FILESYSTEM);
+        Program c1 = p1.callFunction("make");
+        Program c2 = p1.callFunction("make");
+        assertEq("", account(p1).domain);
+        assertEq(account(p1), account(c1), "a Program counts in the account of the Program that made it");
+        assertEq(account(p1), account(c2), "a second Program gets no other account");
+        assertNeq(account(p1).id, account(p2).id, "each restricted Program has an account of its own");
+    }
+
+    domainTest() {
+        checkDebug();
+        Program a1 = tenant("a1", sandbox("type-accounts-a"));
+        Program a2 = tenant("a2", sandbox("type-accounts-a"));
+        Program b = tenant("b", sandbox("type-accounts-b"));
+        Program c = a1.callFunction("make");
+        assertEq("type-accounts-a", account(a1).domain);
+        assertEq("type-accounts-b", account(b).domain);
+        assertEq(account(a1), account(a2), "the sandboxes of a domain share its account");
+        assertEq(account(a1), account(c), "a Program counts in the account of the domain of its creator");
+        assertNeq(account(a1).id, account(b).id, "each domain has an account of its own");
+    }
+
+    noDomainTest() {
+        checkDebug();
+        SandboxManager sm = sandbox();
+        Program n1 = tenant("n1", sm);
+        Program n2 = tenant("n2", sm);
+        Program n3 = tenant("n3", sandbox());
+        Program c = n1.callFunction("make");
+        assertEq("", account(n1).domain);
+        assertEq(account(n1), account(n2), "the Programs of a sandbox share its account");
+        assertEq(account(n1), account(c), "a Program counts in the account of the sandbox of its creator");
+        assertNeq(account(n1).id, account(n3).id, "each sandbox has an account of its own");
+    }
+
+    trustedCallTest() {
+        checkDebug();
+        Program p = tenant("options", NOTHING, PO_NO_FILESYSTEM);
+        Program a = tenant("a", sandbox("type-accounts-call"));
+        Program n = tenant("n", sandbox());
+        code make = \ProgramTypeAccountsTest::makeProgram();
+        foreach Program t in ((p, a, n)) {
+            Program c = t.callFunction("call", make);
+            assertEq(account(t), account(c), "a Program that trusted code makes counts for the restricted caller");
+        }
+    }
+
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        checkDebug();
+        # neither sandbox has an account yet: the child looks up the one of the domain, which takes the lock
+        Program a = tenant("a", sandbox("type-accounts-fork"));
+        Program b = tenant("b", sandbox("type-accounts-fork"));
+        call_function("dbg_wait_bg_compile_idle");
+        hash<auto> r = call_function("dbg_fork_while_type_lock_held", "type_accounts", int sub () {
+            Program c = a.callFunction("make");
+            hash<auto> acct = account(c);
+            return acct.domain == "type-accounts-fork" && acct == account(b) ? 0 : 1;
+        });
+        assertNeq(98, r.status, "the child did not inherit the lock held");
+        assertEq(0, r.status, "the child made a Program in the sandbox of the domain");
+        assertTrue(r.waited, "fork() waited for the thread holding the lock");
+        # and so can the parent
+        assertEq("type-accounts-fork", account(a.callFunction("make")).domain);
+    }
+
+    #! returns the account of the Program, which has only one
+    private hash<auto> account(Program p) {
+        list<auto> l = call_function("dbg_program_type_accounts", p);
+        assertEq(1, l.size());
+        return l[0];
+    }
+
+    #! returns a Program with the code of a tenant
+    private Program tenant(string name, *SandboxManager sm, int po = 0) {
+        Program p(Opts | po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(TenantCode, name);
+        return p;
+    }
+
+    private SandboxManager sandbox(*string domain) {
+        SandboxManager sm();
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    static Program makeProgram() {
+        return new Program(PO_NEW_STYLE);
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+    }
+}

@@ -34,6 +34,13 @@ list<auto> sub two<A>(list<A> a) { list<hash<%pGen<list<list<A>>>>> l = (); retu
 list<auto> sub uni<A, B>(list<A> a, list<B> b) { list<hash<%pGen<list<union<A, B>>>>> l = (); return l; }
 hash<auto> sub val<A>(list<A> a) { hash<%pGen<list<A>>> h(); h.v = a; return h; }";
 
+        #! a function whose types name its type parameter with and without "*"
+        const SrcOrNothing = "list<auto> sub both<A>(list<A> a) {
+    list<hash<%pGen<list<A>>>> l = ();
+    list<hash<%pGen<list<*A>>>> n = ();
+    return l + n;
+}";
+
         #! type arguments of each kind that are built on a list type
         const SrcParts = "hashdecl %pGen<T> { *T v; }
 class %pBox<T> { public { *T v; } }
@@ -43,17 +50,11 @@ list<auto> sub orn<A>(list<A> a) { list<hash<%pGen<list<*list<A>>>>> l = (); ret
 list<auto> sub cd<A>(list<A> a) { list<hash<%pGen<code<int (list<A>)>>>> l = (); return l; }
 list<auto> sub cl<A>(list<A> a) { list<hash<%pGen<%pBox<list<A>>>>> l = (); return l; }";
 
-        #! the functions of SrcParts: True if the type argument names the declaration only through the list type
-        /** The element of a list type with the element type *list<...> is the declaration itself (the type is not built
-            on the list type without "*"), and a parameterized class type names its class, too
-        */
-        const Parts = {
-            "two": True,
-            "mp": True,
-            "orn": False,
-            "cd": True,
-            "cl": False,
-        };
+        #! the functions of SrcParts
+        const Parts = ("two", "mp", "orn", "cd", "cl");
+
+        #! the Programs that are created and deleted, besides the first one
+        const ManyPrograms = 20;
 
         #! type arguments that are, or are built on, a type parameter of a declaration
         const SrcParam = "hashdecl %pK<V> { *V k; }
@@ -90,6 +91,7 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
         addTestCase("two Programs deleted in two threads", \twoThreads());
         addTestCase("a type parameter as type argument", \typeParameter());
         addTestCase("a type argument with a part that is kept alone", \keptPart());
+        addTestCase("functions with type parameters in many Programs", \manyPrograms());
         set_return_value(main());
     }
 
@@ -221,22 +223,20 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
     }
 
     #! only a part of the type argument is kept until library cleanup: the type argument itself is freed
-    /** The names of the part are replaced when the first Program is deleted.  When the second one is deleted, a type
-        argument that names nothing else can have no tombstone of its own: none is made with it then, as it is
-        freed, and the declarations that the kept type names are kept
+    /** The names of the part are replaced when the first Program is deleted.  A type argument that names nothing else is
+        then made from its parts again, so the kept type names a tombstone, and all declarations are freed
     */
     keptPart() {
-        foreach hash<auto> i in (Parts.pairIterator()) {
+        foreach string f in (Parts) {
             foreach bool keep_part in (True, False) {
-                string name = sprintf("%s, part kept: %y", i.key, keep_part);
-                bool refused = i.value && keep_part;
+                string name = sprintf("%s, part kept: %y", f, keep_part);
                 string p = prefix();
                 free();
                 int before = pending();
                 Program pa = parse(SrcArg, p);
                 Program pg = parse(SrcParts, p);
                 list<auto> part = pa.callFunction("mk");
-                list<auto> l = pg.callFunction(i.key, part);
+                list<auto> l = pg.callFunction(f, part);
                 string type = l.fullType();
                 if (keep_part) {
                     keep(part);
@@ -247,16 +247,51 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
                 free();
                 delete pg;
                 free();
-                if (refused) {
-                    assertGt(before, pending(), name + ": the declarations are kept");
-                } else {
-                    assertEq(before, pending(), name + ": declarations left");
-                }
-                assertEq((!refused,), call_function("dbg_type_decl_spec_tombstones", l), name + ": tombstone");
+                assertEq(before, pending(), name + ": declarations left");
+                assertEq((True,), call_function("dbg_type_decl_spec_tombstones", l), name + ": tombstone");
                 assertEq(type, l.fullType(), name);
                 assertRefused(l, name);
             }
         }
+    }
+
+    #! Programs whose types are kept until library cleanup, as those that an embedder creates, leave no declaration
+    /** The concrete declarations that live are those of tombstones, which all Programs share, also if a type argument is
+        built on a type parameter of a function.  Their number does not include those that are retired and not freed:
+        these are "pending declarations"
+    */
+    manyPrograms() {
+        string p = prefix();
+        hash<auto> before = left();
+        embedderProgram(p);
+        hash<auto> one = left();
+        foreach string k in ("pending declarations", "unfreeable declarations") {
+            assertEq(before{k}, one{k}, "one Program: " + k);
+        }
+        for (int i = 0; i < ManyPrograms; ++i) {
+            embedderProgram(p);
+        }
+        hash<auto> many = left();
+        map assertEq(one{$1}, many{$1}, "many Programs: " + $1), keys one;
+    }
+
+    #! creates and deletes Programs in which types of the type parameters of functions are made
+    private embedderProgram(string p) {
+        Program pg = parse(SrcGen + "\n" + SrcOrNothing, p, False);
+        Program pa = parse(SrcArg, p, False);
+        Program pb = parse(SrcArg, p + "B", False);
+        map pg.callFunction($1, pa.callFunction("mk")), ("one", "two", "both");
+        pg.callFunction("uni", pa.callFunction("mk"), pb.callFunction("mk2"));
+        delete pg;
+        delete pb;
+        delete pa;
+    }
+
+    #! what is left of deleted declarations: those retired and not freed, and the tombstones, with their concrete ones
+    private hash<auto> left() {
+        free();
+        return call_function("dbg_type_retirement_info"){"pending declarations", "unfreeable declarations",
+            "tombstone classes", "tombstone hashdecls", "tombstone enums"} + {"concrete declarations": concrete()};
     }
 
     #! checks a kept type once both Programs are deleted

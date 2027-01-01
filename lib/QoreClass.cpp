@@ -3315,11 +3315,12 @@ void qore_class_private::releaseMethodsAndData(bool retiring) {
     system_constructor = nullptr;
 }
 
-__attribute__((noinline)) void qore_class_private::derefLast(bool in_del) {
+__attribute__((noinline)) bool qore_class_private::derefLast(bool in_del) {
     // a class whose types are still named is retired, not freed (issue #5790); not possible when the class object is
     // being deleted
-    if (!in_del && qore_type_owner_released(&type_owner)) {
-        return;
+    QoreTypeOwnerRelease r = qore_type_owner_release_last(&type_owner, refs, in_del);
+    if (r != QoreTypeOwnerRelease::Free) {
+        return r == QoreTypeOwnerRelease::Kept;
     }
     // no mortal derived type is built on a class deleted with its class object: they keep it (issue #6419)
     assert(!in_del || !qore_type_owner_has_derived_types(&type_owner));
@@ -3336,6 +3337,7 @@ __attribute__((noinline)) void qore_class_private::derefLast(bool in_del) {
     }
 
     delete this;
+    return true;
 }
 
 void qore_class_private::retireTypeOwner() {

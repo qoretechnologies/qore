@@ -18,6 +18,9 @@
     written to it a fixed number of times, whatever the number of paths by which it is reached.  Declarations that
     differ, at any distance, never share a stand-in; equal ones share it whatever declaration of the group was used.
     The declarations of each case have names of their own, as the stand-ins live until library cleanup.
+
+    Stand-ins are made only for types that are kept until library cleanup, so the Programs whose stand-ins are counted
+    are treated as those that an embedder creates (keepTypes()).
 */
 class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
     public {
@@ -122,6 +125,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
 
     constructor() : Test("TypeRetirementLinkedHashdeclsTest", "1.0", \ARGV) {
         addTestCase("each declaration is written a fixed number of times", \linearTest());
+        addTestCase("Programs with the default setting", \defaultSettingTest());
         addTestCase("classes that refer to each other", \classTest());
         addTestCase("a group of classes and hash declarations", \mixedTest());
         addTestCase("equal Programs that name each declaration", \eachNamedTest());
@@ -129,6 +133,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         addTestCase("a difference deep inside a cycle", \deepDifferenceTest());
         addTestCase("a group used through each of its declarations", \entryTest());
         addTestCase("a chain deeper than the limit", \deepChainTest());
+        addTestCase("a group found by a request that fails", \failedRequestTest());
         addTestCase("values of the types", \valueTest());
         set_return_value(main());
     }
@@ -165,12 +170,19 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         return call_function("dbg_type_retirement_info");
     }
 
+    #! every type made from the declarations of the Program is kept until library cleanup; call it before the parse
+    # debug-builtin-guard: every test case that gets here checks for the debugging functions first
+    private static keepTypes(Program p) {
+        call_function("dbg_program_set_deletable_decls", p, False);
+    }
+
     #! deletes a Program in which a list type names a declaration; returns what was made and the list
     private hash<auto> retire(string src, string use) {
         hash<auto> before = info();
         auto kept;
         {
             Program p(Opts);
+            keepTypes(p);
             p.parse(sprintf("%s\nauto sub mk() { list<%s> l = (); return l; }\n", src, use), "linked");
             kept = p.callFunction("mk");
         }
@@ -206,6 +218,82 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         hash<auto> h = retire(ring("M", 30), "hash<M29>");
         assertEq(30, h.hashdecls);
         assertLe(30 * MaxWritten, h.written);
+    }
+
+    #! the declarations of a Program created in Qore code are freed: the end of the Program needs no stand-ins
+    /** The type that a value holds longer than its Program names the declarations as they are; stand-ins are made when
+        the type is kept until library cleanup
+    */
+    defaultSettingTest() {
+        checkDebug();
+        # the work must be linear with these sizes before the greatest one is used
+        foreach int size in ((5, 10, 15, 30)) {
+            defaultSetting(ring(sprintf("A%d_", size), size), ring(sprintf("A%d_", size), size, size - 1),
+                sprintf("hash<A%d_00>", size), size, sprintf("a ring of %d", size));
+            string src = chain(sprintf("B%d_", size), size);
+            defaultSetting(src, replace(src, "*int a;", "*string a;"), sprintf("hash<B%d_00>", size), size,
+                sprintf("a chain of %d", size));
+        }
+    }
+
+    #! "different": the declarations with a difference in the last one
+    # debug-builtin-guard: the only caller starts with checkDebug(), which skips the case without debugging
+    private defaultSetting(string src, string different, string use, int size, string label) {
+        code make = Program sub (string decls) {
+            Program p(Opts);
+            p.parse(sprintf("%s\nauto sub mk() { list<%s> l = (); return l; }\n%s sub value() { return <%s>{}; }\n",
+                decls, use, use, use.substr(5, use.size() - 6)), "default");
+            return p;
+        };
+        hash<auto> before = info();
+        auto kept;
+        {
+            Program p = make(src);
+            kept = p.callFunction("mk");
+        }
+        hash<auto> after = info();
+        assertEq(before."tombstone hashdecls", after."tombstone hashdecls", label + ": no stand-ins");
+        assertEq(before."unfreeable declarations", after."unfreeable declarations", label + ": all can be freed");
+        assertLe(size * MaxWritten, after."fingerprinted declarations" - before."fingerprinted declarations",
+            label + ": declarations written");
+
+        checkValues(kept, make, src, different, label);
+
+        # the same type is kept from here on
+        before = info();
+        keepType(kept, label);
+        after = info();
+        assertEq(size, after."tombstone hashdecls" - before."tombstone hashdecls",
+            label + ": one stand-in for each declaration");
+        assertEq(before."unfreeable declarations", after."unfreeable declarations", label + ": all have stand-ins");
+        int written = after."fingerprinted declarations" - before."fingerprinted declarations";
+        assertGe(size, written, label + ": each declaration is written");
+        assertLe(size * MaxWritten, written, label + ": declarations written for a kept type");
+
+        checkValues(kept, make, src, different, label + ", kept");
+    }
+
+    #! the type of a value of a deleted Program is kept until library cleanup from here on; the stand-ins are made
+    # debug-builtin-guard: every test case that gets here starts with checkDebug()
+    private keepType(auto value, string label) {
+        assertTrue(call_function("dbg_make_type_immortal", value), label);
+        # the scans of the retired declarations find the type and make the stand-ins
+        for (int i = 0; i < 4; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+    }
+
+    #! the list accepts the values of equal declarations only
+    private checkValues(auto kept, code make, string src, string different, string label) {
+        Program same = make(src);
+        auto l = kept;
+        l += same.callFunction("value");
+        assertEq(1, l.size(), label);
+        Program other = make(different);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { l += other.callFunction("value"); });
+        assertEq(1, l.size(), label);
+        # the value is released before its Program
+        remove l;
     }
 
     classTest() {
@@ -250,6 +338,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
             list<auto> kept;
             {
                 Program p(Opts);
+                keepTypes(p);
                 p.parse(sprintf("%s\nlist<auto> sub mk() { %s return (%s); }\n", src, types,
                     (map "l" + $1, xrange(RingSize)).join(", ")), "each");
                 kept = p.callFunction("mk");
@@ -315,6 +404,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         auto kept;
         {
             Program p(Opts);
+            keepTypes(p);
             p.parse(ring("D", 80) + "auto sub mk() { list<hash<D00>> l = (); return l; }\n", "deep");
             kept = p.callFunction("mk");
         }
@@ -328,10 +418,62 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         assertLe(RingSize * MaxWritten, h.written);
     }
 
+    #! a request that fails after it found the stand-ins of a group leaves none of them with its declarations
+    /** The type arguments of a generic declaration are replaced in their order: a group that has stand-ins already, and
+        one that is too deep to be identified.  The next request for the group walks it again and finds the same ones
+    */
+    failedRequestTest() {
+        checkDebug();
+        assertEq(RingSize, retire(ring("UH", RingSize), "hash<UH00>").hashdecls);
+        # the deep group first: the request fails before it reaches the other one
+        int not_found = failedRequest("hash<UI00>, hash<UH00>");
+        int found = failedRequest("hash<UH00>, hash<UI00>");
+        # the group was found before the request failed: it was walked once
+        assertGe(RingSize, found - not_found);
+        assertLe(RingSize * MaxWritten, found - not_found);
+        foreach string use in (("hash<UH00>", "hash<UH05>")) {
+            assertEq(0, retire(ring("UH", RingSize), use).hashdecls, use);
+        }
+    }
+
+    #! returns the number of declarations written by the request that fails
+    private int failedRequest(string args) {
+        list<auto> kept;
+        {
+            # with the default setting, so that each request is made when its type is kept
+            Program p(Opts);
+            p.parse(sprintf("hashdecl UG<T, U> { *T a; *U b; }\n%s%slist<auto> sub mk() { list<hash<UG<%s>>> g = (); "
+                "list<hash<UH00>> h = (); return (g, h); }\n", ring("UH", RingSize), ring("UI", 80), args), "failed");
+            kept = p.callFunction("mk");
+        }
+        assertEq(2, kept.size(), args);
+
+        hash<auto> before = info();
+        keepType(kept[0], args);
+        hash<auto> after = info();
+        assertGt(before."unfreeable declarations", after."unfreeable declarations", args + ": the request failed");
+        assertEq(before."tombstone hashdecls", after."tombstone hashdecls", args + ": no stand-in is left");
+        int rv = after."fingerprinted declarations" - before."fingerprinted declarations";
+
+        # a stand-in left with the declarations by the request that failed would be used without a walk
+        before = after;
+        keepType(kept[1], args);
+        after = info();
+        assertEq(before."unfreeable declarations", after."unfreeable declarations", args + ": the group was found");
+        assertEq(before."tombstone hashdecls", after."tombstone hashdecls", args + ": the group has its stand-ins");
+        int written = after."fingerprinted declarations" - before."fingerprinted declarations";
+        assertGe(RingSize, written, args + ": the group is walked again");
+        assertLe(RingSize * MaxWritten, written, args + ": declarations written");
+        return rv;
+    }
+
     #! a list type of a deleted Program accepts the values of equal declarations only
     valueTest() {
-        code make = Program sub (*int different) {
+        code make = Program sub (*int different, *bool keep) {
             Program p(Opts);
+            if (keep) {
+                keepTypes(p);
+            }
             p.parse(ring("V", 6, different) + "list<hash<V00>> sub mk() { return cast<list<hash<V00>>>(()); }\n"
                 "hash<V00> sub value() { return <V00>{'a': <V01>{}}; }\n"
                 "bool sub accepts(auto l) { list<hash<V00>> v = l; return True; }\n", "values");
@@ -339,7 +481,7 @@ class TypeRetirementLinkedHashdeclsTest inherits QUnit::Test {
         };
         auto kept;
         {
-            Program p = make();
+            Program p = make(NOTHING, Option::HAVE_LIBRARY_DEBUGGING);
             kept = p.callFunction("mk");
         }
         Program same = make();

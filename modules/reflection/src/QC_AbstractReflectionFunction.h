@@ -44,12 +44,15 @@ public:
         QoreExternalFunction::evalFunction()), as a call by an importer of the module would.
     */
     const QoreNamespace* ns = nullptr;
+    //! the count of the class of a method's function, which holds the method, its function and its variants; empty
+    //! for a function that is no method
+    ReflectionClassRef cls_ref;
 
     DLLLOCAL QoreReflectionFunction(QoreProgram* pgm) : AbstractReflectionObject(pgm) {
     }
 
     DLLLOCAL QoreReflectionFunction(QoreProgram* pgm, const QoreExternalFunction* f, const QoreNamespace* ns = nullptr)
-            : AbstractReflectionObject(pgm), f(f), ns(ns) {
+            : AbstractReflectionObject(pgm), f(f), ns(ns), cls_ref(f ? f->getClass() : nullptr) {
     }
 
     DLLLOCAL QoreObject* getFunctionObject(ExceptionSink* xsink) const;

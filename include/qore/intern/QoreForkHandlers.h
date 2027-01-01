@@ -217,6 +217,9 @@ enum QoreForkLockRank : int {
     //! with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held,
     //! and its holders take no other lock
     QFLR_PROCESS_END_CALLBACKS = 1090,
+    //! the table of the type accounts of the isolation domains: taken when the account of a sandbox with an isolation
+    //! domain is needed for the first time; its holders take no other lock
+    QFLR_TYPE_ACCOUNTS = 1095,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,
@@ -485,10 +488,13 @@ public:
         @param mode how the lock is treated
         @param recursive true if the lock is a QoreRecursiveThreadLock
         @param conds the conditions used with the lock
+        @param attr the attributes of a lock that only its owner can release (an error-checking one), which was created
+        with them: like a recursive lock, it is initialized again in the child
     */
     DLLLOCAL QoreForkThreadLock(QoreThreadLock& l, int rank, const char* name, QoreForkLockMode mode = QFLM_ACQUIRE,
-            bool recursive = false, std::initializer_list<QoreCondition*> conds = {})
-            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds) {
+            bool recursive = false, std::initializer_list<QoreCondition*> conds = {},
+            const pthread_mutexattr_t* attr = nullptr)
+            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds), attr(attr) {
     }
 
     DLLLOCAL void prepare() noexcept override;
@@ -507,6 +513,7 @@ private:
     QoreForkLockMode mode;
     bool recursive;
     std::vector<QoreCondition*> conds;
+    const pthread_mutexattr_t* attr;
     //! true if prepare() acquired the lock; only accessed by the forking thread with the registry lock held
     bool acquired = false;
 };
