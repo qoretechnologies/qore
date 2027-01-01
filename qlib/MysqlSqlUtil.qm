@@ -3112,7 +3112,7 @@ end";
                 }
                 cur_ds = ds;
             }
-            # read outside the lock (if not already held by the caller); if the server fails to answer, nothing is stored
+            # read outside the lock, unless the caller holds it; if the server fails to answer, nothing is stored
             bool v = cur_ds.getServerVersion().toInt() >= 50604;
             if (lck) {
                 l.lock();
