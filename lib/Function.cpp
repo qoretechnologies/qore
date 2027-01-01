@@ -10792,19 +10792,24 @@ StatementBlock* UserVariantBase::getAOTClosureDebugBlock() const {
     return qore_program_private::get(*pgm)->getAOTClosureDebugBlock(loc ? loc : signature.getParseLocation());
 }
 
-QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) const {
+QORE_INTERN_ALWAYS_INLINE QoreParseOptions UserVariantBase::inlineParseOptions(const QoreParseOptions& po) const {
     if (statements) {
         return statements->pwo.parse_options;
     }
     if (aot_entry_statement) {
         return aot_entry_statement->pwo.parse_options;
     }
-    if (is_closure) {
-        if (const QoreParseOptions* closure_po = static_cast<const UserClosureVariant*>(this)->getAOTParseOptions()) {
-            return *closure_po;
-        }
-    }
-    return po;
+    return is_closure ? getAOTClosureParseOptions(po) : po;
+}
+
+QoreParseOptions UserVariantBase::getParseOptions(const QoreParseOptions& po) const {
+    return inlineParseOptions(po);
+}
+
+const QoreParseOptions& UserVariantBase::getAOTClosureParseOptions(const QoreParseOptions& po) const {
+    assert(is_closure);
+    const QoreParseOptions* closure_po = static_cast<const UserClosureVariant*>(this)->getAOTParseOptions();
+    return closure_po ? *closure_po : po;
 }
 
 const QoreParseOptions* UserVariantBase::getUniformParseOptions() const {
@@ -13900,7 +13905,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
 #endif
     // Note: statements can be null for AOT-only functions (deserialized from binary metadata)
     // assert(statements);
-    QoreParseOptions po = getParseOptions(qore_program_private::getParseOptions(*pgm));
+    QoreParseOptions po = inlineParseOptions(qore_program_private::getParseOptions(*pgm));
 
     // the tier that this call found: a call that found the function on the AST tier promotes it (see below)
     const ExecutionTier entry_tier = current_tier.load(std::memory_order_acquire);
@@ -14486,8 +14491,9 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
             // have stale expression slots when called outside tiered mode.
             if (statements && !has_aot
                     && (mode == QEM_TIERED || mode == QEM_JIT || mode == QEM_IR)) {
-                QoreParseOptions po = getParseOptions(qore_program_private::getParseOptions(*pgm));
-                if (qore_parse_options_support_ir(po)) {
+                // the body is here, so these are the options that getParseOptions() gives; its other cases would
+                // enlarge the frame of this function, which is on the per-call path (tools/stack-usage-budgets*.txt)
+                if (qore_parse_options_support_ir(statements->pwo.parse_options)) {
                     return evalTiered(name, argv, self, xsink, true, completion);
                 }
             }
