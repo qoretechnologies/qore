@@ -100,6 +100,9 @@ module AsyncApi {
       \c byte is not encoded once more for the \c not (see @ref asyncapi_received)
     - a received text with the format \c binary stays a text, and a received integer for the type \c number an integer,
       for every schema of a composition; before, another schema for a text or an integer refused the value
+    - the text of a header with the format \c binary is checked as a text, as in a payload, so that a \c not and the
+      alternatives see this text: a \c not for it, or a limit that it breaks in every alternative, refuses it (see
+      @ref asyncapi_headers)
 
     @section asyncapi_1_14 AsyncApi v1.14
     - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
@@ -436,7 +439,8 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
       the exact name matches; the protocol is that of the message's bindings or, without them, of the document's
       servers
     - values: text is converted to the type of the header's schema for the check, as for the header parameters of
-      <a href="../../OpenApi3/html/index.html">OpenApi3</a>: \c "5" is valid for the type \c integer
+      <a href="../../OpenApi3/html/index.html">OpenApi3</a>: \c "5" is valid for the type \c integer.
+      Text with the format \c binary is checked as text
 
     @section asyncapi_circles Schemas that Refer Back to Themselves
 
@@ -1575,10 +1579,19 @@ public class MessageObject inherits ObjectBase {
             if (val.typeCode() == NT_STRING && declared{name}) {
                 # a transport gives the text of a header
                 SchemaObject schema = declared{name};
-                val = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
-                    schema.items, channel, operation, name, val, False, False,
-                    # base64 text is encoded again if it is checked as a text to send
-                    (schema.type == "array" ? schema.items.format : schema.format) != "byte");
+                bool is_list = schema.type == "array";
+                *string format = is_list ? schema.items.format : schema.format;
+                if (format == "binary" && (is_list ? schema.items.type : schema.type) == "string") {
+                    # the text stays a text, as in a payload: a "not" cannot be decided for the text of binary data
+                    if (is_list) {
+                        val = val.split(",");
+                    }
+                } else {
+                    val = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
+                        schema.items, channel, operation, name, val, False, False,
+                        # base64 text is encoded again if it is checked as a text to send
+                        format != "byte");
+                }
             }
             obj{name} = val;
             names{key} = name;

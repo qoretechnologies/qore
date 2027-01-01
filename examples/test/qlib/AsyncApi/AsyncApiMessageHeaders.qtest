@@ -37,6 +37,7 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         addTestCase("the protocol decides if names depend on case", \protocolTest());
         addTestCase("the schemas true and false for the headers", \booleanTest());
         addTestCase("values given as text", \textTest());
+        addTestCase("text for the format binary", \binaryTest());
         addTestCase("values that are sent", \outgoingTest());
         addTestCase("parts and references", \compositionTest());
         addTestCase("no headers and other schemas", \otherTest());
@@ -130,6 +131,40 @@ class AsyncApiMessageHeadersTest inherits QUnit::Test {
         refuse(s, {"X-Data": "YWJjYWJj"}, "X-Data");
         refuse(s, {"X-Data": "a!!"}, "X-Data");
         refuse(s, {"X-List": "YWJj,YWJjYWJj"}, "X-List");
+    }
+
+    #! The text stays a text for a "not" and for the alternatives, as in a payload
+    binaryTest() {
+        hash<auto> text = {"type": "string", "format": "binary"};
+        hash<auto> not_a = {"not": {"const": "a"}};
+        AsyncApi3Schema s = schema({"type": "object", "properties": {
+            "X-Plain": text,
+            "X-Not": text + not_a,
+            "X-One": text + not_a + {"oneOf": ({"type": "string"}, {"type": "integer"})},
+            "X-Any": text + not_a + {"anyOf": ({"type": "array"}, {"type": "string"})},
+            "X-List": {"type": "array", "items": text + not_a},
+            "X-Short": text + {"anyOf": ({"type": "string", "maxLength": 1},)},
+        }});
+        foreach string name in ("X-Plain", "X-Not", "X-One", "X-Any", "X-Short") {
+            check(s, {name: "b"}, name);
+        }
+        check(s, {"X-Plain": "a", "X-List": "b,c"});
+        foreach hash<auto> headers in ({"X-Not": "a"}, {"X-One": "a"}, {"X-Any": "a"}, {"X-List": "b,a"},
+            {"X-Short": "ab"}) {
+            string name = headers.firstKey();
+            refuse(s, headers, name);
+            # and as a header that is sent
+            assertThrows(Err, name, sub () {
+                auto msg = {};
+                hash<auto> h = headers;
+                s.validateOutgoingMessage("events", \msg, \h);
+            }, NOTHING, name);
+        }
+        # a header that is sent as text stays as it is
+        auto msg = {};
+        hash<auto> h = {"X-Not": "b", "X-List": "b,c"};
+        s.validateOutgoingMessage("events", \msg, \h);
+        assertEq({"X-Not": "b", "X-List": "b,c"}, h);
     }
 
     outgoingTest() {
