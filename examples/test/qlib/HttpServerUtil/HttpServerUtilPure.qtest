@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+
+%exec-class HttpServerUtilPureTest
+
+class RecordingHttpLogger inherits AbstractLogger {
+    public {
+        list<string> errors = ();
+    }
+
+    log(string fmt, ...) {
+        throw "UNEXPECTED-LOG", fmt;
+    }
+
+    logError(string fmt, ...) {
+        push errors, vsprintf(fmt, argv);
+    }
+}
+
+# Record what the handle forwards without starting a poll or connecting the socket.
+class RecordingWebSocketOperation inherits HttpWebSocketPollOperationBase {
+    public {
+        list<int> masks = ();
+        list<bool> scaling = ();
+    }
+
+    constructor() : HttpWebSocketPollOperationBase(new Socket()) {
+    }
+
+    @override nothing setExtensionRsvMask(int mask) {
+        push masks, mask;
+    }
+
+    @override nothing setSendTimeoutScaled(bool scaled) {
+        push scaling, scaled;
+    }
+}
+
+class HttpServerUtilPureTest inherits QUnit::Test {
+    constructor() : Test("HttpServerUtilPureTest", "1.0") {
+        addTestCase("flat listener options", \flatOptions());
+        addTestCase("bind option forms", \bindOptions());
+        addTestCase("request field placement", \requestFields());
+        addTestCase("idle body reader", \idleReader());
+        addTestCase("WebSocket extended CONNECT", \websocketConnect());
+        addTestCase("request text decoding", \requestText());
+        addTestCase("error argument forwarding", \errorArgs());
+        addTestCase("WebSocket extension mask forwarding", \extensionMask());
+        addTestCase("WebSocket timeout scaling forwarding", \timeoutScaling());
+        set_return_value(main());
+    }
+
+    extensionMask() {
+        RecordingWebSocketOperation op();
+        HttpWebSocketPollOperationHandle handle(op);
+        handle.setExtensionRsvMask(0x40);
+        handle.setExtensionRsvMask(0);
+        assertEq((0x40, 0), op.masks);
+        assertEq(0, op.scaling.size());
+    }
+
+    timeoutScaling() {
+        RecordingWebSocketOperation op();
+        HttpWebSocketPollOperationHandle handle(op);
+        handle.setSendTimeoutScaled(True);
+        handle.setSendTimeoutScaled(False);
+        assertEq((True, False), op.scaling);
+        assertEq(0, op.masks.size());
+    }
+
+    flatOptions() {
+        hash<HttpListenerOptionInfo> opts = http_get_listener_options(NOTHING, 8080, NOTHING, NOTHING, NOTHING);
+        assertEq("8080", opts.service);
+        assertEq(NOTHING, opts.node);
+        opts = http_get_listener_options("example.sock", NOTHING, NOTHING, NOTHING, NOTHING);
+        assertEq("example.sock", opts.node);
+        assertEq(NOTHING, opts.service);
+    }
+
+    bindOptions() {
+        hash<HttpListenerOptionInfo> opts = http_get_listener_options_from_bind("9090", NOTHING, NOTHING, NOTHING);
+        assertEq("9090", opts.service);
+        assertEq(NOTHING, opts.node);
+        opts = http_get_listener_options_from_bind("demo:8181", NOTHING, NOTHING, NOTHING);
+        assertEq("demo", opts.node);
+        assertEq("8181", opts.service);
+        opts = http_get_listener_options_from_bind("run/café.sock", NOTHING, NOTHING, NOTHING);
+        assertEq("run/café.sock", opts.node);
+        assertEq(NOTHING, opts.service);
+    }
+
+    requestFields() {
+        hash<auto> fields = {"accept": "text/plain", "method": "label", "headers": "value", "body": "field"};
+        hash<auto> msg = http_get_request_header_hash(fields);
+        assertEq(fields, msg.headers);
+        assertEq("text/plain", msg.accept);
+        assertEq(NOTHING, msg.method);
+        assertEq(NOTHING, msg.body);
+        msg = http_get_request_header_hash(fields, False);
+        assertEq(fields, msg.headers);
+        assertEq(1, msg.size());
+        string value = strmul("ab", 4096);
+        msg = http_get_request_header_hash({"x-note": value, "x-empty": ""});
+        assertEq(value, msg.headers."x-note");
+        assertEq("", msg."x-empty");
+        assertEq({"headers": {}}, http_get_request_header_hash({}));
+        assertEq({"headers": {}}, http_get_request_header_hash(NOTHING));
+    }
+
+    idleReader() {
+        # No request is being read on the test thread.
+        assertEq(False, http_reads_whole_body());
+    }
+
+    websocketConnect() {
+        # RFC 8441 section 4 and RFC 9220 section 3
+        hash<auto> msg = {"method": "CONNECT", "headers": {":protocol": "websocket"}};
+        assertEq(True, is_websocket_extended_connect({}, msg));
+        msg.method = "GET";
+        assertEq(False, is_websocket_extended_connect({}, msg));
+        msg.method = "CONNECT";
+        msg.headers = {":protocol": "other"};
+        assertEq(False, is_websocket_extended_connect({}, msg));
+        msg.headers = {};
+        assertEq(False, is_websocket_extended_connect({}, msg));
+        hash<auto> cx = {"header-info": {"is_extended_connect": True, "is_websocket_connect": True}};
+        assertEq(True, is_websocket_extended_connect(cx, msg));
+    }
+
+    requestText() {
+        hash<auto> hdr = {"headers": {"content-type": "text/plain"}};
+        assertEq("", AbstractHttpRequestHandler::decodeRequestText(hdr, binary(), "UTF-8"));
+        assertEq("é", AbstractHttpRequestHandler::decodeRequestText(hdr, <e9>, "ISO-8859-1"));
+        assertEq("€", AbstractHttpRequestHandler::decodeRequestText(hdr, <efbbbfe282ac>, "UTF-8"));
+        assertThrows("HTTP-BODY-ENCODING-ERROR", sub () {
+            AbstractHttpRequestHandler::decodeRequestText(hdr, <c3>, "UTF-8");
+        });
+        hdr.headers = {"content-type": "text/plain; charset=ISO-8859-1"};
+        assertEq("café", AbstractHttpRequestHandler::decodeRequestText(hdr, <636166e9>, "UTF-8"));
+        hdr = {"headers": hdr.headers, "_qore_orig_content_type": "text/plain; charset=UTF-8"};
+        assertEq("é", AbstractHttpRequestHandler::decodeRequestText(hdr, <c3a9>, "ISO-8859-1"));
+        hash<auto> raw = {"headers": {"content-type": "application/octet-stream; charset=UTF-8"}};
+        assertEq("ÿ", AbstractHttpRequestHandler::decodeRequestText(raw, <ff>, "UTF-8"));
+        assertEq("é", AbstractHttpRequestHandler::decodeRequestText(raw, <c3a9>, "UTF-8"));
+    }
+
+    errorArgs() {
+        RecordingHttpLogger logger();
+        logger.logErrorArgs(NOTHING);
+        logger.logErrorArgs(());
+        assertEq(0, logger.errors.size());
+        logger.logErrorArgs("first");
+        logger.logErrorArgs(("%s %d", "café", -7));
+        assertEq(("first", "café -7"), logger.errors);
+    }
+}
