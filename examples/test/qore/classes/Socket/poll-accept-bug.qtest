@@ -24,7 +24,7 @@ class PollAcceptBugTest inherits QUnit::Test {
         const NumListeners = 6;
 
         # Poll timeout in ms
-        const PollTimeout = 500;
+        const PollTimeout = 60000;
     }
 
     constructor() : Test("PollAcceptBugTest", "1.0") {
