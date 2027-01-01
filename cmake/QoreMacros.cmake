@@ -2457,6 +2457,13 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
         endif()
     endif()
     _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
+    # the version shown on each page: modules set VERSION_MAJOR, VERSION_MINOR and VERSION_PATCH, or only the version of
+    # project()
+    if("${VERSION_MAJOR}" STREQUAL "")
+        set(QORE_MODULE_DOXYGEN_VERSION "${PROJECT_VERSION}")
+    else()
+        set(QORE_MODULE_DOXYGEN_VERSION "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}")
+    endif()
     # Resolve relative output paths as configure_file does, also for the file operations below.
     get_filename_component(_output "${_output}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     configure_file("${_template}" "${_output}" @ONLY)
