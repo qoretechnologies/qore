@@ -392,10 +392,15 @@
     operators use its codepoint, and a codepoint sum takes \c int(); see @ref char.
 
     @par Parse-Time Type Narrowing
-    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and
-    @ref hash_type "hash<auto>" variables narrow at parse time (global, \c thread_local, top-level,
-    captured, and referenced variables check container types at run time); use @ref auto_no_narrow "auto!" or
-    @ref broken-narrowed-types "%broken-narrowed-types" to keep the old behavior.
+    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and @ref hash_type "hash<auto>"
+    variables expose their declared type on reads and narrow straight-line element writes (disagreeing named
+    constructor/pseudo-method calls and non-\c const read-only receiver calls are parse errors); see
+    @ref broken-narrowed-types "%broken-narrowed-types" and @ref auto_no_narrow "auto!".
+
+    @par The Value of a "hash<auto>" Argument Selects the Variant
+    If an argument is declared \c hash<auto> and a function or method also has a variant for a
+    @ref hashdecl "typed hash", the variant is chosen by the value when the call is made; see
+    @ref broken-narrowed-types "%broken-narrowed-types".
 
     @par A Typed List Whose Value Type Does Not Accept NOTHING Cannot Hold NOTHING
     Assigning past the end of such a list (ex: <tt>list&lt;int&gt;</tt>, also held by \c auto) so that a gap would be

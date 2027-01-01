@@ -622,9 +622,8 @@ sub test() {
         });
     }
 
-    # Test switch - all cases narrow to same type
+    # Test switch - left-side narrowing is dropped after switch when cases assign the variable (qore#10455)
     switchTypeMergeSameTest() {
-        # When all cases narrow to same type, that type should persist after switch
         string code = "%new-style
 sub test() {
     hash<auto> h;
@@ -640,14 +639,14 @@ sub test() {
             h = {\"c\": \"z\"};
             break;
     }
-    # All cases narrowed to hash<string, string>
-    h.d = 1;  # Should fail - int not compatible with string
+    # Left-side narrowing is dropped after switch (qore#10455), so incompatible write is checked at run time
+    h.d = 1;
 }
 ";
-        assertThrows("PARSE-TYPE-ERROR", sub() {
-            Program p(PO_NEW_STYLE);
-            p.parse(code, "switch_merge_same_test");
-        });
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "switch_merge_same_test");
+        p.run();
+        assertThrows("RUNTIME-TYPE-ERROR", \p.callFunction(), ("test",));
     }
 
     # Test switch - cases narrow to incompatible types

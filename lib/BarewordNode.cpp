@@ -112,7 +112,9 @@ int BarewordNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context)
     }
     // Save the typeInfo from the constant lookup (e.g., for object constants
     // whose values are NOTHING in AOT modules but have correct type metadata).
-    const QoreTypeInfo* constantTypeInfo = parse_context.typeInfo;
+    // Do not override a VarRefNode's parse type: VarRefNode::parseInitImpl() chooses
+    // read (declared) vs. lvalue (narrowed) type based on PF_FOR_ASSIGNMENT (qore#10455).
+    const QoreTypeInfo* constantTypeInfo = n.getType() != NT_VARREF ? parse_context.typeInfo : nullptr;
     parse_context.typeInfo = nullptr;
     int err = parse_init_value(n, parse_context);
     // Restore the constant's typeInfo if it was set — the constant's declared type

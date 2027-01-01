@@ -3575,6 +3575,12 @@ public:
     */
     DLLLOCAL int refuseValue(const char* desc, const QoreValue& n);
 
+    //! Marks an in-place operation on this lvalue as rejected after raising an exception so ~LValueHelper() rolls back
+    //! any vivified path (e.g. a rejected += on a missing typed container key, qore#10455)
+    DLLLOCAL void markWriteRejected() {
+        write_rejected = true;
+    }
+
     //! Makes the value of the lvalue unique, so that it can be modified in place
     /** Only call if there is a reference-counted AbstractQoreNode value in place.
 

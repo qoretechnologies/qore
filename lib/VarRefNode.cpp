@@ -340,7 +340,7 @@ int VarRefNode::parseInitIntern(QoreParseContext& parse_context, bool is_new) {
     return err;
 }
 
-void VarRefNode::parseNoteNarrowedType() const {
+void VarRefNode::parseNoteNarrowedType(bool is_assignment) const {
     if (new_decl) {
         return;
     }
@@ -348,10 +348,10 @@ void VarRefNode::parseNoteNarrowedType() const {
     // target type of the reference: that type is no fact about the value, as the lvalue can have a wider type of its
     // own (an element of a list, or a variable declared as auto), by which other code assigns it
     if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        // a variable declared as auto is read with its declared type
+        // reads of auto-container locals use their declared type; only lvalues (is_assignment) may use a narrowed type
         if (ref.id && (QoreTypeInfo::isReference(ref.id->getTypeInfo())
-                || (ref.id->isAutoType() && ref.id->parseGetNarrowedType()
-                    && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()))) {
+                || (is_assignment && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
+                    && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()))) {
             ParseNarrowedTypeScope::note();
         }
     } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var
@@ -373,13 +373,15 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         parse_context.typeInfo = nothingTypeInfo;
     } else if (is_assignment && new_decl) {
         parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
+    } else if (is_assignment) {
+        parse_context.typeInfo = parseGetLValueTypeInfo();
     } else {
         parse_context.typeInfo = parseGetTypeInfo();
     }
 
-    // Set PF_NARROWED_TYPE flag if this variable has a narrowed type
-    if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
+    // Set PF_NARROWED_TYPE flag if this variable is an lvalue using a narrowed type
+    if (is_assignment && (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)) {
+        if (ref.id && ref.id->isAutoType() && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }
@@ -394,7 +396,7 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
             parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
     }
-    parseNoteNarrowedType();
+    parseNoteNarrowedType(is_assignment);
 
     // the assignment state of the variable at this read (qore#5937); the parse is one forward pass, so a read is
     // proven unassigned only when no assignment parsed before it can have run, and no assignment parsed after it can
@@ -597,21 +599,21 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
     // return type
     if (!is_assignment && new_decl) {
         parse_context.typeInfo = nothingTypeInfo;
+    } else if (is_assignment && new_decl) {
+        parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
+    } else if (is_assignment) {
+        parse_context.typeInfo = parseGetLValueTypeInfo();
     } else {
-        if (is_assignment && new_decl) {
-            parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
-        } else {
-            parse_context.typeInfo = parseGetTypeInfo();
-        }
+        parse_context.typeInfo = parseGetTypeInfo();
     }
 
-    // Set PF_NARROWED_TYPE flag if this variable has a narrowed type
-    if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
+    // Set PF_NARROWED_TYPE flag if this variable is an lvalue using a narrowed type
+    if (is_assignment && (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)) {
+        if (ref.id && ref.id->isAutoType() && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }
-    parseNoteNarrowedType();
+    parseNoteNarrowedType(is_assignment);
 
     return 0;
 }

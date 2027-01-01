@@ -12330,6 +12330,7 @@ void LocalVar::parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLoc
     if (!is_auto_type || no_narrowing || is_top_level || closure_use) {
         return;
     }
+    narrowed_lvalue_dropped = false;
 
     // the type is kept for the code that follows, which can change the value without narrowing it again (a compound
     // assignment such as += does not): a date has no subtype at run time (issue #5722)
