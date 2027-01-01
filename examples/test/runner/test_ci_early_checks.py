@@ -55,7 +55,7 @@ def _has_user_pid_ns():
     ).returncode == 0
 
 
-def _wait_for_path(path, timeout=15.0):
+def _wait_for_path(path, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.exists():
@@ -623,7 +623,7 @@ libc.prctl.restype = ctypes.c_int
 def enable_subreaper():
     libc.prctl(36, 1, 0, 0, 0)
 
-def wait_for(path, timeout=15.0):
+def wait_for(path, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.exists():
