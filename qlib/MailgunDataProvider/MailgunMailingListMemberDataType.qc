@@ -85,6 +85,7 @@ public class MailgunMailingListDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 
@@ -126,6 +127,7 @@ public class MailgunMailingListMemberDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 

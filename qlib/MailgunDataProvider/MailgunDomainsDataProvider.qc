@@ -118,7 +118,7 @@ public class MailgunDomainsDataProvider inherits MailgunDataProviderBase {
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: with values: %y", (keys params) ?? ()));
 
-        list<hash<auto>> records = fetchAllPagesSkip(ApiV3 + "/domains", params, where_cond, search_options,
+        list<hash<auto>> records = fetchAllPagesSkip(ApiV4 + "/domains", params, where_cond, search_options,
             recordType.getFields());
 
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options,

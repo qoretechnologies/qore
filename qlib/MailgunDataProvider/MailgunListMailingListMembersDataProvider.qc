@@ -111,13 +111,13 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
         hash<auto> params;
 
         if (exists search_options.subscribed) {
-            params.subscribed = search_options.subscribed ? "yes" : "no";
+            params.subscribed = search_options.subscribed ? "true" : "false";
         }
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s with values: %y", list_address,
             (keys params) ?? ()));
 
-        string path = sprintf("%s/lists/%s/members/pages", ApiV3, list_address);
+        string path = sprintf("%s/lists/%s/members/pages", ApiV3, addressSegment(list_address));
         list<hash<auto>> records = fetchAllPagesPaging(path, params, where_cond, search_options,
             recordType.getFields());
 

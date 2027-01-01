@@ -74,6 +74,7 @@ public class MailgunDeleteMailingListMemberResponseDataType inherits HashDataTyp
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 
@@ -132,7 +133,8 @@ public class MailgunDeleteMailingListMemberDataProvider inherits MailgunDataProv
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting a member from list %s", list_address));
 
-        string path = sprintf("%s/lists/%s/members/%s", ApiV3, list_address, member_address);
+        string path = sprintf("%s/lists/%s/members/%s", ApiV3,
+            addressSegment(list_address), addressSegment(member_address));
         hash<auto> response = doDelete(path);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));
