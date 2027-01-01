@@ -2698,6 +2698,13 @@ void qore_object_private::bindMemberLValue(QoreValue& slot, const QoreTypeInfo* 
     lvh.setValue(slot, mti);
 }
 
+void qore_object_private::lockRegisteredMemberChange(LValueHelper& lvh) const {
+    // a registered write changes a copy of the member, which is committed with the lock
+    if (isRegistered() && !(lvh.hasRegisteredWrite() && lvh.registered_write->obj == this)) {
+        lvh.lockMemberChange();
+    }
+}
+
 int qore_object_private::checkSharedMemberRemovalIntern(const char* mem, ExceptionSink* xsink, AutoVLock* vl,
         DataWatchPendingNote* pending) const {
     // the removal of a member of a watched object is noted first, also if it is refused (qore#5565)
@@ -6046,6 +6053,7 @@ int qore_object_private::getSharedMemberLValue(const SharedMemberLValueArgs& a, 
     }
     // the lock is held until the lvalue helper commits the change (qore#8992)
     noteSharedChange(a.key, [&a]() { return a.class_ctx; });
+    lockRegisteredMemberChange(lvh);
     return 0;
 }
 
@@ -6549,6 +6557,7 @@ int qore_object_private::getSharedMemberLValuePrehashed(const SharedMemberLValue
     }
     // the lock is held until the lvalue helper commits the change (qore#8992)
     noteSharedChange(a.key, []() { return runtime_get_class(); });
+    lockRegisteredMemberChange(lvh);
     return 0;
 }
 

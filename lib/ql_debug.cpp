@@ -59632,6 +59632,10 @@ DerefPointHold& closure_call_hold = closure_call_hold_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> weak_source_copy_hold_storage;
 DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
+//! the hold of dbg_hold_locked_change(); its class name is the point ("member", "list", "hash" or "copy")
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> locked_change_hold_storage;
+DerefPointHold& locked_change_hold = locked_change_hold_storage.value;
 //! the hold of dbg_hold_container_free(); its class name is the type of the container ("list" or "hash")
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
@@ -59709,6 +59713,10 @@ void dbg_hold_closure_call_hook(const char* class_name) {
 void dbg_hold_weak_source_copy_hook(const char* type_name) {
     dbg_run_deref_point_hold(weak_source_copy_hold, qore_dbg_weak_source_copy_hook, type_name,
         "dbg_hold_weak_source_copy");
+}
+
+void dbg_hold_locked_change_hook(const char* point) {
+    dbg_run_deref_point_hold(locked_change_hold, qore_dbg_locked_change_hook, point, "dbg_hold_locked_change");
 }
 
 void dbg_hold_container_free_hook(const char* type_name) {
@@ -60223,6 +60231,77 @@ static QoreValue f_dbg_hold_weak_source_copy_disarm(const QoreListNode* params, 
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_source_copy_disarm() requires a debug build");
     return QoreValue();
 #endif
+}
+
+//! holds the next thread that changes a container with the lock of the changes through weak references held, or that
+//! waits for the lock to copy a container of a registered graph
+/** The hold is taken once, at one of these points, the first two with the lock held:
+    - \c "member": the owner of a registered object has taken the lock for a change of a list or a hash in a member
+      that it makes in place (LValueHelper::lockMemberChange())
+    - \c "list" or \c "hash": a delete or remove with the lock held has read the reference count of the list or hash,
+      and is about to change it
+    - \c "copy": a change through a weak reference to a list or a hash of a registered graph is about to take the
+      lock, a reference to the container and a copy of it
+
+    A thread held at one of the first two has the lock, so the code that releases it must not use a list or a hash
+    that a weak reference designates, or that one designated.  A hold that is not taken is disarmed with
+    dbg_hold_locked_change_disarm().
+
+    @param point \c "member", \c "list", \c "hash" or \c "copy"
+    @param held decremented once the thread is held
+    @param release the thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_locked_change(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(locked_change_hold, qore_dbg_locked_change_hook, dbg_hold_locked_change_hook,
+        params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_locked_change() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! disarms the hold of dbg_hold_locked_change() if no thread has taken it
+/** @return true if the hold was armed and not taken (it is disarmed and its Counters are released), false if a thread
+    took it
+
+    @throw DBG-ARGUMENT-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_hold_locked_change_disarm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    ReferenceHolder<Counter> held(xsink);
+    ReferenceHolder<Counter> release(xsink);
+    {
+        std::lock_guard<std::mutex> l(locked_change_hold.m);
+        if (!locked_change_hold.held) {
+            return false;
+        }
+        held = locked_change_hold.held;
+        release = locked_change_hold.release;
+        locked_change_hold.held = nullptr;
+        locked_change_hold.release = nullptr;
+        qore_dbg_locked_change_hook.store(nullptr);
+    }
+    return true;
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_locked_change_disarm() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! returns true if another thread holds the lock of the changes through weak references (qore_weak_write_lock())
+/** The lock is recursive: the calling thread does not see a hold of its own
+*/
+static QoreValue f_dbg_weak_write_lock_busy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreWeakWriteLock& m = qore_weak_write_lock();
+    if (!m.try_lock()) {
+        return true;
+    }
+    m.unlock();
+    return false;
 }
 
 namespace {
@@ -72670,6 +72749,14 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
     qns.addBuiltinVariant("dbg_hold_weak_source_copy_disarm", f_dbg_hold_weak_source_copy_disarm,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_hold_locked_change", f_dbg_hold_locked_change,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "point",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_hold_locked_change_disarm", f_dbg_hold_locked_change_disarm,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_weak_write_lock_busy", f_dbg_weak_write_lock_busy,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_hold_container_free", f_dbg_hold_container_free,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
