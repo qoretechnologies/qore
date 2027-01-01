@@ -203,7 +203,7 @@ class DestructorRenewLimitTest inherits QUnit::Test {
 
     #! Runs a short-limit row, retrying up to MaxLoadRetries times with a doubled limit ONLY when the
     #! attempt's own clock or pre-limit setup marker proves that host load exhausted the budget before
-    #! the timed phase ran (a wrong result is never retried).
+    #! the timed phase, or the code in it, ran (a wrong result is never retried).
     private auto runWithLoadRetry(string label, int initial_limit_ms, code<hash<auto>(int)> attempt_fn) {
         int limit_ms = initial_limit_ms;
         for (int attempt = 0; attempt <= MaxLoadRetries; ++attempt) {
@@ -219,6 +219,22 @@ class DestructorRenewLimitTest inherits QUnit::Test {
                 fail(sprintf("[%s] setup/scheduling exhausted limit after %d retries (last limit=%d ms): %s",
                     label, MaxLoadRetries, limit_ms, r.reason));
             }
+        }
+    }
+
+    #! Returns the reason to repeat a row in which the code of the sandbox did not run, if the time can explain it
+    /** @param count how often the code of the sandbox ran
+        @param start_us the monotonic time before the first budget started
+        @param min_ms the least time that all budgets of the row take one after the other: without a fault, the code
+        can be left out only when they are over, so a row that ended earlier is never repeated and fails
+
+        @return the reason, or @ref nothing if the row is not to be repeated
+    */
+    private static *string getNoTimeReason(int count, int start_us, int min_ms) {
+        int elapsed_us = clock_getmicros_monotonic() - start_us;
+        if (!count && elapsed_us >= min_ms * 1000) {
+            return sprintf("the code did not run before its time was over (%d us of at least %d ms)", elapsed_us,
+                min_ms);
         }
     }
 
@@ -1716,9 +1732,15 @@ int sub ping(Counter calls) {
                 Counter c();
                 Counter started();
                 *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
                 try { e.p.callFunction("hook", c, Max, started); } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
                 if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "setup timed out before spin"};
+                }
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
                 }
                 return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
             });
@@ -1732,13 +1754,19 @@ int sub ping(Counter calls) {
                 Counter c();
                 Counter started();
                 *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
                 try {
                     e.p.callFunction("viahost", c, Max, sub (code f) { HostClosureHolder h(f); }, started);
                 } catch (hash<ExceptionInfo> ex) {
                     caught = ex;
                 }
+                # the limit of the call, and then the same limit for its cleanup
+                *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
                 if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                     return {"retry": True, "reason": "setup timed out before spin"};
+                }
+                if (no_time) {
+                    return {"retry": True, "reason": no_time};
                 }
                 return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
             });
@@ -1747,26 +1775,40 @@ int sub ping(Counter calls) {
         }
         # Outside call: Hook inherits HostBaseHook (host releases Hook)
         {
-            hash<auto> e = make_env(5000);
-            Counter c();
-            *object o = e.p.callFunction("make_hook", c, Max);
-            e.sm.setWallTimeLimit(25);
-            *hash<ExceptionInfo> caught;
-            try { o = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
-            assertTrue(exists caught, "outside Hook: timeout reported");
-            assertGt(0, c.getCount(), "outside Hook: ran");
+            hash<auto> res = runWithLoadRetry("rule3-outside-hook", 25, hash<auto> sub (int limit_ms) {
+                hash<auto> e = make_env(5000);
+                Counter c();
+                *object o = e.p.callFunction("make_hook", c, Max);
+                e.sm.setWallTimeLimit(limit_ms);
+                *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
+                try { o = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                if (*string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms)) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
+            });
+            assertTrue(exists res.caught, "outside Hook: timeout reported");
+            assertGt(0, res.count, "outside Hook: ran");
         }
         # Outside call: HostClosureHolder calling sandbox closure
         {
-            hash<auto> e = make_env(5000);
-            Counter c();
-            code fn = e.p.callFunction("make_link", c, Max, sub (code f) { HostClosureHolder h(f); });
-            *HostClosureHolder h = new HostClosureHolder(fn);
-            e.sm.setWallTimeLimit(25);
-            *hash<ExceptionInfo> caught;
-            try { h = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
-            assertTrue(exists caught, "outside HostClosureHolder: timeout reported");
-            assertGt(0, c.getCount(), "outside HostClosureHolder: ran");
+            hash<auto> res = runWithLoadRetry("rule3-outside-closure", 25, hash<auto> sub (int limit_ms) {
+                hash<auto> e = make_env(5000);
+                Counter c();
+                code fn = e.p.callFunction("make_link", c, Max, sub (code f) { HostClosureHolder h(f); });
+                *HostClosureHolder h = new HostClosureHolder(fn);
+                e.sm.setWallTimeLimit(limit_ms);
+                *hash<ExceptionInfo> caught;
+                int start_us = clock_getmicros_monotonic();
+                try { h = NOTHING; } catch (hash<ExceptionInfo> ex) { caught = ex; }
+                if (*string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms)) {
+                    return {"retry": True, "reason": no_time};
+                }
+                return {"retry": False, "result": {"caught": caught, "count": c.getCount()}};
+            });
+            assertTrue(exists res.caught, "outside HostClosureHolder: timeout reported");
+            assertGt(0, res.count, "outside HostClosureHolder: ran");
         }
         # No new budget through a destructor calling into the sandbox after B2 is over
         {
@@ -1965,14 +2007,20 @@ sub run(Counter c, Counter active, int max, Counter started) {
             Counter active();
             Counter started();
             *hash<ExceptionInfo> caught;
+            int start_us = clock_getmicros_monotonic();
             try {
                 p.callFunction("run", c, active, Max, started);
             } catch (hash<ExceptionInfo> ex) {
                 caught = ex;
             }
+            # the limit of the call, and then the same limit for its cleanup
+            *string no_time = getNoTimeReason(c.getCount(), start_us, limit_ms * 2);
             int rc = active.waitForZero(10s);
             if (started.getCount() == 0 && exists caught && caught.err == "SANDBOX-TIMEOUT") {
                 return {"retry": True, "reason": "setup timed out before spin"};
+            }
+            if (no_time) {
+                return {"retry": True, "reason": no_time};
             }
             return {"retry": False, "result": {"rc": rc, "caught": caught, "count": c.getCount()}};
         });

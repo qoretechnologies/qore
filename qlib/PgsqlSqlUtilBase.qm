@@ -6418,15 +6418,16 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         @param procedure True to look for a procedure, False for a function
     */
     private *AbstractFunction getRoutineIntern(string name, bool procedure) {
-        # a procedure is a routine of kind 'p'; aggregates ('a') are excluded because pg_get_functiondef() refuses
-        # them; before PostgreSQL 11, which added procedures and pg_proc.prokind, pg_aggregate marks aggregates
+        # a procedure is a routine of kind 'p'; aggregates ('a') are not excluded here so that a named lookup of an
+        # aggregate reaches pg_get_functiondef() and reports PostgreSQL's "is an aggregate function" error (and
+        # PgsqlAlignCatalog reads aggregates alone for the same error); listRoutinesIntern() excludes aggregates so
+        # lists and schema exports omit them. Before PostgreSQL 11, which added procedures and pg_proc.prokind, there
+        # were no procedures
         string kind_cond;
         if (hasProcedures()) {
-            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind in ('f', 'w')";
+            kind_cond = procedure ? " and p.prokind = 'p'" : " and p.prokind <> 'p'";
         } else if (procedure) {
             return;
-        } else {
-            kind_cond = " and not exists (select 1 from pg_catalog.pg_aggregate agg where agg.aggfnoid = p.oid)";
         }
         # a name without a schema is looked up in the schema the connection resolves unqualified names in, as for
         # tables, views and sequences; matching on the function name alone found the functions of every schema,

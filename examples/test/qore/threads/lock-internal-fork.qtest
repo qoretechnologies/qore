@@ -109,7 +109,7 @@ class LockInternalForkTest inherits QUnit::Test {
     /** \a changing: the thread is changing the object: what it can change is not valid at the fork */
     private static string forkInside(object obj, bool changing, code child_work) {
         # debug-builtin-guard: globalSetUp() skips the test without library debugging
-        return dbg_call_while_internal_lock_held(obj, string sub () {
+        return call_function("dbg_call_while_internal_lock_held", obj, string sub () {
             return forkChild(child_work);
         }, changing);
     }
@@ -445,12 +445,13 @@ class LockInternalForkTest inherits QUnit::Test {
                 # the same, and the lock is deleted: the thread's own list of locks does not keep it
                 assertEq("ok", forkInside(l, changing, *string sub () {
                     # debug-builtin-guard: globalSetUp() skips the test without library debugging
-                    int held = dbg_held_lock_count();
+                    int held = call_function("dbg_held_lock_count");
                     delete l;
                     throw_thread_resource_exceptions();
                     # debug-builtin-guard: globalSetUp() skips the test without library debugging
-                    if (dbg_held_lock_count() != held - 1) {
-                        return sprintf("%d locks after the deletion, %d before", dbg_held_lock_count(), held);
+                    int after = call_function("dbg_held_lock_count");
+                    if (after != held - 1) {
+                        return sprintf("%d locks after the deletion, %d before", after, held);
                     }
                     RWLock n();
                     n.readLock();
@@ -720,8 +721,8 @@ class LockInternalForkTest inherits QUnit::Test {
         set.setIsolationDomain(Domain);
         # a read does not wait for a thread that holds the lock of the changes
         # debug-builtin-guard: globalSetUp() skips the test without library debugging
-        assertEq(Domain, dbg_call_while_internal_lock_held(set, *string sub () { return set.getIsolationDomain(); },
-            False), "read beside a change");
+        assertEq(Domain, call_function("dbg_call_while_internal_lock_held", set,
+            *string sub () { return set.getIsolationDomain(); }, False), "read beside a change");
         assertEq("ok", forkInside(set, False, *string sub () {
             if (set.getIsolationDomain() != Domain) {
                 return sprintf("domain %y", set.getIsolationDomain());
