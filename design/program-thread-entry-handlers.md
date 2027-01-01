@@ -98,6 +98,11 @@ call as it does for a closure of the Program (`ProgramThreadCountContextHelper`)
 - `ThreadData::call_program_context` is the Program too, as in the body of its functions (qore#7394), so that a builtin
   target is called by the Program's code and not by the code that calls the reference; and what the caller of the
   reference passed on to module code (`QoreRuntimePoState`) does not reach the target.
+- The entry sets the run-time parse options of the Program, and restores those of the caller. A function of the Program
+  would set them with its first statement, but a builtin target runs no statement, and is not given a Program to run
+  in either, because the thread is in it already: a builtin that checks the options (`create_object()`,
+  `CancellationScope::cancel()`) would find those of the last statement of the code that calls the reference, which
+  are the rights of a library when its trusted build makes the call.
 - If the Program is that of a module, the options for its code are determined before it is entered, as
   `CodeEvaluationHelper::initImpl()` does it: a module that a sandboxed Program loaded has its sandbox, and once
   entered would be found as the code that calls it.
