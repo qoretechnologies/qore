@@ -1510,6 +1510,11 @@ bool exists(...) [flags=CONSTANT] {
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", existsFunction("sqrt") ? "yes" : "no");  # yes
+    @endcode
 */
 bool existsFunction(string name) [flags=CONSTANT,DEPRECATED] {
     // the name is looked up as a C string, which would be cut at a NUL character and name something else
@@ -1586,6 +1591,11 @@ bool exists_function(code[doc] c) [flags=NOOP] {
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", functionType("sqrt"));  # builtin
+    @endcode
 */
 *string functionType(string name) [flags=CONSTANT,DEPRECATED] {
     // the name is looked up as a C string, which would be cut at a NUL character and name something else
@@ -1756,6 +1766,13 @@ nothing parse() [flags=RUNTIME_NOOP;dom=EMBEDDED_LOGIC,IN_MODULE] {
     @return the class name of the object passed
 
     @deprecated use get_class_name(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+class Invoice {
+}
+printf("%s\n", getClassName(new Invoice()));  # Invoice
+    @endcode
 */
 string getClassName(object obj) [flags=CONSTANT,DEPRECATED] {
     return new QoreStringNode(obj->getClass()->getName());
@@ -3103,6 +3120,11 @@ nothing backquote() [flags=RUNTIME_NOOP;dom=EXTERNAL_PROCESS] {
     - make_hex_string(string)
 
     @deprecated use make_base64_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", makeBase64String("fo"));  # Zm8=
+    @endcode
 */
 string makeBase64String(string str, softint maxlinelen = -1) [flags=CONSTANT,DEPRECATED] {
    QoreStringNode* rv = new QoreStringNode;
@@ -3244,6 +3266,11 @@ string make_base64_url_string(binary data) [flags=CONSTANT,NAMED_ARGS] {
     - parse_base64_string_to_string()
 
     @deprecated use parse_base64_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseBase64String("Zm8=").toString("UTF-8"));  # fo
+    @endcode
 */
 binary parseBase64String(string str) [flags=RET_VALUE_ONLY,DEPRECATED] {
    return str->parseBase64(xsink);
@@ -3296,6 +3323,11 @@ binary parse_base64_string(string base64_string) [flags=RET_VALUE_ONLY,NAMED_ARG
     - parse_base64_string()
 
     @deprecated use parse_base64_string_to_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseBase64StringToString("Zm8=", "UTF-8"));  # fo
+    @endcode
 */
 string parseBase64StringToString(string str, *string encoding) [flags=RET_VALUE_ONLY,DEPRECATED] {
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
@@ -3545,6 +3577,16 @@ Transform get_base64_url_decoder() {
     @see get_module_hash()
 
     @deprecated use get_module_list(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+foreach auto info in (getModuleList()) {
+    if (info.name == "json") {
+        printf("%s\n", info.name);  # json
+    }
+}
+    @endcode
 */
 list<hash<auto>> getModuleList() [flags=DEPRECATED] {
     return QMM.getModuleList(q_get_runtime_call_program(runtime_cfg));
@@ -3658,6 +3700,12 @@ list<hash<auto>> get_module_list() {
     @since %Qore 0.8.1
 
     @deprecated use get_module_hash(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+printf("%s\n", getModuleHash().json.name);  # json
+    @endcode
 */
 hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
     return QMM.getModuleHash(q_get_runtime_call_program(runtime_cfg));
@@ -3729,6 +3777,12 @@ hash<string, hash<auto>> get_module_hash() {
     @note this function is not flagged with @ref CONSTANT since its value could change at runtime
 
     @deprecated use get_feature_list(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+printf("%s\n", getFeatureList().contains("json") ? "yes" : "no");  # yes
+    @endcode
 */
 list<string> getFeatureList() [flags=DEPRECATED] {
    return q_get_runtime_call_program(runtime_cfg)->getFeatureList();
@@ -3891,6 +3945,11 @@ bool has_key(object container, string key) [flags=NAMED_ARGS] {
     Furthermore this function is identical to get_byte(), except this function has a @ref RUNTIME_NOOP variant
 
     @deprecated since %Qore 0.8.4 marked as deprecated; use the get_byte() function instead
+
+    @par Example for legacy code
+    @code{.py}
+printf("%d\n", getByte("ABC", 1));  # 66
+    @endcode
 */
 *int getByte(string str, softint offset = 0) [flags=CONSTANT,DEPRECATED] {
    unsigned char* ptr = (unsigned char* )str->c_str();
@@ -4045,6 +4104,11 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
     @note This function is identical to get_word_32(), except this function has a @ref RUNTIME_NOOP variant
 
     @deprecated %Qore 0.8.4 marked as deprecated; use the get_word_32() function instead
+
+    @par Example for legacy code
+    @code{.py}
+printf("%08x\n", getWord32("ABCD"));  # 41424344
+    @endcode
 */
 *int getWord32(string str, softint offset = 0) [flags=CONSTANT,DEPRECATED] {
    unsigned char* ptr = (unsigned char* )str->c_str();
@@ -4425,6 +4489,11 @@ nothing splice() [flags=RUNTIME_NOOP] {
     - parse_hex_string()
 
     @deprecated use make_hex_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", makeHexString("Hi"));  # 4869
+    @endcode
 */
 string makeHexString(string str) [flags=CONSTANT,DEPRECATED] {
     QoreStringNode* rv = new QoreStringNode;
@@ -4514,6 +4583,11 @@ string make_hex_string(binary data) [flags=CONSTANT,NAMED_ARGS] {
     - make_hex_string()
 
     @deprecated use parse_hex_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseHexString("4869").toString("UTF-8"));  # Hi
+    @endcode
 */
 binary parseHexString(string hexstr) [flags=RET_VALUE_ONLY,DEPRECATED] {
    return hexstr->parseHex(xsink);
@@ -6071,6 +6145,12 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
     - @ref Qore::Program::getCallReference()
 
     @since %Qore 0.9.4
+
+    @par Example
+    @code{.py}
+code root = get_call_reference("sqrt");
+printf("%g\n", root(81));  # 9
+    @endcode
  */
 code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return get_call_reference_by_name(runtime_get_stack_object(), identifier, runtime_get_caller_object(), xsink);
@@ -6083,6 +6163,11 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - @ref Qore::get_module_context_name_ex()
 
     @since %Qore 2.2.0
+
+    @par Example outside a module
+    @code{.py}
+printf("%s\n", get_module_context_name() ?? "outside a module");  # outside a module
+    @endcode
 */
 *string get_module_context_name() [flags=CONSTANT] {
     const char* str = get_module_context_name();
@@ -6119,6 +6204,15 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - @ref Qore::get_module_context_name()
 
     @since %Qore 2.2.0
+
+    @par Example outside a module
+    @code{.py}
+try {
+    printf("%s\n", get_module_context_name_ex());
+} catch (hash ex) {
+    printf("%s\n", ex.err);  # NO-MODULE-CONTEXT
+}
+    @endcode
 */
 string get_module_context_name_ex() [flags=CONSTANT] {
     const char* str = get_module_context_name();

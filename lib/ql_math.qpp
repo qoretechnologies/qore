@@ -118,6 +118,11 @@ number decimal_add(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @param lhs the left operand
     @param rhs the right operand
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_subtract(1n, 0.9n).toString());  # 0.1
+    @endcode
 */
 number decimal_subtract(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '-', xsink);
@@ -129,6 +134,11 @@ number decimal_subtract(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS
     @param lhs the left operand
     @param rhs the right operand
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_multiply(0.7n, 3).toString());  # 2.1
+    @endcode
 */
 number decimal_multiply(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '*', xsink);
@@ -143,6 +153,11 @@ number decimal_multiply(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS
     @param rhs the right operand
     @throw DIVISION-BY-ZERO the divisor is zero
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_divide(1, 8).toString());  # 0.125
+    @endcode
 */
 number decimal_divide(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '/', xsink);
@@ -156,6 +171,11 @@ number decimal_divide(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] 
     @param rhs the right operand
     @throw DIVISION-BY-ZERO the divisor is zero
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_modulus(-5.5n, 2).toString());  # -1.5
+    @endcode
 */
 number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '%', xsink);
@@ -174,6 +194,13 @@ number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS]
 
     @throw BUFFER-SIZE-ERROR the two buffer lengths differ
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+auto cents = new buffer<int64>((150, 275));
+auto prices = try_decimal_buffer_op(cents, 0.01n, "*");
+printf("%s\n", prices[1].toString());  # 2.75
+    @endcode
 */
 auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_buffer_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
@@ -190,6 +217,11 @@ auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,
 
     @throw DIVISION-BY-ZERO for a zero divisor
     @throw BUFFER-SIZE-ERROR for unequal buffer sizes
+
+    @par Example
+    @code{.py}
+printf("%s\n", try_decimal_float_op(0.1, 0.2, "+") == 0.3 ? "yes" : "no");  # yes
+    @endcode
 */
 auto try_decimal_float_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_try_decimal_float_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
@@ -1459,6 +1491,11 @@ float expm1() [flags=RUNTIME_NOOP] {
     \a left is greater than \a right
 
     @since %Qore 0.9.5
+
+    @par Example
+    @code{.py}
+printf("%d\n", compare(1.0, 1.001, 0.01));  # 0
+    @endcode
 */
 int compare(number left, number right, number epsilon) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
     SimpleRefHolder<QoreNumberNode> v(left->doMinus(*right));
