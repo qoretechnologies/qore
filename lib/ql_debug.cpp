@@ -41367,6 +41367,80 @@ static QoreValue f_dbg_sandbox_os_threads(const QoreListNode* params, RuntimeCon
     return static_cast<int64>(qore_sandbox_manager_ops(*sm).getOsThreadCount());
 }
 
+//! Refuses one access of each kind in the ways that only C++ code can (qore#10461)
+/** The calling code must be governed by a sandbox; each refusal below that is no probe's is counted once: file
+    system twice (in a sink beside a probe, and in the probe's sink after its end), network without a sink, process
+    in a sink that holds an exception, and data sources with the number of an error of the system
+
+    @return an empty string, or what is wrong
+*/
+static QoreValue f_dbg_access_refusals(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // without a sink
+    if (qore_raise_access_refusal(nullptr, QoreAccessKind::Network, "test %d", 1)) {
+        return new QoreStringNode("a refusal returned a value");
+    }
+    // the exception that the sink holds stays the first one
+    {
+        ExceptionSink sink;
+        sink.raiseException("FIRST-ERROR", "first");
+        qore_raise_access_refusal(&sink, QoreAccessKind::Process, "test %d", 2);
+        QoreStringValueHelper err(sink.getExceptionErr());
+        const bool ok = !strcmp(err->c_str(), "FIRST-ERROR");
+        sink.clear();
+        if (!ok) {
+            return new QoreStringNode("the first exception was replaced");
+        }
+    }
+    // with an error number
+    {
+        ExceptionSink sink;
+        qore_raise_access_refusal_errno(&sink, QoreAccessKind::Datasource, EACCES, "test %d", 3);
+        QoreStringValueHelper err(sink.getExceptionErr());
+        QoreStringValueHelper desc(sink.getExceptionDesc());
+        const bool ok = !strcmp(err->c_str(), "DATASOURCE-ACCESS-DENIED") && !strncmp(desc->c_str(), "test 3", 6)
+            && sink.getExceptionArg().getAsBigInt() == EACCES;
+        sink.clear();
+        if (!ok) {
+            return new QoreStringNode("a refusal with an error number has another code, description or argument");
+        }
+    }
+    // a probe: its own refusals do not count; one in another sink does, and is none of the probe
+    {
+        ExceptionSink sink;
+        std::optional<QoreAccessProbe> scope(std::in_place, sink);
+        QoreAccessProbe& probe = *scope;
+        {
+            ExceptionSink other;
+            qore_raise_access_refusal(&other, QoreAccessKind::Filesystem, "test %d", 4);
+            other.clear();
+        }
+        if (probe.isRefused()) {
+            return new QoreStringNode("a probe took the refusal of another sink");
+        }
+        qore_raise_access_refusal(&sink, QoreAccessKind::Filesystem, "test %d", 5);
+        sink.clear();
+        if (!probe.isRefused()) {
+            return new QoreStringNode("a probe did not see its refusal");
+        }
+        // a probe inside another one that a C++ exception leaves
+        ExceptionSink inner_sink;
+        try {
+            QoreAccessProbe inner(inner_sink);
+            qore_raise_access_refusal(&inner_sink, QoreAccessKind::Filesystem, "test %d", 6);
+            throw 1;
+        } catch (int) {
+            inner_sink.clear();
+        }
+        qore_raise_access_refusal(&sink, QoreAccessKind::Filesystem, "test %d", 7);
+        sink.clear();
+        // the probe has ended
+        scope.reset();
+        qore_raise_access_refusal(&sink, QoreAccessKind::Filesystem, "test %d", 8);
+        sink.clear();
+    }
+    return new QoreStringNode;
+}
+
 //! Counts an OS thread against a sandbox without waiting, like the start of a pool worker (qore#9437)
 /** @return True if the sandbox's thread limit allowed it (a count to be released with
     dbg_sandbox_os_thread_release()), False if threads that have not been joined yet fill the limit
@@ -73144,6 +73218,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "us");
     qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_access_refusals", f_dbg_access_refusals, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_os_threads", f_dbg_sandbox_os_threads, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_try_charge", f_dbg_sandbox_os_thread_try_charge, QCF_NO_FLAGS,

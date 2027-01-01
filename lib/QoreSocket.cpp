@@ -11277,7 +11277,8 @@ int SocketConnectInetHappyEyeballsPollState::continueProxyTargetCheck(ExceptionS
     if (via_addrs.empty()) {
         // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
         // information for the host (qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "cannot check proxy destination '%s' against the sandbox: "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "cannot check proxy destination '%s' against the sandbox: "
             "the host name has no addresses", qore_msg_host_text(via_host).c_str());
         return -1;
     }
@@ -16804,7 +16805,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     }
     if (pin.alias) {
         qore_socket_set_sandbox_denied_error();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias is not a UNIX "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias is not a UNIX "
             "socket path", qore_msg_path(path).c_str());
         return -1;
     }
@@ -16818,7 +16820,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         : "/proc/self/fd";
     if (faccessat(AT_FDCWD, procfd, X_OK, 0)) {
         qore_socket_set_sandbox_denied_error();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path cannot be pinned without "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the path cannot be pinned without "
             "procfs", qore_msg_path(path).c_str());
         return -1;
     }
@@ -16843,7 +16846,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
             int e = errno;
             if (e == ELOOP) {
                 qore_socket_set_sandbox_denied_error();
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the path changed while it "
                     "was checked", qore_msg_path(path).c_str());
                 return -1;
             }
@@ -16855,7 +16859,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         struct stat sbuf;
         if (!fstat(fd, &sbuf) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(path).c_str());
             return -1;
         }
@@ -16898,7 +16903,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(path).c_str());
             return -1;
         }
@@ -16919,7 +16925,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     // a system that can reach a socket file neither through procfs nor relative to a directory: the path is denied
     // rather than raced
     qore_socket_set_sandbox_denied_error();
-    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: UNIX socket paths cannot be pinned on "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+        "Access to '%s' denied: UNIX socket paths cannot be pinned on "
         "this system", qore_msg_path(path).c_str());
     return -1;
 #endif

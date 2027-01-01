@@ -583,16 +583,16 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                 return true;
 
             case DENIED_PATH:
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                     "Access to '%s' denied by security policy (path is in denied list)", qore_msg_path(path).c_str());
                 return false;
 
             case OUTSIDE_ROOT:
                 if (qore_fs_policy_msg_restricted()) {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
                 } else {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: path is outside sandbox root '%s'",
                         qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
@@ -600,12 +600,12 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
             case PROCFS_NOT_ALLOWED:
                 if (procfs < 0) {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: it is not known if it is a file of the proc file system: %s",
                         qore_msg_path(path).c_str(), strerror(-procfs));
                     return false;
                 }
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                     "Access to '%s' denied: files of the proc file system must be allowed with a path in it",
                     qore_msg_path(path).c_str());
                 return false;
@@ -636,7 +636,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
             mode_str.pop_back();
         }
 
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
             "Access to '%s' denied: %s access not permitted by security policy",
             qore_msg_path(path).c_str(), mode_str.c_str());
         return false;
@@ -953,7 +953,8 @@ struct DLLLOCAL qore_fs_security_private {
                         if (failure) {
                             failure->descriptor = true;
                         }
-                        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
+                        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                            "Access to '%s' denied: it refers to a "
                             "descriptor whose file cannot be identified by a path, so the security policy cannot be "
                             "applied to it", qore_msg_path(path).c_str());
                         return "";
@@ -1232,7 +1233,8 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         // the name as given is opened: realpath() of a descriptor alias on macOS does not keep the descriptor number
         // (it gives "/dev/fd/<name of the file>"), and the file is identified by the descriptor that the open gives
         if (resolve_descriptor_alias(path, target)) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: it refers to a descriptor "
                 "whose file cannot be identified by a path, so the security policy cannot be applied to it",
                 qore_msg_path(path).c_str());
             return false;
@@ -1242,7 +1244,7 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         canon = priv->canonicalize(target.c_str(), &xsink2);
         if (xsink2 || is_descriptor_alias(canon)) {
             xsink2.clear();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "Access to '%s' denied: the file it refers to "
                 "cannot be resolved", qore_msg_path(path).c_str());
             return false;
         }
@@ -1274,7 +1276,8 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
             struct stat obuf, cbuf;
             if (fstat(pfd, &obuf) || stat(canon.c_str(), &cbuf) || obuf.st_dev != cbuf.st_dev
                     || obuf.st_ino != cbuf.st_ino) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the file it refers to "
                     "cannot be identified by a path, so the security policy cannot be applied to it",
                     qore_msg_path(path).c_str());
                 return false;
@@ -2490,21 +2493,25 @@ static bool qore_net_apply_decision(QoreNetDecision decision, const char* what, 
             return true;
 
         case QoreNetDecision::DeniedRange:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (private/blocked network)",
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (private/blocked network)",
                 what, desc.c_str());
             break;
 
         case QoreNetDecision::DeniedPort:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s port %d denied by security policy", what, port);
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s port %d denied by security policy", what, port);
             break;
 
         case QoreNetDecision::NotAllowed:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (not in allowed list)",
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (not in allowed list)",
                 what, desc.c_str());
             break;
 
         case QoreNetDecision::DefaultDeny:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (default deny)", what,
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (default deny)", what,
                 desc.c_str());
             break;
     }
@@ -3754,6 +3761,22 @@ int64 QoreSandboxManager::getMemoryUsage() const {
 
 int64 QoreSandboxManager::getMemoryRefusals() const {
     return mem_account->refusals.load(std::memory_order_relaxed);
+}
+
+int64 QoreSandboxManager::getAccessRefusals(QoreAccessKind kind) const {
+    int64 rv = mem_account->access_refusals.get(kind);
+    // a composition has no numbers of its own
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(this)) {
+        for (const QoreSandboxManager* member : *members) {
+            rv = std::max(rv, static_cast<int64>(member->mem_account->access_refusals.get(kind)));
+        }
+    }
+    return rv;
+}
+
+void QoreSandboxComposition::countAccessRefusal(QoreSandboxManager& sm, QoreAccessKind kind) {
+    assert(!members(sm));
+    sm.mem_account->access_refusals.add(kind);
 }
 
 void QoreSandboxManager::setMaxStackSize(int64 bytes) {
@@ -5007,6 +5030,7 @@ bool QoreSandboxComposition::checkCanonicalFilesystemAccess(QoreSandboxManager& 
     if (is_module_initialization_resource_read(canon, mode)) {
         return true;
     }
+    QoreAccessDeciderHelper decider(sm);
     return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, procfs, xsink);
 }
 
@@ -5014,16 +5038,19 @@ bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, Excep
     if (is_module_initialization_resource_read(path, mode)) {
         return true;
     }
+    QoreAccessDeciderHelper decider(*this);
     return fs_mgr.checkAccess(path, mode, xsink);
 }
 
 bool QoreSandboxManager::checkNetworkAccess(const struct sockaddr* addr, socklen_t len,
                                              int proto, ExceptionSink* xsink) {
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkConnect(addr, len, proto, xsink);
 }
 
 bool QoreSandboxManager::checkNetworkAccess(const char* hostname, const struct sockaddr* addr, socklen_t len,
                                              int proto, ExceptionSink* xsink) {
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkConnect(hostname, addr, len, proto, xsink);
 }
 
@@ -5032,6 +5059,7 @@ bool QoreSandboxManager::checkNetworkBind(const struct sockaddr* addr, socklen_t
     // a bind policy that was not set denies at the enforcement level QSEL_TENANT_ISOLATION (qore#9158): the rules ask
     // the level of this manager, as for any caller of QoreNetworkSecurityManager::checkBind(); a composition checks
     // each member with its own level
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkBind(addr, len, proto, xsink);
 }
 
@@ -13691,7 +13719,8 @@ static bool q_is_literal_descriptor_alias(const char* name) {
 static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mode, bool query,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
     if ((!query && (mode & (QSEC_WRITE | QSEC_CREATE | QSEC_DELETE))) || !q_is_literal_descriptor_alias(name)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias cannot be "
             "changed under a security policy", qore_msg_path(name).c_str());
         return -1;
     }
@@ -13713,7 +13742,8 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
     struct stat sbuf;
     std::string target;
     if (fstat(fd, &sbuf) || q_get_open_file_path(fd, sbuf, nullptr, target)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor whose "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: it refers to a descriptor whose "
             "file cannot be identified by a path, so the security policy cannot be applied to it",
             qore_msg_path(name).c_str());
         return -1;
@@ -13726,7 +13756,8 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
     }
     if (xsink2 || is_descriptor_alias(canon)) {
         xsink2.clear();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the file it refers to cannot be "
             "resolved", qore_msg_path(name).c_str());
         return -1;
     }
@@ -13855,7 +13886,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         // a component that is a link (it became one after the path was resolved) denies the operation; one that is
         // not a directory (ENOTDIR) is the error of the operation, as without a policy
         if (errno == ELOOP) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(name).c_str());
             return -1;
         }
@@ -14334,10 +14366,9 @@ struct QorePinnedPath {
 
     //! raises a denial, or sets errno without an exception sink; returns -1
     DLLLOCAL int deny(const char* name, int err, const char* why, ExceptionSink* xsink) const {
-        if (xsink) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: %s",
-                qore_msg_path(displayName(name).c_str()).c_str(), why);
-        }
+        // also without a sink: the refusal is counted
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "Access to '%s' denied: %s",
+            qore_msg_path(displayName(name).c_str()).c_str(), why);
         errno = err;
         return -1;
     }
@@ -14529,7 +14560,8 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     }
     if (pin.alias) {
         // a descriptor alias names the file of a descriptor, which a pinned path does not keep
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias cannot be "
             "pinned", qore_msg_path(path).c_str());
         return nullptr;
     }
@@ -15066,30 +15098,30 @@ const QoreSandboxCapture* QoreCallerRestrictionSnapshot::getSandboxCapture() con
 }
 
 //! raises the exception of a check of a snapshot that could not be taken; returns false
-static bool qore_snapshot_failed(const char* err, ExceptionSink* xsink) {
-    xsink->raiseException(err, "the restrictions of the code that created the object could not be recorded (out of "
+static bool qore_snapshot_failed(QoreAccessKind kind, ExceptionSink* xsink) {
+    qore_raise_access_refusal(xsink, kind, "the restrictions of the code that created the object could not be recorded (out of "
         "memory): access denied");
     return false;
 }
 
-//! returns the policy manager that a check of the snapshot applies (referenced, or nullptr), or raises \a err and
-//! returns false if the check must be refused
+//! returns the policy manager that a check of the snapshot applies (referenced, or nullptr), or raises a refusal of
+//! \a kind and returns false if the check must be refused
 /** A snapshot of a sandboxed command issuer whose capture has no sandbox (the handler ran in the context of a target
     Program that no sandbox governs) cannot apply the issuer's policy: refused (fail closed); so is a check for which
     the policy manager cannot be resolved for lack of memory
 */
-static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private& priv, const char* err,
+static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private& priv, QoreAccessKind kind,
         QoreSandboxManager*& pm, ExceptionSink* xsink) {
     pm = nullptr;
     if (priv.sandboxed && !priv.capture.isSandboxed()) {
-        xsink->raiseException(err, "the code that created the object is sandboxed, and its sandbox was not "
+        qore_raise_access_refusal(xsink, kind, "the code that created the object is sandboxed, and its sandbox was not "
             "captured: access denied");
         return false;
     }
     try {
         pm = priv.capture.getPolicyManagerRef();
     } catch (std::bad_alloc&) {
-        xsink->raiseException(err, "the policy of the code that created the object could not be resolved (out of "
+        qore_raise_access_refusal(xsink, kind, "the policy of the code that created the object could not be resolved (out of "
             "memory): access denied");
         return false;
     }
@@ -15099,15 +15131,16 @@ static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private&
 bool QoreCallerRestrictionSnapshot::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("FILESYSTEM-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Filesystem, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_FILESYSTEM) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the code that created the object is "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the code that created the object is "
             "restricted from file-system access (PO_NO_FILESYSTEM)", path ? path : "<unknown>");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "FILESYSTEM-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Filesystem, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
@@ -15118,17 +15151,18 @@ bool QoreCallerRestrictionSnapshot::checkNetworkAccess(const char* hostname, con
         socklen_t len, int proto, ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Network, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_NETWORK) {
         // a host that can hold credentials is masked (qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "network access%s%s denied: the code that created the object "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "network access%s%s denied: the code that created the object "
             "is restricted from network access (PO_NO_NETWORK)", hostname ? " to " : "",
             hostname ? qore_msg_host_text(hostname).c_str() : "");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Network, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
@@ -15143,15 +15177,16 @@ bool QoreCallerRestrictionSnapshot::checkNetworkBind(const struct sockaddr* addr
         ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Network, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_NETWORK) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "network bind denied: the code that created the object is "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "network bind denied: the code that created the object is "
             "restricted from network access (PO_NO_NETWORK)");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Network, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);

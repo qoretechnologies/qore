@@ -1265,9 +1265,10 @@ static int krb5_check_rcache(const std::string& dir, const std::string& path, Ex
         for (const char* p : {tmp.c_str(), dir.c_str(), path.c_str()}) {
             for (int mode : {QSEC_WRITE, QSEC_CREATE, QSEC_DELETE}) {
                 // a query of the policy: a denial is the expected answer
-                ExceptionSink probe;
-                bool allowed = smh->checkFilesystemAccess(p, mode, &probe);
-                probe.clear();
+                ExceptionSink probe_xsink;
+                QoreAccessProbe probe(probe_xsink);
+                bool allowed = smh->checkFilesystemAccess(p, mode, &probe_xsink);
+                probe_xsink.clear();
                 if (allowed) {
                     xsink->raiseException("KRB5-SANDBOX-ERROR", "%s: the filesystem policy of the sandbox allows "
                         "changes to '%s' on the path of the replay cache of its GSSAPI acceptors, with which it could "

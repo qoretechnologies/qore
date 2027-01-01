@@ -2710,6 +2710,7 @@ private:
         std::string submit_route_sock_hash;              //!< Submit-time wake route/object mapping, if published
         int submit_route_thread_idx = -1;                //!< I/O thread for submit_route_sock_hash
         AsyncIoSandboxContext submit_sandbox_ctx;        //!< For SubmitOp: the submitter's sandbox context
+        std::shared_ptr<QoreAccessRefusalCounts> submit_access_refusals; //!< For SubmitOp: see PollInfo
         AsyncIoReceiverView submit_receiver_view;        //!< For SubmitOp: the submitter's view (AsyncIoReceiverView)
         //! For SubmitOp: the references taken by the synchronous exec() call that waits for the operation, or empty
         std::shared_ptr<AsyncIoSyncRelease> submit_sync_release;
@@ -2885,6 +2886,9 @@ private:
         uint64_t op_id = 0;
         //! The sandbox context of the submitter, applied to the operation's steps on callback workers
         AsyncIoSandboxContext sandbox_ctx;
+        //! where the refused accesses of an operation that no sandbox governs are counted for the thread that submitted
+        //! it, or empty (qore#10461)
+        std::shared_ptr<QoreAccessRefusalCounts> access_refusals;
         //! The view of the submitter, for which the exceptions of the operation are converted (see
         //! AsyncIoReceiverView)
         AsyncIoReceiverView receiver_view;

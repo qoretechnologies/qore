@@ -64,7 +64,8 @@ static int ds_check_raw_field(const char* what, ExceptionSink* xsink) {
     if (ds_raw_setter_allowed()) {
         return 0;
     }
-    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Datasource,
+        "the calling code may not choose the connection target of a "
         "datasource, so it may not set its %s; it may use only the datasources and pools that trusted code lends it",
         what);
     return -1;
@@ -83,7 +84,8 @@ static int ds_check_raw_option(const ManagedDatasource& ds, const char* option, 
     if (drv && !qore_dbi_private::get(*drv)->isDestinationOption(option)) {
         return 0;
     }
-    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Datasource,
+        "the calling code may not choose the connection target of a "
         "datasource, so it may not set option '%s', which chooses the target; it may use only the datasources and "
         "pools that trusted code lends it", option);
     return -1;

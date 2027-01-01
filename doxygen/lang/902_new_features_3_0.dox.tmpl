@@ -1326,6 +1326,12 @@
     as @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
     (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
 
+    @par Counting the Accesses That a Sandbox Refuses
+    @ref Qore::SandboxManager::getAccessRefusals() "SandboxManager::getAccessRefusals()" and
+    @ref Qore::SandboxManager::getThreadAccessRefusals() "SandboxManager::getThreadAccessRefusals()" tell the host how
+    many accesses were refused, also if the sandboxed code handled the exceptions; see @ref sandbox_access_refusals
+    (<a href="https://github.com/qoretechnologies/qore/issues/10461">issue 10461</a>).
+
     @par C++ API: Variants That Take All Their Parameters or None
     A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or
     all of its parameters without a default value, but not one with only some of them, so that modules mapping methods

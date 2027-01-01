@@ -2065,6 +2065,12 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
 */
 DLLLOCAL bool qore_caller_is_untrusted();
 
+//! As qore_caller_is_untrusted(), for a builtin method that asks who called it on \a self
+/** The sandbox of the code that created \a self does not count for the call alone: a trusted caller stays trusted when
+    it calls a method of an object that sandboxed code created
+*/
+DLLLOCAL bool qore_method_caller_is_untrusted(const QoreObject& self);
+
 //! Returns true if the code running on the current thread is not trusted to choose or replace a module for the code
 //! that uses it later (qore#7745, qore#7860)
 /** Code that qore_caller_is_untrusted() reports untrusted, any sandbox manager, also a trusted (governed) one, as for
@@ -3354,6 +3360,21 @@ DLLLOCAL void qore_get_enclosing_sandboxes(QoreEnclosingSandboxes& out, const Qo
 class QoreSandboxContext;
 class QoreSandboxProvenanceHelper;
 class ProgramThreadCountContextHelper;
+class QoreAccessRefusalCounts;
+
+//! Returns where the accesses refused to asynchronous operations of the calling code are counted for its thread; in a
+//! step or a callback of such an operation, those of the thread that submitted it (nullptr = not counted for a thread)
+/** The counts belong to every context that holds them and to the thread, and outlive the thread.  Can throw
+    std::bad_alloc (qore#10461)
+*/
+DLLLOCAL std::shared_ptr<QoreAccessRefusalCounts> qore_get_async_access_refusals();
+
+//! As qore_get_async_access_refusals(), for an operation that no sandbox governs: nullptr while the process has had no
+//! sandbox manager
+/** Such an operation is refused an access only by the sandbox of the code that created an object that it uses
+    (qore#10461)
+*/
+DLLLOCAL std::shared_ptr<QoreAccessRefusalCounts> qore_get_host_async_access_refusals();
 
 //! The state of a thread that the walk over the sandboxes of its calls starts from; see visit_thread_call_sandboxes()
 struct QoreThreadCallState {
@@ -3576,6 +3597,10 @@ public:
         copied with the governing properties: other work that runs in a copy isn't work of the operation
     */
     std::string async_owner;
+    //! where the accesses that are refused to the operation's steps and callbacks, on whatever thread they run, are
+    //! counted for the thread that submitted it (qore#10461); set by capture_async_io_sandbox_context() only, for code
+    //! that a sandbox governs or that has restrictions
+    std::shared_ptr<QoreAccessRefusalCounts> access_refusals;
     //! The functional-domain restrictions of the code that captured the context (qore_get_calling_code_restrictions())
     /** Work that the context continues on another thread (a step of a poll operation on a worker of the async I/O
         controller, a task of a pool that applies a QoreSandboxCapture) runs for that code: the restrictions replace
@@ -3943,6 +3968,10 @@ public:
 private:
     const QoreSandboxContext* old_ctx = nullptr;
     const ProgramThreadCountContextHelper* old_pgm_ctx = nullptr;
+    //! where refused accesses were counted before for the submitter of an asynchronous operation (qore#10461)
+    const std::shared_ptr<QoreAccessRefusalCounts>* old_refusals = nullptr;
+    //! the context of the operation that a QoreSubmitterScope had set (qore#10461)
+    const QoreSandboxContext* old_submitter_context = nullptr;
     bool active = false;
     //! true if the context was made the thread's sandbox context
     bool applied = false;
@@ -6303,6 +6332,7 @@ DLLLOCAL int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_z
 //! the type of SandboxManager::getTimeZonePathLimits() (qore#7566)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxTimeZonePathInfo;
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAsyncQueueInfo;
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAccessRefusalInfo;
 
 //! the type of SandboxManager::getCPUPeriodLimit() (qore#10150)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCpuPeriodInfo;
@@ -6510,6 +6540,33 @@ public:
 private:
     const QoreExceptionOriginScope* previous = nullptr;
     bool active;
+};
+
+//! Work that the library does for the submitter of an asynchronous operation where the operation's context is not
+//! applied, such as a C++ step on the async I/O thread, while it exists
+/** The exceptions are raised for the submitter (QoreExceptionOriginScope), and the refused accesses are counted for the
+    thread that submitted the operation and at the sandboxes that governed it (qore#10461).  It holds what it needs of
+    the operation, which can be released meanwhile.  Costs two tests for an operation of the host without a sandbox
+*/
+class QoreSubmitterScope {
+public:
+    /** @param ctx the operation's context, or empty
+        @param host_refusals where the refusals are counted for the thread if the context does not say it, or empty; see
+        qore_get_host_async_access_refusals()
+    */
+    DLLLOCAL QoreSubmitterScope(const std::shared_ptr<const QoreSandboxContext>& ctx,
+        const std::shared_ptr<QoreAccessRefusalCounts>& host_refusals);
+    DLLLOCAL ~QoreSubmitterScope();
+
+    DLLLOCAL QoreSubmitterScope(const QoreSubmitterScope&) = delete;
+    DLLLOCAL QoreSubmitterScope& operator=(const QoreSubmitterScope&) = delete;
+
+private:
+    QoreExceptionOriginScope origin;
+    std::shared_ptr<const QoreSandboxContext> ctx;
+    std::shared_ptr<QoreAccessRefusalCounts> refusals;
+    const std::shared_ptr<QoreAccessRefusalCounts>* old_refusals = nullptr;
+    const QoreSandboxContext* old_ctx = nullptr;
 };
 
 //! Returns true and sets \a mark if an exception in \a xsink was raised by code that is sandboxed or acts for

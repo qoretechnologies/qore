@@ -56,6 +56,28 @@
 #include <string>
 #include <vector>
 
+// only the host may read the numbers of refused accesses, also those of a manager that sandboxed code created
+// (qore#10461)
+static int qore_sandbox_access_refusals_check_caller(const QoreObject* self, const char* what, ExceptionSink* xsink) {
+    if (!(self ? qore_method_caller_is_untrusted(*self) : qore_caller_is_untrusted())) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code, or code whose functional domains are restricted, "
+        "cannot read the numbers of refused accesses", what);
+    return -1;
+}
+
+// returns the numbers that get() gives for the kinds of access
+template <typename F>
+static QoreHashNode* qore_get_access_refusal_info(F&& get, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxAccessRefusalInfo, xsink), xsink);
+    rv->setKeyValue("filesystem", get(QoreAccessKind::Filesystem), xsink);
+    rv->setKeyValue("network", get(QoreAccessKind::Network), xsink);
+    rv->setKeyValue("process", get(QoreAccessKind::Process), xsink);
+    rv->setKeyValue("datasource", get(QoreAccessKind::Datasource), xsink);
+    return rv.release();
+}
+
 // the values of a sandbox manager for the value-aware registration checks (qore#6948): its private data holds the
 // rules of its policies (strings, addresses, ports and flags), counters, its memory account, C++ callbacks and the C++
 // managers that it composes, and no Qore value; the visitor makes it readable for the checks of code that no sandbox
@@ -668,7 +690,8 @@ static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCalle
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         // a host that can hold credentials is masked (qore_msg_host_text(); qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "port " QLLD " of host '%s' is not a valid TCP port", port,
             qore_msg_host_text(host).c_str());
         return;
     }
@@ -830,6 +853,24 @@ hashdecl SandboxAsyncQueueInfo {
     int tasks = 0;
     //! the timers, with those whose callback waits or runs
     int timers = 0;
+}
+
+//! How many accesses were refused, by kind (see @ref sandbox_access_refusals)
+/** @see
+    - SandboxManager::getAccessRefusals()
+    - SandboxManager::getThreadAccessRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+hashdecl SandboxAccessRefusalInfo {
+    //! files and directories (\c FILESYSTEM-ACCESS-DENIED)
+    int filesystem = 0;
+    //! network addresses, for connections, binds and listeners (\c NETWORK-ACCESS-DENIED)
+    int network = 0;
+    //! processes (\c PROCESS-ACCESS-DENIED)
+    int process = 0;
+    //! datasources (\c DATASOURCE-ACCESS-DENIED)
+    int datasource = 0;
 }
 
 //! Full sandbox configuration
@@ -1657,6 +1698,80 @@ if (sm.getMemoryRefusals() > before) {
 */
 int SandboxManager::getMemoryRefusals() {
     return sm->getMemoryRefusals();
+}
+
+//! Returns how many accesses to files, addresses, processes and datasources were refused to the code of the sandbox
+/** Each refusal is counted when it is decided, whether the code handles its exception or not, and the numbers never
+    decrease.  An exception that the code raises itself, also one with the same code, is not counted.  The host compares
+    the numbers before and after a call to see if an access was refused in it; see @ref sandbox_access_refusals for what
+    is counted and what is not.
+
+    @par Example:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = sm.getAccessRefusals();
+auto result = p.callFunction("report");
+if (sm.getAccessRefusals().network > before.network) {
+    printf("the report can be incomplete: the sandbox refused a network access\n");
+}
+    @endcode
+
+    @return the numbers since the sandbox was created; for a composite of sandboxes, the highest numbers of its
+    sandboxes
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, its functional domains are restricted, or it runs for such
+    code, as a callback of the host that sandboxed code calls does
+
+    @note
+    - other calls into the sandbox that run at the same time are counted as well; use getThreadAccessRefusals() for the
+      calls of one thread
+    - use @ref Qore::Option::HAVE_SANDBOX_ACCESS_REFUSALS "HAVE_SANDBOX_ACCESS_REFUSALS" to check for the method
+      (\c %ifdef HAVE_SANDBOX_ACCESS_REFUSALS)
+
+    @see
+    - getThreadAccessRefusals()
+    - getMemoryRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+hash<SandboxAccessRefusalInfo> SandboxManager::getAccessRefusals() {
+    if (qore_sandbox_access_refusals_check_caller(self, "SandboxManager::getAccessRefusals()", xsink)) {
+        return QoreValue();
+    }
+    return qore_get_access_refusal_info([sm](QoreAccessKind kind) { return sm->getAccessRefusals(kind); }, xsink);
+}
+
+//! Returns how many accesses to files, addresses, processes and datasources were refused to the calling thread
+/** As getAccessRefusals(), but for the calling thread and for every sandbox: also refusals of a sandbox that the called
+    code created itself.  A refusal of an asynchronous operation is counted for the thread that submitted it, when it
+    is decided: a refusal of an operation that has not ended yet is not counted yet, and one of an operation that an
+    earlier call left behind can be counted during a later call.  Code that runs in other threads is counted for those
+    threads.
+
+    @par Example:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
+auto result = p.callFunction("report");
+bool refused = SandboxManager::getThreadAccessRefusals().network > before.network;
+    @endcode
+
+    @return the numbers since the thread was started
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, its functional domains are restricted, or it runs for such
+    code, as a callback of the host that sandboxed code calls does
+
+    @note the numbers do not say whose access was refused; getAccessRefusals() does for one sandbox
+
+    @see
+    - @ref sandbox_access_refusals
+    - getAccessRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+static hash<SandboxAccessRefusalInfo> SandboxManager::getThreadAccessRefusals() {
+    if (qore_sandbox_access_refusals_check_caller(nullptr, "SandboxManager::getThreadAccessRefusals()", xsink)) {
+        return QoreValue();
+    }
+    return qore_get_access_refusal_info(qore_get_thread_access_refusals, xsink);
 }
 
 //! Returns the smallest memory limit that applies to the current call
@@ -2961,6 +3076,7 @@ static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=N
     // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
     // not (qore#9064)
     if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        qore_count_access_refusal(QoreAccessKind::Network);
         return QoreValue();
     }
     qore_sandbox_check_network_connect(h->c_str(), port, xsink);
@@ -3013,6 +3129,8 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
         return true;
     }
     ExceptionSink xsink2;
+    // a question of the calling code: nothing is refused to it
+    QoreAccessProbe probe(xsink2);
     if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes, &xsink2)) {
         return true;
     }

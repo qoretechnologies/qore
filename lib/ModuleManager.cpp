@@ -1803,6 +1803,7 @@ static bool qore_build_aot_module_is_stale(const char* qmod_path, const std::str
             return true;
         }
         ExceptionSink sandbox_xsink;
+        QoreAccessProbe probe(sandbox_xsink);
         if (smh->checkFilesystemAccess(path.c_str(), QSEC_READ, &sandbox_xsink)) {
             return true;
         }
@@ -2072,6 +2073,7 @@ bool QoreModuleManager::checkAOTModuleDependencyFiles(ExceptionSink& xsink, cons
             return true;
         }
         ExceptionSink sandbox_xsink;
+        QoreAccessProbe probe(sandbox_xsink);
         if (smh->checkFilesystemAccess(file.c_str(), QSEC_READ, &sandbox_xsink)) {
             return true;
         }
