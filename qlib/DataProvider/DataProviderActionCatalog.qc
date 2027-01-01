@@ -6084,6 +6084,7 @@ connectToServer();
                 "action": action,
                 "completed": completed_registrations{action.app}{action.action},
                 "output_type_callback": resolved_output_type_callbacks{action.app}{action.action},
+                "options_callback": resolved_options_callbacks{action.app}{action.action},
             },
         }, owners);
     }
@@ -6131,6 +6132,10 @@ connectToServer();
         if (kept.output_type_callback && (is_new || !resolved_output_type_callbacks{app}{action})) {
             DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
             resolved_output_type_callbacks{app}{action} = kept.output_type_callback;
+        }
+        if (kept.options_callback && (is_new || !resolved_options_callbacks{app}{action})) {
+            DataProviderActionCatalog::keepUntilUnlocked(resolved_options_callbacks{app}{action});
+            resolved_options_callbacks{app}{action} = kept.options_callback;
         }
         # it belongs to each of the modules that registered it
         foreach hash<auto> i in (kept.owners.pairIterator()) {
@@ -15043,6 +15048,8 @@ hashdecl DataProviderKeptActionInfo {
     *hash<DataProviderActionInfo> completed;
     #! the callback that gave the output type of the action
     *code output_type_callback;
+    #! the callback that gave the options of the action (\c get_options)
+    *code options_callback;
     #! the modules that registered the action: path -> name
     hash<string, string> owners = {};
 }
