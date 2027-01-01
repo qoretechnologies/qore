@@ -1062,7 +1062,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
                 raw.stop();
             }
             HTTPClient client({"url": raw.getUrl(), "timeout": Limit, "connect_timeout": Guard});
-            hash<auto> rv = {"received": 0};
+            hash<auto!> rv = {"received": 0};
             int last_us;
             {
                 # the server of the "silent" way ends with the connection
