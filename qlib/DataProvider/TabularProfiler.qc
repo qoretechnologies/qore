@@ -129,8 +129,8 @@ public hashdecl TabularProfileOptions {
 
     #! The 1-based row holding the column names, or 0 if the sheets have none
     /** When not set, the header row of each sheet is found from its content: the first of the leading
-        @c header_search_rows rows that holds labels and has data under it (when every leading row holds labels, the
-        first label row as wide as the widest row; see also
+        @c header_search_rows rows that holds labels and whose next row with content is data (when every leading row
+        holds labels, the first label row as wide as the widest row; see also
         @ref tabular_profiler_header_uncertain "Uncertain Header Rows"); when set, it is used for every sheet,
         as the user who knows the file says it: the rows with content above it are title rows, the data starts on
         the next row, and the columns are named from it; a row below the last row with content gives no data region
@@ -424,18 +424,26 @@ public hashdecl TabularWorkbookProfile {
     @par Uncertain Header Rows
     The header row is found from rows of labels.  A header can also hold years, week numbers, days or dates, as in
     a shift plan with the columns \c "Name", \c 1, \c 2 and \c 3; such a row cannot be told from a data row with
-    certainty.  The finding \c header_row_uncertain reports it:
+    certainty.  The finding \c header_row_uncertain reports it.  Only the leading
+    @ref TabularProfileOptions::header_search_rows "header_search_rows" rows are searched, and the last row with content
+    is never a candidate.
+
+    What the sheet's header row is:
     - a row above the found header row has a cell in every column that the header row fills (the first of these
-      columns can be empty in it) and at least two cells.  The found header row stays the proposal when it has data
-      directly under it.  When the next row is labels too, the first of the rows above it that holds periods
-      after a label is the proposal and the sheet's header row; numbers over an empty first cell can as well be column
-      numbers over the names, so that the found header row stays the proposal.
-    - no header row is found, and the first row with more than one cell holds periods.  That row is the proposal, but
-      the sheet has no header row, and \c no_header_row is reported too: every row is data.
+      columns can be empty in it) and at least two cells: the found header row stays the header row and is the proposal,
+      and the row above it is only reported.
+    - the same, but all of this holds: the next row with content under the found header row is labels too, the found
+      header row has no row of group names, and a row above it holds a series of periods after a label.  The first such
+      row is the header row and the proposal, and the found one is only reported.  Numbers over an empty first cell can
+      as well be column numbers over the names, so they never take its place.
+    - no header row is found, and the first row with more than one cell holds periods: that row is only the proposal.
+      The sheet has no header row, \c no_header_row is reported too, and every row is data.
     .
-    A row holds periods when it has labels (or an empty first cell) followed by at least two whole numbers or dates
-    and nothing else: numbers from 1 to 53, or years from 1900 to 2100, each higher than the one before it (or 1 again
-    after the end of a month or a year), or dates, each later than the one before it.
+    A row holds periods when it has labels (or an empty first cell) followed by at least two periods of one kind and
+    nothing else: numbers from 1 to 53, years from 1900 to 2100, or dates, each after the one before it (or the number 1
+    again after the end of a month or a year).  They are a series if there are at least @ref MinPeriodSeries of them in
+    equal steps, such as 1, 2, 3, or 2024, 2025, 2026, or days, weeks or months one after the other (the same day of each
+    month); 1 again counts as one step.
 
     The finding's row is the proposed header row; its detail has the key \c rows with the 1-based rows of the
     candidates, the proposal first and the others from the top, at most @ref MaxHeaderCandidates, and the key
@@ -578,6 +586,11 @@ public class TabularProfiler {
 
         #! The numbers after which a row of numbered periods can start with 1 again: months, days and weeks
         const PeriodEnds = (12, 28, 29, 30, 31, 52, 53);
+
+        #! The minimum number of periods in equal steps for which a row takes the place of the found header row
+        /** @since %DataProvider 3.77
+        */
+        const MinPeriodSeries = 3;
 
         #! The maximum number of rows listed by the finding \c header_row_uncertain
         /** @since %DataProvider 3.77
@@ -1371,10 +1384,11 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             return ();
         }
         int proposal = header;
-        if (!hasDataBelow(types, header, last_row)) {
+        # a header of two rows stays as it is found, with its group names
+        if (!exists group && !hasDataBelow(types, header, last_row)) {
             # numbers over an empty first cell can as well be column numbers over the names: the found row stays
             *int period = (select others, (types[$1][0] ?? "empty") != "empty"
-                && isPeriodRow(rows[$1], types[$1]))[0];
+                && isPeriodRow(rows[$1], types[$1], True))[0];
             if (exists period) {
                 proposal = period;
             }
@@ -1397,7 +1411,9 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
     }
 
     #! Returns True if a row holds labels or an empty first cell, and then at least two rising periods of one kind
-    private static bool isPeriodRow(list<auto> row, list<string> row_types) {
+    /** @param series if only a series counts: at least @ref MinPeriodSeries periods in equal steps
+    */
+    private static bool isPeriodRow(list<auto> row, list<string> row_types, *bool series) {
         int last = lastNonEmptyIndex(row_types);
         int first = 0;
         while (first <= last && (row_types[first] == "string" || (!first && row_types[first] == "empty"))) {
@@ -1415,19 +1431,27 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             }
             push periods, period;
         }
-        return isRising(map $1.key, periods) || isRising(map $1.alternative, periods);
+        return isRising((map $1.key, periods), series) || isRising((map $1.alternative, periods), series);
     }
 
     #! Returns True if each period is after the one before it, or is 1 again after the end of a month or a year
-    private static bool isRising(list<*int> order) {
-        for (int i = 0; i < order.size(); ++i) {
+    /** @param series if there have to be at least @ref MinPeriodSeries periods, and the steps have to be equal: 1 after
+        the end of a month or a year is a step of 1, and dates can also each be one month after the one before
+    */
+    private static bool isRising(list<*int> order, *bool series) {
+        if (!exists order[0] || (series && order.size() < MinPeriodSeries)) {
+            return False;
+        }
+        *int first_step;
+        bool months = True;
+        for (int i = 1; i < order.size(); ++i) {
             if (!exists order[i]) {
                 return False;
             }
-            if (!i) {
-                continue;
-            }
-            if (order[i] <= order[i - 1] && !(order[i] == 1 && inlist(order[i - 1], PeriodEnds))) {
+            int step = order[i] == 1 && inlist(order[i - 1], PeriodEnds) ? 1 : order[i] - order[i - 1];
+            first_step = first_step ?? step;
+            months = months && 1970-01-01Z + seconds(order[i - 1]) + 1M == 1970-01-01Z + seconds(order[i]);
+            if (step <= 0 || (series && step != first_step && !months)) {
                 return False;
             }
         }
@@ -1453,24 +1477,41 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             return;
         }
         if (value.typeCode() == NT_DATE) {
-            int key = value.format("YYYYMMDDHHmmSS").toInt();
+            int key = getSeconds(value.format("YYYYMMDDHHmmSS"));
             return {"kind": "date", "key": key, "alternative": key};
         }
         string text = trim(value);
         if (*list<*string> parts = (text =~ x/^([0-9]{1,2})[.\/-]([0-9]{1,2})[.\/-]([0-9]{4})$/)) {
-            int year = parts[2].toInt() * 10000;
             int first = parts[0].toInt();
             int second = parts[1].toInt();
             return {
                 "kind": "date",
-                "key": second >= 1 && second <= 12 ? year + second * 100 + first : NOTHING,
-                "alternative": first >= 1 && first <= 12 ? year + first * 100 + second : NOTHING,
+                "key": second >= 1 && second <= 12 ? getSeconds(sprintf("%s%02d%02d", parts[2], second, first))
+                    : NOTHING,
+                "alternative": first >= 1 && first <= 12 ? getSeconds(sprintf("%s%02d%02d", parts[2], first, second))
+                    : NOTHING,
             };
         }
         # YYYY-MM-DD with an optional time
         text =~ s/[^0-9]//g;
-        int key = (text + strmul("0", 14 - text.size())).toInt();
+        int key = getSeconds(text);
         return {"kind": "date", "key": key, "alternative": key};
+    }
+
+    #! Returns a date and time as seconds since 1970 on one scale for all dates, without a time zone
+    /** A cell can hold a date that does not exist, such as \c 30.02.2026, so no date value is made of it
+
+        @param digits YYYYMMDD, and HHmmSS or a part of it
+    */
+    private static int getSeconds(string digits) {
+        digits = (digits + "000000").substr(0, 14);
+        int month = digits.substr(4, 2).toInt();
+        # the year starts in March, so that the leap day is its last day
+        int year = digits.substr(0, 4).toInt() - (month < 3 ? 1 : 0);
+        int days = year * 365 + year / 4 - year / 100 + year / 400 + (((month + 9) % 12) * 153 + 2) / 5
+            + digits.substr(6, 2).toInt() - 719469;
+        return ((days * 24 + digits.substr(8, 2).toInt()) * 60 + digits.substr(10, 2).toInt()) * 60
+            + digits.substr(12, 2).toInt();
     }
 
     #! Returns the number of cells of a row with content: its non-empty cells and, if it has any, its cells that a
@@ -1485,18 +1526,17 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
         if (!nonEmptyCount(types[r])) {
             return ();
         }
-        list<int> rv = (map $#, types[r], $1 != "empty") ?? ();
+        # by column: merged ranges can overlap
+        list<auto> filled = map $1 != "empty", types[r];
         foreach hash<TabularCellRange> range in (merged) {
             if (range.first_row < r && range.last_row >= r
                 && (types[range.first_row][range.first_col] ?? "empty") != "empty") {
                 for (int c = range.first_col; c <= range.last_col; ++c) {
-                    if ((types[r][c] ?? "empty") == "empty") {
-                        rv += c;
-                    }
+                    filled[c] = True;
                 }
             }
         }
-        return sort(rv);
+        return (map $#, filled, $1) ?? ();
     }
 
     #! Returns the 0-based row of group names directly above the 0-based header row, if the header has two rows
