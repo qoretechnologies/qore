@@ -755,7 +755,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --from-objects|Aggregate <tt>.qo</tt> inputs into a <tt>.qmod</tt> with \c -m
     |\c -a, \c --archive|Create a <tt>.qoa</tt> archive from <tt>.qo</tt> inputs
     |\c -S, \c --static|Static link single-source executables against \c libqore
-    |\c -t, \c --target=TRIPLE|Cross-compilation target triple
+    |\c -t, \c --target=TRIPLE|Cross-compilation target triple; without \c -c, emits a <tt>.o</tt> object file (appending <tt>.o</tt> unless \c -o already ends with <tt>.o</tt>) and skips host linking
     |\c --include-source|Embed Qore source text
     |\c --strip-source|Omit Qore source text
     |\c --strip-debug-info|Omit DWARF debug info
