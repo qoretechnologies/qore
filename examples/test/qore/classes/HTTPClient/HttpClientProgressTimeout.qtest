@@ -207,6 +207,10 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
         }
         times.add(key, "server has request");
         hash<auto> rhdr = {"Content-Type": "text/plain"};
+        if (Valgrind) {
+            # tells the events of several requests of one client apart
+            rhdr."X-Request" = key;
+        }
         int count = 0;
         switch (path) {
             case "/slow":
@@ -218,7 +222,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
                     usleep(Pause);
                     times.add(key, "server gives part");
                     return binary(Part);
-                }), Valgrind && key =~ /receive/ ? PartsHdr : rhdr);
+                }), Valgrind && key =~ /receive/ ? rhdr + PartsHdr : rhdr);
 
             case "/silent":
                 return makeResponse(200, new ClosureBody(*binary sub () {
@@ -265,7 +269,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
         return given{key} ?? (given{key} = new Queue());
     }
 
-    int getPort(string key) {
+    *int getPort(string key) {
         AutoLock al(m);
         return ports{key};
     }
@@ -519,7 +523,8 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         }
         foreach hash<auto> i in (results.pairIterator()) {
             *hash<auto> ex = i.value.ex ?? (i.value.value.typeCode() == NT_HASH ? i.value.value.ex : NOTHING);
-            printf("TIMES %s%s: ended after %d ms: %s%s\n", prefix, i.key, i.value.us / 1000,
+            printf("TIMES %s%s: port %d, ended after %d ms: %s%s\n", prefix, i.key,
+                handler.getPort(get_id(prefix + i.key)), i.value.us / 1000,
                 ex ? sprintf("%s: %s", ex.err, ex.desc) : "ok",
                 handler.times.describe(get_id(prefix + i.key), i.value.start));
         }
@@ -550,20 +555,86 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
     }
 
     restClientTest() {
-        hash<string, hash<auto>> results = runEach(Versions, auto sub (string version) {
+        list<string> keylist = Versions;
+        # under valgrind, a request with a receive callback on the same HTTP/3 connection tells when its parts are read
+        bool probe = Valgrind && inlist("3", Versions);
+        if (probe) {
+            keylist += "3 receive callback";
+        }
+        Queue shared();
+        Counter probing(probe ? 1 : 0);
+        hash<string, hash<auto>> results = runEach(keylist, auto sub (string key) {
+            string id = get_id("rest " + key);
+            if (key =~ /receive/) {
+                on_exit probing.dec();
+                *RestClient client = shared.get(Guard);
+                if (!client) {
+                    throw "NO-CLIENT", "the client of the other request was not created";
+                }
+                return HttpClientProgressTimeoutTest::request(client, "receive callback", "/slow?" + id,
+                    sub (string step) {
+                        handler.times.add(id, step);
+                    });
+            }
+            bool is_shared = probe && key == "3";
+            on_error if (is_shared) {
+                # ignored if the other request has the client
+                shared.push(NOTHING);
+            }
             RestClient client({
                 "url": url,
-                "http_version": version,
+                "http_version": key,
                 "ssl_verify_cert": False,
                 "timeout": SlowLimit,
                 "connect_timeout": Guard,
                 "data": "text",
             });
-            on_exit client.disconnect();
-            return client.get("/slow?" + get_id("rest " + version)).body;
+            on_exit {
+                if (is_shared) {
+                    probing.waitForZero(Guard);
+                }
+                client.disconnect();
+            }
+            if (!Valgrind) {
+                return client.get("/slow?" + id).body;
+            }
+            handler.times.add(id, "client is created");
+            Queue events();
+            Counter watching(1);
+            client.setEventQueue(events);
+            on_exit {
+                client.setEventQueue();
+                events.push(NOTHING);
+                watching.waitForZero();
+            }
+            try {
+                background watchHeaders(events, watching);
+            } catch () {
+                # no thread was started; the other request must not wait for the client
+                watching.dec();
+                if (is_shared) {
+                    shared.push(NOTHING);
+                }
+                rethrow;
+            }
+            if (is_shared) {
+                shared.push(client);
+            }
+            on_exit handler.times.add(id, "client request ended");
+            return client.get("/slow?" + id).body;
         });
         printTimes(results, "rest ");
         map checkSlow($1.key, strmul(Part, SlowPauses), $1.value, SlowLimit), results.pairIterator();
+    }
+
+    #! Records when the client has the header of a response, until the queue gives no event
+    private watchHeaders(Queue events, Counter watching) {
+        on_exit watching.dec();
+        while (*hash<auto> event = events.get()) {
+            if (event.event == EVENT_HTTP_MESSAGE_RECEIVED && event.headers."x-request") {
+                handler.times.add(event.headers."x-request", "client event with header");
+            }
+        }
     }
 
     silentTest() {
