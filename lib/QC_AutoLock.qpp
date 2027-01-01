@@ -45,7 +45,7 @@
     @code{.py}
 our Mutex mutex();
 
-sub check_error(error) {
+string sub check_error(bool error) {
     # note that the Mutex is acquired in the AutoLock constructor, and
     # the Mutex will be released as soon as the block is exited below.
     # (with either the throw statement or the return statement)

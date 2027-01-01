@@ -55,7 +55,7 @@ Semaphore sem(3);
     @code{.py}
 our Semaphore db_pool(5);
 
-hash<auto> query_database(string sql) {
+auto sub query_database(string sql) {
     AutoSemaphore as(db_pool);  # limit to 5 concurrent queries
     return db.exec(sql);
     # permit released when function returns or throws

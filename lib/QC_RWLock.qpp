@@ -123,6 +123,7 @@ RWLock::copy() {
     @par Example:
     @code{.py}
 rwl.readLock();
+on_exit rwl.readUnlock();
     @endcode
 
     @throw THREAD-DEADLOCK A deadlock was detected while trying to acquire the lock
@@ -161,6 +162,7 @@ nothing RWLock::readLock() {
     @code{.py}
 if (rwl.readLock(timeout_ms: 1500ms))
     throw "TIMEOUT", "timed out after 1.5s waiting for the read lock";
+on_exit rwl.readUnlock();
     @endcode
 
     @throw THREAD-DEADLOCK A deadlock was detected while trying to acquire the lock
@@ -210,6 +212,7 @@ nothing RWLock::readUnlock() {
     @code{.py}
 if (rwl.writeLock(timeout_ms: 1500ms))
     throw "TIMEOUT", "timed out after 1.5s waiting for the write lock";
+on_exit rwl.writeUnlock();
     @endcode
 
     @throw THREAD-DEADLOCK A deadlock was detected while trying to acquire the lock
@@ -238,6 +241,7 @@ int RWLock::writeLock(timeout timeout_ms) [flags=NAMED_ARGS] {
     @par Example:
     @code{.py}
 rwl.writeLock();
+on_exit rwl.writeUnlock();
     @endcode
 
     @throw THREAD-DEADLOCK A deadlock was detected while trying to acquire the lock
@@ -348,7 +352,7 @@ int RWLock::getWriteWaiting() [flags=CONSTANT] {
     @par Example:
     @code{.py}
 if (rwl.lockOwner())
-    printf("TID %d has either the read lock or the write lock\n", q_gettid());
+    printf("TID %d has either the read lock or the write lock\n", gettid());
     @endcode
 */
 bool RWLock::lockOwner() [flags=CONSTANT] {
@@ -361,7 +365,7 @@ bool RWLock::lockOwner() [flags=CONSTANT] {
     @par Example:
     @code{.py}
 if (rwl.readLockOwner())
-    printf("TID %d has the read lock\n", q_gettid());
+    printf("TID %d has the read lock\n", gettid());
     @endcode
  */
 bool RWLock::readLockOwner() [flags=CONSTANT] {
@@ -374,7 +378,7 @@ bool RWLock::readLockOwner() [flags=CONSTANT] {
     @par Example:
     @code{.py}
 if (rwl.writeLockOwner())
-    printf("TID %d has the write lock\n", q_gettid());
+    printf("TID %d has the write lock\n", gettid());
     @endcode
  */
 bool RWLock::writeLockOwner() [flags=CONSTANT] {

@@ -486,7 +486,7 @@ int Queue::max() [flags=CONSTANT] {
 /** This is a "synonym" for Queue::getReadWaiting()
 
     @par Example:
-    @code{.py} int waiting = queue.numWaiting(); @endcode
+    @code{.py} int waiting = queue.getWaiting(); @endcode
 
     @return the number of threads currently blocked on this queue for reading
 
@@ -500,7 +500,7 @@ int Queue::getWaiting() [flags=CONSTANT] {
 /** This is a "synonym" for Queue::getWaiting()
 
     @par Example:
-    @code{.py} int waiting = queue.numReadWaiting(); @endcode
+    @code{.py} int waiting = queue.getReadWaiting(); @endcode
 
     @return the number of threads currently blocked on this queue for reading
 
@@ -553,7 +553,7 @@ Queue::setError(string error, string description) [flags=NAMED_ARGS] {
 
 //! clears the error setting from the Queue; if error information is set, then after this call, the Queue is usable again
 /** @par Example:
-    @code{.py} queue.clearError()
+    @code{.py} queue.clearError();
     @endcode
 
     @see setError()
