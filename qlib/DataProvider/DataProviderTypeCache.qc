@@ -690,11 +690,17 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         on_exit if (needs_lock) {
             rwlock.writeUnlock();
         }
-        *int old_id = entry.getEpheremalTypeId();
-        *AbstractDataProviderType old_type = DataProviderTypeEntryPrivate::commitReplaceType(entry, leaf, inherited_id);
-        if (isAttached(entry)) {
-            indexReplaced(entry, type, old_type, old_id, type_path);
-        }
+        # the entry and the indexes are changed as a whole, as in registerOrReplaceType(): a stop of the thread is
+        # raised after it, never between the store of the type and its built-in mark in copyType(), and no code of the
+        # type runs in it (qore#10127)
+        *AbstractDataProviderType old_type;
+        defer_thread_cancel(sub () {
+            *int old_id = entry.getEpheremalTypeId();
+            old_type = DataProviderTypeEntryPrivate::commitReplaceType(entry, leaf, inherited_id);
+            if (isAttached(entry)) {
+                indexReplaced(entry, type, old_type, old_id, type_path);
+            }
+        });
         return <Priv::TypeCacheEntryChange>{
             "routed": True,
             "old_type": old_type,
