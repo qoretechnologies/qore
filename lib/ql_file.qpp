@@ -1218,7 +1218,7 @@ nothing rename_no_replace(string source_path, string target_path) [flags=NAMED_A
 
     @par Example:
     @code{.py}
-*hash<FilesystemInfo> h = statvfs("/tmp")
+*hash<FilesystemInfo> h = statvfs("/tmp");
     @endcode
 
     @see File::statvfs() for a static method in the @ref Qore::File "File class" that throws an exception instead of returning @ref nothing when errors occur
@@ -2381,7 +2381,7 @@ bool absolute_path_windows(string path) [flags=CONSTANT,NAMED_ARGS] {
 //! Returns the canonicalized absolute pathname from the given path
 /** @par Example:
     @code{.py}
-string realpath = realpath(path);
+string resolved = realpath(path);
     @endcode
 
     @param path the path to process

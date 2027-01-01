@@ -47,8 +47,8 @@
         printf("iter %d: %n\n", it.index(), it.getValue());
     }
 
-    iter 0: hash: (column1: 1, column2: "a")
-    iter 1: hash: (column1: 2, column2: "b")
+    iter 0: hash: (column1 : 1, column2 : "a")
+    iter 1: hash: (column1 : 2, column2 : "b")
     @endcode
 
     @note
@@ -198,7 +198,7 @@ hash<auto> ListHashIterator::getValue() [flags=RET_VALUE_ONLY] {
     @par Example:
     @code{.py}
 while (i.next()) {
-    printf(" + row %d: %y\n", i.index(), i.getValue());
+    printf(" + row %d: %y\n", i.index(), i.getRow());
 }
     @endcode
 

@@ -1427,7 +1427,8 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
 //! redirects an existing file to another file
 /** @par Example:
     @code{.py}
-File my_file("/tmp/my_stderr.txt", O_CREAT|O_TRUNC|O_WRONLY);
+File my_file();
+my_file.open2("my_stderr.txt", O_CREAT|O_TRUNC|O_WRONLY, 0600);
 stderr.redirect(my_file);
     @endcode
 

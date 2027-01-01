@@ -1753,7 +1753,7 @@ nothing compress() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = uncompress_to_string(bin, "iso-8859-1");
-string str = uncompress_to_string(bin, "iso-8859-1", 10 * 1024 * 1024);
+string bounded = uncompress_to_string(bin, "iso-8859-1", 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -1788,7 +1788,7 @@ nothing uncompress_to_string() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = uncompress_to_binary(data);
-binary bin = uncompress_to_binary(data, max_size: 10 * 1024 * 1024);
+binary bounded = uncompress_to_binary(data, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -1892,7 +1892,7 @@ nothing deflate_raw() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = inflate_raw_to_string(bin, "utf-8");
-string str = inflate_raw_to_string(bin, "utf-8", 10 * 1024 * 1024);
+string bounded = inflate_raw_to_string(bin, "utf-8", 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -1932,7 +1932,7 @@ nothing inflate_raw_to_string() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = inflate_raw_to_binary(data);
-binary bin = inflate_raw_to_binary(data, max_size: 10 * 1024 * 1024);
+binary bounded = inflate_raw_to_binary(data, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -2024,7 +2024,7 @@ nothing gzip() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = gunzip_to_string(bin, "iso-8859-1");
-string str = gunzip_to_string(bin, "iso-8859-1", 10 * 1024 * 1024);
+string bounded = gunzip_to_string(bin, "iso-8859-1", 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -2059,7 +2059,7 @@ nothing gunzip_to_string() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = gunzip_to_binary(data);
-binary bin = gunzip_to_binary(data, max_size: 10 * 1024 * 1024);
+binary bounded = gunzip_to_binary(data, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw ZLIB-ERROR The zlib library returned an error during processing (possibly due to corrupt input data)
@@ -2143,7 +2143,7 @@ nothing bzip2() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = bunzip2_to_binary(bzip2_string);
-binary bin = bunzip2_to_binary(bzip2_string, max_size: 10 * 1024 * 1024);
+binary bounded = bunzip2_to_binary(bzip2_string, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw BZIP2-DECOMPRESS-ERROR the bzip2 library returned an internal error during processing (possibly due to corrupt input data)
@@ -2178,7 +2178,7 @@ nothing bunzip2_to_binary() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = bunzip2_to_string(bzip2_string, "iso-8859-1");
-string str = bunzip2_to_string(bzip2_string, "iso-8859-1", 10 * 1024 * 1024);
+string bounded = bunzip2_to_string(bzip2_string, "iso-8859-1", 10 * 1024 * 1024);
     @endcode
 
     @throw BZIP2-DECOMPRESS-ERROR the bzip2 library returned an internal error during processing (possibly due to corrupt input data)
@@ -2276,7 +2276,7 @@ nothing brotli() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = unbrotli_to_binary(brotli_data);
-binary bin = unbrotli_to_binary(brotli_data, max_size: 10 * 1024 * 1024);
+binary bounded = unbrotli_to_binary(brotli_data, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw BROTLI-ERROR the Brotli library returned an internal error during processing (possibly due to corrupt input data)
@@ -2314,7 +2314,7 @@ nothing unbrotli_to_binary() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = unbrotli_to_string(brotli_data, "utf-8");
-string str = unbrotli_to_string(brotli_data, "utf-8", 10 * 1024 * 1024);
+string bounded = unbrotli_to_string(brotli_data, "utf-8", 10 * 1024 * 1024);
     @endcode
 
     @throw BROTLI-ERROR the Brotli library returned an internal error during processing (possibly due to corrupt input data)
@@ -2415,7 +2415,7 @@ nothing zstd() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 binary bin = unzstd_to_binary(zstd_data);
-binary bin = unzstd_to_binary(zstd_data, max_size: 10 * 1024 * 1024);
+binary bounded = unzstd_to_binary(zstd_data, max_size: 10 * 1024 * 1024);
     @endcode
 
     @throw ZSTD-ERROR the Zstd library returned an internal error during processing (possibly due to corrupt input data)
@@ -2453,7 +2453,7 @@ nothing unzstd_to_binary() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string str = unzstd_to_string(zstd_data, "utf-8");
-string str = unzstd_to_string(zstd_data, "utf-8", 10 * 1024 * 1024);
+string bounded = unzstd_to_string(zstd_data, "utf-8", 10 * 1024 * 1024);
     @endcode
 
     @throw ZSTD-ERROR the Zstd library returned an internal error during processing (possibly due to corrupt input data)
