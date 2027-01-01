@@ -13779,23 +13779,35 @@ int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool foll
         }
         return -1;
     }
-    // walk the fixed-field region in bitmap order, guided by the returned-attributes set
+    // walk the fixed-field region in bitmap order, guided by the returned-attributes set; any field
+    // we cannot read within the returned length, or a rights answer we cannot parse, is an error
     const char* p = buf;
     uint32_t total;
     memcpy(&total, p, sizeof(total));
     p += sizeof(total);
-    if (total > sizeof(buf)) {
-        // the attribute data was truncated; treat it as unreadable rather than risk a misread
-        errno = ERANGE;
+    // the length must at least cover itself and the returned-attributes set, and fit the buffer
+    if (total < sizeof(total) + sizeof(attribute_set_t) || total > sizeof(buf)) {
+        errno = EIO;
         return -1;
     }
     attribute_set_t returned;
     memcpy(&returned, p, sizeof(returned));
     p += sizeof(returned);
+    // the result never depends on the caller's initial value: default to "no ACL" (also the answer
+    // when no extended security is reported); an answer we cannot read is an error below, not "no ACL"
+    has_acl = false;
     fsobj_type_t objtype = VNON;
     if (returned.commonattr & ATTR_CMN_OBJTYPE) {
+        if (p + sizeof(objtype) > buf + total) {
+            errno = EIO;
+            return -1;
+        }
         memcpy(&objtype, p, sizeof(objtype));
         p += sizeof(objtype);
+    } else if (follow) {
+        // without the object type the swapped-link check cannot be made
+        errno = EIO;
+        return -1;
     }
     if (follow && objtype == VLNK) {
         // the object was replaced by a link after it was pinned
@@ -13803,26 +13815,36 @@ int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool foll
         return -1;
     }
     if (returned.commonattr & ATTR_CMN_EXTENDED_SECURITY) {
-        // attr_dataoffset is relative to the position of the attribute reference within the buffer,
-        // so remember where it sits before copying it out
+        if (p + sizeof(attrreference_t) > buf + total) {
+            errno = EIO;
+            return -1;
+        }
+        // attr_dataoffset is relative to the attribute reference's own position in the buffer
         const char* sec_ref_pos = p;
         attrreference_t sec_ref;
         memcpy(&sec_ref, p, sizeof(sec_ref));
         p += sizeof(sec_ref);
-        // attr_length == 0 means no ACL on the object; otherwise the blob holds a kauth_filesec
-        if (sec_ref.attr_length >= KFS_ENTRYCOUNT_OFF + sizeof(uint32_t)) {
-            const char* blob = sec_ref_pos + sec_ref.attr_dataoffset;
-            if (blob >= buf && blob + KFS_ENTRYCOUNT_OFF + sizeof(uint32_t) <= buf + total) {
-                uint32_t magic;
-                memcpy(&magic, blob, sizeof(magic));
-                if (magic == KFS_MAGIC) {
-                    uint32_t entrycount;
-                    memcpy(&entrycount, blob + KFS_ENTRYCOUNT_OFF, sizeof(entrycount));
-                    // an ACL of zero entries counts as none, matching q_apple_check_acl_result() which
-                    // reports an ACL only when a first entry can be retrieved
-                    has_acl = (entrycount != KFS_NOACL && entrycount > 0);
-                }
+        if (sec_ref.attr_length != 0) {
+            // attr_length == 0 means no ACL; validate the blob in integers before forming a pointer:
+            // long enough for the entry count, a non-negative offset, and wholly within the length
+            if (sec_ref.attr_length < KFS_ENTRYCOUNT_OFF + sizeof(uint32_t)
+                || sec_ref.attr_dataoffset < 0
+                || (uint64_t)(sec_ref_pos - buf) + (uint64_t)sec_ref.attr_dataoffset
+                    + sec_ref.attr_length > total) {
+                errno = EIO;
+                return -1;
             }
+            const char* blob = sec_ref_pos + sec_ref.attr_dataoffset;
+            uint32_t magic;
+            memcpy(&magic, blob, sizeof(magic));
+            if (magic != KFS_MAGIC) {
+                errno = EIO;
+                return -1;
+            }
+            uint32_t entrycount;
+            memcpy(&entrycount, blob + KFS_ENTRYCOUNT_OFF, sizeof(entrycount));
+            // zero entries counts as none, matching q_apple_check_acl_result()
+            has_acl = (entrycount != KFS_NOACL && entrycount > 0);
         }
     }
     return 0;
