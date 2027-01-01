@@ -271,10 +271,6 @@ class HookedAsyncClientIo inherits RestClientIo::RestClientIo {
         }
         return RestClientIo::isTokenErrorResponse(resp);
     }
-
-    RestFuture restGetAsyncWithTimeout(string path, int timeout_ms) {
-        return restDoRequestAsyncWithTimeout("GET", path, NOTHING, NOTHING, timeout_ms);
-    }
 }
 
 #! Calls code when the refused session has been removed
@@ -1399,21 +1395,6 @@ class LoginRenewalStateTest inherits QUnit::Test {
         # onComplete() SOCKET-TIMEOUT branch + per-request time limit in note (async and sync)
         {
             RecordingServer server();
-            Counter api_refused(1);
-            int t_submit = 0;
-            server.on_api = sub (string path) {
-                if (api_refused.getCount()) {
-                    # delay the 401 until ~1000ms after submit so the controller's overall 2000ms operation timeout
-                    # fires in onComplete(SOCKET-TIMEOUT) (~1000ms after the 401) well before
-                    # renewal_wait_deadline_us (2000ms after the 401), without pushing past the 2000ms deadline on a
-                    # slow host
-                    int rem_us = 1000000 - (clock_get_monotonic_us() - t_submit);
-                    if (rem_us > 0) {
-                        usleep(rem_us);
-                    }
-                    api_refused.dec();
-                }
-            };
             run(server, sub (string url) {
                 HookedAsyncClientIo client(getOptions(url) + {"skip_login": True});
                 Counter token1_arrived(1);
@@ -1450,24 +1431,38 @@ class LoginRenewalStateTest inherits QUnit::Test {
                     release_token2.dec();
                 }
                 client.setTimeout(30000);
-                t_submit = clock_get_monotonic_us();
-                RestFuture f = client.restGetAsyncWithTimeout("api", 2000);
-                assertEq(0, api_refused.waitForZero(30s));
-                int t_401 = clock_get_monotonic_us();
+                # Drive a caller-driven RestClientIoAsyncRequestOperation with its own 60000 ms limit (distinct from
+                # the client's 30000 ms) until it enters renewing-login and the waiting thread is parked on the
+                # renewal, then deliver SOCKET-TIMEOUT to onComplete(): event-driven, no time limit decides the result
+                Promise p();
+                Future f = p.getFuture();
+                RestClientIoAsyncRequestOperation op(client, p, "GET", "api", NOTHING, NOTHING, False, NOTHING,
+                    NOTHING, NOTHING, 60000, NOTHING, True);
+                op.startCallerDriven();
+                while (op.getState() != "renewing-login") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    assertTrue(exists info, "operation waits for 401 or renewal");
+                    if (op.getState() != "renewing-login") {
+                        Socket::poll((info,), 30s);
+                    }
+                }
                 waitForAnyThreadFrames(("waitForLoginReplacement", "Condition::wait"));
                 hash<auto> res;
                 try {
+                    op.onComplete(<SocketPollResultInfo>{
+                        "ex": <ExceptionInfo>{
+                            "err": "SOCKET-TIMEOUT",
+                            "desc": "socket operation timed out",
+                        },
+                    });
                     res = {"body": f.get(30s).body};
                 } catch (hash<ExceptionInfo> ex) {
                     res = {"err": ex.err, "desc": ex.desc};
                 }
-                int wait_after_401_ms = (clock_get_monotonic_us() - t_401) / 1000;
                 assertEq("REST-RESPONSE-ERROR", res.err, "onComplete SOCKET-TIMEOUT ends with own 401");
                 assertRegex("401", res.desc);
-                assertRegex("another thread's login renewal did not end within the request's time limit \\(2000 ms\\)",
-                    res.desc, "note names the request's own 2000 ms limit, not the client's 30000 ms");
-                assertLt(1800, wait_after_401_ms,
-                    "ended on controller SOCKET-TIMEOUT before renewal_wait_deadline_us (2000ms after 401)");
+                assertRegex("another thread's login renewal did not end within the request's time limit \\(60000 ms\\)",
+                    res.desc, "note names the request's own 60000 ms limit, not the client's 30000 ms");
 
                 # Synchronous per-request timeout via restDoRequestWithOptions also names the request's own limit
                 hash<auto> sync_res;
