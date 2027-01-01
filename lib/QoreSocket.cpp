@@ -11277,7 +11277,8 @@ int SocketConnectInetHappyEyeballsPollState::continueProxyTargetCheck(ExceptionS
     if (via_addrs.empty()) {
         // the host is masked if it can hold credentials: the compatibility reading of a URL can take text of its user
         // information for the host (qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "cannot check proxy destination '%s' against the sandbox: "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "cannot check proxy destination '%s' against the sandbox: "
             "the host name has no addresses", qore_msg_host_text(via_host).c_str());
         return -1;
     }
@@ -16804,7 +16805,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     }
     if (pin.alias) {
         qore_socket_set_sandbox_denied_error();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias is not a UNIX "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias is not a UNIX "
             "socket path", qore_msg_path(path).c_str());
         return -1;
     }
@@ -16818,7 +16820,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         : "/proc/self/fd";
     if (faccessat(AT_FDCWD, procfd, X_OK, 0)) {
         qore_socket_set_sandbox_denied_error();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path cannot be pinned without "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the path cannot be pinned without "
             "procfs", qore_msg_path(path).c_str());
         return -1;
     }
@@ -16843,7 +16846,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
             int e = errno;
             if (e == ELOOP) {
                 qore_socket_set_sandbox_denied_error();
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the path changed while it "
                     "was checked", qore_msg_path(path).c_str());
                 return -1;
             }
@@ -16855,7 +16859,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         struct stat sbuf;
         if (!fstat(fd, &sbuf) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(path).c_str());
             return -1;
         }
@@ -16898,7 +16903,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(path).c_str());
             return -1;
         }
@@ -16919,7 +16925,8 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     // a system that can reach a socket file neither through procfs nor relative to a directory: the path is denied
     // rather than raced
     qore_socket_set_sandbox_denied_error();
-    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: UNIX socket paths cannot be pinned on "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+        "Access to '%s' denied: UNIX socket paths cannot be pinned on "
         "this system", qore_msg_path(path).c_str());
     return -1;
 #endif
@@ -17079,6 +17086,8 @@ static bool qore_socket_bind_check_allowed(QoreSandboxManager* sandbox_manager, 
         return true;
     }
     ExceptionSink check_xsink;
+    // an address that is not allowed is left out, so nothing is refused (qore#10461)
+    QoreAccessProbe probe(check_xsink);
     bool allowed = sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&sin), sizeof(sin),
         qore_socket_sandbox_proto(AF_INET, socktype), &check_xsink);
     check_xsink.clear();
@@ -18040,6 +18049,8 @@ static int qore_socket_reserve_bind_port(const std::vector<SocketResolvedAddrInf
         }
         if (sandbox_manager) {
             ExceptionSink check_xsink;
+            // the name is bound already; an address that is not allowed needs no reservation (qore#10461)
+            QoreAccessProbe probe(check_xsink);
             if (!sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&addr), ai.addrlen,
                     qore_socket_sandbox_proto(ai.family, ai.socktype), &check_xsink)) {
                 check_xsink.clear();
@@ -18235,15 +18246,20 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     int en = 0;
     bool opened = false;
     ExceptionSink denied_xsink;
+    // true if the denial in denied_xsink is a refusal to count if it is raised (qore#10461)
+    bool denied_access = false;
     for (size_t i = 0, e = addrs.size(); i < e; ++i) {
         SocketResolvedAddrInfo& ai = addrs[i];
         bool dual_stack_candidate = dual_stack && !i;
         if (sandbox_manager) {
             ExceptionSink check_xsink;
+            // another address can be bound, so nothing is refused yet
+            QoreAccessProbe probe(check_xsink);
             if (!sandbox_manager->checkNetworkBind(reinterpret_cast<const struct sockaddr*>(&ai.addr), ai.addrlen,
                     qore_socket_sandbox_proto(ai.family, ai.socktype), &check_xsink)) {
                 if (!denied_xsink) {
                     denied_xsink.assimilate(check_xsink);
+                    denied_access = probe.isRefused();
                 } else {
                     check_xsink.clear();
                 }
@@ -18295,7 +18311,11 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     }
 
     if (denied_xsink && !en) {
-        // every candidate was denied by the sandbox
+        // every candidate was denied by the sandbox: one refusal
+        if (denied_access) {
+            QoreAccessDeciderHelper decider(*sandbox_manager);
+            qore_count_access_refusal(QoreAccessKind::Network);
+        }
         xsink->assimilate(denied_xsink);
         qore_socket_set_sandbox_denied_error();
         return -1;

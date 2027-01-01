@@ -39,6 +39,7 @@
 #include <qore/Qore.h>
 #include <qore/DBI.h>
 #include <qore/SQLStatement.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -1446,7 +1447,8 @@ static int dbitest_stmt_close(SQLStatement* stmt, ExceptionSink* xsink) {
 static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
     const char* host = ds->getHostName();
     if (!host || !*host) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the dbitestnet driver needs a host name or socket path");
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the dbitestnet driver needs a host name or socket path");
         return nullptr;
     }
     ReferenceHolder<QoreHashNode> t(new QoreHashNode(autoTypeInfo), xsink);

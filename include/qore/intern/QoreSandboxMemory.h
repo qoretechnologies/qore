@@ -34,8 +34,11 @@
 #ifndef _QORE_INTERN_QORESANDBOXMEMORY_H
 #define _QORE_INTERN_QORESANDBOXMEMORY_H
 
+#include <qore/QoreSandboxManager.h>
+
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -60,6 +63,26 @@ constexpr uint32_t QORE_ASYNC_QUEUE_LIMIT_DEFAULT = 10000;
 class QoreSandboxCallBudget;
 
 struct QoreSandboxInterruptRests;
+
+//! Numbers of refused accesses by kind, which only grow; see qore_raise_access_refusal() (qore#10461)
+class QoreAccessRefusalCounts {
+public:
+    //! the number of kinds (see QoreAccessKind)
+    static constexpr size_t Kinds = 4;
+
+    DLLLOCAL void add(QoreAccessKind kind) {
+        assert(static_cast<size_t>(kind) < Kinds);
+        counts[static_cast<size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t get(QoreAccessKind kind) const {
+        assert(static_cast<size_t>(kind) < Kinds);
+        return counts[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<int64_t> counts[Kinds] = {};
+};
 
 //! The memory in bytes that the cleanups of trusted code may use in a call that exceeds a memory limit, beyond what the
 //! call uses when the first of them runs (see QORE_SANDBOX_CLEANUP_TIME_US)
@@ -140,6 +163,8 @@ public:
     std::atomic<int64_t> limit{0};
     //! how many times \c SANDBOX-MEMORY-LIMIT was raised for this account; it only grows
     std::atomic<int64_t> refusals{0};
+    //! how many accesses were refused to code that the sandbox governs (qore#10461)
+    QoreAccessRefusalCounts access_refusals;
 
     //! the most time zones that code governed by the sandbox may load from paths (qore#7566); 0 = none (default)
     /** Set only by code that is not restricted (see qore_sandbox_set_tz_path_limits()); zones are never freed, so the

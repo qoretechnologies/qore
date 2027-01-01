@@ -3449,6 +3449,7 @@ int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& pa
     }
     // errors name the path as given, not the path that is checked
     ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
     if (qore_qf_private::checkOpenAccess(path.c_str(), O_RDONLY, &xsink2)) {
         // the error code can be an inline short string, which has no QoreStringNode
         QoreStringDataHelper err(xsink2.getExceptionErr());
@@ -3461,8 +3462,13 @@ int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& pa
 }
 
 void QoreTimeZoneManager::raisePathDenied(const char* name, const char* code, ExceptionSink* xsink) {
-    xsink->raiseException(code, "access to time zone path '%s' is not permitted by the security policy",
-        qore_msg_path(name).c_str());
+    static constexpr const char* fmt = "access to time zone path '%s' is not permitted by the security policy";
+    // any other code is that of a check that could not be made
+    if (!strcmp(code, "FILESYSTEM-ACCESS-DENIED")) {
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, fmt, qore_msg_path(name).c_str());
+    } else {
+        xsink->raiseException(code, fmt, qore_msg_path(name).c_str());
+    }
 }
 
 const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, const std::string& path,
@@ -3506,6 +3512,8 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
         // the policies of the Program that is parsed decide, for the file that was opened (qore#7566)
         for (QoreSandboxManager* sm : charge->policy_managers) {
             ExceptionSink xsink2;
+            QoreAccessProbe probe(xsink2);
+            QoreAccessDeciderHelper decider(*sm);
             if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(), name, QSEC_READ,
                     procfs, &xsink2)) {
                 QoreStringDataHelper err(xsink2.getExceptionErr());
@@ -3522,6 +3530,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh && procfs) {
             ExceptionSink xsink2;
+            QoreAccessProbe probe(xsink2);
             if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*smh.get(), canon.c_str(), name, QSEC_READ,
                     procfs, &xsink2)) {
                 xsink2.clear();
@@ -3881,6 +3890,8 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
 int QoreTimeZoneManager::checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink) {
     for (QoreSandboxManager* sm : charge.policy_managers) {
         ExceptionSink xsink2;
+        QoreAccessProbe probe(xsink2);
+        QoreAccessDeciderHelper decider(*sm);
         if (!sm->checkFilesystemAccess(name, QSEC_READ, &xsink2)) {
             QoreStringDataHelper err(xsink2.getExceptionErr());
             QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");

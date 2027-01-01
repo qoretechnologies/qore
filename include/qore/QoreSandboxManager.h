@@ -55,6 +55,111 @@ class QoreProgram;
 class ResolvedCallReferenceNode;
 class QoreSandboxMemoryAccount;
 
+//! The kinds of access that a sandbox refuses; see qore_raise_access_refusal()
+/** @since %Qore 3.0
+*/
+enum class QoreAccessKind : unsigned char {
+    //! \c FILESYSTEM-ACCESS-DENIED
+    Filesystem = 0,
+    //! \c NETWORK-ACCESS-DENIED
+    Network = 1,
+    //! \c PROCESS-ACCESS-DENIED
+    Process = 2,
+    //! \c DATASOURCE-ACCESS-DENIED
+    Datasource = 3,
+};
+
+//! defined if QoreAccessKind, qore_raise_access_refusal(), qore_raise_access_refusal_errno(),
+//! qore_count_access_refusal(), QoreAccessProbe, QoreAccessDeciderHelper and QoreSandboxManager::getAccessRefusals() are
+//! available
+/** @since %Qore 3.0
+*/
+#define _QORE_HAS_ACCESS_REFUSALS 1
+
+//! Refuses an access to code that a sandbox governs: counts the refusal and raises its exception
+/** Every refusal of an access to a file, an address, a process or a datasource must be raised with this function:
+    the host reads the numbers with SandboxManager::getAccessRefusals() and SandboxManager::getThreadAccessRefusals().
+    A refusal is counted because it is raised here, never because of the text of its error code, which a program can
+    choose for its own exceptions.  Code that passes on the exception of a refusal, also with another text, raises it
+    with ExceptionSink::raiseException(), so that it is counted once.
+
+    It is counted once for each sandbox that governs the calling code, also for those of the calls that enclose it, for
+    the sandbox whose check method made the decision, and once for the calling thread.  On the async I/O thread, it is
+    counted for the thread that submitted the operation instead.  No refusal is counted for the sink of a
+    @ref QoreAccessProbe.
+
+    @param xsink the exception is raised here, also if it holds one already; nullptr = the refusal is only counted (for
+    code that reports it in another way, such as with an error number)
+    @param kind the kind of access, which gives the code of the exception
+    @param fmt the format of the description, as for ExceptionSink::raiseException()
+
+    @return always nullptr, as ExceptionSink::raiseException()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT AbstractQoreNode* qore_raise_access_refusal(ExceptionSink* xsink, QoreAccessKind kind, const char* fmt, ...)
+    QORE_PRINTF_FORMAT(3, 4);
+
+//! As qore_raise_access_refusal() for an error of the system, as ExceptionSink::raiseErrnoException()
+/** @since %Qore 3.0
+*/
+DLLEXPORT AbstractQoreNode* qore_raise_access_refusal_errno(ExceptionSink* xsink, QoreAccessKind kind, int en,
+    const char* fmt, ...) QORE_PRINTF_FORMAT(4, 5);
+
+//! Counts a refusal whose exception other code raises; see qore_raise_access_refusal()
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_count_access_refusal(QoreAccessKind kind);
+
+//! Asks a policy with an exception sink of its own whose refusals are not counted, while the object exists
+/** For code that asks if an access is allowed and does something else if it is not, or that raises the refusal again
+    with a text of its own: refusals raised in the given sink are not counted (see qore_raise_access_refusal()).
+    Refusals in any other sink are, also those of code that runs meanwhile.  To be created and destroyed on one
+    thread, the last one first
+
+    @since %Qore 3.0
+*/
+class QoreAccessProbe {
+public:
+    DLLEXPORT explicit QoreAccessProbe(ExceptionSink& xsink);
+
+    DLLEXPORT ~QoreAccessProbe();
+
+    QoreAccessProbe(const QoreAccessProbe&) = delete;
+    QoreAccessProbe& operator=(const QoreAccessProbe&) = delete;
+
+    //! Returns true if a refusal was raised in the sink since the object was created
+    DLLEXPORT bool isRefused() const;
+
+private:
+    friend struct QoreAccessProbeOps;
+
+    const ExceptionSink* xsink;
+    QoreAccessProbe* prev;
+    bool refused = false;
+};
+
+//! Names the sandbox whose policy is asked, while the object exists: a refusal counts for it, too
+/** Needed only where a sandbox that does not govern the calling code decides, such as that of the code that created an
+    object which other code uses, and the refusal is not raised in a check method of the sandbox, which does this
+    itself; see qore_raise_access_refusal().  To be created and destroyed on one thread, the last one first
+
+    @since %Qore 3.0
+*/
+class QoreAccessDeciderHelper {
+public:
+    //! \a sm must exist as long as the object
+    DLLEXPORT explicit QoreAccessDeciderHelper(QoreSandboxManager& sm);
+
+    DLLEXPORT ~QoreAccessDeciderHelper();
+
+    QoreAccessDeciderHelper(const QoreAccessDeciderHelper&) = delete;
+    QoreAccessDeciderHelper& operator=(const QoreAccessDeciderHelper&) = delete;
+
+private:
+    QoreSandboxManager* prev;
+};
+
 //! @defgroup sandbox_fs_access_modes Filesystem Access Mode Constants
 //! Constants for specifying filesystem access modes in sandboxing
 //@{
@@ -872,6 +977,14 @@ public:
         @since Qore 3.0
     */
     DLLEXPORT int64 getMemoryRefusals() const;
+
+    //! Returns how many accesses of a kind were refused to code that the sandbox governs
+    /** The number counts each refusal made with qore_raise_access_refusal() while the sandbox governed the code, alone
+        or with others: also a refusal of another sandbox, such as one that the code made itself.  It never decreases
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int64 getAccessRefusals(QoreAccessKind kind) const;
 
     //! Sets whether code that the sandbox governs may use uncontrolled APIs
     /** @param allow true if the host trusts the code that the sandbox governs to use uncontrolled APIs (functions,

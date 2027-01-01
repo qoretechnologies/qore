@@ -132,7 +132,8 @@ static int checkSameFile(int fd, const struct stat& st, const std::string& targe
         return -1;
     }
     if ((fst.st_mode & S_IFMT) != (st.st_mode & S_IFMT) || fst.st_dev != st.st_dev || fst.st_ino != st.st_ino) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the path changed while it was "
             "checked", target.c_str());
         return -1;
     }

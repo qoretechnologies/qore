@@ -784,8 +784,8 @@ int qore_qf_private::checkAttributeChangePolicy(const char* what, ExceptionSink*
         // object does not know the name, so the rule of an unnamed file no longer applies to it
         struct stat sbuf;
         if (fstat(fd, &sbuf)) {
-            xsink->raiseErrnoException("FILESYSTEM-ACCESS-DENIED", errno, "cannot %s the file: its status cannot "
-                "be read", what);
+            qore_raise_access_refusal_errno(xsink, QoreAccessKind::Filesystem, errno, "cannot %s the file: its "
+                "status cannot be read", what);
             return -1;
         }
         if (!sbuf.st_nlink) {
@@ -797,7 +797,8 @@ int qore_qf_private::checkAttributeChangePolicy(const char* what, ExceptionSink*
     }
     // a file without a name that the policy can check (a standard stream, also one that another file was redirected
     // to, or a pipe) is outside the policy
-    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s the file: it has no name that the security policy "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+        "cannot %s the file: it has no name that the security policy "
         "can be applied to", what);
     return -1;
 }
@@ -958,7 +959,8 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         // O_TMPFILE requires a directory)
         if (smh && (err == ELOOP || err == ENOTDIR) && !fstatat(dirfd, name, &lbuf, AT_SYMLINK_NOFOLLOW)
                 && S_ISLNK(lbuf.st_mode)) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(dir).c_str());
         } else if (q_unnamed_file_unsupported(err)) {
             xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot create an unnamed file in '%s': the system or "
@@ -1026,11 +1028,12 @@ int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* wh
     assert(unnamed);
     // code that no policy governed created the file: the policy cannot be applied to it
     if (!unnamed_policy) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the file was created by code that no "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "cannot %s: the file was created by code that no "
             "filesystem policy governed, so the security policy cannot be applied to it", what);
         return -1;
     }
     ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
     if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(smgr, unnamed_dir.c_str(), unnamed_dir.c_str(),
             QSEC_CREATE | QSEC_WRITE, q_procfs_fd(fd), &xsink2)) {
         // only a denial is replaced; any other error (ex: a pending thread cancellation) is raised as it is
@@ -1041,7 +1044,8 @@ int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* wh
             return -1;
         }
         xsink2.clear();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the security policy does not allow creating "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "cannot %s: the security policy does not allow creating "
             "and writing files in the directory that the file was created in", what);
         return -1;
     }
@@ -1529,7 +1533,7 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
     if (fstat(fd, &sbuf) || q_get_open_file_path(fd, sbuf, name, canon)) {
         // the messages name the file in the form for the code that they are built for (see canonicalize() in
         // QoreSandboxManager.cpp, qore#7507)
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file opened cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "Access to '%s' denied: the file opened cannot be "
             "identified by a path, so the security policy cannot be applied to it", qore_msg_path(name).c_str());
         return -1;
     }
@@ -1542,6 +1546,8 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
     }
     // errors name the file as given, not the file reached
     ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
+    QoreAccessDeciderHelper decider(sm);
     if (procfs ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon.c_str(), name, access_mode, procfs,
                 &xsink2)
             : !sm.checkFilesystemAccess(canon.c_str(), access_mode, &xsink2)) {
@@ -1549,8 +1555,14 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
         QoreStringDataHelper err_str(err);
         QoreString code(err_str ? err_str.c_str() : "FILESYSTEM-ACCESS-DENIED");
         xsink2.clear();
-        xsink->raiseException(code.c_str(), "Access to '%s' denied: the file opened is not permitted by the security "
-            "policy", qore_msg_path(name).c_str());
+        static constexpr const char* fmt = "Access to '%s' denied: the file opened is not permitted by the security "
+            "policy";
+        // any other code is that of a check that could not be made
+        if (!strcmp(code.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, fmt, qore_msg_path(name).c_str());
+        } else {
+            xsink->raiseException(code.c_str(), fmt, qore_msg_path(name).c_str());
+        }
         return -1;
     }
     return 0;
@@ -1711,10 +1723,10 @@ int qore_qf_private::openPinned(QoreSandboxManager& sm, const char* fn, int ofla
     }
     if (nfd < 0 && errno == ELOOP) {
         // the file became a link after it was checked
-        if (xsink) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
-                "checked", qore_msg_path(fn).c_str());
-        } else {
+        // also without a sink: the refusal is counted
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the path changed while it was checked", qore_msg_path(fn).c_str());
+        if (!xsink) {
             errno = EACCES;
         }
         return -2;

@@ -29,6 +29,10 @@ class QoreSandboxContext;
 class QoreTypeAccount;
 struct QoreProgramCreationRecord;
 
+//! Returns the number of accesses refused to the code of the calling thread; see
+//! SandboxManager::getThreadAccessRefusals() (qore#10461)
+DLLLOCAL int64 qore_get_thread_access_refusals(QoreAccessKind kind);
+
 //! Immutable intersections; the constituent managers remain live, referenced policies.
 class QoreSandboxComposition {
 public:
@@ -54,6 +58,9 @@ public:
     //! Returns the account of a manager that is not a composition: that of its isolation domain, or its own if it has
     //! none; can throw std::bad_alloc
     DLLLOCAL static std::shared_ptr<QoreTypeAccount> getTypeAccount(const QoreSandboxManager* sm);
+
+    //! Counts a refused access for a manager that is not a composition; see qore_count_access_refusal()
+    DLLLOCAL static void countAccessRefusal(QoreSandboxManager& sm, QoreAccessKind kind);
 
     //! Registers a cancel callback with the manager, or with each member of a composition (it is then called once)
     DLLLOCAL static void addCancelCallback(QoreSandboxManager& sm, void* context,

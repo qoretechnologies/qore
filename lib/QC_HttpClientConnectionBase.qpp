@@ -289,7 +289,8 @@ nothing HttpClientConnectionBase::checkSandboxUse() {
         return QoreValue();
     }
     if (qore_http_client_connection_base_ops(priv).checkSandboxUse(*sm, xsink) > 0) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code cannot decide on "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the network sandbox of the calling code cannot decide on "
             "this connection: it was opened for code under another sandbox and is still being made, or it leads to "
             "a destination that was not resolved");
     }

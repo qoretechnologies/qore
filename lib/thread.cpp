@@ -1735,6 +1735,16 @@ public:
     //! had closed the Programs of the modules to it (see qore_module_entry_refusals()); only the thread itself reads or
     //! writes it
     uint64_t module_entry_refusals = 0;
+    //! the numbers of accesses refused to the code that the thread runs, by kind (qore#10461); only the thread itself
+    //! reads or writes them
+    int64 access_refusals[QoreAccessRefusalCounts::Kinds] = {};
+    //! the same for the steps of its asynchronous operations on the async I/O thread; made for the first one
+    std::shared_ptr<QoreAccessRefusalCounts> async_access_refusals;
+    //! while the context of an asynchronous operation is applied, with those applied in it: where the refusals are
+    //! counted for the thread that submitted the operation, in the operation's context; otherwise nullptr
+    const std::shared_ptr<QoreAccessRefusalCounts>* submitter_refusals = nullptr;
+    //! in a QoreSubmitterScope: the context of the operation, whose sandboxes count the refusals; otherwise nullptr
+    const QoreSandboxContext* submitter_context = nullptr;
     int tid;
     //! the number of Programs whose data the thread deletes; see qore_reference_program_needs_entry()
     unsigned pgm_teardown_depth = 0;
@@ -15342,6 +15352,250 @@ QoreSandboxManager* qore_sandbox_thread_account_ref(QoreSandboxManager* governin
     }
 }
 
+static bool qore_no_sandbox_manager_seen();
+// true on a thread of the async I/O controller; defined in AsyncIoControllerPriv.cpp
+DLLLOCAL bool qore_on_async_io_thread();
+
+//! the sandbox whose policy the thread checks (see QoreAccessDeciderHelper)
+static thread_local constinit QoreSandboxManager* access_decider = nullptr;
+//! the innermost probe of the thread (see QoreAccessProbe)
+static thread_local constinit QoreAccessProbe* access_probe = nullptr;
+
+QoreAccessDeciderHelper::QoreAccessDeciderHelper(QoreSandboxManager& sm) : prev(access_decider) {
+    access_decider = &sm;
+}
+
+QoreAccessDeciderHelper::~QoreAccessDeciderHelper() {
+    access_decider = prev;
+}
+
+QoreAccessProbe::QoreAccessProbe(ExceptionSink& xsink) : xsink(&xsink), prev(access_probe) {
+    access_probe = this;
+}
+
+QoreAccessProbe::~QoreAccessProbe() {
+    assert(access_probe == this);
+    access_probe = prev;
+}
+
+bool QoreAccessProbe::isRefused() const {
+    return refused;
+}
+
+struct QoreAccessProbeOps {
+    //! Returns true if the refusals raised in \a xsink do not count
+    DLLLOCAL static bool probes(const ExceptionSink* xsink) {
+        for (QoreAccessProbe* p = access_probe; p; p = p->prev) {
+            if (p->xsink == xsink) {
+                p->refused = true;
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+//! Visits the sandboxes that a refusal on the thread counts for: that whose policy is checked, those that govern the
+//! code, and those of the calls that enclose it
+/** Each member of a composition is visited, and a sandbox can be visited more than once.  Allocates nothing
+
+    @return false if \a visit ended the walk, true otherwise
+*/
+template <typename V>
+static bool visit_access_refusal_sandboxes(ThreadData* td, V& visit) {
+    auto visit_all = [&visit](QoreSandboxManager* sm) -> bool {
+        if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+            for (QoreSandboxManager* member : *members) {
+                if (!visit(member)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return visit(sm);
+    };
+    if (access_decider && !visit_all(access_decider)) {
+        return false;
+    }
+    if (!td) {
+        return true;
+    }
+    // work of the library for the submitter of an operation, whose context is not applied
+    if (const QoreSandboxContext* ctx = td->submitter_context) {
+        for (QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                ctx->provenance_policy_manager}) {
+            if (sm && !visit_all(sm)) {
+                return false;
+            }
+        }
+        for (QoreSandboxManager* sm : ctx->enclosing.get()) {
+            if (!visit_all(sm)) {
+                return false;
+            }
+        }
+    }
+    return (visit_thread_sandbox_stack(td, nullptr, false, false, visit_all)
+        && visit_thread_provenance(td, false, false, visit_all) && visit_thread_call_sandboxes(td, false, visit_all));
+}
+
+void qore_count_access_refusal(QoreAccessKind kind) {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        if (td->submitter_refusals) {
+            (*td->submitter_refusals)->add(kind);
+        } else if (!qore_on_async_io_thread()) {
+            ++td->access_refusals[static_cast<size_t>(kind)];
+        }
+    }
+    if (qore_no_sandbox_manager_seen()) {
+        return;
+    }
+    // each sandbox once: the one that a visit gives is counted if no visit before it gave it
+    size_t pos = 0;
+    auto count = [td, kind, &pos](QoreSandboxManager* sm) -> bool {
+        size_t i = 0;
+        bool known = false;
+        auto find = [sm, pos, &i, &known](QoreSandboxManager* other) -> bool {
+            if (i++ == pos) {
+                return false;
+            }
+            known = other == sm;
+            return !known;
+        };
+        visit_access_refusal_sandboxes(td, find);
+        ++pos;
+        if (!known) {
+            QoreSandboxComposition::countAccessRefusal(*sm, kind);
+        }
+        return true;
+    };
+    visit_access_refusal_sandboxes(td, count);
+}
+
+//! Returns the code of the exception of a refusal
+static const char* get_access_refusal_code(QoreAccessKind kind) {
+    switch (kind) {
+        case QoreAccessKind::Filesystem:
+            return "FILESYSTEM-ACCESS-DENIED";
+        case QoreAccessKind::Network:
+            return "NETWORK-ACCESS-DENIED";
+        case QoreAccessKind::Process:
+            return "PROCESS-ACCESS-DENIED";
+        case QoreAccessKind::Datasource:
+            break;
+    }
+    assert(kind == QoreAccessKind::Datasource);
+    return "DATASOURCE-ACCESS-DENIED";
+}
+
+AbstractQoreNode* qore_raise_access_refusal(ExceptionSink* xsink, QoreAccessKind kind, const char* fmt, ...) {
+    // counted first, so that a refusal whose exception cannot be made for lack of memory is counted, too
+    if (!QoreAccessProbeOps::probes(xsink)) {
+        qore_count_access_refusal(kind);
+    }
+    if (!xsink) {
+        return nullptr;
+    }
+    QoreStringNodeHolder desc(new QoreStringNode);
+    va_list args;
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc->vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+    return xsink->raiseException(get_access_refusal_code(kind), desc.release());
+}
+
+AbstractQoreNode* qore_raise_access_refusal_errno(ExceptionSink* xsink, QoreAccessKind kind, int en, const char* fmt,
+        ...) {
+    if (!QoreAccessProbeOps::probes(xsink)) {
+        qore_count_access_refusal(kind);
+    }
+    if (!xsink) {
+        return nullptr;
+    }
+    QoreStringNodeHolder desc(new QoreStringNode);
+    va_list args;
+    while (true) {
+        va_start(args, fmt);
+        int rc = desc->vsprintf(fmt, args);
+        va_end(args);
+        if (!rc) {
+            break;
+        }
+    }
+    return xsink->raiseErrnoException(get_access_refusal_code(kind), en, desc.release());
+}
+
+int64 qore_get_thread_access_refusals(QoreAccessKind kind) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    if (td->submitter_refusals) {
+        return (*td->submitter_refusals)->get(kind);
+    }
+    return td->access_refusals[static_cast<size_t>(kind)]
+        + (td->async_access_refusals ? td->async_access_refusals->get(kind) : 0);
+}
+
+std::shared_ptr<QoreAccessRefusalCounts> qore_get_async_access_refusals() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return nullptr;
+    }
+    // work that a step or a callback submits counts for the thread that submitted the first operation
+    if (td->submitter_refusals) {
+        return *td->submitter_refusals;
+    }
+    if (qore_on_async_io_thread()) {
+        return nullptr;
+    }
+    if (!td->async_access_refusals) {
+        td->async_access_refusals = std::make_shared<QoreAccessRefusalCounts>();
+    }
+    return td->async_access_refusals;
+}
+
+std::shared_ptr<QoreAccessRefusalCounts> qore_get_host_async_access_refusals() {
+    return qore_no_sandbox_manager_seen() ? nullptr : qore_get_async_access_refusals();
+}
+
+QoreSubmitterScope::QoreSubmitterScope(const std::shared_ptr<const QoreSandboxContext>& ctx,
+        const std::shared_ptr<QoreAccessRefusalCounts>& host_refusals)
+        : origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    if (ctx && ctx->access_refusals) {
+        this->ctx = ctx;
+        refusals = ctx->access_refusals;
+    } else if (host_refusals) {
+        refusals = host_refusals;
+    } else if (!td->submitter_refusals && !td->submitter_context) {
+        return;
+    }
+    // without a counter of its own, the operation does not count for the one whose step ends or cancels it
+    old_refusals = td->submitter_refusals;
+    old_ctx = td->submitter_context;
+    td->submitter_refusals = refusals ? &refusals : nullptr;
+    td->submitter_context = this->ctx.get();
+    applied = true;
+}
+
+QoreSubmitterScope::~QoreSubmitterScope() {
+    if (applied) {
+        if (ThreadData* td = thread_data.get()) {
+            td->submitter_refusals = old_refusals;
+            td->submitter_context = old_ctx;
+        }
+    }
+}
+
 //! Returns true while no sandbox manager has been created in the process, so that no lookup can find one (qore#7374)
 /** The lookups of the managers that govern the calling code return only managers, which exist only once one was
     created: QoreSandboxManager's constructor sets qore_sandbox_seen_flag (release) before the manager can be
@@ -16263,15 +16517,11 @@ static bool qore_hidden_caller_is_restricted(const ThreadData* td) {
     return false;
 }
 
-bool qore_caller_is_untrusted() {
+//! the part of qore_caller_is_untrusted() that no sandbox decides: the restrictions of the code
+static bool qore_caller_is_domain_restricted_or_hidden(const ThreadData* td) {
     // the in-module domain only marks the Programs of modules
     const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(QDOM_IN_MODULE);
-    ThreadData* td = thread_data.get();
-    // before the library is initialized, only the embedding application runs
-    if (!td) {
-        return false;
-    }
     if (!!(td->runtime_po_state.po & restricting)) {
         return true;
     }
@@ -16285,6 +16535,18 @@ bool qore_caller_is_untrusted() {
         if (!mib.lift && mib.loader_untrusted) {
             return true;
         }
+    }
+    return false;
+}
+
+bool qore_caller_is_untrusted() {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return false;
+    }
+    if (qore_caller_is_domain_restricted_or_hidden(td)) {
+        return true;
     }
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
     return static_cast<bool>(governing);
@@ -18057,7 +18319,8 @@ int qore_check_process_control(const char* what, ExceptionSink* xsink) {
     if (!qore_caller_restricts_process_control()) {
         return 0;
     }
-    xsink->raiseException("PROCESS-ACCESS-DENIED", "%s() cannot be called by code that a restricting sandbox "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Process,
+        "%s() cannot be called by code that a restricting sandbox "
         "governs, or by code acting for it: the sandbox controls what the code may do to the process only through "
         "its policies (see SandboxManager::setUncontrolledApiPolicy())", what);
     return -1;
@@ -21937,6 +22200,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     program_ids = src->program_ids;
     enclosing = QoreEnclosingSandboxes(src->enclosing);
     budgets = src->budgets;
+    access_refusals = src->access_refusals;
     pgm_id = src->pgm_id;
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
     in_build = src->in_build;
@@ -23496,6 +23760,20 @@ bool qore_caller_created_object(const QoreObject& obj) {
     return qore_sandbox_current_code_created(owner, owner);
 }
 
+bool qore_method_caller_is_untrusted(const QoreObject& self) {
+    ThreadData* td = thread_data.get();
+    // as in qore_owner_check_caller_created_object(): the frames that the call applied for the object do not count;
+    // unknown (-1) counts as untrusted (fails closed)
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty() && !td->receiver_elision_lost) {
+        const QoreProvenanceFrameSkip skip(td, &self);
+        if (skip.skipsAny()) {
+            return qore_caller_is_domain_restricted_or_hidden(td)
+                || qore_caller_sandbox_state_intern(nullptr, false, &skip) != 0;
+        }
+    }
+    return qore_caller_is_untrusted();
+}
+
 bool qore_owner_check_caller_created_object(const QoreObject& obj) {
     ThreadData* td = thread_data.get();
     // a record of an elided frame that is missing would make a frame look like the object's alone: every frame counts
@@ -24451,6 +24729,12 @@ QoreSandboxContextHelper::QoreSandboxContextHelper(const QoreSandboxContext& ctx
             qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_scope_ctx_is_restricted(&ctx); });
         }
         active = true;
+        old_refusals = td->submitter_refusals;
+        old_submitter_context = td->submitter_context;
+        if (ctx.access_refusals) {
+            td->submitter_refusals = &ctx.access_refusals;
+            td->submitter_context = nullptr;
+        }
         td->enterContinuation(ctx, saved, this);
     }
 }
@@ -24459,6 +24743,8 @@ QoreSandboxContextHelper::~QoreSandboxContextHelper() {
     if (active) {
         ThreadData* td = thread_data.get();
         td->leaveContinuation(ctx, saved, this);
+        td->submitter_refusals = old_refusals;
+        td->submitter_context = old_submitter_context;
         if (applied) {
             td->sandbox_context = old_ctx;
             td->sandbox_context_pgm_ctx = old_pgm_ctx;

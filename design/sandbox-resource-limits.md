@@ -579,6 +579,7 @@ that a call started with.
 | `getMemoryLimit()` | `getMemoryLimit()` | tightest constituent limit for a composite manager |
 | `getMemoryUsage()` | `getMemoryUsage()` | the bytes charged to the sandbox, including what threads have borrowed |
 | `getMemoryRefusals()` | `getMemoryRefusals()` | how many `SANDBOX-MEMORY-LIMIT` exceptions were raised for the sandbox; counted where they are raised |
+| `getAccessRefusals(kind)` | `getAccessRefusals()`, static `getThreadAccessRefusals()` | how many accesses were refused (no limit, but kept beside the memory numbers); counted by `qore_raise_access_refusal()`, never by the text of an error code (#10461) |
 | — | static `getThreadMemoryLimit()` | the smallest limit that the current thread's memory is charged to, enclosing sandboxes included; 0 = none |
 | — | `SandboxConfigInfo::memory_limit` | |
 | `createLockdown()` / `createWebSafe()` | same | 10 MB / 100 MB (the values the removed presets documented) |

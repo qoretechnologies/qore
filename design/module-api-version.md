@@ -384,6 +384,13 @@ module that is built with the new headers and reads from a stream with these fun
 module must be paired with a library that has the export.  The header record (`cmake/module-api-headers.txt`) is updated
 without an API increment.
 
+`qore_raise_access_refusal()`, `qore_raise_access_refusal_errno()`, `qore_count_access_refusal()`, `QoreAccessProbe`,
+`QoreAccessDeciderHelper`, the enumeration `QoreAccessKind` and the nonvirtual member function `QoreSandboxManager::getAccessRefusals()`
+(`qore/QoreSandboxManager.h`, #10461) are added under API 2.4; the feature macro is `_QORE_HAS_ACCESS_REFUSALS`.  No class
+layout, existing signature or inline code changes.  A module that raises the exception of a refused access itself works
+as before, and its refusals are not counted; one that calls the new functions must be paired with a library that has
+them.  The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
+
 `QoreReflectionCaller` (`qore/QoreReflection.h`, #7938) checks reading and writing separately under API 2.4.  The existing
 names (`Access::Value`, `appliesMemberAccess()`, `checkClassElementAccess()`, `canUseObjectElementClass()`,
 `appliesModuleExports()`, `canSeeNamespace()`, `canSeeDeclaration()`, `canSeeClass()` and `canSeeVariant()`) answer for

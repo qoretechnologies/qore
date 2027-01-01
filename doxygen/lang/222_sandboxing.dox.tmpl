@@ -6947,6 +6947,61 @@ sm.setMaxThreads(4);
     |\c THREAD-CREATION-FAILURE|SandboxManager|Thread limit exceeded
     |Parse error|Parse Options|Code uses disabled functionality
 
+    @subsection sandbox_access_refusals Counting Refused Accesses
+
+    The code of a sandbox can handle the exception of a refused access and return a result without the data, or raise an
+    exception of its own with the same code.  To know what the sandbox refused, the host reads numbers that the code
+    cannot change: @ref Qore::SandboxManager::getAccessRefusals() "SandboxManager::getAccessRefusals()" for a sandbox, and
+    @ref Qore::SandboxManager::getThreadAccessRefusals() "SandboxManager::getThreadAccessRefusals()" for the calling
+    thread.  They give one number for each kind of access (@ref Qore::SandboxAccessRefusalInfo "SandboxAccessRefusalInfo")
+    and only grow, so the host compares the numbers before and after a call:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
+auto result = p.callFunction("report");
+hash<SandboxAccessRefusalInfo> after = SandboxManager::getThreadAccessRefusals();
+if (after.filesystem > before.filesystem || after.network > before.network) {
+    printf("the report can be incomplete: the sandbox refused an access\n");
+}
+    @endcode
+
+    A refusal is counted once when it is decided, whether or not its exception is handled, and whatever later becomes
+    of the call; the numbers do not say how many calls failed:
+    - at every sandbox that governs the code, also those of the calls that enclose it and each member of a composite of
+      sandboxes; and at the sandbox whose policy was asked if that is another one, such as the sandbox of the code that
+      created the object in use
+    - at the thread that runs the code.  Other threads that the code starts count at themselves, so the host finds their
+      refusals only at the sandbox
+
+    The refusal of a step or a callback of an asynchronous operation, on whatever thread it runs, is counted at the
+    thread that submitted the operation, also if nobody fetches its result:
+    - it is counted when it is decided, so a refusal of an operation that has not ended yet is not counted yet
+    - work that the operation starts itself, such as another connection, counts at the same thread; an access that is
+      tried again and refused again is counted again
+    - if no sandbox governs the operation, a step or a callback of it that is %Qore code counts at the thread that runs
+      it, as other code of the host does
+    - the sandboxes of the code that submitted the operation also count a refusal of code of a trusted build that a step
+      calls
+    - sandboxed code that the host calls runs in the thread of the host, and host code can submit an operation for
+      sandboxed code: the host's thread submitted it then.  An operation that the code left behind can be refused later,
+      when the same thread already runs other code: the number of the thread does not say whose access was refused, but
+      the number of the sandbox does
+
+    Not counted are:
+    - exceptions that a program raises or passes on, whatever their code, and the same refusal when it is raised again
+      in another thread or with another text
+    - questions, such as @ref Qore::SandboxManager::isFilesystemAccessAllowed()
+      "SandboxManager::isFilesystemAccessAllowed()", and entries that are left out of a result because they cannot be
+      read, as in a directory listing or in the result of @ref Qore::glob() "glob()"
+    - refusals of parse options and functional domains, and those with other codes, such as \c SANDBOX-ACCESS-DENIED
+    - refusals that %Qore code raises: some modules (@ref fsutilintro "FsUtil", @ref webutilintro "WebUtil",
+      @ref dbdataproviderintro "DbDataProvider", @ref sqlutilintro "SqlUtil" and @ref dataproviderintro "DataProvider")
+      ask the policy first and raise the exception themselves
+    - refusals of binary modules that raise the exception themselves instead of calling qore_raise_access_refusal(),
+      which includes every module built for an earlier version of %Qore
+
+    The numbers are therefore "at least": more than before means that an access was refused, but no change does not
+    prove that none was.
+
     @section sandbox_best_practices Best Practices
 
     1. <b>Defense in depth</b>: Combine parse options with SandboxManager
