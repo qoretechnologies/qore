@@ -117,6 +117,7 @@ public class RestBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         map AbstractModelRegistryBackend::validateTagName($1), metadata.tags;
+        AbstractModelRegistryBackend::validateFormats(metadata);
         string version_id = metadata.version_id;
 
         # POST metadata + base64-encoded artifact
@@ -140,6 +141,9 @@ public class RestBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
         AbstractModelRegistryBackend::validateArtifactName(artifact_name);
+        if (exists metadata.format) {
+            AbstractModelRegistryBackend::validateFormat(metadata.format);
+        }
         metadata.name = artifact_name;
         metadata.size = artifact.size();
         hash<auto> body = metadata + {

@@ -60,6 +60,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         #! In-memory index cache: model_dir → {"index": hash, "mtime": date}
         hash<string, hash<auto>> index_cache;
 
+        #! The formats of primary artifacts that are looked for first
+        const KnownFormats = ("qml", "onnx", "json");
+
         #! Mutex for thread-safe cache access
         Mutex index_mutex();
     }
@@ -88,6 +91,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         map AbstractModelRegistryBackend::validateTagName($1), metadata.tags;
+        AbstractModelRegistryBackend::validateFormats(metadata);
         string version_id = metadata.version_id;
         string ext = metadata.format ?? "qml";
         if (!metadata.artifacts) {
@@ -101,6 +105,12 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             },);
         }
 
+        # the metadata of a version is in "v_<version>.meta.json"
+        if (version_id =~ /[.]meta\z/ && ext == "json") {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid version_id '%s' for the format '%s': the file of the metadata "
+                "of another version would have the same name", version_id, ext);
+        }
+
         # Create model directory
         string model_dir = getModelDir(name);
         if (!is_dir(model_dir)) {
@@ -108,7 +118,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         }
 
         # Save artifact to file (extension matches format)
-        string artifact_file = model_dir + DirSep + "v_" + version_id + "." + ext;
+        string artifact_file = getPrimaryFile(model_dir, version_id, ext);
         try {
             {
                 File f();
@@ -137,6 +147,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
         AbstractModelRegistryBackend::validateArtifactName(artifact_name);
+        if (exists metadata.format) {
+            AbstractModelRegistryBackend::validateFormat(metadata.format);
+        }
         string model_dir = getModelDir(name);
         hash<ModelVersionInfo> version_meta = getVersionMetadata(name, version_id);
 
@@ -186,13 +199,24 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         }
 
         # Try known extensions in order of likelihood
-        string base = model_dir + DirSep + "v_" + version_id;
         *string artifact_file;
-        foreach string ext in ("qml", "onnx", "json") {
-            string candidate = base + "." + ext;
+        foreach string ext in (KnownFormats) {
+            string candidate = getPrimaryFile(model_dir, version_id, ext);
             if (is_file(candidate)) {
                 artifact_file = candidate;
                 break;
+            }
+        }
+        if (!artifact_file) {
+            # a version in any other format
+            foreach hash<ModelVersionInfo> version in (listVersions(name)) {
+                if (version.version_id == version_id) {
+                    string candidate = getPrimaryFile(model_dir, version_id, version.format ?? "qml");
+                    if (is_file(candidate)) {
+                        artifact_file = candidate;
+                    }
+                    break;
+                }
             }
         }
         if (!artifact_file) {
@@ -220,8 +244,8 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             hash<ModelVersionInfo> meta = getVersionMetadata(name, version_id);
             foreach hash<ModelArtifactInfo> artifact_info in (meta.artifacts) {
                 if (artifact_info.name == artifact_name) {
-                    string primary_file = model_dir + DirSep + "v_" + version_id
-                        + "." + artifact_info.format;
+                    string primary_file = getPrimaryFile(model_dir, version_id,
+                        artifact_info.format ?? meta.format ?? "qml");
                     if (is_file(primary_file)) {
                         File f();
                         f.open(primary_file, O_RDONLY);
@@ -361,6 +385,9 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         int deleted = 0;
         list<hash<auto>> kept();
 
+        # the IDs are in the names of the files; checked before anything is deleted
+        map AbstractModelRegistryBackend::validateVersionId($1.version_id), versions;
+
         # Always keep the latest N
         int keep_from = versions.size() - keep_latest;
         for (int i = 0; i < versions.size(); ++i) {
@@ -371,11 +398,18 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             if (keep) {
                 push kept, versions[i];
             } else {
-                # Delete artifact files (try all known extensions)
+                # Delete artifact files: all known extensions and that of the version's own format; a stored format that
+                # is not valid is in no file name
                 string base = model_dir + DirSep + "v_"
                     + versions[i].version_id;
-                foreach string ext in ("qml", "onnx", "json") {
-                    string artifact_file = base + "." + ext;
+                list<string> exts = KnownFormats;
+                auto format = versions[i].format;
+                if (format.typeCode() == NT_STRING && !exts.contains(format)
+                        && AbstractModelRegistryBackend::isValidFormat(format)) {
+                    push exts, format;
+                }
+                foreach string ext in (exts) {
+                    string artifact_file = getPrimaryFile(model_dir, versions[i].version_id, ext);
                     if (is_file(artifact_file)) {
                         if (unlink(artifact_file)) {
                             throw "ML-REGISTRY-ERROR",
@@ -654,6 +688,13 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             f.open(manifest_file, O_CREAT | O_WRONLY | O_TRUNC, 0644);
             f.write(make_json(metadata, JGF_ADD_FORMATTING));
         }
+    }
+
+    #! Private: returns the path of the primary artifact of a version
+    private static string getPrimaryFile(string model_dir, string version_id, string format) {
+        AbstractModelRegistryBackend::validateVersionId(version_id);
+        AbstractModelRegistryBackend::validateFormat(format);
+        return model_dir + DirSep + "v_" + version_id + "." + format;
     }
 
     #! Private: returns the package directory for a version

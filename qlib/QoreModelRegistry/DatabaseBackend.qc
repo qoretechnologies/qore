@@ -88,6 +88,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
         map AbstractModelRegistryBackend::validateTagName($1), metadata.tags;
+        AbstractModelRegistryBackend::validateFormats(metadata);
         string version_id = metadata.version_id;
         string eff_tenant = tenant_id ?? "";
 
@@ -187,6 +188,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
         AbstractModelRegistryBackend::validateArtifactName(artifact_name);
+        if (exists metadata.format) {
+            AbstractModelRegistryBackend::validateFormat(metadata.format);
+        }
         string eff_tenant = tenant_id ?? "";
         hash<auto> ver_row = getVersionRow(name, version_id, eff_tenant);
 

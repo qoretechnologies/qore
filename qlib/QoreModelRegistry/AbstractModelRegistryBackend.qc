@@ -290,6 +290,13 @@ public hashdecl PruneOptions {
     @since QoreModelRegistry 1.0.0
 */
 public class AbstractModelRegistryBackend {
+    public {
+        #! The highest number of characters in a format
+        /** @since QoreModelRegistry 1.5
+        */
+        const MaxFormatLength = 50;
+    }
+
     private {
         #! Optional tenant ID for multi-tenant deployments
         *string tenant_id;
@@ -317,7 +324,7 @@ public class AbstractModelRegistryBackend {
         - \c metrics: optional hash of performance metrics
         - \c tags: optional list of string tags
         - \c training_data_hash: optional hash identifying training data
-        - \c format: serialization format ("qml", "onnx", "json")
+        - \c format: serialization format, for example "qml", "onnx", or "json"; see @ref validateFormat()
         - \c file_size: size of the artifact in bytes
 
         @return the version ID string
@@ -663,7 +670,8 @@ public class AbstractModelRegistryBackend {
     #! Validates an artifact name as the name of a file in a package
     /** @param artifact_name the artifact name to validate
 
-        @throw ML-REGISTRY-ERROR if the name is empty, \c ".", or \c "..", or has a path separator
+        @throw ML-REGISTRY-ERROR if the name is empty, \c ".", or \c "..", or has a path separator or a null
+        character
 
         @since QoreModelRegistry 1.5
     */
@@ -671,10 +679,52 @@ public class AbstractModelRegistryBackend {
         if (!artifact_name.val()) {
             throw "ML-REGISTRY-ERROR", "artifact name must not be empty";
         }
-        if (artifact_name == "." || artifact_name == ".." || artifact_name =~ /[\\\/]/) {
-            throw "ML-REGISTRY-ERROR", sprintf("invalid artifact name '%s': path separators and traversal segments are "
-                "not allowed", artifact_name);
+        if (artifact_name == "." || artifact_name == ".." || artifact_name =~ /[\\\/\x00]/) {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid artifact name '%s': path separators, null characters, and "
+                "traversal segments are not allowed", artifact_name);
         }
+    }
+
+    #! Returns True if a format is valid
+    /** @param format the format to check
+
+        @return True if @ref validateFormat() accepts the format
+
+        @since QoreModelRegistry 1.5
+    */
+    static bool isValidFormat(string format) {
+        return format.length() <= MaxFormatLength && format =~ /\A[a-zA-Z0-9_+\-]+\z/;
+    }
+
+    #! Validates the format of a version or artifact
+    /** The format is the extension of a file name. It has 1 to 50 letters, digits, hyphens, underscores, and plus
+        signs, for example \c "onnx" or \c "pytorch-pickle".
+
+        @param format the format to validate
+
+        @throw ML-REGISTRY-ERROR if the format is invalid
+
+        @since QoreModelRegistry 1.5
+    */
+    static nothing validateFormat(string format) {
+        if (!AbstractModelRegistryBackend::isValidFormat(format)) {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid format '%s': it must have 1 to %d alphanumeric characters, "
+                "hyphens, underscores, and plus signs", format, MaxFormatLength);
+        }
+    }
+
+    #! Validates the format of a version and those of its artifacts
+    /** @param metadata the metadata of the version
+
+        @throw ML-REGISTRY-ERROR if a format is invalid
+
+        @since QoreModelRegistry 1.5
+    */
+    static nothing validateFormats(hash<ModelVersionInfo> metadata) {
+        if (exists metadata.format) {
+            AbstractModelRegistryBackend::validateFormat(metadata.format);
+        }
+        map AbstractModelRegistryBackend::validateFormat($1.format), metadata.artifacts, exists $1.format;
     }
 
     #! Validates a tag name

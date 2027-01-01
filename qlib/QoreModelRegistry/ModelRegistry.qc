@@ -1600,6 +1600,7 @@ public class ModelRegistry {
     #! Materializes an ONNX package entry artifact and external data files
     private string materializeOnnxPackage(string name, string version_id,
             hash<ModelVersionInfo> meta, string entry_artifact, string target_dir) {
+        validatePackageArtifactName(entry_artifact);
         string model_path = target_dir + DirSep + entry_artifact;
         writeBinaryFile(model_path, backend.loadNamedArtifact(name, version_id, entry_artifact));
         foreach string external_file in (getOnnxExternalDataArtifactNames(meta, entry_artifact)) {
