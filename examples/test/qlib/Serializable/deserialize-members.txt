@@ -7,13 +7,13 @@ ConnectionProvider::AbstractConnection (deserializeMembers): creator_lent_restri
 ConnectionProvider::FilesystemConnection (deserializeMembers): logger transient_info
 DataProvider::AbstractDataProcessor (serializeMembers): in_dispatch in_flush_dispatch keep_limit keep_limited keep_what kept_count kept_size record_count record_size replaced_count replaced_size thread_local_data
 DataProvider::DataProviderTypeCache (deserializeMembers): rwlock
-DataProvider::QoreDataType (deserializeMembers): decimal_limits frozen own_class pattern_cache shared_object
+DataProvider::QoreDataType (deserializeMembers): decimal_limits enum_cache frozen own_class pattern_cache shared_object
 DbDataProvider::DatasourceConnection (deserializeMembers): creator_snapshot creator_snapshot_urlh logger transient_info
 MysqlSqlUtil::MysqlNumericColumn (deserializeMembers):
-OpenApi3::OpenApi3HashDataType (serializeMembers): building_fields building_followers building_source decimal_limits frozen optional_members own_class pattern_cache shared_object
+OpenApi3::OpenApi3HashDataType (serializeMembers): building_fields building_followers building_source decimal_limits enum_cache frozen optional_members own_class pattern_cache shared_object
 OpenApi3::OpenApi3Schema (deserializeMembers): external_sources logger not_owners not_sources pending_compositions schema_depth unresolved_mappings
-OpenApi3::OpenApi3TupleDataType (serializeMembers): decimal_limits frozen own_class pattern_cache shared_object
-OpenApi3::OpenApi3UnionDataType (serializeMembers): decimal_limits frozen pattern_cache shared_object
+OpenApi3::OpenApi3TupleDataType (serializeMembers): decimal_limits enum_cache frozen own_class pattern_cache shared_object
+OpenApi3::OpenApi3UnionDataType (serializeMembers): decimal_limits enum_cache frozen pattern_cache shared_object
 OpenApi3::OperationObject (deserializeMembers): path_template_re
 OpenApi3::PathComponent (deserializeMembers): template_res
 OpenApi3::SchemaObject (deserializeMembers): composing mappings_restored pattern_cache pending_composition pending_copy shared_object xml_override
