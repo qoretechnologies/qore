@@ -54,9 +54,9 @@ public class BitlyUpdateQrCodeRequestDataType inherits HashDataType {
             "destination": {
                 "type": new BitlyQrCodeDestinationDataType(AutoHashOrNothingType),
                 "display_name": "Destination",
-                "short_desc": "New target URL or bitlink",
-                "desc": "The new destination for the QR code. Provide either `long_url` "
-                    "or `bitlink_id`",
+                "short_desc": "Deprecated; ignored by Bitly QR code update",
+                "desc": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; "
+                    "this option has no effect and is not sent (retained for compatibility with saved actions)",
             },
             "render_customizations": {
                 "type": new BitlyRenderCustomizationsDataType(AutoHashOrNothingType),
@@ -119,6 +119,8 @@ public class BitlyUpdateQrCodeDataProvider inherits BitlyDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string qrcode_id = remove req.qrcode_id;
+        # PATCH /v4/qr-codes/{qrcode_id} does not accept destination; drop it if supplied by a saved action
+        remove req.destination;
         return doPatch("qr-codes/" + qrcode_id, req);
     }
 

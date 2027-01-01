@@ -72,19 +72,22 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
                 "display_name": "Created after",
                 "short_desc": "Filter by creation date (after)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "Filter bitlinks created after this ISO 8601 timestamp",
+                "desc": "Filter bitlinks created after this Unix epoch timestamp (seconds) or ISO 8601 timestamp "
+                    "(converted to Unix epoch seconds)",
             },
             "created_before": <DataProviderOptionInfo>{
                 "display_name": "Created before",
                 "short_desc": "Filter by creation date (before)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "Filter bitlinks created before this ISO 8601 timestamp",
+                "desc": "Filter bitlinks created before this Unix epoch timestamp (seconds) or ISO 8601 timestamp "
+                    "(converted to Unix epoch seconds)",
             },
             "modified_after": <DataProviderOptionInfo>{
                 "display_name": "Modified after",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "Filter bitlinks modified after this ISO 8601 timestamp",
+                "desc": "Filter bitlinks modified after this Unix epoch timestamp (seconds) or ISO 8601 timestamp "
+                    "(converted to Unix epoch seconds)",
             },
             "archived": <DataProviderOptionInfo>{
                 "display_name": "Archived",
@@ -202,16 +205,16 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
         # Build query params
         hash<auto> params;
         if (search_options.keyword) {
-            params.keyword = search_options.keyword;
+            params.query = search_options.keyword;
         }
         if (search_options.created_after) {
-            params.created_after = search_options.created_after;
+            params.created_after = formatEpochParam(search_options.created_after);
         }
         if (search_options.created_before) {
-            params.created_before = search_options.created_before;
+            params.created_before = formatEpochParam(search_options.created_before);
         }
         if (search_options.modified_after) {
-            params.modified_after = search_options.modified_after;
+            params.modified_after = formatEpochParam(search_options.modified_after);
         }
         if (search_options.archived) {
             params.archived = search_options.archived;
@@ -230,6 +233,14 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
             "groups/" + group_guid + "/bitlinks", "links", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
+    }
+
+    #! Converts a Unix epoch seconds string or ISO 8601 timestamp string to Unix epoch seconds
+    private static string formatEpochParam(string val) {
+        if (val =~ /^[0-9]+$/) {
+            return val;
+        }
+        return string(get_epoch_seconds(date(val)));
     }
 
     #! Returns static provider info

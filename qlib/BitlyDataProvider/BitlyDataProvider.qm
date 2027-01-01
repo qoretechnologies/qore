@@ -177,7 +177,7 @@ module BitlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": BitlyCreateCustomBitlinkDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return new BitlyBitlinkDataType();
+                return new BitlyCustomBitlinkDataType();
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BitlyCreateCustomBitlinkRequestDataType::Fields),
@@ -534,7 +534,7 @@ module BitlyDataProvider {
             "groups": "QR Codes",
             "display_name": "Update a QR code",
             "short_desc": "Update an existing QR code",
-            "desc": "Update the title, destination, appearance, or archive status of a QR code",
+            "desc": "Update the title, appearance, tags, expiration, or archive status of a QR code",
             "action_code": DPAT_API,
             "data_provider_info": BitlyUpdateQrCodeDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
@@ -567,6 +567,12 @@ module BitlyDataProvider {
                     "short_desc": "Group to list QR codes for",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "groups",
+                    "preselected": True,
+                },
+                "limit": <ActionOptionInfo>{
+                    "display_name": "Limit",
+                    "short_desc": "Maximum results",
+                    "type": AbstractDataProviderTypeMap."*int",
                     "preselected": True,
                 },
             },
