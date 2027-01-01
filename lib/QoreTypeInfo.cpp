@@ -1818,7 +1818,7 @@ static constexpr std::chrono::seconds QORE_TYPE_SCAN_PAUSE_MAX(60);
     are not examined in a pause; the ones before \c mark join them when \c aged reaches QORE_TYPE_SCAN_PAUSE_RATE.  A
     retirement appends to the list and changes nothing here
 */
-static struct {
+struct QoreTypeScanState {
     size_t old = 0;
     size_t mark = 0;
     size_t aged = 0;
@@ -1829,7 +1829,10 @@ static struct {
     //! changes when a burst starts and when a scan counts for it
     uint64_t seq = 0;
     std::chrono::steady_clock::time_point pause_start;
-} type_scan_state;
+};
+static_assert(std::is_trivially_destructible_v<QoreTypeScanState>,
+    "no destructor runs at exit: a declaration can be retired and scanned then");
+static QoreTypeScanState type_scan_state;
 #ifdef DEBUG
 static std::atomic<int64_t> qore_dbg_partial_scans{0};
 //! the pauses that ended because of their time

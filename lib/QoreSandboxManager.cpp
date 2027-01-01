@@ -3593,8 +3593,8 @@ struct QoreTypeAccountTable {
 
 //! never destroyed: a declaration or Program that is destroyed at exit can still hold an account
 static QoreTypeAccountTable& qore_type_account_table() {
-    static QoreNeverDestroyed<QoreTypeAccountTable> table;
-    return table.value;
+    static QoreNeverDestroyedLocal<QoreTypeAccountTable> table;
+    return table.get();
 }
 
 // created during static initialization, so that its fork handler is not registered while another registered lock is
