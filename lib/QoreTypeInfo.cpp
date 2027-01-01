@@ -7530,6 +7530,12 @@ static const QoreTypeInfo* qore_parse_type_limit_error(const QoreProgramLocation
     return autoTypeInfo;
 }
 
+int qore_parse_raise_type_limit_error(const QoreProgramLocation* loc, const char* name) {
+    int err = 0;
+    qore_parse_type_limit_error(loc, name, err);
+    return err;
+}
+
 //! returns the type that was resolved, or raises the parse error if it is beyond a limit of types
 static const QoreTypeInfo* qore_parse_check_type_limits(const QoreProgramLocation* loc, const char* name,
         const QoreTypeInfo* ti, int& err) {
@@ -12830,7 +12836,9 @@ signed char QoreTypeInfo::getStoreCheckIntern(const QoreTypeInfo* ti) {
             c = StoreCheckIterator;
         }
     }
-    ti->store_check_cache.store(c, std::memory_order_relaxed);
+    if (!typed_hash_decl_private::initInProgress()) {
+        ti->store_check_cache.store(c, std::memory_order_relaxed);
+    }
     return c;
 }
 
@@ -13229,9 +13237,15 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         ti->store_entries_cache.fetch_or(StoreEntriesOrNothing, std::memory_order_relaxed);
         return false;
     };
-    auto note_hash_known = [ti, nt]() {
+    // the answers that depend on the members of a hashdecl are not kept while one is being initialized
+    auto note_entries = [ti](unsigned char bits) {
+        if (!typed_hash_decl_private::initInProgress()) {
+            ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
+        }
+    };
+    auto note_hash_known = [ti, nt, &note_entries]() {
         if (nt == NT_HASH && !(ti->store_entries_cache.load(std::memory_order_relaxed) & StoreEntriesHashKnown)) {
-            ti->store_entries_cache.fetch_or(StoreEntriesHashKnown, std::memory_order_relaxed);
+            note_entries(StoreEntriesHashKnown);
         }
     };
     if (hd) {
@@ -13246,7 +13260,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
                     }
                 }
             }
-            ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
+            note_entries(bits);
         }
         note_hash_known();
         return storeMayReadIteratorHashDecl(hd, *n.get<const QoreHashNode>(), depth, nested);
@@ -13262,7 +13276,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         // storeMayReadIterator() looks at the next value of the type
         const unsigned char bit = nt == NT_LIST ? StoreEntriesList : StoreEntriesHash;
         if (entries_unknown(bit)) {
-            ti->store_entries_cache.fetch_or(bit, std::memory_order_relaxed);
+            note_entries(bit);
         }
     }
     note_hash_known();
@@ -13524,7 +13538,9 @@ signed char QoreTypeInfo::convertMayRunCodeWalk(const QoreTypeInfo* ti, std::vec
 signed char QoreTypeInfo::convertMayRunCodeIntern(const QoreTypeInfo* ti) {
     std::vector<const void*> seen;
     const signed char rv = convertMayRunCodeWalk(ti, seen);
-    ti->convert_runs_code_cache.store(rv, std::memory_order_relaxed);
+    if (!typed_hash_decl_private::initInProgress()) {
+        ti->convert_runs_code_cache.store(rv, std::memory_order_relaxed);
+    }
     return rv;
 }
 
@@ -16828,6 +16844,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
 }
 
 QoreValue QoreHashDeclTypeInfo::getDefaultQoreValueImpl() const {
+    assert(!typed_hash_decl_private::get(*getNamingSpec().getHashDecl())->isUnfinished());
     return qore_hash_private::newHashDecl(getNamingSpec().getHashDecl());
     //return new QoreHashNode(getNamingSpec().getHashDecl(), xsink);
 }

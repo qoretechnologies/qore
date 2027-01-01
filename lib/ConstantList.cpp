@@ -123,7 +123,8 @@ static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, b
     @param type_info the declared type of the constant
     @param value the value of the initializer, which needs no evaluation
     @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
-    initializer that is not a value or, if there is none, the first member or parent that is not resolved yet
+    initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or that
+    the hashdecl itself is not complete (see typed_hash_decl_private::isUnfinished())
 
     @return the hashdecl, or nullptr if the value can be converted now
 */
@@ -173,6 +174,12 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
                 // the initializers of a builtin hashdecl are not user code; the types of the members of a form of a
                 // builtin generic hashdecl can name user hashdecls
                 const bool builtin = decl->isSystem();
+                // a declaration for type arguments can be complete only later than its generic hashdecl: the types and
+                // the initializers that it does not have yet cannot be searched
+                if (!unresolved && typed_hash_decl_private::get(*decl)->isUnfinished()) {
+                    unresolved = decl;
+                    reason = ", which is still being initialized";
+                }
                 for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
                     if (!i.second) {
                         continue;

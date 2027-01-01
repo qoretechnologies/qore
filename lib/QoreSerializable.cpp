@@ -1465,6 +1465,7 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
         return -1;
     }
     // the members are set when the hash is deserialized in place
+    assert(!typed_hash_decl_private::get(*hd)->isUnfinished());
     qore_hash_private::get(h)->setHashDecl(hd);
     return 0;
 }

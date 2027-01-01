@@ -4377,6 +4377,7 @@ static bool qoreAOTApplyContainerValueType(QoreValue& v,
         // order the keys as the hashdecl does and give the members that the value does not have their default values
         // (#5895)
         if (v.getType() == NT_HASH && v.get<const QoreHashNode>()->is_unique()) {
+            assert(!typed_hash_decl_private::get(*hd)->isUnfinished());
             qore_hash_private::get(*v.get<QoreHashNode>())->setHashDecl(hd);
             return true;
         }
