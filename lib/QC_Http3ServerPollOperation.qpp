@@ -1394,8 +1394,9 @@ void Http3ServerPollOperationPriv::closeSessionStreams(int64_t session_id, Http3
 // the controller holds, and a scan of any of them walked it all; see
 // HttpServerAsyncIo::HttpConnectionPollOperationBase::completion_controller for the same reference in Qore.
 //
-// The same controller is not stored again.  "old" gets the value that is replaced, for the caller to release when the
-// whole context is stored; returns -1 if an exception was raised
+// The same controller is not stored again, unless the store checks or marks it (a shared or registered operation, see
+// qore_object_private::compareMemberObject()).  "old" gets the value that is replaced, for the caller to release when
+// the whole context is stored; returns -1 if an exception was raised
 static int set_completion_controller(QoreObject* self, const QoreValue& ctrl_arg, ValueHolder& old,
         ExceptionSink* xsink) {
     QoreObject* ctrl = const_cast<QoreObject*>(ctrl_arg.resolveIndirect().get<const QoreObject>());
@@ -1889,7 +1890,8 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     }
     // the objects that are replaced are released when all new values are stored: the destructor of one of them can
     // raise an exception, which would otherwise end this call with a part of the context stored.  An operation that is
-    // submitted again gets the same objects: they are neither stored nor released
+    // submitted again gets the same objects: they are neither stored nor released, unless the store checks or marks
+    // them
     ValueHolder old_ctrl(xsink);
     ValueHolder old_lsnr(xsink);
     ValueHolder old_tgt(xsink);

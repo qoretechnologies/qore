@@ -6658,6 +6658,16 @@ int qore_object_private::compareMemberObject(const char* mem, const QoreClass* c
     assert(!obj_cls->findAccessorMember(mem));
     const qore_class_private* member_class_ctx = obj_cls->runtimeGetMemberContext(mem, qore_class_private::get(*cls));
 
+    // the same object is stored again if the write checks or marks it (see the declaration); decided before the lock
+    // is taken, as a member write decides it
+    bool store = isShared();
+    if (!store && isRegistered()) {
+        const qore_object_private* opriv = o ? qore_object_private::get(*o) : nullptr;
+        store = registeredCallerDecision()
+            || (opriv && !opriv->process_constant
+                && (!opriv->isRegistered() || opriv->isRegisteredContentsPending()));
+    }
+
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
@@ -6674,7 +6684,7 @@ int qore_object_private::compareMemberObject(const char* mem, const QoreClass* c
         held = v.get<const QoreObject>();
     }
     // the object cannot be released while the read lock is held
-    if (o ? held == o : v.isNothing()) {
+    if (!store && (o ? held == o : v.isNothing())) {
         return 1;
     }
     value = v.refSelf();

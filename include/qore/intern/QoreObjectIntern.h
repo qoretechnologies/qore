@@ -3208,17 +3208,22 @@ public:
             const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
             ExceptionSink* xsink) const;
 
-    //! Reads a member of the object itself, not one held in external storage, for a comparison with an object
+    //! Reads a member of the object itself, not one held in external storage, to decide if an object must be stored
     /** The member is compared under the read lock without a reference: a reference taken and released again can
         make the collector scan the graph of the object.  An opaque reference is compared by its target.
+
+        The write of a member of a shared or registered object also checks or marks what it stores, so an object that
+        the member holds already must be stored again there.  Only a write that would do neither is left out: the
+        object that has the member is registered and not shared, no sandbox governs the calling code, and \a o is
+        nullptr, a constant of the whole process, or registered with its contents read.
 
         @param mem the name of the member
         @param cls the class context for \c private:internal members, as for QoreObject::setMemberValue()
         @param o the object to compare; nullptr to compare with no value
-        @param value the value of the member with a reference if it is another one
+        @param value the value of the member with a reference if \a o must be stored
 
-        @return 1 if the member holds \a o (\a value is not set), 0 if \a value has the member's value, -1 if an
-        exception was raised (the deleted object)
+        @return 1 if the member holds \a o and it need not be stored again (\a value is not set), 0 if \a o must be
+        stored (\a value has the member's value), -1 if an exception was raised (the deleted object)
     */
     DLLLOCAL int compareMemberObject(const char* mem, const QoreClass* cls, const QoreObject* o, QoreValue& value,
             ExceptionSink* xsink) const;
