@@ -5283,6 +5283,13 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     @ref Qore::SandboxManager::isFilesystemTreeAccessAllowed() "SandboxManager::isFilesystemTreeAccessAllowed()" tells
     code whether an access is allowed for a directory with everything below it.
 
+    Code with delete access to a place can move the files there to a place where it has create, delete and read access,
+    and read them there.  In a directory that does not distinguish the case of names, name the allowed paths, not the
+    denied ones, as a denied path may not match in another case.  On macOS, an operation on an entry of a directory,
+    such as a rename or a removal, is refused if the stored name of the entry cannot be found out, for example for a
+    file with several hard links in the same directory that is named with another case of a letter outside ASCII, or
+    for a file with several hard links in a directory that cannot be read.
+
     @subsection sandbox_fs_modes Access Mode Constants
 
     The following constants control filesystem access modes:

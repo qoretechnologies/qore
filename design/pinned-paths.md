@@ -38,6 +38,9 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   a path, such as `/dev/stdout` of a process whose output is a pipe), so the rule for links does not depend on the
   file at the end of one; a module that replaces an open by name passes the flag.  With a policy the path is
   denied.
+- On macOS, the policy judges an entry of the pinned directory by its stored name (`q_policy_entry_name()`).  If that
+  name cannot be found out (several links of the file in the directory and a name that matches none of them, or
+  several links and a directory that cannot be read), the access is refused; without a policy, the name given is used.
 - The handle (`struct QorePinnedPath`) holds the pinned directory, the canonical directory, the access pinned, a
   reference to the policy manager and the generation of the work that pinned it (`runtime_get_thread_generation()`:
   unique in the process for a thread and for each work item of other code that a pooled thread runs, as Qore thread

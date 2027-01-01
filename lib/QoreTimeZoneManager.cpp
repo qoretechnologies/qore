@@ -2603,13 +2603,18 @@ static bool dir_folds_case(int dirfd, const std::string& comp) {
 #endif
 
 #ifndef _Q_WINDOWS
+//! sets \a name to the stored name of the entry that \a comp reaches in the directory
 /** The entries of the directory are read: \a comp itself if it is an entry, otherwise the entry whose name differs
     from it only in the case of ASCII letters (region names are ASCII; see QoreTimeZoneManager::isRegionName()),
     otherwise the entry that reaches the same file as \a comp (another name of the file: the long name of a vfat
     short name such as \c LOS_AN~1).  Returns false if there is none (the name is then taken as given) or the
-    directory cannot be read
+    directory cannot be read.
+
+    With \a unique, the name is known for sure or false is returned: another case of ASCII letters is the same entry
+    only in a directory that does not distinguish case, and if more than one entry reaches the same file, it is not
+    known which one \a comp names
 */
-bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
+bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name, bool unique) {
     int fd;
     do {
         fd = qore_move_internal_descriptor(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -2630,12 +2635,27 @@ bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& n
     }
     std::string match;
     bool found = false;
-    while (struct dirent* de = readdir(dir.get())) {
+    bool ascii = !unique;
+#ifdef _PC_CASE_SENSITIVE
+    if (unique) {
+        ascii = !fpathconf(dirfd, _PC_CASE_SENSITIVE);
+    }
+#endif
+    while (true) {
+        errno = 0;
+        struct dirent* de = readdir(dir.get());
+        if (!de) {
+            if (unique && errno) {
+                // the rest of the entries is not known
+                return false;
+            }
+            break;
+        }
         if (!strcmp(de->d_name, comp.c_str())) {
             name = comp;
             return true;
         }
-        if (!found && !strcasecmp(de->d_name, comp.c_str())) {
+        if (ascii && !found && !strcasecmp(de->d_name, comp.c_str())) {
             match = de->d_name;
             found = true;
         }
@@ -2645,16 +2665,36 @@ bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& n
         struct stat cs;
         if (!fstatat(dirfd, comp.c_str(), &cs, AT_SYMLINK_NOFOLLOW)) {
             rewinddir(dir.get());
-            while (struct dirent* de = readdir(dir.get())) {
+            while (true) {
+                errno = 0;
+                struct dirent* de = readdir(dir.get());
+                if (!de) {
+                    if (unique && errno) {
+                        // the rest of the entries is not known
+                        return false;
+                    }
+                    break;
+                }
                 if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
                     continue;
                 }
                 struct stat es;
-                if (!fstatat(dirfd, de->d_name, &es, AT_SYMLINK_NOFOLLOW) && es.st_dev == cs.st_dev
-                        && es.st_ino == cs.st_ino) {
+                if (fstatat(dirfd, de->d_name, &es, AT_SYMLINK_NOFOLLOW)) {
+                    if (unique && errno != ENOENT) {
+                        // it can be the same file
+                        return false;
+                    }
+                    continue;
+                }
+                if (es.st_dev == cs.st_dev && es.st_ino == cs.st_ino) {
+                    if (found) {
+                        return false;
+                    }
                     match = de->d_name;
                     found = true;
-                    break;
+                    if (!unique) {
+                        break;
+                    }
                 }
             }
         }

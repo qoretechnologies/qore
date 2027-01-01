@@ -191,24 +191,37 @@ bool q_get_stored_entry_name(int dirfd, const char* leaf, std::string& name) {
     return false;
 }
 
-//! returns the name that the policy is asked for, for an entry of a pinned directory (macOS)
+//! sets the name that the policy is asked for, for an entry of a pinned directory (macOS)
 /** The file systems of macOS do not distinguish the case of names by default, and the rules of a policy are compared
     with names as they are stored.  The name is read through the descriptor of the pinned directory, so it is the name
     of the entry that the operation reaches.  For a file with more than one name, the system can give the name of
     another one of its links, so its name is looked up in the directory, as is a name that the system does not give.
-    Without an entry, or if the directory cannot be read then, it is the name given
+    Without an entry, it is the name given
+
+    @return false if there is an entry, but its stored name cannot be found out: the policy cannot judge it then, and
+    the access must be refused
 */
-static std::string q_policy_entry_name(int dirfd, const std::string& leaf) {
+static bool q_policy_entry_name(int dirfd, const std::string& leaf, std::string& name) {
     struct stat sbuf;
-    std::string name;
-    if (leaf == "." || fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
-        return leaf;
+    if (leaf == ".") {
+        name = leaf;
+        return true;
+    }
+    if (fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+        name = leaf;
+        // with these errors, the operation does not reach an entry either, and reports the error
+        return errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG || errno == EACCES || errno == ELOOP;
     }
     if ((S_ISDIR(sbuf.st_mode) || sbuf.st_nlink == 1) && q_get_stored_entry_name(dirfd, leaf.c_str(), name)
             && !name.empty() && name.find('/') == std::string::npos) {
-        return name;
+        return true;
     }
-    return q_find_stored_entry_name(dirfd, leaf, name) ? name : leaf;
+    if (q_find_stored_entry_name(dirfd, leaf, name, true)) {
+        return true;
+    }
+    // the entry can have been removed in the meantime
+    name = leaf;
+    return fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
 }
 #endif
 
@@ -13882,7 +13895,15 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
 #ifdef __APPLE__
     if (entry) {
         // the last component was not resolved: the policy is asked for its name as it is stored
-        std::string stored = q_policy_entry_name(pin.dirfd, pin.leaf);
+        std::string stored;
+        if (!q_policy_entry_name(pin.dirfd, pin.leaf, stored)) {
+            if (sm) {
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the name under which it is "
+                    "stored cannot be found out", qore_msg_path(name).c_str());
+                return -1;
+            }
+            stored = pin.leaf;
+        }
         pin.canon = canon_parent == "/" ? "/" + stored : canon_parent + "/" + stored;
     }
 #endif
@@ -14420,7 +14441,10 @@ struct QorePinnedPath {
             ok = sm->checkFilesystemAccess(path.c_str(), policy_need, xsink ? xsink : &local_xsink);
         } else {
 #ifdef __APPLE__
-            std::string stored = q_policy_entry_name(pin.dirfd, name);
+            std::string stored;
+            if (!q_policy_entry_name(pin.dirfd, name, stored)) {
+                return deny(name, EACCES, "the name under which it is stored cannot be found out", xsink);
+            }
 #else
             const char* stored = name;
 #endif

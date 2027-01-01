@@ -5493,8 +5493,14 @@ DLLLOCAL int q_procfs_at(int dirfd, const char* leaf);
 #ifndef _Q_WINDOWS
 //! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
 /** It reads the entries of the directory; returns false if there is none or the directory cannot be read
+
+    @param dirfd the directory
+    @param comp the name as given
+    @param name set to the stored name
+    @param unique if true, returns false also if it is not known for sure which entry \a comp names, for example if
+    more than one entry reaches the same file
 */
-DLLLOCAL bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name);
+DLLLOCAL bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name, bool unique = false);
 #endif
 
 #ifdef __APPLE__

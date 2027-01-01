@@ -75,6 +75,7 @@ bool sub nested_query(SandboxManager sm, string code_text, string path) {
         addTestCase("names that end with a slash", \slashTest());
         addTestCase("a symbolic link above a denied path", \symlinkTest());
         addTestCase("names in another case", \caseTest());
+        addTestCase("a name that can be one of several links", \linkNameTest());
         addTestCase("a denied path that does not exist", \missingTest());
         addTestCase("a policy that allows by default", \defaultAllowTest());
         addTestCase("other renames are allowed", \allowedTest());
@@ -286,6 +287,33 @@ bool sub nested_query(SandboxManager sm, string code_text, string path) {
             checkRefused(sandbox, op, "TOP", "x");
         }
         assertTrue(is_file(path("top/secret")));
+    }
+
+    #! a file with two names in the directory, named with another case of a letter outside ASCII
+    linkNameTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("the names need UTF-8");
+        }
+        if (PlatformOS != "Darwin") {
+            testSkip("stored names are judged on macOS only");
+        }
+        mkdir(path("top"));
+        createFile("top/Ä");
+        if (!is_file(path("top/ä"))) {
+            testSkip("the file system distinguishes names by case");
+        }
+        Program sandbox = getSandbox(getManager("z/secret"));
+        # the only name is found
+        checkOk(sandbox, "rename", "top/ä", "top/Ä");
+        assertEq(0, system(sprintf("ln '%s' '%s'", path("top/Ä"), path("top/other"))));
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "top/ä", "x");
+            assertRegex("stored cannot be found out", sandbox.callFunction("run", op, path("top/ä"), path("x")));
+        }
+        assertTrue(is_file(path("top/Ä")));
+        # the stored name, and a name with another case of an ASCII letter, are clear
+        checkOk(sandbox, "rename", "top/OTHER", "y");
+        checkOk(sandbox, "rename", "top/Ä", "x");
     }
 
     missingTest() {
