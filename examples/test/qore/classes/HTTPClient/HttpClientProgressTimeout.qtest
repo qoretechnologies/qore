@@ -1115,7 +1115,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             "silent": sprintf("Content-Length: %d\r\n", SlowReaderSize),
         };
         peer.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n%s\r\n",
-            PartsHdr."Content-Type", length{way}));
+            PartsHdr."Content-Type", length{way}), Guard);
         # the data of a chunk leaves room for its size and the ends of its lines
         int size = way == "chunked" ? SlowReaderSlice - 7 : SlowReaderSlice;
         string slice = strmul("x", size);
@@ -1142,8 +1142,19 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         if (way == "chunked") {
             peer.send("0\r\n\r\n", Guard);
         } else if (way == "silent") {
-            # until the client closes the connection
-            peer.isDataAvailable(Guard);
+            # until the client closes the connection, which ends the wait with an exception
+            bool closed = False;
+            try {
+                peer.isDataAvailable(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-CLOSED") {
+                    rethrow;
+                }
+                closed = True;
+            }
+            if (!closed) {
+                throw "TEST-ERROR", "the client has not closed the connection, or has sent data after its request";
+            }
         }
     }
 
