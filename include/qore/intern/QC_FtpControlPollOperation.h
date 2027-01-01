@@ -79,8 +79,10 @@ enum class FtpCtrlPhase : int {
     - A submitted command receives its response (command_complete)
     - Connection is closed
 
-    Thread safety: continuePoll() runs on the I/O thread. submitCommand() must
-    be called only when the operation is NOT in the async controller (between
+    Thread safety: QorePollStepGate keeps steps, aborts, submitCommand() and
+    submitRecvResponse() apart; a call that comes while another thread makes a
+    step is refused. A command is accepted only in the READY state, so it is
+    submitted when the operation is NOT in the async controller (between
     goalReached() and re-submission).
 
     @since %Qore 3.0
