@@ -116,8 +116,8 @@ public class UnbounceLeadDeletionRequestsDataProvider inherits UnbounceDataProvi
                 "deletion requests";
         }
 
-        hash<auto> result = doGet("pages/" + search_options.page_id
-            + "/lead_deletion_request/" + search_options.deletion_request_id);
+        hash<auto> result = doGet("pages/" + pathId(search_options.page_id)
+            + "/lead_deletion_request/" + pathId(search_options.deletion_request_id));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
             where_cond, search_options);
     }
